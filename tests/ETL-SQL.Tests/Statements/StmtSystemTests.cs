@@ -74,28 +74,15 @@ namespace ETL_SQL.Tests.Statements.Statements
             Assert.True(eval.IsWhatIf);
         }
 
-        [Fact]
-        public void SetShowPassword_Off_SetsEvaluatorFlag()
+        [Theory]
+        [Trait("CompatBreak", "0.24")]
+        [InlineData("SET SHOW_PASSWORD OFF;")]
+        [InlineData("SET SHOW_SECRETS OFF;")]
+        public void SetShowSecretsOff_StillParses_AndSerializesAsOff(string sql)
         {
-            var script = TestHelpers.Parse("SET SHOW_PASSWORD OFF;");
-            Assert.IsType<SetShowPasswordStatement>(script.Statements[0]);
-            Assert.False(((SetShowPasswordStatement)script.Statements[0]).Enabled);
-        }
-
-        [Fact]
-        public void SetShowSecrets_On_ParsesAsSetShowPasswordStatement()
-        {
-            var script = TestHelpers.Parse("SET SHOW_SECRETS ON;");
-            Assert.IsType<SetShowPasswordStatement>(script.Statements[0]);
-            Assert.True(((SetShowPasswordStatement)script.Statements[0]).Enabled);
-        }
-
-        [Fact]
-        public void SetShowSecrets_Off_ParsesAsSetShowPasswordStatement()
-        {
-            var script = TestHelpers.Parse("SET SHOW_SECRETS OFF;");
-            Assert.IsType<SetShowPasswordStatement>(script.Statements[0]);
-            Assert.False(((SetShowPasswordStatement)script.Statements[0]).Enabled);
+            var script = TestHelpers.Parse(sql);
+            var stmt = Assert.IsType<SetShowPasswordStatement>(script.Statements[0]);
+            Assert.Equal("SET SHOW_SECRETS OFF;", ETL_SQL.Core.Formatting.AstSerializer.Format(stmt));
         }
 
         [Fact]

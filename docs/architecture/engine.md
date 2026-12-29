@@ -473,25 +473,27 @@ Currently 39 rules:
 | `FileSystemSecurityRule` | Operations attempting to read/write from restricted system paths or outside workspace root |
 | `FlatFileDelimiterConflictRule` | Incompatible flat file properties (e.g., specifying both CSV and custom delimiters) |
 | `ForLoopImplicitStartRule` | Implicit or unbounded start/end expressions in FOR loops |
-| `FullyMaterializingDmlRule` | Destructive operations (DELETE/UPDATE) that lack safety filters or transactional guards |
+| `FunctionArgumentCountRule` | Calls with too many or too few arguments, from the signature in each function's help text |
+| `GroupByAliasRule` | A `GROUP BY` name that is a column and also the alias of another expression |
 | `InsertColumnCountMismatchRule` | Mismatched column counts between destination lists and query select lists in `INSERT INTO` |
 | `LayerOrderRule` | Incorrect structural ordering in Report-SQL scripts (e.g., creating visuals after page bindings) |
 | `PageVisualReferencedRule` | A page referring to a visual component that does not exist in the script |
 | `PivotColumnValidationRule` | Invalid or mismatching column lists in PIVOT and UNPIVOT transformations |
-| `PushdownValidationRule` | Basic syntactic parsing errors inside native SQL blocks (`EXECUTE ... BEGIN ... END`) |
+| `PushdownValidationRule` | Basic syntactic parsing errors inside native SQL blocks (`EXECUTE ... BEGIN ... END`), and unknown `?name` markers or unused named `WITH` entries in those blocks and literal `EXEC (...) AT` strings |
 | `ReportKeywordLintRule` | Visual or report elements declared within standard non-Report-SQL scripts |
 | `SafeDeleteUpdateRule` | `DELETE` or `UPDATE` statements running without a `WHERE` filter or WHAT_IF option enabled |
 | `SchemaValidationRule` | References to columns/tables that do not match the parsed/declared schemas |
 | `SpillSecurityRule` | Temporary SpillStore configurations with disabled encryption or unsafe paths |
 | `UndeclaredVariableRule` | Attempting to read/write a variable before its `DECLARE` statement |
 | `UnknownTagLintRule` | Inline tag comments (`/* @tag: ... */`) using unrecognized keys or tags |
-| `UnusedConnectionRule` | Stale connection definitions that are never referenced in script queries or commands |
+| `UnusedConnectionRule` | Stale connection definitions that are never referenced in script queries, commands, or another connection's options (such as `PATH = target_dir + '/file.csv'`) |
 | `UseBeforeCreateRule` | Statements referencing a connection or dataset before its creation statement |
 | `UseDatasetRedundantRule` | Unnecessary or duplicate `USE DATASET` statements in the script |
 | `VisualMappingColumnExistsRule` | Visual component mappings referring to fields not produced by the underlying dataset |
 | `VisualMappingCompletenessRule` | Layout configurations missing required dimensional or coordinate properties |
 | `VisualSourceExistsRule` | Visual components referencing source datasets that do not exist |
 | `VisualSourceRequiredRule` | Visual components declared without a mapped source dataset or query reference |
+| `WriteBehaviorRule` | `UPDATE`, `DELETE`, `MERGE`, `SELECT INTO` and `TRANSFORM` that the destination cannot do, that rewrite all its rows, or that can lose data if the run fails. It reads what the connector declares with `DescribeWrites` |
 
 ### Analysis flow
 
@@ -863,7 +865,13 @@ For the streaming path, rows are buffered until either `JoinSpillThreshold` rows
 ### SpillStore — encrypted spill I/O
 
 External operators write and read spill data through `ISpillStore`, exposed on `IExecutionContext`
-and implemented by `SpillStore` in `ETL-SQL.Engine/Spill/SpillStore.cs`.
+and implemented by `SpillStore` in `ETL-SQL.Engine/Spill/SpillStore.cs`. The Arrow format is in `SpillStore.Arrow.cs`.
+
+A value comes back with the same type and value that was written. Column types come from `TypeCatalog`
+([design](decisions/type-catalog.md)). A column that holds values of several types is stored as text by `SpillCell`, with
+the type of each value. If the column types change during a write, the Arrow writer starts a new section in the same
+file. A value with no exact stored form stops the statement with `SPILL_TYPE_NOT_SUPPORTED`. The Arrow schema version is
+2. Files of version 1, from earlier saved sessions, can still be read.
 
 **Session key model**
 
@@ -896,7 +904,7 @@ Every frame's AAD binds the 64-byte file header, the length-prefixed UTF-8 chunk
 
 **Read path** (`ISpillReader`)
 
-JSON chunks start with `ETLSQL-JSON-1`, followed by rows with explicit cell type tags. `JsonRowCodec`
+JSON chunks start with `ETLSQL-JSON-1`, followed by rows with explicit cell type tags. `SpillCell`
 uses a fixed set of scalar types, preserving string contents, decimal scale, floating-point types,
 date/time kinds and offsets, GUIDs and binary values. Structured JSON remains `JsonElement` data;
 the decoder never resolves arbitrary CLR type names. Untyped rows from earlier saved sessions and
@@ -928,6 +936,12 @@ at `ETL-SQL-Spill/<Guid>/`. Persistent spill uses the session's checkpoint grant
 persistent chunks. External operators also delete their temporary chunks in `finally` blocks, and
 `ExternalJoinEngine` eagerly deletes consumed build/probe partitions and superseded repartition
 files as soon as their readers close.
+
+A tenant job that runs in its own worker process gets a scratch grant inside the private folder of
+that run, `etlsql-job-run-<Guid>/` under the platform temp directory. The Orchestrator deletes the
+folder when the run ends. After a crash, the next cleanup deletes it: when the Orchestrator starts,
+and after a worker exits. Owner markers in the folder name the Orchestrator and the worker, so the
+folder of a run that still works stays, whatever its age.
 
 **File naming**
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ETL_SQL.Core.Common.Exceptions;
 
 namespace ETL_SQL.Core.Dialects;
 
@@ -28,7 +29,11 @@ public class DefaultSqlDialect : ISqlDialect
 
     public virtual bool SupportsTop => false;
 
+    public virtual bool SupportsLimit => true;
+
     public virtual bool SupportsNullsOrdering => false;
+
+    public virtual bool SupportsFilter => false;
 
     public virtual string FormatStringConcat(string left, string right) => $"{left} || {right}";
 
@@ -53,4 +58,9 @@ public class DefaultSqlDialect : ISqlDialect
     }
 
     public virtual string FormatTableAlias(string alias) => $" AS {alias}";
+
+    public virtual string FormatIdentity(ColumnDefinition column) =>
+        throw new ExecutionException("This database does not support IDENTITY in CREATE TABLE.", null, column.Line, column.Column);
+
+    public virtual string FormatCreateTableIfNotExists(string name, string definition) => $"CREATE TABLE IF NOT EXISTS {name} {definition};";
 }

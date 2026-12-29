@@ -137,12 +137,11 @@ try {
     lock.packages['node_modules/@vscode/vsce-sign'] = { version: '2.1.0', license: 'SEE LICENSE IN LICENSE.txt' };
     fs.writeFileSync(fixtureLock, JSON.stringify(lock));
     assert.throws(() => loadVsixToolchain(fixtureRoot), /unsigned signing replacement is missing/);
-    const fixtureManifest = path.join(fixtureRoot, 'scripts/vsix/package.json');
-    const changed = JSON.parse(fs.readFileSync(fixtureManifest, 'utf8'));
-    changed.engines.node = '24.x';
-    fs.writeFileSync(fixtureManifest, JSON.stringify(changed));
+    // The manifest's engines.node names the supported major, so break agreement in the lock instead.
+    const disagreeing = JSON.parse(JSON.stringify(originalLock));
+    disagreeing.packages[''].engines = { ...disagreeing.packages[''].engines, node: '24.x' };
+    fs.writeFileSync(fixtureLock, JSON.stringify(disagreeing));
     assert.throws(() => loadVsixToolchain(fixtureRoot), /disagree/);
-    fs.copyFileSync(path.join(root, 'scripts/vsix/package.json'), fixtureManifest);
     fs.writeFileSync(fixtureLock, JSON.stringify(originalLock));
     const installed = JSON.parse(fs.readFileSync(path.join(root, 'scripts/vsix/node_modules/.package-lock.json'), 'utf8'));
     for (const relative of Object.keys(installed.packages)) {

@@ -307,6 +307,33 @@ WHERE customer_id = 'E001';
         }
 
         [Fact]
+        [Trait("CompatBreak", "0.24")]
+        public async Task Neo4jEngine_NativeParameters_BindOrFailWithTheNameOfTheMarker()
+        {
+            var eval = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            Task Run(string script) => eval.Evaluate(new Parser(new Lexer(script).Tokenize(), script).Parse());
+            await Run($@"
+CREATE CONNECTION graph AS NEO4J(HOST='127.0.0.1', PORT={_fixture.Port}, USER='{_fixture.Username}', PASSWORD='{_fixture.Password}', DATABASE='neo4j');
+EXECUTE graph WITH (1, 2)
+BEGIN
+    CREATE (a:PARAM_A {{id: ?1}})-[:KNOWS]->(b:PARAM_B {{id: ?2}})
+END;
+EXECUTE graph INTO #named WITH (first = 1, second = 2)
+BEGIN
+    MATCH (a:PARAM_A {{id: ?first}})--(b:PARAM_B {{id: ?second}}) RETURN a.id AS a, b.id AS b, 'it\'s ?' AS s // ?
+END;
+SELECT * FROM #named;");
+
+            var row = Assert.Single(eval.LastResult!.Rows);
+            Assert.Equal(1L, Convert.ToInt64(row["a"]));
+            Assert.Equal(2L, Convert.ToInt64(row["b"]));
+            Assert.Equal("it's ?", row["s"]);
+
+            var error = await Assert.ThrowsAnyAsync<Exception>(() => Run("EXECUTE graph WITH (1) BEGIN CREATE (n:PARAM_A {id: ?2}) END;"));
+            Assert.Contains("?2 has no value", error.Message);
+        }
+
+        [Fact]
         public async Task Neo4jEngine_LoadSessionState_RehydratesConnectionWithoutExposingPassword()
         {
             var eval = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();

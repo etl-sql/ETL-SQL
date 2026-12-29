@@ -948,7 +948,8 @@ public sealed class ReferenceLineOverlayTests
         var deserialized = JsonSerializer.Deserialize<VisualManifest>(json);
 
         Assert.NotNull(deserialized);
-        var roundTrippedOverlay = Assert.Single(deserialized.Overlays);
+        Assert.NotNull(deserialized.Overlays);
+        var roundTrippedOverlay = Assert.Single(deserialized.Overlays!);
         Assert.Equal("ReferenceLine", roundTrippedOverlay.OverlayType);
         Assert.Equal(75000.0, roundTrippedOverlay.Parameter);
         Assert.Equal("dashed", roundTrippedOverlay.LineStyle);

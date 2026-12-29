@@ -136,7 +136,8 @@ namespace ETL_SQL.Tests.Integration
 
             string sql = "SELECT * FROM db.typetest WHERE LENGTH(VarcharCol) = 5;";
             await eval.Evaluate(new Parser(new Lexer(sql).Tokenize()).Parse());
-            Assert.Single(eval.LastResult?.Rows);
+            Assert.NotNull(eval.LastResult);
+            Assert.Single(eval.LastResult!.Rows);
         }
 
         private async Task TestMetadata(Evaluator eval, string connStr)

@@ -13,6 +13,8 @@ public static class EvaluationUtils
 {
     public static bool IsSoftEqual(object? a, object? b, ILogger? logger = null, bool caseSensitive = false)
     {
+        a = ProtectedValue.Reveal(a, RevealCapability.Computation);
+        b = ProtectedValue.Reveal(b, RevealCapability.Computation);
         if (a.IsNull() && b.IsNull()) return true;
         if (a.IsNull() || b.IsNull()) return false;
 
@@ -46,6 +48,12 @@ public static class EvaluationUtils
             if (a.IsNull() || b.IsNull())
                 return a.IsNull() && b.IsNull();
 
+            // FND-024 (#235): a duration is equal to exactly what it compares as zero against. The
+            // text fallback below made TIME '-02:00:00' equal the text '-02:00:00' although the two
+            // order apart; such text needs CAST(... AS TIME) to compare as a duration.
+            if (a is TimeSpan || b is TimeSpan)
+                return CompareConstants(a, b, caseSensitive) == 0;
+
             if (a is decimal da && b is decimal db) return da == db;
             if (a is int ia && b is int ib) return ia == ib;
             if (a is long la && b is long lb) return la == lb;
@@ -58,27 +66,45 @@ public static class EvaluationUtils
             if (a is DateOnly doa && b is DateOnly dob)
                 return doa == dob;
 
+            var listA = ListValue.Of(a);
+            var listB = ListValue.Of(b);
+            if (listA != null || listB != null)
+                return listA != null && listB != null && ListsAreEqual(listA, listB, logger, caseSensitive);
+
+            if (a is string textA) a = ValueComparison.Comparable(textA);
+            if (b is string textB) b = ValueComparison.Comparable(textB);
+
             // Support ON/OFF boolean literals vs string equivalents
             if (a is bool ba && b is string sb1 && (sb1.Equals("ON", StringComparison.OrdinalIgnoreCase) || sb1.Equals("OFF", StringComparison.OrdinalIgnoreCase)))
                 return ba == sb1.Equals("ON", StringComparison.OrdinalIgnoreCase);
             if (b is bool bb && a is string sa1 && (sa1.Equals("ON", StringComparison.OrdinalIgnoreCase) || sa1.Equals("OFF", StringComparison.OrdinalIgnoreCase)))
                 return bb == sa1.Equals("ON", StringComparison.OrdinalIgnoreCase);
 
-            if (decimal.TryParse(Convert.ToString(a, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var m1) && decimal.TryParse(Convert.ToString(b, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var m2)) return m1 == m2;
+            // COMPAT_BREAK: 0.24 — BIT 1 used to differ from the number 1. Text such as 'true' still compares as text.
+            if (a is bool flagA && b is not bool) return IsSoftEqual(b, flagA ? 1m : 0m) || IsSameFlagText(b, flagA);
+            if (b is bool flagB && a is not bool) return IsSoftEqual(a, flagB ? 1m : 0m) || IsSameFlagText(a, flagB);
 
-            if (TryToDateTime(a, out var dt1) && TryToDateTime(b, out var dt2)) return dt1.Ticks == dt2.Ticks;
+            if (ValueComparison.TryCompareBeyondDecimal(a, b, out var beyondDecimal)) return beyondDecimal == 0;
+
+            if (NumberText.TryToDecimal(a, out var m1) && NumberText.TryToDecimal(b, out var m2)) return m1 == m2;
+
+            if (ValueComparison.TryToInstant(a, out var dt1) && ValueComparison.TryToInstant(b, out var dt2)) return dt1.Ticks == dt2.Ticks;
         }
         catch (Exception ex)
         {
             if (logger != null) logger.Debug($"[EvaluationUtils.IsSoftEqual] Type coercion failed, falling back to string compare: {ex.Message}");
         }
 
-        var comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        return a?.ToString()?.Equals(b?.ToString(), comparison) ?? false;
+        return a is not null && b is not null && ValueComparison.TextEquals(a.ToString(), b.ToString(), caseSensitive);
     }
+
+    private static bool IsSameFlagText(object? value, bool flag) =>
+        value is string text && text.Trim().Equals(flag ? bool.TrueString : bool.FalseString, StringComparison.OrdinalIgnoreCase);
 
     public static int CompareConstants(object? a, object? b, bool caseSensitive = false)
     {
+        a = ProtectedValue.Reveal(a, RevealCapability.Computation);
+        b = ProtectedValue.Reveal(b, RevealCapability.Computation);
         if (a.IsNull() && b.IsNull()) return 0;
         if (a.IsNull()) return -1;
         if (b.IsNull()) return 1;
@@ -107,6 +133,20 @@ public static class EvaluationUtils
         if (a is long la && b is long lb) return la.CompareTo(lb);
         if (a is int ia && b is int ib) return ia.CompareTo(ib);
         if (a is DateOnly daOnly && b is DateOnly dbOnly) return daOnly.CompareTo(dbOnly);
+        // COMPAT_BREAK: 0.24 — negative durations and those of 24 hours or more used to compare as text.
+        if (a is TimeSpan spanA && b is TimeSpan spanB) return spanA.CompareTo(spanB);
+
+        // Lists order by their first different item, after all other values.
+        var listA = ListValue.Of(a);
+        var listB = ListValue.Of(b);
+        if (listA != null && listB != null) return CompareLists(listA, listB, caseSensitive);
+        if (listA != null || listB != null) return listA != null ? 1 : -1;
+
+        // COMPAT_BREAK: 0.24 — BIT orders as the number 1 or 0. It used to order as the text True or False.
+        if (a is bool flagA) a = flagA ? 1m : 0m;
+        if (b is bool flagB) b = flagB ? 1m : 0m;
+        // COMPAT_BREAK: 0.24 — a very small FLOAT used to order as 0, and a very large one as text.
+        if (ValueComparison.TryCompareBeyondDecimal(a, b, out var beyondDecimal)) return beyondDecimal;
 
         // Numeric comparison via decimal (handles mixed numeric types and numeric-looking strings).
         // TryParse instead of Parse-in-try/catch avoids throwing and catching a FormatException on
@@ -120,29 +160,50 @@ public static class EvaluationUtils
         if (aNumber && bNumber) return da.CompareTo(db);
         if (aNumber != bNumber) return aNumber ? -1 : 1;
 
-        bool aDate = TryOrderAsDate(a, out var dta);
-        bool bDate = TryOrderAsDate(b, out var dtb);
+        bool aDate = TryGetTemporalOrder(a, out var dta);
+        bool bDate = TryGetTemporalOrder(b, out var dtb);
         if (aDate && bDate) return dta.CompareTo(dtb);
         if (aDate != bDate) return aDate ? -1 : 1;
 
-        var comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        return string.Compare(a?.ToString() ?? "", b?.ToString() ?? "", comparison);
+        return ValueComparison.CompareText(a?.ToString(), b?.ToString(), caseSensitive);
     }
 
     private static bool TryOrderAsNumber(object? value, out decimal number)
     {
         number = 0;
         if (value is string text && !HasDigit(text)) return false;
-        return decimal.TryParse(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture),
-            System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out number);
+        // Its place among numbers is settled by TryCompareBeyondDecimal. Here it only has to count as a number.
+        if (ValueComparison.IsBeyondDecimal(value)) return true;
+        return NumberText.TryToDecimal(value, out number, System.Globalization.NumberStyles.Any);
     }
 
-    private static bool TryOrderAsDate(object? value, out DateTime date)
+    /// <summary>
+    /// Where a value orders among dates, times of day and durations (FND-024, #235). A duration
+    /// from zero up to 24 hours is that time of day on the statement's date (<see cref="StatementDate"/>),
+    /// so a TIME value still
+    /// compares with text such as '10:30:00' and with dates as before. A negative duration orders
+    /// before every date and a 24-hour-plus duration after every date, each band by exact length;
+    /// neither band depends on the current date, is clamped or equals a date.
+    /// </summary>
+    public static bool TryGetTemporalOrder(object? value, out TemporalOrder order)
     {
-        date = default;
+        if (value is TimeSpan span)
+        {
+            if (span < TimeSpan.Zero) { order = new TemporalOrder(TemporalBand.NegativeDuration, span.Ticks); return true; }
+            if (span >= OneDay) { order = new TemporalOrder(TemporalBand.LongDuration, span.Ticks); return true; }
+            order = new TemporalOrder(TemporalBand.Calendar, StatementDate.Today.Ticks + span.Ticks);
+            return true;
+        }
+
+        order = default;
         if (value is string text && !HasDigit(text)) return false;
-        return TryToDateTime(value, out date);
+        // COMPAT_BREAK: 0.24 — values with an offset used to order by their local time.
+        if (!ValueComparison.TryToInstant(value, out var date)) return false;
+        order = new TemporalOrder(TemporalBand.Calendar, date.Ticks);
+        return true;
     }
+
+    private static readonly TimeSpan OneDay = TimeSpan.FromDays(1);
 
     // Text with no digit is neither a number nor a date. Checking first keeps the parsers off the
     // plain-text sort path.
@@ -201,6 +262,12 @@ public static class EvaluationUtils
         if (s.Contains('/') && SafeTryParseDate(s, out var slashDate))
         {
             dto = new DateTimeOffset(slashDate);
+            return true;
+        }
+
+        if (TryParseTimeOfDay(s, out var timeOfDay))
+        {
+            dto = new DateTimeOffset(timeOfDay);
             return true;
         }
 
@@ -269,7 +336,45 @@ public static class EvaluationUtils
         string[] otherFormats = { "yyyyMMdd", "yyyy/MM/dd", "yyyy-MM-dd HH:mm:ss" };
         if (DateTime.TryParseExact(s, otherFormats, invariant, System.Globalization.DateTimeStyles.AllowWhiteSpaces, out dt)) return true;
 
+        if (TryParseTimeOfDay(s, out dt)) return true;
+
         if (DateTime.TryParse(s, invariant, System.Globalization.DateTimeStyles.AllowWhiteSpaces, out dt)) return true;
+        return false;
+    }
+
+    /// <summary>Text such as 2026-05 or 1/2, also with a time after it, has no day or no year.</summary>
+    internal static bool HasTwoNumbers(string text)
+    {
+        var date = text.AsSpan().Trim();
+        if (date.IndexOf(' ') is > 0 and var end) date = date[..end];
+        var separator = date.IndexOfAny('-', '/', '.');
+        return separator > 0 && separator < date.Length - 1
+            && date[..separator].IndexOfAnyExceptInRange('0', '9') < 0
+            && date[(separator + 1)..].IndexOfAnyExceptInRange('0', '9') < 0;
+    }
+
+    /// <summary>
+    /// Time-of-day text with no date (<c>10:30:00</c>) read as that time on the statement's date.
+    /// The general parsers below would take the date from the system clock on every call, which
+    /// could split one statement across midnight (FND-024 D-6).
+    /// Text with a date part is never time-of-day: <see cref="TimeOnly.TryParse(string, IFormatProvider, System.Globalization.DateTimeStyles, out TimeOnly)"/>
+    /// accepts ISO <c>2026-02-05T12:00:00</c> and drops the date (#243), so the test is that the
+    /// invariant parse, given no current date to fill in, leaves the date unset. <c>24:00:00</c> rolls
+    /// to the next day there, so it stays with the general parsers as before.
+    /// </summary>
+    private static bool TryParseTimeOfDay(string s, out DateTime dt)
+    {
+        if (DateTime.TryParse(s, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AllowWhiteSpaces | System.Globalization.DateTimeStyles.NoCurrentDateDefault,
+                out var parsed)
+            && parsed.Kind == DateTimeKind.Unspecified
+            && parsed.Date == DateTime.MinValue
+            && s.IndexOfAny(['-', '/']) < 0)
+        {
+            dt = StatementDate.Today + parsed.TimeOfDay;
+            return true;
+        }
+        dt = default;
         return false;
     }
 
@@ -280,115 +385,69 @@ public static class EvaluationUtils
         return BinaryOperatorFactory.Execute(tokenType.Value, a, b);
     }
 
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Regex> _likeRegexCache = new();
-    private const int MaxLikeCacheSize = 1000;
-
-    public static bool EvaluateLike(object? input, object? pattern, string? escapeChar = null)
+    public static bool EvaluateLike(object? input, object? pattern, string? escapeChar = null, bool caseSensitive = false,
+        System.Threading.CancellationToken cancellation = default)
     {
         if (input == null || pattern == null || input is DBNull || pattern is DBNull) return false;
         string s = TypeConverter.ToInvariantText(input) ?? "";
         string p = TypeConverter.ToInvariantText(pattern) ?? "";
+
+        // Spaces at the end of the pattern count. Those of the text may match it, but don't have to.
+        if (MatchesLike(s, p, escapeChar, caseSensitive, cancellation)) return true;
+        var compared = ValueComparison.Comparable(s);
+        return compared.Length != s.Length && MatchesLike(compared, p, escapeChar, caseSensitive, cancellation);
+    }
+
+    private static bool MatchesLike(string s, string p, string? escapeChar, bool caseSensitive, System.Threading.CancellationToken cancellation)
+    {
+
+        var comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
         // Fast path for simple non-escaped patterns
         if (string.IsNullOrEmpty(escapeChar))
         {
             if (p == "%") return true;
             if (!p.Contains('%') && !p.Contains('_') && !p.Contains('[') && !p.Contains(']'))
-                return string.Equals(s, p, StringComparison.OrdinalIgnoreCase);
+                return string.Equals(s, p, comparison);
 
             if (p.StartsWith('%') && p.EndsWith('%') && p.Length >= 2)
             {
                 var middle = p.Substring(1, p.Length - 2);
                 if (!middle.Contains('%') && !middle.Contains('_') && !middle.Contains('[') && !middle.Contains(']'))
-                    return s.Contains(middle, StringComparison.OrdinalIgnoreCase);
+                    return s.Contains(middle, comparison);
             }
             else if (p.StartsWith('%') && p.Length >= 1)
             {
                 var suffix = p.Substring(1);
                 if (!suffix.Contains('%') && !suffix.Contains('_') && !suffix.Contains('[') && !suffix.Contains(']'))
-                    return s.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
+                    return s.EndsWith(suffix, comparison);
             }
             else if (p.EndsWith('%') && p.Length >= 1)
             {
                 var prefix = p.Substring(0, p.Length - 1);
                 if (!prefix.Contains('%') && !prefix.Contains('_') && !prefix.Contains('[') && !prefix.Contains(']'))
-                    return s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+                    return s.StartsWith(prefix, comparison);
             }
         }
 
-        string cacheKey = (escapeChar ?? "") + ":" + p;
-        if (!_likeRegexCache.TryGetValue(cacheKey, out var regex))
-        {
-            string regexPattern;
-            if (!string.IsNullOrEmpty(escapeChar) && escapeChar.Length == 1)
-            {
-                char esc = escapeChar[0];
-                var sb = new System.Text.StringBuilder("^");
-                bool escaped = false;
-                for (int i = 0; i < p.Length; i++)
-                {
-                    char c = p[i];
-                    if (escaped)
-                    {
-                        sb.Append(Regex.Escape(c.ToString()));
-                        escaped = false;
-                    }
-                    else if (c == esc)
-                    {
-                        escaped = true;
-                    }
-                    else if (c == '%')
-                    {
-                        sb.Append(".*");
-                    }
-                    else if (c == '_')
-                    {
-                        sb.Append(".");
-                    }
-                    else
-                    {
-                        sb.Append(Regex.Escape(c.ToString()));
-                    }
-                }
-                if (escaped)
-                {
-                    sb.Append(Regex.Escape(esc.ToString()));
-                }
-                sb.Append("$");
-                regexPattern = sb.ToString();
-            }
-            else
-            {
-                regexPattern = "^" + Regex.Escape(p).Replace("%", ".*").Replace("_", ".") + "$";
-            }
-
-            regex = new Regex(regexPattern, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
-            if (_likeRegexCache.Count < MaxLikeCacheSize)
-            {
-                _likeRegexCache.TryAdd(cacheKey, regex);
-            }
-        }
-
-        try
-        {
-            return regex.IsMatch(s);
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return false;
-        }
+        if (escapeChar?.Length > 1) throw new ExecutionException($"ESCAPE needs one character, not '{escapeChar}'.");
+        // COMPAT_BREAK: 0.24.0 — % and _ did not match a line break, and a slow match counted as no match (#390).
+        return LikePattern.IsMatch(s, p, string.IsNullOrEmpty(escapeChar) ? null : escapeChar[0], !caseSensitive, cancellation);
     }
 
     /// <summary>
     /// The error for a name nothing defines. It read as NULL when a row was in scope and as its own
     /// name when none was, so a misspelt column gave a column of NULLs and the script succeeded.
     /// </summary>
-    public static ExecutionException UnknownName(string name, Row? row)
+    public static ExecutionException UnknownName(string name, Row? row) => UnknownName(name, row, 0, 0);
+
+    public static ExecutionException UnknownName(string name, Row? row, int line, int column)
     {
         var known = row?.GetColumnNames().Where(n => !n.Contains('.')).Take(30).ToList();
         return new ExecutionException(known is { Count: > 0 }
             ? $"Unknown column '{name}'. Columns here: {string.Join(", ", known)}."
-            : $"Unknown identifier '{name}'. It is not a column, a variable, a connection or a function.");
+            : $"Unknown identifier '{name}'. It is not a column, a variable, a connection or a function.",
+            line: line, column: column);
     }
 
     /// <summary>
@@ -407,7 +466,21 @@ public static class EvaluationUtils
         }
         catch (Exception ex)
         {
-            throw new ExecutionException($"Failed to cast value '{value}' to type '{type}': {ex.Message}", ex);
+            throw new ExecutionException($"Failed to cast value '{TypeConverter.MessageText(value)}' to type '{type}': {ex.Message}", ex);
         }
     }
+
+    /// <summary>CAST, TRY_CAST and CONVERT: applies the length of the type, and refuses an unknown type.</summary>
+    public static object? CastExplicit(object? value, string type)
+    {
+        TypeConverter.RequireKnown(type);
+        return value is null or DBNull ? null : TypeConverter.CastExplicit(value, type);
+    }
+
+    // These lambdas capture a parameter. Inside the methods above they would allocate for every value compared.
+    private static bool ListsAreEqual(ListValue left, ListValue right, ILogger? logger, bool caseSensitive) =>
+        ListValue.Compare(left, right, (x, y) => IsSoftEqual(x, y, logger, caseSensitive) ? 0 : 1) == 0;
+
+    private static int CompareLists(ListValue left, ListValue right, bool caseSensitive) =>
+        ListValue.Compare(left, right, (x, y) => CompareConstants(x, y, caseSensitive))!.Value;
 }

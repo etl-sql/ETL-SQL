@@ -54,6 +54,24 @@ namespace ETL_SQL.Tests.UI
         }
 
         [Fact]
+        public void Load_CorruptSession_StartsFresh()
+        {
+            var original = WorkspaceStore.BaseDir;
+            WorkspaceStore.BaseDir = TempDir();
+            try
+            {
+                var store = new WorkspaceStore();
+                var wd = TempDir();
+                store.Save(Sample(wd));
+                var session = Assert.Single(Directory.GetFiles(WorkspaceStore.BaseDir, "session_*.json"));
+                File.WriteAllText(session, "{ truncated");
+
+                Assert.Null(store.Load(wd));
+            }
+            finally { TryClean(WorkspaceStore.BaseDir); WorkspaceStore.BaseDir = original; }
+        }
+
+        [Fact]
         public void Sentinel_TracksCleanVsUncleanShutdown()
         {
             var original = WorkspaceStore.BaseDir;

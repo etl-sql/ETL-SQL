@@ -63,5 +63,5 @@ SELECT COUNT(DISTINCT y) FROM t1;
 ----
 3
 
-statement error
+statement error DISTINCT cannot be applied to * in COUNT(...); name the columns
 SELECT COUNT(DISTINCT *) FROM t1;

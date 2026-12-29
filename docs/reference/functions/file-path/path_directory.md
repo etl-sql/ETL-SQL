@@ -14,11 +14,11 @@ PATH_DIRECTORY(path)
 
 ## Returns
 
-Returns the directory path.
+Returns the directory path. Returns an empty string when the path has no directory, as in `'input.csv'`.
 
 ## Null Behavior
 
-Returns `NULL` when `path` is `NULL` or contains no directory information.
+Returns `NULL` when `path` is `NULL` or is a root, such as `C:\`.
 
 ## Examples
 

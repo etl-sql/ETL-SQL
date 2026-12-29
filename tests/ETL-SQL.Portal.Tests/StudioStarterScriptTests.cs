@@ -326,6 +326,24 @@ public sealed class StudioStarterScriptPortalExecutionTests : IClassFixture<Stud
     }
 
     [Fact]
+    public async Task Columns_with_the_same_name_keep_their_own_values()
+    {
+        // #351
+        using var client = _factory.CreateClient();
+        var adminToken = await GetAdminTokenAsync(client);
+
+        var response = await SendAsync(client, HttpMethod.Post, adminToken, "/api/designer/run", new
+        {
+            script = "SELECT a.v, b.v FROM (SELECT 1 AS id, 6 AS v) a JOIN (SELECT 1 AS id, 5 AS v) b ON a.id = b.id;"
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonObject>(Json);
+        Assert.Equal("""["v","v_1"]""", body!["columns"]!.ToJsonString());
+        Assert.Equal("""[{"v":6,"v_1":5}]""", body["rows"]!.ToJsonString());
+    }
+
+    [Fact]
     public async Task EtlStarterScript_LearnerWithPracticePermissions_CanRunPipelineWithoutPublishPermission()
     {
         using var client = _factory.CreateClient();

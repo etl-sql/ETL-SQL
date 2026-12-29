@@ -182,7 +182,7 @@ public class PipelineCursorAdmissionTests
             """;
         var selectStmt = Assert.IsType<SelectStatement>(Parse(windowSql).Statements.Single());
         var aggEngine = new AggregateEngine(eval, NullLogger.Instance);
-        var winEngine = new WindowEngine(eval, aggEngine, NullLogger.Instance);
+        var winEngine = new WindowEngine(eval, aggEngine);
         var extWin = new ExternalWindowEngine(eval, winEngine, NullLogger.Instance);
         var extSort = new ExternalSortEngine(eval, NullLogger.Instance);
 
@@ -360,7 +360,7 @@ public class PipelineCursorAdmissionTests
             """;
         var selectStmt = Assert.IsType<SelectStatement>(Parse(windowSql).Statements.Single());
         var aggEngine = new AggregateEngine(eval, NullLogger.Instance);
-        var winEngine = new WindowEngine(eval, aggEngine, NullLogger.Instance);
+        var winEngine = new WindowEngine(eval, aggEngine);
         var extWin = new ExternalWindowEngine(eval, winEngine, NullLogger.Instance);
         var extSort = new ExternalSortEngine(eval, NullLogger.Instance);
 

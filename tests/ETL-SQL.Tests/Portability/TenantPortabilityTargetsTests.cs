@@ -1,5 +1,7 @@
+using ETL_SQL.App;
 using ETL_SQL.App.Portability;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -45,6 +47,28 @@ public sealed class TenantPortabilityTargetsTests
     }
 
     [Fact]
+    public void SecretPlaceholderBindingIgnoresTheExportHeadersProseAboutPlaceholders()
+    {
+        // The real export's header: prose mentioning "${...}", then the placeholder list itself.
+        const string exported = """
+            -- exported; every credential below is a ${...} placeholder you must replace with one of:
+            -- An unsubstituted ${...} placeholder is rejected at import before it reaches the portal.
+            -- Placeholders:
+            --   ${PORTAL_USER_ETL_PASSWORD}
+            """ + "\n" + Bootstrap;
+        var bindings = new Dictionary<string, string>
+        {
+            ["SECRET:PORTAL_USER_ETL_PASSWORD"] = "SECRET:target-etl-password"
+        };
+
+        var bound = EnginePortalConfigurationTarget.BindSecretPlaceholders(exported, bindings);
+
+        Assert.Contains("PASSWORD = 'SECRET:target-etl-password'", bound, StringComparison.Ordinal);
+        Assert.Throws<TenantBundleCompositionException>(() =>
+            EnginePortalConfigurationTarget.BindSecretPlaceholders(exported, new Dictionary<string, string>()));
+    }
+
+    [Fact]
     public async Task PortalTargetPlansBeforeExecutingThroughTheEngine()
     {
         var services = DependencyInjectionSetup.BuildServiceProvider();
@@ -55,7 +79,7 @@ public sealed class TenantPortabilityTargetsTests
         connection.Setup(value => value.ExecuteAdminStatementAsync(
                 It.IsAny<Statement>(), It.IsAny<IExecutionContext>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
-        var target = new EnginePortalConfigurationTarget(services, () => connection.Object);
+        var target = new EnginePortalConfigurationTarget(services, () => connection.Object, Secrets());
         var bindings = new Dictionary<string, string>
         {
             ["SECRET:PORTAL_USER_ETL_PASSWORD"] = "SECRET:target-etl-password"
@@ -86,6 +110,65 @@ public sealed class TenantPortabilityTargetsTests
             target.PlanAsync(script, new Dictionary<string, string>(), CancellationToken.None));
     }
 
+    // #418: the broken statement was left out, and the others ran.
+    [Trait("CompatBreak", "0.24")]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAdminBlockWithASyntaxErrorRunsNothing(bool whatIf)
+    {
+        var connection = new Mock<IPortalAdminConnection>();
+        var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        evaluator.Connections["portal"] = connection.Object;
+        var script = $"""
+            {(whatIf ? "SET WHAT_IF ON;" : "")}
+            EXECUTE portal BEGIN
+              CREATE GROUP 'one';
+              CREATE USER 'two' WITH (EMAIL = 'a@example.test', PASSWORD 'never-echo-this');
+              CREATE GROUP 'three';
+            END;
+            """;
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() =>
+            evaluator.Evaluate(new Parser(new Lexer(script).Tokenize(), script).Parse()));
+
+        Assert.Contains("syntax error in line 2,", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("never-echo-this", error.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(connection.Invocations, call => call.Method.Name.EndsWith("AdminStatementAsync", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnAdminBlockThatCannotBeReadRunsNothing()
+    {
+        var connection = new Mock<IPortalAdminConnection>();
+        var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        evaluator.Connections["portal"] = connection.Object;
+        var script = new Script();
+        script.Statements.Add(new ExecutePushdownStatement(
+            new IdentifierExpression("portal"), "CREATE GROUP 'one';\nCREATE USER 'never-echo-this"));
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => evaluator.Evaluate(script));
+
+        Assert.Contains("could not be read", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("never-echo-this", error.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(connection.Invocations, call => call.Method.Name.EndsWith("AdminStatementAsync", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ThePortalTargetReportsASyntaxErrorInTheBlock()
+    {
+        // The text can hold a resolved password, so the message must not quote it.
+        const string script = "EXECUTE portal BEGIN CREATE GROUP 'one'; 'never-echo-this' CREATE GROUP 'two'; END;";
+        var target = new EnginePortalConfigurationTarget(
+            DependencyInjectionSetup.BuildServiceProvider(), () => new Mock<IPortalAdminConnection>().Object);
+
+        var error = await Assert.ThrowsAsync<TenantBundleCompositionException>(() =>
+            target.PlanAsync(script, new Dictionary<string, string>(), CancellationToken.None));
+
+        Assert.Contains("syntax error", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("never-echo-this", error.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("WHAT IF: group 'etl' already exists — would skip.", "Match")]
     [InlineData("WHAT IF: would update alert 'etl'.", "Collision")]
@@ -97,7 +180,7 @@ public sealed class TenantPortabilityTargetsTests
                 It.IsAny<Statement>(), It.IsAny<IExecutionContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(description);
         var target = new EnginePortalConfigurationTarget(
-            DependencyInjectionSetup.BuildServiceProvider(), () => connection.Object);
+            DependencyInjectionSetup.BuildServiceProvider(), () => connection.Object, Secrets());
 
         var plan = await target.PlanAsync(
             Bootstrap,
@@ -107,5 +190,41 @@ public sealed class TenantPortabilityTargetsTests
             }, CancellationToken.None);
 
         Assert.Equal(action, Assert.Single(plan).Action);
+    }
+
+    [Fact]
+    public async Task QuotedPasswordPlaceholdersResolveToTheSecretValueAndTheHeaderKeepsTheReference()
+    {
+        const string script = """
+            -- Placeholders:
+            --   ${PORTAL_USER_ETL_PASSWORD}
+            EXECUTE portal BEGIN
+              CREATE USER 'etl' WITH (EMAIL = 'etl@example.test', PASSWORD = '${PORTAL_USER_ETL_PASSWORD}', ROLE = Viewer);
+            END;
+            """;
+        var bindings = new Dictionary<string, string>
+        {
+            ["SECRET:PORTAL_USER_ETL_PASSWORD"] = "SECRET:target-etl-password"
+        };
+
+        var resolved = await EnginePortalConfigurationTarget.ResolveQuotedSecretsAsync(
+            script, bindings, Secrets(), CancellationToken.None);
+        var bound = EnginePortalConfigurationTarget.BindSecretPlaceholders(resolved, bindings);
+
+        Assert.Contains("PASSWORD = 'It''s-target-etl-password-9'", bound, StringComparison.Ordinal);
+        Assert.Contains("--   SECRET:target-etl-password", bound, StringComparison.Ordinal);
+        Assert.DoesNotContain("PASSWORD = 'SECRET:", bound, StringComparison.Ordinal);
+        await Assert.ThrowsAsync<TenantBundleCompositionException>(() =>
+            EnginePortalConfigurationTarget.ResolveQuotedSecretsAsync(script, bindings, null, CancellationToken.None));
+    }
+
+    /// <summary>Resolves every reference to a value containing a quote, to prove it is escaped.</summary>
+    private static ISecretProvider Secrets()
+    {
+        var provider = new Mock<ISecretProvider>();
+        provider.Setup(value => value.ResolveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string name, CancellationToken _) =>
+                new SecretResolutionResult(name, $"It's-{name}-9", "test"));
+        return provider.Object;
     }
 }

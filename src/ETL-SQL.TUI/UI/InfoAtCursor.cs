@@ -40,9 +40,8 @@ namespace ETL_SQL.TUI.UI
             if (string.IsNullOrEmpty(word)) return null;
             title = word;
 
-            string? fn = functions?.GetHelp(word);
-            string? kw = fn == null ? help?.GetHelp(word) : null;
-            string? text = fn ?? kw;
+            var resolved = ETL_SQL.Analysis.Services.AuthoritativeHelpResolver.ResolveToken(word, help, functions);
+            string? text = resolved?.Content;
             return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
         }
 
@@ -135,7 +134,13 @@ namespace ETL_SQL.TUI.UI
                     sb.Append("\n```");
                 }
             }
-            catch { /* graph is best-effort */ }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // The lineage text above stands on its own; note the graph rather than drop it.
+                sb.AppendLine();
+                sb.AppendLine();
+                sb.Append($"_Graph unavailable ({ex.GetType().Name})._");
+            }
 
             return sb.ToString();
         }

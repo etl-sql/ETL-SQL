@@ -32,7 +32,7 @@ namespace ETL_SQL.Tests.UI
         public async Task LanguageService_ReturnsKeywordDocumentation()
         {
             var registry = new MockHelpRegistry();
-            var service = new LanguageService(new CoreMetadataManager(null!, ConnectorRegistry.Instance), registry);
+            var service = new LanguageService(new CoreMetadataManager(null!, ConnectorRegistry.Instance!), registry);
 
             var context = new CoreSuggestionContext { Prefix = "SEL" };
             var suggestions = await service.GetSuggestionsAsync(context);
@@ -46,7 +46,7 @@ namespace ETL_SQL.Tests.UI
         public async Task LanguageService_ReturnsFunctionDocumentation()
         {
             var registry = new MockHelpRegistry();
-            var service = new LanguageService(new CoreMetadataManager(null!, ConnectorRegistry.Instance), registry);
+            var service = new LanguageService(new CoreMetadataManager(null!, ConnectorRegistry.Instance!), registry);
 
             var context = new CoreSuggestionContext { Prefix = "GETD" };
             var suggestions = await service.GetSuggestionsAsync(context);

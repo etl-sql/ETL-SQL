@@ -192,5 +192,7 @@ Write-Host ""
 Write-Host "Next steps:" -ForegroundColor Yellow
 Write-Host "  1. Add a ## [$Version] entry to CHANGELOG.md"
 Write-Host "  2. Commit: git commit -am `"Bump version to $Version`""
-Write-Host "  3. Tag when ready: git tag v$Version && git push origin v$Version"
+Write-Host "  3. Do not tag from this machine. When the release is certified, run the Tag Release"
+Write-Host "     workflow (tag-release.yml) on the release branch with candidate_sha = the certified HEAD;"
+Write-Host "     it creates v$Version after its checks and owner approval. See docs/releases/release-checklist.md."
 Write-Host ""

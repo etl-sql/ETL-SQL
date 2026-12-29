@@ -19,8 +19,11 @@ internal sealed class ColumnarCompositeGroupedAggregatePlan : IColumnarGroupedAg
     private readonly Dictionary<CompositeKey, GroupState> _groups = new();
     private readonly IMemoryGrantLease _lease;
     private readonly long _memoryCeilingBytes;
-    private string[]? _keyLogicalTypes;
-    private string[]? _valueLogicalTypes;
+    private Func<object?, object?>[]? _restoreKeys;
+    private Func<object?, object?>[]? _restoreValues;
+    private CatalogType?[]? _types;
+
+    public bool ReadsSpill { get; set; }
     private long _estimatedBytes;
 
     private ColumnarCompositeGroupedAggregatePlan(
@@ -104,6 +107,7 @@ internal sealed class ColumnarCompositeGroupedAggregatePlan : IColumnarGroupedAg
             aggregateAliases[column.Expression.ToSql()] = outputName;
         }
 
+        if (statement.HavingClause != null && ColumnarGroupedAggregatePlan.NamesAnotherItem(statement.Columns, keyColumns)) return false;
         if (!TryRewriteHaving(statement.HavingClause, aggregateAliases, projectedNames, out var having)) return false;
         plan = new ColumnarCompositeGroupedAggregatePlan(
             context, keyColumns, values.ToArray(), slots.ToArray(), having);
@@ -116,15 +120,22 @@ internal sealed class ColumnarCompositeGroupedAggregatePlan : IColumnarGroupedAg
         {
             if (_keyColumns.Any(name => !IsSupportedKey(batch.GetColumn(name).ElementType))) return false;
             if (_valueColumns.Any(name => !IsNumeric(batch.GetColumn(name).ElementType))) return false;
-            return true;
+            var types = TypesOf(batch);
+            // The values of a mixed column can't be compared as they are stored.
+            if (types.Contains(ColumnBatchValues.MixedType)) return false;
+            return _types == null || _types.SequenceEqual(types);
         }
         catch (KeyNotFoundException) { return false; }
     }
 
+    private CatalogType?[] TypesOf(ColumnBatch batch) =>
+        _keyColumns.Concat(_valueColumns).Select(name => batch.Schema.TypeOf(batch.Schema.GetOrdinal(name))).ToArray();
+
     public void Accumulate(ColumnBatch batch, SelectionVector? selection)
     {
-        _keyLogicalTypes ??= _keyColumns.Select(name => batch.Schema.Fields[batch.Schema.GetOrdinal(name)].LogicalType).ToArray();
-        _valueLogicalTypes ??= _valueColumns.Select(name => batch.Schema.Fields[batch.Schema.GetOrdinal(name)].LogicalType).ToArray();
+        _types ??= TypesOf(batch);
+        _restoreKeys ??= _keyColumns.Select(name => ValueRestorer.For(batch, name, ReadsSpill)).ToArray();
+        _restoreValues ??= _valueColumns.Select(name => ValueRestorer.For(batch, name, ReadsSpill)).ToArray();
         var keys = _keyColumns.Select(batch.GetColumn).ToArray();
         var values = _valueColumns.Select(batch.GetColumn).ToArray();
 
@@ -147,7 +158,8 @@ internal sealed class ColumnarCompositeGroupedAggregatePlan : IColumnarGroupedAg
             for (var index = 0; index < values.Length; index++)
             {
                 if (values[index].IsNull(row)) continue;
-                state.Values[index].Add(Convert.ToDecimal(values[index].GetBoxedValue(row)));
+                var value = values[index].GetBoxedValue(row);
+                state.Values[index].Add(Convert.ToDecimal(value), NumericResult.IsFloat(value));
             }
         }
 
@@ -185,8 +197,7 @@ internal sealed class ColumnarCompositeGroupedAggregatePlan : IColumnarGroupedAg
                 var slot = _slots[index];
                 if (slot.Kind == SlotKind.Key)
                 {
-                    row[index] = ColumnBatchAdapter.RestoreEngineValue(
-                        key.Original(slot.KeyIndex), _keyLogicalTypes![slot.KeyIndex]);
+                    row[index] = _restoreKeys![slot.KeyIndex](key.Original(slot.KeyIndex));
                     continue;
                 }
                 if (slot.CountStar) { row[index] = (decimal)state.RowCount; continue; }
@@ -194,12 +205,10 @@ internal sealed class ColumnarCompositeGroupedAggregatePlan : IColumnarGroupedAg
                 row[index] = slot.Kind switch
                 {
                     SlotKind.Count => (decimal)aggregate.Count,
-                    SlotKind.Sum => aggregate.Count == 0 ? null : aggregate.Sum,
-                    SlotKind.Average => aggregate.Count == 0 ? null : aggregate.Sum / aggregate.Count,
-                    SlotKind.Min => aggregate.Count == 0 ? null : ColumnBatchAdapter.RestoreEngineValue(
-                        aggregate.Min, _valueLogicalTypes![slot.ValueIndex]),
-                    SlotKind.Max => aggregate.Count == 0 ? null : ColumnBatchAdapter.RestoreEngineValue(
-                        aggregate.Max, _valueLogicalTypes![slot.ValueIndex]),
+                    SlotKind.Sum => aggregate.Count == 0 ? null : NumericResult.Of(aggregate.Sum, aggregate.IsFloat),
+                    SlotKind.Average => aggregate.Count == 0 ? null : NumericResult.Average(aggregate.Sum, aggregate.Count, aggregate.IsFloat),
+                    SlotKind.Min => aggregate.Count == 0 ? null : _restoreValues![slot.ValueIndex](aggregate.Min),
+                    SlotKind.Max => aggregate.Count == 0 ? null : _restoreValues![slot.ValueIndex](aggregate.Max),
                     _ => null
                 };
             }
@@ -271,9 +280,11 @@ internal sealed class ColumnarCompositeGroupedAggregatePlan : IColumnarGroupedAg
         public decimal Sum;
         public decimal Min;
         public decimal Max;
+        public bool IsFloat;
 
-        public void Add(decimal value)
+        public void Add(decimal value, bool isFloat)
         {
+            IsFloat |= isFloat;
             if (Count == 0) Min = Max = value;
             else { if (value < Min) Min = value; if (value > Max) Max = value; }
             Count++;

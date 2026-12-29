@@ -36,6 +36,7 @@ namespace ETL_SQL.FuzzTests
         private bool _strictExec;
         private bool _queryValidByConstruction;
         private bool _queryCorrupted;
+        private bool _fuzzTableDirty;
         private bool _dumpExec;
         private readonly HashSet<string> _execMessages = new(StringComparer.Ordinal);
         private int _noRecCompared;
@@ -74,8 +75,6 @@ namespace ETL_SQL.FuzzTests
 
             // 2. Create a randomized schema mutation (fuzz table) to verify dynamic table compile
             _fuzzTableName = "FuzzTable_" + Guid.NewGuid().ToString("N").Substring(0, 6);
-            var createTableQuery = $"CREATE TABLE src.{_fuzzTableName} (ID INT, Price DECIMAL, Name VARCHAR(50), TotalAmount DECIMAL);";
-            await _evaluator.Evaluate(new Parser(new Lexer(createTableQuery).Tokenize(), createTableQuery).Parse());
 
             // 3. Seed the table with a data shape drawn from the same seed as the grammar walk.
             //
@@ -87,12 +86,21 @@ namespace ETL_SQL.FuzzTests
             _seed = ResolveSeed();
             _dataShape = FuzzDataShape.FromSeed(_seed);
 
-            foreach (var insert in _dataShape.BuildInserts($"src.{_fuzzTableName}"))
-                await _evaluator.Evaluate(new Parser(new Lexer(insert).Tokenize(), insert).Parse());
+            await CreateFuzzTableAsync();
 
             // 4. Create fuzz logging directory
             _fuzzLogDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs", "fuzz");
             Directory.CreateDirectory(Path.Combine(_fuzzLogDir, "reproducers"));
+        }
+
+        private async Task CreateFuzzTableAsync()
+        {
+            var table = $"src.{_fuzzTableName}";
+            var setup = new[] { $"CREATE TABLE {table} (ID INT, Price DECIMAL, Name VARCHAR(50), TotalAmount DECIMAL);" }
+                .Concat(_dataShape.BuildInserts(table));
+            foreach (var sql in setup)
+                await _evaluator.Evaluate(new Parser(new Lexer(sql).Tokenize(), sql).Parse());
+            _fuzzTableDirty = false;
         }
 
         public async Task DisposeAsync()
@@ -280,6 +288,11 @@ namespace ETL_SQL.FuzzTests
                 // finding. A corrupted query or a grammar walk is expected to be rejected.
                 _queryValidByConstruction = generator.LastQueryIsValidByConstruction && !isCorrupted;
                 _queryCorrupted = isCorrupted;
+                // MOCKDB does not enforce column types, so a random write can leave text in a number
+                // column. A template query is only valid against the table as it was declared.
+                if (_queryValidByConstruction && _fuzzTableDirty) await CreateFuzzTableAsync();
+                if (!_queryValidByConstruction && parsed.Statements.Any(s => s is not SelectStatement))
+                    _fuzzTableDirty = true;
                 try
                 {
                     _evaluator.LastResult = null;

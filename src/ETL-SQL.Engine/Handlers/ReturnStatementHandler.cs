@@ -22,7 +22,7 @@ public class ReturnStatementHandler : IStatementHandler
         var stmt = (ReturnStatement)statement;
 
         _logger.Debug("Executing RETURN");
-        var val = stmt.ReturnValue != null ? await context.EvaluateValue(stmt.ReturnValue, new Row()) : null;
+        var val = stmt.ReturnValue != null ? await context.EvaluateForAssignment(stmt.ReturnValue, new Row(), openSealed: false) : null;
         throw new ReturnException(val);
     }
 }

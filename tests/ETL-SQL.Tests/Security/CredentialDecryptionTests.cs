@@ -59,10 +59,12 @@ namespace ETL_SQL.Tests.Security
 
             // 4. Verify the decrypted value reached the data source
             Assert.True(context.Connections.TryGetValue("MySecureApi", out var ds));
+            Assert.NotNull(ds);
+            Assert.NotNull(ds!.Options);
 
-            if (ds.Options["API_KEY"] != rawValue)
+            if (ds.Options!["API_KEY"] != rawValue)
             {
-                throw new Exception($"Decryption failed for SENSITIVE variable. Expected: {rawValue}, Actual: {ds.Options["API_KEY"]}.");
+                throw new Exception($"Decryption failed for SENSITIVE variable. Expected: {rawValue}, Actual: {ds.Options!["API_KEY"]}.");
             }
         }
 
@@ -80,7 +82,9 @@ namespace ETL_SQL.Tests.Security
             await Execute(eval, $"ALTER CONNECTION MyApi WITH (KEY = '{encrypted}');");
 
             Assert.True(context.Connections.TryGetValue("MyApi", out var ds));
-            Assert.Equal("new-secret", ds.Options["KEY"]);
+            Assert.NotNull(ds);
+            Assert.NotNull(ds!.Options);
+            Assert.Equal("new-secret", ds.Options!["KEY"]);
         }
 
         [Fact]

@@ -109,6 +109,7 @@ User snippets from `Snippets:UserSnippetsPath` are loaded into the same `Snippet
 | `etlsql.copyConnection` | ETL-SQL: Copy Connection | Clipboard write | Copies `CREATE CONNECTION` statement for the selected connection |
 | `etlsql.browseFile` | ETL-SQL: Browse for File | File picker | Opens OS file dialog, inserts relative path at cursor |
 | `etlsql.previewReport` | ETL-SQL: Preview Report | `ReportPreviewPanel.open()` | Opens report preview panel for `.rptsql` file |
+| `etlsql.insertEncryptedValue` | ETL-SQL: Insert Encrypted Value | `ScriptSealer.insertEncryptedValue()` | Asks for a value in a password box and inserts only its `ENC:` form |
 | `etlsql.launchInBrowser` | ETL-SQL: Launch Report in Browser | Preview panel helper | Starts ReportPlayer for the active report preview |
 | `etlsql.launchReportFile` | ETL-SQL: Launch Report File | `launchReport*` helper | Starts ReportPlayer for a selected `.rptsql` file |
 | `etlsql.launchReportDirectory` | ETL-SQL: Launch Report Directory | `launchReport*` helper | Starts ReportPlayer for a directory/manifest workflow |

@@ -33,12 +33,14 @@ namespace ETL_SQL.Tests.Statements
 
             await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
             var res1 = evaluator.LastResult;
-            Assert.NotNull(res1.Rows[0]["Cnt"]);
+            Assert.NotNull(res1);
+            Assert.NotNull(res1!.Rows[0]["Cnt"]);
             Assert.Equal(2, Convert.ToInt32(res1.Rows[0]["Cnt"]));
 
             await evaluator.Evaluate(new Lexer("TRUNCATE TABLE #Temp; SELECT COUNT(*) AS Cnt FROM #Temp;").TokenizeToScript());
             var res2 = evaluator.LastResult;
-            Assert.NotNull(res2.Rows[0]["Cnt"]);
+            Assert.NotNull(res2);
+            Assert.NotNull(res2!.Rows[0]["Cnt"]);
             Assert.Equal(0, Convert.ToInt32(res2.Rows[0]["Cnt"]));
         }
 
@@ -59,11 +61,13 @@ namespace ETL_SQL.Tests.Statements
                 ";
 
                 await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
-                Assert.NotNull(evaluator.LastResult.Rows[0]["Cnt"]);
+                Assert.NotNull(evaluator.LastResult);
+                Assert.NotNull(evaluator.LastResult!.Rows[0]["Cnt"]);
                 Assert.Equal(2, Convert.ToInt32(evaluator.LastResult.Rows[0]["Cnt"]));
 
                 await evaluator.Evaluate(new Lexer("TRUNCATE TABLE conn.Data; SELECT COUNT(*) AS Cnt FROM conn.Data;").TokenizeToScript());
-                Assert.NotNull(evaluator.LastResult.Rows[0]["Cnt"]);
+                Assert.NotNull(evaluator.LastResult);
+                Assert.NotNull(evaluator.LastResult!.Rows[0]["Cnt"]);
                 Assert.Equal(0, Convert.ToInt32(evaluator.LastResult.Rows[0]["Cnt"]));
             }
             finally
@@ -89,11 +93,13 @@ namespace ETL_SQL.Tests.Statements
                 ";
 
                 await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
-                Assert.NotNull(evaluator.LastResult.Rows[0]["Cnt"]);
+                Assert.NotNull(evaluator.LastResult);
+                Assert.NotNull(evaluator.LastResult!.Rows[0]["Cnt"]);
                 Assert.Equal(3, Convert.ToInt32(evaluator.LastResult.Rows[0]["Cnt"]));
 
                 await evaluator.Evaluate(new Lexer("TRUNCATE TABLE conn.Data; SELECT COUNT(*) AS Cnt FROM conn.Data;").TokenizeToScript());
-                Assert.NotNull(evaluator.LastResult.Rows[0]["Cnt"]);
+                Assert.NotNull(evaluator.LastResult);
+                Assert.NotNull(evaluator.LastResult!.Rows[0]["Cnt"]);
                 Assert.Equal(0, Convert.ToInt32(evaluator.LastResult.Rows[0]["Cnt"]));
             }
             finally

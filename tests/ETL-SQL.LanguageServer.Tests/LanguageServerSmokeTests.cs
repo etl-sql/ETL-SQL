@@ -116,7 +116,7 @@ namespace ETL_SQL.LanguageServer.Tests
             }
         }
 
-        private static string TryTakeMessage(MemoryStream buffer)
+        private static string? TryTakeMessage(MemoryStream buffer)
         {
             var text = Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
             var headerEnd = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);

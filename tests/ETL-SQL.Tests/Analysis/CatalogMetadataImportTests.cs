@@ -180,9 +180,7 @@ namespace ETL_SQL.Tests.Analysis
                 "mock.dbo.Customers"
             });
 
-            var completed = await Task.WhenAny(importTask, Task.Delay(TimeSpan.FromSeconds(5)));
-            Assert.Same(importTask, completed);
-            await importTask;
+            await importTask.WaitAsync(TimeSpan.FromSeconds(5));
 
             Assert.Contains(("dbo", "Sales"), provider.ColumnRequests);
             Assert.Contains(("dbo", "Customers"), provider.ColumnRequests);

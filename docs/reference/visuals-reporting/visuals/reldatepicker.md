@@ -70,7 +70,7 @@ CREATE VISUAL OrdersPeriod AS RELDATEPICKER (
 );
 
 SELECT * FROM orders
-WHERE order_date BETWEEN RELDATE(@start_rel, 10) AND RELDATE(@end_rel, 10);
+WHERE order_date BETWEEN RELDATE(@start_rel) AND RELDATE(@end_rel);
 ```
 
 ## References

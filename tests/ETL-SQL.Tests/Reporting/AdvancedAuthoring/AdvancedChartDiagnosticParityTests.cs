@@ -234,7 +234,7 @@ public sealed class AdvancedChartDiagnosticParityTests
 
         Assert.Equal(
             lint.Select(diagnostic => (diagnostic.Code, diagnostic.Message, diagnostic.LineNumber, diagnostic.ColumnNumber)).ToList(),
-            preview.Select(diagnostic => (diagnostic.Code, diagnostic.Message, diagnostic.Line, diagnostic.Column)).ToList());
+            preview.Select(diagnostic => ((string?)diagnostic.Code, diagnostic.Message, diagnostic.Line, diagnostic.Column)).ToList());
         Assert.All(preview, diagnostic => Assert.Equal("ERROR", diagnostic.Severity));
         Assert.False(string.IsNullOrEmpty(failureClass));
     }

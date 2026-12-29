@@ -22,8 +22,8 @@ Returns the smallest integer value greater than or equal to `number`.
 
 ## Remarks
 
-- `CEIL(123.01)` returns `124`.
-- `CEIL(-123.01)` returns `-123`.
+- `CEIL(123.01)` returns `124.0`.
+- `CEIL(-123.01)` returns `-123.0`.
 - Use [`FLOOR`](floor.md) to round downward.
 
 ## Examples

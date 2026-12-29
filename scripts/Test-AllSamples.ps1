@@ -51,8 +51,7 @@ New-Item -ItemType Directory -Path $validatorStateRoot -Force | Out-Null
 # Run a copy of the samples, never the repository files: the first run of a script with a literal
 # USE PASSWORD or plaintext secret seals it on disk (USE PASSWORD PROMPT, ENC:...). Every pass runs
 # the same copy with ETL_SQL_MASTER_PASSWORD set, so a later pass proves a sealed script runs
-# unattended. Paths inside samples resolve against the working directory (the repository root), so
-# the copy reads and writes the same data files. samples/output is generated and not copied.
+# unattended. Stage script-relative inputs alongside the copy. samples/output is generated.
 $sampleCopyRoot = Join-Path $validatorStateRoot "samples"
 $sampleSealPassword = "etlsql-sample-gate"
 foreach ($file in Get-ChildItem -Path $samplesDir -File -Recurse) {
@@ -61,6 +60,11 @@ foreach ($file in Get-ChildItem -Path $samplesDir -File -Recurse) {
     $destination = Join-Path $sampleCopyRoot $relative
     New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
     Copy-Item -LiteralPath $file.FullName -Destination $destination
+}
+$fixtureRoot = Join-Path $validatorStateRoot 'testdata'
+New-Item -ItemType Directory -Path $fixtureRoot -Force | Out-Null
+foreach ($fixture in 'test_source.csv', 'test_sales.csv', 'test_large_1M.csv', 'test_stress_SmallTable.csv') {
+    Copy-Item -LiteralPath (Join-Path $solutionRoot "testdata/$fixture") -Destination $fixtureRoot
 }
 $etlScripts = Get-ChildItem -Path $sampleCopyRoot -Include "*.etlsql", "*.rptsql" -Recurse
 $total = $etlScripts.Count * $Passes

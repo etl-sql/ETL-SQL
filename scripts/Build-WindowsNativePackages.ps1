@@ -14,9 +14,10 @@ try {
     & node (Join-Path $PSScriptRoot 'collect-windows-payload.mjs') $sha $version $payloadRoot
     if ($LASTEXITCODE -ne 0) { throw 'Shared Windows payload selection failed; no rebuild fallback is permitted.' }
     $selection = Get-Content -LiteralPath (Join-Path $payloadRoot 'selection.json') -Raw | ConvertFrom-Json
+    $packageArguments = @('-Platforms', 'win-x64', '-IncludeStandaloneCli', '-WindowsPayloadDirectory', $selection.payloadDirectory, '-WindowsPayloadHash', $selection.manifestSha256)
     & (Join-Path $PSScriptRoot 'Invoke-CertificationProcess.ps1') -ScriptPath (Join-Path $PSScriptRoot 'publish-release.ps1') `
-        -ScriptArguments @('-Platforms', 'win-x64', '-WindowsPayloadDirectory', $selection.payloadDirectory, '-WindowsPayloadHash', $selection.manifestSha256) `
-        -EvidenceDirectory (Join-Path $outDir 'package-process') -TimeoutSeconds 780
+        -ScriptArguments $packageArguments `
+        -EvidenceDirectory (Join-Path $outDir 'package-process') -TimeoutSeconds 1800 # The VSIX builds its own tools.
     if ($LASTEXITCODE -ne 0) { throw 'Windows ZIP/VSIX packaging failed.' }
     $summaryPath = Join-Path $outDir 'certification.json'
     $summary = Get-Content -LiteralPath $summaryPath -Raw | ConvertFrom-Json

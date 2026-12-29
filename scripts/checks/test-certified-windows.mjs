@@ -25,7 +25,7 @@ let next = 0;
 async function payload(directory, candidate = sha) {
   const evidence = path.join(directory, 'artifacts/native-packages/win-x64');
   mkdirSync(evidence, { recursive: true }); mkdirSync(path.join(directory, 'release'), { recursive: true });
-  for (const name of [`ETL-SQL-v${version}-win-x64.zip`, `etl-sql-vscode-${version}-win32-x64.vsix`]) writeFileSync(path.join(directory, 'release', name), `Synthetic accepted ${name}`);
+  for (const name of [`ETL-SQL-v${version}-win-x64.zip`, `etl-sql-vscode-${version}-win32-x64.vsix`, `ETL-SQL-CLI-v${version}-win-x64.zip`]) writeFileSync(path.join(directory, 'release', name), `Synthetic accepted ${name}`);
   await windowsPackages('create', path.join(directory, 'release'), candidate, version);
   const manifest = JSON.parse(readFileSync(path.join(directory, 'release/windows-package-inputs.json')));
   const summary = { schemaVersion: 1, commit: candidate, version, dirty: false, rid: 'win-x64', architecture: 'x64', status: 'Passed',
@@ -33,7 +33,7 @@ async function payload(directory, candidate = sha) {
     windowsPayload: { sourceSha: candidate, version, manifestSha256: 'd'.repeat(64), publishReadyToRun: true },
     zipSha256: manifest.packages[`ETL-SQL-v${version}-win-x64.zip`], vsixWebviewsVerified: true, vsixInstalledAssets: 59,
     packageManifestSha256: hash(readFileSync(path.join(directory, 'release/windows-package-inputs.json'))),
-    toolchain: { nodeVersion: 'v22.23.3', dotnetVersion: '10.0.306' }, startedAt: time(-8500), finishedAt: time(-6000),
+    toolchain: { nodeVersion: 'v26.13.1', dotnetVersion: '10.0.306' }, startedAt: time(-8500), finishedAt: time(-6000),
     releaseCandidateChecksPassedAt: time(-3000), runUrl: 'https://github.com/owner/repo/actions/runs/123' };
   const views = Object.fromEntries(['designer', 'preview'].map(kind => [kind, { kind, runtime: true, missingRejected: true, errors: [], text: kind === 'designer' ? 'AssetProof' : '21',
     resources: [{ name: 'fixture/deliberately-missing-module.js', status: 404 }] }]));
@@ -98,7 +98,7 @@ try {
   for (const text of [`Security: Loaded 1 allowed hosts.\n${version}+${'b'.repeat(40)}\n`, `${version}+${sha} (dirty)\n`]) {
     await assert.rejects(collect({ change: directory => { writeFileSync(path.join(directory, 'artifacts/native-packages/win-x64/cli-version.log'), text); } }), undefined, text);
   }
-  for (const relative of ['release/ETL-SQL-v1.2.3-win-x64.zip', 'release/etl-sql-vscode-1.2.3-win32-x64.vsix', 'release/windows-package-inputs.json',
+  for (const relative of ['release/ETL-SQL-v1.2.3-win-x64.zip', 'release/ETL-SQL-CLI-v1.2.3-win-x64.zip', 'release/etl-sql-vscode-1.2.3-win32-x64.vsix', 'release/windows-package-inputs.json',
     'artifacts/native-packages/win-x64/cli-version.log', 'artifacts/native-packages/win-x64/publish.log']) {
     await assert.rejects(collect({ change: directory => { unlinkSync(path.join(directory, relative)); } }));
     await assert.rejects(collect({ change: directory => { writeFileSync(path.join(directory, relative), 'Changed'); }, expectedSelection: selected }));
@@ -128,10 +128,11 @@ try {
   const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash';
   for (const mode of ['valid', 'changed-package', 'changed-selection', 'changed-payload', 'missing-manifest', 'download-failure']) {
     const executionRoot = path.join(root, `draft-command-${mode}`);
-    mkdirSync(path.join(executionRoot, 'scripts'), { recursive: true });
-    for (const name of ['collect-certified-windows.mjs', 'collect-hosted-release-evidence.mjs', 'hosted-release-policy.json', 'select-ci-lanes.mjs', 'ci-impact.json', 'windows-release-packages.mjs', 'release-package-manifest.mjs', 'check-windows-package-origin.mjs']) {
+    mkdirSync(path.join(executionRoot, 'scripts', 'lib'), { recursive: true });
+    for (const name of ['collect-certified-windows.mjs', 'collect-hosted-release-evidence.mjs', 'hosted-release-policy.json', 'select-ci-lanes.mjs', 'ci-impact.json', 'windows-release-packages.mjs', 'release-package-manifest.mjs', 'check-windows-package-origin.mjs', 'lib/node-toolchain.mjs']) {
       copyFileSync(new URL(`../${name}`, import.meta.url), path.join(executionRoot, 'scripts', name));
     }
+    copyFileSync(new URL('../../.node-version', import.meta.url), path.join(executionRoot, '.node-version'));
     const retained = path.join(executionRoot, 'retained'); cpSync(path.join(root, 'input-0/release'), retained, { recursive: true });
     writeFileSync(path.join(retained, 'certified-windows-selection.json'), JSON.stringify(mode === 'changed-selection' ? { ...selected, artifactId: 999 } : selected));
     writeFileSync(path.join(retained, 'msi-certification-inputs.json'), JSON.stringify({ sourceSha: sha,

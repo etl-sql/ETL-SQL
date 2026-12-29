@@ -8,6 +8,7 @@ using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Core.Planning;
 using ETL_SQL.Core.Quality;
@@ -39,11 +40,20 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         _logger.Info($"[SELECT] Executing SelectStatement. Session: {context.SessionId}");
 
         WatermarkConfig? wmConfig = null;
-        if (statement is SelectStatement selInitial && selInitial.FromTable != null && WatermarkManager.HasWatermark(selInitial.FromTable))
+        if (statement is SelectStatement selInitial && await WatermarkManager.ReadConfigAsync(selInitial, context) is { } initialConfig)
         {
-            wmConfig = WatermarkManager.ParseConfig(selInitial.FromTable, context);
+            wmConfig = initialConfig;
             var currentWm = await WatermarkManager.GetCurrentWatermarkAsync(wmConfig, context);
             statement = WatermarkManager.InjectWatermarkFilter(selInitial, wmConfig, currentWm);
+        }
+
+        if (SelectAssignment.TryRead(statement, context, out var assigned, out var variables))
+        {
+            await SelectColumnBinder.ValidateAsync((SelectStatement)assigned, context);
+            var values = EvaluateQuery(assigned, context);
+            if (context.GetForClause(assigned) is { } format) values = context.EvaluateForClause(values, format);
+            await SelectAssignment.RunAsync((SelectStatement)statement, values, variables, context);
+            return;
         }
 
         if (statement is SelectStatement selBind)
@@ -84,103 +94,43 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             var intoName = intoTable.ConnectionName ?? intoTable.TableName;
             if (context.VarContext.TryGetView(intoName, out _))
                 throw new ExecutionException($"View {intoName} is read-only and cannot be used as a SELECT INTO target.");
+            QueryMetadataHelper.RequireUniqueWrittenNames(statement, intoTable.TableName);
 
-            var destination = await context.ResolveDataSourceAsync(intoTable);
-            await destination.TruncateAsync();
+            // #181: every file the query reads is acquired before the destination is created or
+            // emptied, so a missing, directory or locked source fails with the destination untouched.
+            EnsureFileSourcesReadable(statement, context);
 
-            // Import DB catalog metadata first so source comments inherit onto derived columns.
-            await context.EnsureCatalogMetadataImportedAsync(statement.GetSourceTables());
-            new LineageManager(context.LineageTracker).RecordSelectIntoLineage(statement, intoTable, context);
+            var createdHere = !context.Connections.ContainsKey(intoName);
+            var destination = await DestinationReplacement.ResolveTargetAsync(context, intoTable);
 
-            if (statement is SelectStatement nativeSelect
-                && !context.DataQuality.TracksNullCounts
-                && await TryNativeSelectInto(nativeSelect, destination, context) is { } nativeRowCount)
+            // #234 C-5: a preview runs the destination checks, then stops before the destination is emptied or
+            // written, and removes a temp table it created only to resolve the destination.
+            if (context.IsWhatIf)
             {
-                RecordSelectIntoCompletion(intoTable, context, nativeRowCount);
+                SqliteExecutionProfile.EnsureSelectIntoAllowed(statement, intoTable, destination, context);
+                await DestinationReplacement.StopForWhatIfAsync(context, intoName, createdHere);
+                WriteOutcomeTracker.RecordDryRun(context, intoTable, null, "dry-run row count not computed for SELECT INTO", statement);
+                context.Logger.Info($"WHAT IF: Would replace {intoTable.TableName} with the query result.");
                 return;
             }
 
-            IAsyncEnumerable<DataTable> batches;
-            if (statement is SelectStatement selectQuery &&
-                !HasDataQualityRules(selectQuery) &&
-                _pushdownEngine.IsPushdownPossible(selectQuery with { IntoTable = null }, context, out var connName))
+            try
             {
-                RecordSqlPushdownAccepted(context, "select-into.sql-pushdown", connName!);
-                batches = _pushdownEngine.ExecuteStreamingPushdown(selectQuery with { IntoTable = null }, connName!, context);
-                if (wmConfig != null)
-                    batches = WatermarkManager.TrackWatermarkStream(batches, wmConfig, context, _logger);
+                await SelectIntoAsync(statement, intoTable, destination, forClause, wmConfig, context);
             }
-            else
+            catch
             {
-                if (statement is SelectStatement fallbackSelect)
-                    RecordSqlPushdownFallbackIfRemote(context, "select-into.sql-pushdown", fallbackSelect);
-                batches = EvaluateQuery(statement, context);
-            }
-
-            var targetCols = (await destination.GetColumnsAsync(context.CancellationToken)).ToList();
-            if (targetCols.Count > 0) batches = context.AlignColumns(batches, targetCols);
-            if (forClause != null) batches = context.EvaluateForClause(batches, forClause);
-
-            var boundBatches = context.InterceptProgress(batches);
-            long totalRows = 0;
-            async IAsyncEnumerable<DataTable> CountBatches(IAsyncEnumerable<DataTable> source)
-            {
-                // Sink-side metrics: row count always, per-column null counts only for columns an
-                // ASSERT JOB NULL_PERCENT predicate registered (zero predicates ⇒ zero per-cell work).
-                // Resolve each tracked column's recorder once. Everything except the per-cell
-                // Record call is loop-invariant, so it stays out of the row loop — this runs for
-                // every row of every sink write when an ASSERT JOB names a column.
-                var trackedColumns = context.DataQuality.TracksColumnMetrics
-                    ? context.DataQuality.ColumnMetricRegistrations
-                        .Select(r => r.ColumnName)
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .Select(column => (Column: column,
-                            Recorder: context.DataQuality.ResolveRecorder(intoTable.TableName, column)))
-                        .Where(t => t.Recorder != null)
-                        .ToList()
-                    : null;
-                var sinkRecorded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-                await foreach (var batch in source)
+                // A temp table this statement created must not outlive its failure: EXPECT SCHEMA
+                // would otherwise find an empty table with the query's columns and pass.
+                if (createdHere && DestinationReplacement.IsTempTable(destination)
+                    && context.Connections.TryGetValue(intoName, out var registered) && ReferenceEquals(registered, destination))
                 {
-                    totalRows += batch.Rows.Count;
-                    if (trackedColumns is { Count: > 0 })
-                    {
-                        foreach (var (column, recorder) in trackedColumns)
-                        {
-                            if (batch.Schema?.GetIndex(column) is not >= 0) continue;
-                            if (sinkRecorded.Add(column)) recorder!.MarkSinkSeen();
-
-                            bool needsValue = recorder!.NeedsValue;
-                            foreach (var row in batch.Rows)
-                            {
-                                var cell = row[column];
-                                recorder.Record(cell is null or DBNull, needsValue ? cell : null);
-                            }
-                        }
-                    }
-                    yield return batch;
+                    context.Connections.Remove(intoName);
+                    try { await destination.DisposeAsync(); }
+                    catch (Exception disposeError) { _logger.Debug("[SELECT INTO] Disposing failed target {Target}: {Message}", intoName, disposeError.Message); }
                 }
+                throw;
             }
-
-            if (destination is InMemoryDataSource rowStore)
-            {
-                try
-                {
-                    await rowStore.WriteOwnedBatches(CountBatches(boundBatches), append: true);
-                }
-                catch
-                {
-                    // The target was emptied above. Leave it empty, not partly loaded: the extents
-                    // completed before the failure would otherwise hold disk until the session ends.
-                    try { await rowStore.TruncateAsync(); }
-                    catch { /* preserve the original exception */ }
-                    throw;
-                }
-            }
-            else
-                await destination.WriteBatches(context.Buffer(CountBatches(boundBatches)), append: true);
-            RecordSelectIntoCompletion(intoTable, context, totalRows);
         }
         // 3. Handle Standard SELECT (Extract -> Display)
         else
@@ -191,10 +141,168 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         }
     }
 
+    /// <summary>
+    /// #181: fails before any destination is touched when a file the statement reads cannot be
+    /// acquired. Reading still fails closed on its own; this only moves the failure ahead of
+    /// destination preparation.
+    /// </summary>
+    internal static void EnsureFileSourcesReadable(Statement statement, IExecutionContext context)
+    {
+        foreach (var name in statement.GetSourceTables())
+        {
+            var connectionName = name.Split('.')[0];
+            if (!context.Connections.TryGetValue(connectionName, out var source) && context is Evaluator { IsWhatIf: true } ev)
+                ev.PreviewConnections.TryGetValue(connectionName, out source);
+            if (source is IFileBackedDataSource file)
+                file.EnsureReadable();
+        }
+    }
+
+    private async Task SelectIntoAsync(
+        Statement statement, TableReference intoTable, IDataSource destination, ForClause? forClause,
+        WatermarkConfig? wmConfig, IExecutionContext context)
+    {
+        {
+            // GitHub #188, amendment 11 §5: the destination is emptied before the query ends, so a SELECT
+            // INTO a persistent destination from a query that reads SQLite is refused here, untouched.
+            SqliteExecutionProfile.EnsureSelectIntoAllowed(statement, intoTable, destination, context);
+
+            // #181, #259: staged file targets and temp tables are not emptied first.
+            // Temp tables write into an unregistered empty copy and swap only on success.
+            var keepsQueryColumns = DestinationReplacement.ContractOf(destination).KeepsQueryColumns;
+            var singleWrite = DestinationReplacement.RequiresSingleWrite(destination);
+            var tempReplace = DestinationReplacement.IsTempTable(destination);
+            var writeTarget = tempReplace ? DestinationReplacement.CreateEmptyCopy(destination) : destination;
+            var swapped = false;
+            using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, intoTable, destination, statement);
+            try
+            {
+                // Import DB catalog metadata first so source comments inherit onto derived columns.
+                await context.EnsureCatalogMetadataImportedAsync(statement.GetSourceTables());
+                new LineageManager(context.LineageTracker).RecordSelectIntoLineage(statement, intoTable, context);
+
+                IAsyncEnumerable<DataTable> batches;
+                if (statement is SelectStatement selectQuery &&
+                    !HasDataQualityRules(selectQuery) &&
+                    _pushdownEngine.IsPushdownPossible(selectQuery with { IntoTable = null }, context, out var connName))
+                {
+                    RecordSqlPushdownAccepted(context, "select-into.sql-pushdown", connName!);
+                    batches = _pushdownEngine.ExecuteStreamingPushdown(selectQuery with { IntoTable = null }, connName!, context, intoTable.TableName);
+                    if (wmConfig != null)
+                        batches = WatermarkManager.TrackWatermarkStream(batches, wmConfig, context, _logger);
+                }
+                else
+                {
+                    if (statement is SelectStatement fallbackSelect)
+                        RecordSqlPushdownFallbackIfRemote(context, "select-into.sql-pushdown", fallbackSelect);
+                    batches = EvaluateQuery(statement, context);
+                }
+
+                // A staged replacement takes the query's columns, as truncating first did: the existing file's columns
+                // belong to the contents being replaced and must not reshape the new rows (#181 review F-1).
+                if (!keepsQueryColumns)
+                {
+                    var targetCols = (await destination.GetColumnsAsync(context.CancellationToken)).ToList();
+                    if (targetCols.Count > 0)
+                        batches = context.AlignColumns(
+                            QueryMetadataHelper.RequirePlaceForEachColumn(batches, targetCols, intoTable.TableName, statement), targetCols);
+                }
+                if (forClause != null) batches = context.EvaluateForClause(batches, forClause);
+
+                var boundBatches = context.InterceptProgress(batches);
+                long totalRows = 0;
+                async IAsyncEnumerable<DataTable> CountBatches(IAsyncEnumerable<DataTable> source)
+                {
+                    // Sink-side metrics: row count always, per-column null counts only for columns an
+                    // ASSERT JOB NULL_PERCENT predicate registered (zero predicates â‡’ zero per-cell work).
+                    // Resolve each tracked column's recorder once. Everything except the per-cell
+                    // Record call is loop-invariant, so it stays out of the row loop â€” this runs for
+                    // every row of every sink write when an ASSERT JOB names a column.
+                    var trackedColumns = context.DataQuality.TracksColumnMetrics
+                        ? context.DataQuality.ColumnMetricRegistrations
+                            .Select(r => r.ColumnName)
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .Select(column => (Column: column,
+                                Recorder: context.DataQuality.ResolveRecorder(intoTable.TableName, column)))
+                            .Where(t => t.Recorder != null)
+                            .ToList()
+                        : null;
+                    var sinkRecorded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                    await foreach (var batch in source)
+                    {
+                        totalRows += batch.Rows.Count;
+                        if (trackedColumns is { Count: > 0 })
+                        {
+                            foreach (var (column, recorder) in trackedColumns)
+                            {
+                                if (batch.Schema?.GetIndex(column) is not >= 0) continue;
+                                if (sinkRecorded.Add(column)) recorder!.MarkSinkSeen();
+
+                                bool needsValue = recorder!.NeedsValue;
+                                foreach (var row in batch.Rows)
+                                {
+                                    var cell = row[column];
+                                    recorder.Record(cell is null or DBNull, needsValue ? cell : null);
+                                }
+                            }
+                        }
+                        yield return batch;
+                    }
+                }
+
+                if (writeTarget is InMemoryDataSource rowStore)
+                {
+                    if (tempReplace) rowStore.SourceAliases = StarSource.DirectoryAliases(statement, context);
+
+                    // COMPAT_BREAK: 0.24 — a row-store temp table used to take a protected value and keep it masked (#321).
+                    await MutationGuard.WriteOwnedBatches(rowStore, CountBatches(boundBatches), append: true, context.CancellationToken);
+                }
+                else if (singleWrite)
+                    await DestinationReplacement.WriteWholeAsync(context, writeTarget, context.Buffer(CountBatches(boundBatches)), context.CancellationToken);
+                else
+                {
+                    // The first rows show whether the columns fit, so a refusal leaves the destination as it was.
+                    var rows = CountBatches(boundBatches).GetAsyncEnumerator(context.CancellationToken);
+                    await using (rows)
+                    {
+                        var hasRows = await rows.MoveNextAsync();
+                        await MutationGuard.TruncateAsync(destination);
+                        async IAsyncEnumerable<DataTable> FromFirst()
+                        {
+                            for (; hasRows; hasRows = await rows.MoveNextAsync()) yield return rows.Current;
+                        }
+                        await MutationGuard.WriteBatches(writeTarget, context.Buffer(FromFirst()), append: true);
+                    }
+                }
+
+                if (tempReplace)
+                {
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    await DestinationReplacement.SwapTempTableAsync(context, intoTable.TableName, destination, writeTarget);
+                    swapped = true;
+                }
+                WriteOutcomeTracker.Complete(writeScope, totalRows, destination, context);
+                RecordSelectIntoCompletion(intoTable, context, totalRows);
+            }
+            catch (Exception ex)
+            {
+                writeScope.Fail(0, ex.Message);
+                if (tempReplace && !swapped)
+                {
+                    try { await writeTarget.DisposeAsync(); }
+                    catch (Exception disposeError) { _logger.Debug("[SELECT INTO] Disposing failed temp copy for {Target}: {Message}", intoTable, disposeError.Message); }
+                }
+                throw;
+            }
+        }
+    }
+
 
     /// <summary>Evaluates a query statement and returns a stream of row batches.</summary>
     public async IAsyncEnumerable<DataTable> EvaluateQuery(Statement query, IExecutionContext context)
     {
+        ETL_SQL.Core.Common.StackGuard.Check();
         using var pipelineCursorScope = PipelineCursorScope.EnterDeferred();
         // The CTEs live only while this query is read: the scope restores what their names meant before.
         CteScope? cteScope = null;
@@ -209,7 +317,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             else if (query is SetOperationStatement setOp)
             {
                 var setEngine = new SetOperationEngine(context, _logger);
-                await foreach (var batch in setEngine.ApplySetOperation(setOp)) yield return batch;
+                var batches = setEngine.ApplySetOperation(setOp);
+                if (setOp.Tail != null) batches = ApplyTail(setOp, batches, context, _logger);
+                await foreach (var batch in batches) yield return batch;
             }
         }
         finally
@@ -219,16 +329,76 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
     }
 
 
+    /// <summary>Sorts and limits the whole result of a set operation (#364).</summary>
+    internal static async IAsyncEnumerable<DataTable> ApplyTail(
+        SetOperationStatement query, IAsyncEnumerable<DataTable> batches, IExecutionContext context, ILogger logger)
+    {
+        var tail = query.Tail!;
+        await using var enumerator = batches.GetAsyncEnumerator(context.CancellationToken);
+        if (!await enumerator.MoveNextAsync()) yield break;
+        var first = enumerator.Current;
+        var names = first.ColumnNames.ToList();
+        var columns = names.Select(name => new SelectColumn(new IdentifierExpression(name), name)).ToList();
+        var orderBy = tail.OrderByAll
+            ? names.Select(name => new OrderByClause(new IdentifierExpression(name), tail.OrderByAllDescending)).ToList()
+            : tail.OrderBy?.Select(item => item.On(ColumnAt(item.Expression))).ToList();
+
+        var statement = new SelectStatement(columns, null, new TableReference("__set_result"), [], null, orderBy: orderBy)
+        {
+            LimitCount = tail.LimitCount,
+            Offset = tail.Offset,
+            WithTies = tail.WithTies,
+        };
+        var output = new SelectExecutionEngine(context, logger).ExecuteHeavyPipeline(
+            statement, new StreamingQueryEngine(context, logger).ReplayBatches(first, enumerator), columns, names, names);
+        await foreach (var batch in output) yield return batch;
+
+        Expression ColumnAt(Expression item)
+        {
+            if (item is not LiteralExpression { Type: TokenType.NUMBER, Value: decimal position })
+                return PositionInParts(query, item, names) is { } index ? new IdentifierExpression(names[index]) { Line = item.Line, Column = item.Column } : item;
+            if (position != decimal.Truncate(position) || position < 1 || position > names.Count)
+                throw new ExecutionException($"ORDER BY position {position} is out of range (1..{names.Count}).", null, item.Line, item.Column);
+            return new IdentifierExpression(names[(int)position - 1]) { Line = item.Line, Column = item.Column };
+        }
+    }
+
+    /// <summary>
+    /// The result has the names of the first query. ORDER BY can also repeat a name or an expression of another one:
+    /// <c>SELECT a AS k ... UNION SELECT b AS l ... ORDER BY l</c>.
+    /// </summary>
+    private static int? PositionInParts(SetOperationStatement query, Expression item, List<string> names)
+    {
+        if (item is IdentifierExpression id && names.Contains(id.Name, StringComparer.OrdinalIgnoreCase)) return null;
+        var text = item.ToSql();
+        var parts = new Stack<Statement>([query]);
+        while (parts.TryPop(out var part))
+        {
+            if (part is SetOperationStatement { ByName: false } set)
+            {
+                parts.Push(set.Right);
+                parts.Push(set.Left);
+            }
+            else if (part is SelectStatement select && !select.Columns.Any(column => column.Expression is StarExpression
+                || column.Expression is IdentifierExpression { Name: var name } && name.EndsWith('*')))
+            {
+                var index = select.Columns.FindIndex(column => string.Equals(column.Alias, text, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(column.Expression.ToSql(), text, StringComparison.OrdinalIgnoreCase));
+                if (index >= 0 && index < names.Count) return index;
+            }
+        }
+        return null;
+    }
+
     /// <summary>
     /// Evaluates a SELECT statement, choosing between streaming or heavy multi-pass execution.
     /// </summary>
     public async IAsyncEnumerable<DataTable> EvaluateSelect(SelectStatement stmt, IExecutionContext context)
     {
         using var pipelineCursorScope = PipelineCursorScope.EnterDeferred();
-        WatermarkConfig? wmConfig = null;
-        if (stmt.FromTable != null && WatermarkManager.HasWatermark(stmt.FromTable))
+        var wmConfig = await WatermarkManager.ReadConfigAsync(stmt, context);
+        if (wmConfig != null)
         {
-            wmConfig = WatermarkManager.ParseConfig(stmt.FromTable, context);
             var currentWm = await WatermarkManager.GetCurrentWatermarkAsync(wmConfig, context);
             stmt = WatermarkManager.InjectWatermarkFilter(stmt, wmConfig, currentWm);
         }
@@ -244,14 +414,18 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
     private async IAsyncEnumerable<DataTable> EvaluateSelectCore(SelectStatement stmt, IExecutionContext context)
     {
         var aggregateEngine = new AggregateEngine(context, _logger);
-        var windowEngine = new WindowEngine(context, aggregateEngine, _logger);
-        var metadataHelper = new QueryMetadataHelper(_logger);
+        var windowEngine = new WindowEngine(context, aggregateEngine);
+        var metadataHelper = new QueryMetadataHelper();
         var streamingEngine = new StreamingQueryEngine(context, _logger);
+
+        // A bare name of a shared column is not clear to a database after the change to ON, so the query is not sent.
+        bool hasSharedColumns = UsingJoins.HasAny(stmt);
+        if (hasSharedColumns) stmt = await UsingJoins.ResolveAsync(stmt, context);
 
         // 1. Handle Remote Pushdown (delegate to PushdownEngine). ORDER BY ALL, GROUP BY ALL, and star modifiers
         //    (EXCLUDE/REPLACE/RENAME) are resolved locally below, so they are not pushed down.
         bool hasStarModifiers = stmt.Columns.Any(c => c.Expression is StarExpression);
-        if (stmt.IntoTable == null && !stmt.OrderByAll && !stmt.GroupByAll && !hasStarModifiers && stmt.Sample == null
+        if (!hasSharedColumns && stmt.IntoTable == null && !stmt.OrderByAll && !stmt.GroupByAll && !hasStarModifiers && stmt.Sample == null
             && !HasLateralColumnAlias(stmt.Columns)
             && !HasDataQualityRules(stmt)
             && _pushdownEngine.IsPushdownPossible(stmt, context, out var connName))
@@ -264,7 +438,18 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         if (stmt.IntoTable == null)
             RecordSqlPushdownFallbackIfRemote(context, "select.stream.sql-pushdown", stmt);
 
-        if (ColumnarJoinSelectPlan.TryCreate(stmt, out var nativeJoinPlan)
+        // A database reports such a name itself, so this comes after the pushdown.
+        await AmbiguousColumns.RefuseAsync(stmt, context);
+
+        aggregateEngine.RequireOneArgument(stmt);
+        // HAVING without GROUP BY makes one group of all rows. Before #365, it was ignored.
+        if (stmt.HavingClause != null && stmt.GroupBy == null && stmt.GroupingSet == null && !stmt.GroupByAll)
+            stmt = stmt with { GroupBy = [] };
+
+        // The columnar plans below emit rows without evaluating EXPECT rules.
+        var allowsColumnarPlan = !HasDataQualityRules(stmt);
+        ColumnarJoinSelectPlan? nativeJoinPlan = null;
+        if (allowsColumnarPlan && ColumnarJoinSelectPlan.TryCreate(stmt, out nativeJoinPlan)
             && await nativeJoinPlan!.TryOpenAsync(context) is { } nativeJoinExecution)
         {
             RecordPlanDecision(context, "select.join", "ColumnarJoin", PlanDecisionOutcome.Accepted,
@@ -277,11 +462,12 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         {
             RecordPlanDecision(context, "select.join", "ColumnarJoin", PlanDecisionOutcome.Fallback,
                 PlanDecisionReasonCodes.ConnectorCapabilityMissing,
-                "Columnar join candidate could not open all sources as replayable columnar inputs.",
+                "Columnar join candidate could not open all sources as replayable columnar inputs with join keys of one physical type.",
                 ("fallbackDestination", "row-engine"));
         }
 
-        if (ColumnarSortSelectPlan.TryCreate(stmt, out var nativeSortPlan)
+        ColumnarSortSelectPlan? nativeSortPlan = null;
+        if (allowsColumnarPlan && ColumnarSortSelectPlan.TryCreate(stmt, out nativeSortPlan)
             && await nativeSortPlan!.TryOpenAsync(context) is { } nativeSortExecution)
         {
             RecordPlanDecision(context, "select.sort", "ColumnarSort", PlanDecisionOutcome.Accepted,
@@ -299,9 +485,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         }
 
         IColumnarGroupedAggregatePlan? groupedPlan = null;
-        if (ColumnarGroupedAggregatePlan.TryCreate(context, stmt, out var singleGroupedPlan))
+        if (allowsColumnarPlan && ColumnarGroupedAggregatePlan.TryCreate(context, stmt, out var singleGroupedPlan))
             groupedPlan = singleGroupedPlan;
-        else if (ColumnarCompositeGroupedAggregatePlan.TryCreate(context, stmt, out var compositeGroupedPlan))
+        else if (allowsColumnarPlan && ColumnarCompositeGroupedAggregatePlan.TryCreate(context, stmt, out var compositeGroupedPlan))
             groupedPlan = compositeGroupedPlan;
         if (groupedPlan == null && IsGroupedColumnarAggregateCandidate(stmt))
         {
@@ -530,9 +716,10 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                         RecordPlanDecision(context, "select.aggregate", "ColumnarAggregate",
                             PlanDecisionOutcome.Accepted, PlanDecisionReasonCodes.SemanticGuard,
                             "Columnar aggregate path accepted.");
-                        using (firstNative)
+                        // The finally block releases the first batch if this fails.
                         using (firstSelection)
                             aggregatePlan.Accumulate(firstNative, firstSelection);
+                        firstNative.Dispose();
                         firstNative = null;
 
                         while (await nativeEnumerator.MoveNextAsync())
@@ -597,7 +784,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
         // Native island for the narrow read-only shape that can preserve semantics today. Complex
         // expressions and unsupported physical types replay through the existing row streaming path.
-        if (IsSimpleColumnarCandidate(stmt))
+        // It evaluates each row by itself, so an aggregate that the native plan refused must not come here.
+        if (IsSimpleColumnarCandidate(stmt)
+            && !stmt.Columns.Any(column => aggregateEngine.IsAggregate(column.Expression)))
         {
             var source = await context.ResolveReadSourceAsync(stmt.FromTable);
             if (source is IColumnarDataSource columnarSource)
@@ -647,11 +836,14 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                                 PlanDecisionOutcome.Accepted, PlanDecisionReasonCodes.SemanticGuard,
                                 "Columnar projection/filter path accepted.");
                             var yieldedRows = false;
-                            using (firstNative)
+                            // The reader can stop at the yield below. The finally block must not release the batch again.
+                            var ownedBatch = firstNative;
+                            firstNative = null;
+                            using (ownedBatch)
                             using (firstSelection)
                             {
                                 var firstResult = ColumnarProjectionCompiler.ProjectToDataTable(
-                                    firstNative, nativeColumns, nativeNames, firstSelection,
+                                    ownedBatch, nativeColumns, nativeNames, firstSelection,
                                     context.CancellationToken);
                                 if (firstResult.Rows.Count > 0)
                                 {
@@ -659,7 +851,6 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                                     yield return firstResult;
                                 }
                             }
-                            firstNative = null;
 
                             while (await nativeEnumerator.MoveNextAsync())
                             {
@@ -728,16 +919,17 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         var batches = context.ResolveAndApplyOperators(stmt.FromTable);
 
         // 3. Metadata Discovery & Column Expansion
-        var enumerator = batches.GetAsyncEnumerator();
-        DataTable? firstBatch = null;
-        try { if (await enumerator.MoveNextAsync()) firstBatch = enumerator.Current; }
-        catch { await enumerator.DisposeAsync(); throw; }
+        // Closed here too: the checks below can fail before anything reads the batches.
+        await using var enumerator = batches.GetAsyncEnumerator();
+        var firstBatch = await enumerator.MoveNextAsync() ? enumerator.Current : null;
 
         var effectiveBatches = streamingEngine.ReplayBatches(firstBatch, enumerator);
         var batchColumns = firstBatch is { ColumnNames.Count: > 0 }
             ? firstBatch.ColumnNames
             : await DeclaredInMemoryColumnsAsync(stmt, context) ?? new List<string>();
-        var (finalColumns, colNames) = await metadataHelper.ExpandColumns(stmt, batchColumns);
+        await using var starSources = await StarSources.ResolveAsync(stmt, batchColumns, firstBatch, context, _logger);
+        stmt = starSources.Statement;
+        var (finalColumns, colNames) = metadataHelper.ExpandColumns(stmt, batchColumns, starSources.Tables, firstBatch?.Schema);
 
         // Lateral column aliases: let a SELECT item reference an alias defined earlier in the same
         // list (e.g. SELECT a+b AS total, total*2 AS dt). Resolved by inlining the earlier alias's
@@ -763,10 +955,12 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
         // ORDER BY on a grouping key the SELECT list does not return: aggregation emits only the
         // listed columns, so carry the key as a hidden column, sort on it, then drop it.
-        var hiddenSortColumns = AddHiddenGroupSortColumns(ref stmt, ref finalColumns, ref colNames);
+        var hiddenSortColumns = AddHiddenGroupSortColumns(aggregateEngine, ref stmt, ref finalColumns, ref colNames);
 
         // 4. Strategy Selection
         bool hasAgg = finalColumns.Any(c => aggregateEngine.IsAggregate(c.Expression)) || stmt.GroupBy != null;
+        if ((hasAgg || stmt.HavingClause != null) && context.OuterRowStack.Count > 0 && IsWithoutTable(stmt))
+            aggregateEngine.RefuseOuterColumns(finalColumns.Select(column => column.Expression).Append(stmt.HavingClause), context.OuterRowStack);
         bool hasWindow = finalColumns.Any(c => windowEngine.IsWindowFunction(c.Expression));
         bool hasOnlyStreamingRowNumber = hasWindow
             && finalColumns.Where(column => windowEngine.IsWindowFunction(column.Expression))
@@ -774,9 +968,11 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         bool isComplex = hasAgg || hasWindow && !hasOnlyStreamingRowNumber
             || (stmt.Joins != null && stmt.Joins.Count > 0) || stmt.OrderBy != null
             || !hasOnlyStreamingRowNumber && (stmt.Offset != null || stmt.LimitCount != null)
+            // The streaming engine does not know TOP. Before #363, TOP without ORDER BY returned every row.
+            || stmt.TopCount != null
             || stmt.IsDistinct || stmt.QualifyClause != null
             // UNIQUE data-quality rules need to see the whole stream before any row's fate is
-            // known, which the single-pass streaming engine cannot do — route to the pipeline,
+            // known, which the single-pass streaming engine cannot do â€” route to the pipeline,
             // where the spill-once two-pass scan lives.
             || HasUniqueDataQualityRule(stmt);
 
@@ -784,13 +980,13 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         if (!isComplex)
         {
             _logger.Debug("[SELECT] Execution Strategy: Fast Streaming");
-            output = streamingEngine.ExecuteStreamingSelect(stmt, effectiveBatches, finalColumns, colNames);
+            output = streamingEngine.ExecuteStreamingSelect(stmt, effectiveBatches, finalColumns, colNames, batchColumns);
         }
         else
         {
             _logger.Debug("[SELECT] Execution Strategy: Multi-Pass Pipeline");
             var executionEngine = new SelectExecutionEngine(context, _logger);
-            output = executionEngine.ExecuteHeavyPipeline(stmt, effectiveBatches, finalColumns, colNames);
+            output = executionEngine.ExecuteHeavyPipeline(stmt, effectiveBatches, finalColumns, colNames, batchColumns);
         }
 
         if (stmt.Sample != null) output = ApplySample(output, stmt.Sample);
@@ -805,14 +1001,14 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
     /// <summary>
     /// Rewrites ORDER BY items of a grouped query that name something other than an output column
-    /// (a grouping key that is not selected, or selected under an alias) to hidden output columns.
+    /// (a grouping key, aggregate or expression that is not selected) to hidden output columns.
     /// Returns the hidden column names for the caller to drop after sorting.
     /// </summary>
-    private static List<string> AddHiddenGroupSortColumns(ref SelectStatement stmt, ref List<SelectColumn> finalColumns, ref List<string> colNames)
+    private static List<string> AddHiddenGroupSortColumns(AggregateEngine aggregateEngine, ref SelectStatement stmt, ref List<SelectColumn> finalColumns, ref List<string> colNames)
     {
         var hidden = new List<string>();
-        if (stmt.GroupBy is not { Count: > 0 } || stmt.OrderBy is not { Count: > 0 }
-            || stmt.IntoTable != null || stmt.IsDistinct || stmt.GroupingSet != null)
+        if ((stmt.GroupBy is not { Count: > 0 } && stmt.GroupingSet == null) || stmt.OrderBy is not { Count: > 0 }
+            || stmt.IsDistinct)
             return hidden;
 
         var outputNames = new HashSet<string>(colNames, StringComparer.OrdinalIgnoreCase);
@@ -824,12 +1020,13 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         List<string>? names = null;
         for (int i = 0; i < stmt.OrderBy.Count; i++)
         {
-            // Only plain grouping-key names: AST records compare source positions, so other
-            // expressions cannot be matched to a GROUP BY item by equality.
-            if (stmt.OrderBy[i].Expression is not IdentifierExpression expression
-                || outputNames.Contains(expression.Name)
-                || !stmt.GroupBy.Any(g => g is IdentifierExpression key
-                    && key.Name.Equals(expression.Name, StringComparison.OrdinalIgnoreCase)))
+            // The sort can read an output column, and an item that repeats a select item. For anything else, such as
+            // MAX(id) or UPPER(g), the rows of the group are gone, so it is computed with the group (#411, #412).
+            var expression = stmt.OrderBy[i].Expression;
+            var needsGroup = aggregateEngine.IsAggregate(expression) || IsGrouping(expression)
+                || expression.GetSourceColumns().Any(name => !name.StartsWith('@') && !outputNames.Contains(name));
+            if (!needsGroup || WindowEngine.ContainsWindowFunction(expression)
+                || finalColumns.Any(c => c.Expression.ToSql().Equals(expression.ToSql(), StringComparison.OrdinalIgnoreCase)))
                 continue;
 
             var name = HiddenSortColumnPrefix + i;
@@ -844,197 +1041,20 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
         if (orderBy != null)
         {
-            stmt = stmt with { OrderBy = orderBy };
+            // The planner drops the source columns that the statement does not name, so it must see these too.
+            stmt = stmt with { OrderBy = orderBy, Columns = [.. stmt.Columns, .. columns!.Skip(finalColumns.Count)] };
             finalColumns = columns!;
             colNames = names!;
         }
         return hidden;
     }
 
-    private static async Task<long?> TryNativeSelectInto(
-        SelectStatement statement,
-        IDataSource destination,
-        IExecutionContext context)
+    private static bool IsGrouping(Expression expression) => expression switch
     {
-        if (destination is not IColumnarDataSink sink
-            || !IsSimpleColumnarCandidate(statement)
-            || statement.Columns.Count == 0)
-            return null;
-
-        var source = await context.ResolveReadSourceAsync(statement.FromTable);
-        if (ReferenceEquals(source, destination) || source is not IColumnarDataSource columnarSource)
-            return null;
-
-        var sourceColumns = (await source.GetColumnsAsync(context.CancellationToken)).ToArray();
-        var targetColumns = (await destination.GetColumnsAsync(context.CancellationToken)).ToArray();
-        string[] projectedColumns = Array.Empty<string>();
-        string[] outputColumns;
-        IReadOnlyList<ColumnBatchField>? expressionOutputFields = null;
-        if (statement.Columns.Count == 1 && statement.Columns[0].Alias == null
-            && statement.Columns[0].Expression is StarExpression star
-            && star.Qualifier == null && star.Pattern == null
-            && star.Exclude.Count == 0 && star.Replace.Count == 0 && star.Rename.Count == 0)
-        {
-            projectedColumns = sourceColumns;
-            outputColumns = sourceColumns;
-        }
-        else if (statement.Columns.All(column => column.Expression is IdentifierExpression))
-        {
-            projectedColumns = statement.Columns
-                .Select(column => ((IdentifierExpression)column.Expression).Name.Split('.').Last())
-                .ToArray();
-            if (projectedColumns.Any(column => !sourceColumns.Contains(column, StringComparer.OrdinalIgnoreCase)))
-                return null;
-            outputColumns = statement.Columns
-                .Select((column, index) => column.Alias ?? projectedColumns[index])
-                .ToArray();
-        }
-        else if (destination is AppendOnlyColumnDataSource appendStore
-            && statement.Columns.All(column => column.Expression is IdentifierExpression || column.Alias != null))
-        {
-            outputColumns = statement.Columns.Select(column => column.Alias
-                ?? ((IdentifierExpression)column.Expression).Name.Split('.').Last()).ToArray();
-            if (outputColumns.Any(name => !appendStore.LogicalSchema.ContainsKey(name))) return null;
-            expressionOutputFields = outputColumns.Select(name =>
-            {
-                var definition = appendStore.LogicalSchema[name];
-                return new ColumnBatchField(
-                    name,
-                    ColumnBatchAdapter.GetPhysicalType(definition.DataType),
-                    definition.DataType,
-                    definition.IsNullable);
-            }).ToArray();
-        }
-        else
-        {
-            return null;
-        }
-
-        if (!outputColumns.SequenceEqual(targetColumns, StringComparer.OrdinalIgnoreCase))
-            return null;
-        var transfersWholeBatch = statement.WhereClause == null
-            && projectedColumns.SequenceEqual(sourceColumns, StringComparer.OrdinalIgnoreCase)
-            && outputColumns.SequenceEqual(sourceColumns, StringComparer.OrdinalIgnoreCase);
-
-        var enumerator = columnarSource.ReadColumnBatches(context.EffectiveBatchSize, context.CancellationToken)
-            .GetAsyncEnumerator(context.CancellationToken);
-        if (!await enumerator.MoveNextAsync())
-        {
-            await enumerator.DisposeAsync();
-            return 0;
-        }
-
-        var first = enumerator.Current;
-        if (expressionOutputFields != null
-            && !ColumnarProjectionCompiler.CanProjectToSchema(first, statement.Columns, expressionOutputFields))
-        {
-            RecordPlanDecision(context, "select-into.columnar", "ColumnarSelectInto",
-                PlanDecisionOutcome.Fallback, PlanDecisionReasonCodes.UnsupportedExpression,
-                "Columnar SELECT INTO candidate could not project to the destination schema.",
-                ("fallbackDestination", "row-select-into"));
-            first.Dispose();
-            await enumerator.DisposeAsync();
-            return null;
-        }
-        SelectionVector? firstSelection = null;
-        if (statement.WhereClause != null && !ColumnarPredicateCompiler.TrySelect(
-            first, statement.WhereClause, out firstSelection,
-            cancellationToken: context.CancellationToken,
-            caseSensitiveComparison: context.CaseSensitiveComparison))
-        {
-            RecordPlanDecision(context, "select-into.columnar", "ColumnarSelectInto",
-                PlanDecisionOutcome.Fallback, PlanDecisionReasonCodes.UnsupportedExpression,
-                "Columnar SELECT INTO candidate predicate is unsupported.",
-                ("fallbackDestination", "row-select-into"));
-            first.Dispose();
-            await enumerator.DisposeAsync();
-            return null;
-        }
-
-        long rowCount = 0;
-        var firstPending = true;
-        async IAsyncEnumerable<ColumnBatch> CountAndTransfer()
-        {
-            firstPending = false;
-            var input = first;
-            var selection = firstSelection;
-            while (true)
-            {
-                ColumnBatch? output = null;
-                var ownershipTransferred = false;
-                try
-                {
-                    if (transfersWholeBatch)
-                    {
-                        output = input;
-                        input = null!;
-                    }
-                    else if (expressionOutputFields != null)
-                    {
-                        using (selection)
-                            output = ColumnarProjectionCompiler.ProjectToColumnBatch(
-                                input, statement.Columns, expressionOutputFields, selection,
-                                context.CancellationToken);
-                        selection = null;
-                        input.Dispose();
-                        input = null!;
-                    }
-                    else
-                    {
-                        using (selection)
-                            output = ColumnBatchAdapter.Compact(
-                                input, projectedColumns, selection, context.CancellationToken, outputColumns);
-                        selection = null;
-                        input.Dispose();
-                        input = null!;
-                    }
-
-                    rowCount += output.RowCount;
-                    context.Telemetry.RowsProcessed += output.RowCount;
-                    if (context is Evaluator evaluator) evaluator.OnBatchProcessed?.Invoke(output.RowCount);
-                    yield return output;
-                    ownershipTransferred = true;
-                }
-                finally
-                {
-                    if (!ownershipTransferred) output?.Dispose();
-                    input?.Dispose();
-                    selection?.Dispose();
-                }
-
-                if (!await enumerator.MoveNextAsync()) yield break;
-                input = enumerator.Current;
-                if (expressionOutputFields != null
-                    && !ColumnarProjectionCompiler.CanProjectToSchema(input, statement.Columns, expressionOutputFields))
-                {
-                    input.Dispose();
-                    throw new InvalidOperationException("Columnar source changed to an incompatible projection schema during SELECT INTO.");
-                }
-                if (statement.WhereClause != null && !ColumnarPredicateCompiler.TrySelect(
-                    input, statement.WhereClause, out selection,
-                    cancellationToken: context.CancellationToken,
-                    caseSensitiveComparison: context.CaseSensitiveComparison))
-                {
-                    input.Dispose();
-                    throw new InvalidOperationException("Columnar source changed to an incompatible predicate type during SELECT INTO.");
-                }
-            }
-        }
-
-        try
-        {
-            await sink.WriteColumnBatches(CountAndTransfer(), append: true, context.CancellationToken);
-            RecordPlanDecision(context, "select-into.columnar", "ColumnarSelectInto",
-                PlanDecisionOutcome.Accepted, PlanDecisionReasonCodes.SemanticGuard,
-                "Columnar SELECT INTO path accepted.");
-            return rowCount;
-        }
-        finally
-        {
-            if (firstPending) first.Dispose();
-            await enumerator.DisposeAsync();
-        }
-    }
+        FunctionCallExpression call => call.FunctionName.Equals("GROUPING", StringComparison.OrdinalIgnoreCase) || call.Arguments.Any(IsGrouping),
+        BinaryExpression binary => IsGrouping(binary.Left) || IsGrouping(binary.Right),
+        _ => false,
+    };
 
     private static void RecordSelectIntoCompletion(
         TableReference intoTable,
@@ -1103,11 +1123,11 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
     /// Statements carrying <c>EXPECT</c> data-quality rules are pinned to the local row pipeline:
     /// the columnar/native fast paths bypass local projection entirely, which is where rules are
     /// enforced and where the pre-projection input row for QUARANTINE capture is available.
-    /// Upstream predicate/semi-join pushdown is unaffected — it moves filters, and rules validate
+    /// Upstream predicate/semi-join pushdown is unaffected â€” it moves filters, and rules validate
     /// output rows. A regression test guards this pin.
     /// </summary>
     private static bool HasDataQualityRules(SelectStatement stmt)
-        => stmt.Columns.Any(ETL_SQL.Core.Quality.ColumnExpectProjection.HasRules);
+        => stmt.OnFailureActions is { Count: > 0 } || stmt.Columns.Any(ETL_SQL.Core.Quality.ColumnExpectProjection.HasRules);
 
     /// <summary>
     /// True when any column carries a UNIQUE-family rule. Those require the whole-stream pre-pass,
@@ -1124,7 +1144,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             && stmt.OrderBy == null && stmt.Offset == null && stmt.LimitCount == null && stmt.TopCount == null
             && !stmt.IsDistinct && stmt.QualifyClause == null && stmt.Sample == null
             && !stmt.IsTopPercent && !stmt.GroupByAll && !stmt.OrderByAll
+            && stmt.HavingClause == null
             && !HasLateralColumnAlias(stmt.Columns)
+            && !HasWindowFunction(stmt)
             && !HasDataQualityRules(stmt);
 
     private static bool IsGlobalColumnarAggregateCandidate(SelectStatement stmt)
@@ -1134,16 +1156,23 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             && stmt.OrderBy == null && stmt.Offset == null && stmt.LimitCount == null && stmt.TopCount == null
             && !stmt.IsDistinct && stmt.QualifyClause == null && stmt.Sample == null
             && !stmt.IsTopPercent && !stmt.GroupByAll && !stmt.OrderByAll
+            && !HasWindowFunction(stmt)
             && !HasDataQualityRules(stmt);
 
     private static bool IsGroupedColumnarAggregateCandidate(SelectStatement stmt)
         => stmt.FromTable.TableOperators.Count == 0
             && (stmt.Joins == null || stmt.Joins.Count == 0)
-            && stmt.GroupBy != null && stmt.GroupingSet == null
+            && stmt.GroupBy is { Count: > 0 } && stmt.GroupingSet == null
             && stmt.OrderBy == null && stmt.Offset == null && stmt.LimitCount == null && stmt.TopCount == null
             && !stmt.IsDistinct && stmt.QualifyClause == null && stmt.Sample == null
             && !stmt.IsTopPercent && !stmt.GroupByAll && !stmt.OrderByAll
+            && !HasWindowFunction(stmt)
             && !HasDataQualityRules(stmt);
+
+    // #255: the columnar islands and their row-streaming replay do not compute window functions; a
+    // statement with one must take the row pipeline, which does.
+    private static bool HasWindowFunction(SelectStatement stmt)
+        => stmt.Columns.Any(column => WindowEngine.ContainsWindowFunction(column.Expression));
 
     private static bool HasAggregateProjection(SelectStatement stmt)
         => stmt.Columns.Any(column => column.Expression is FunctionCallExpression function
@@ -1259,7 +1288,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
     {
         var table = stmt.FromTable;
         if (table == null || table.Subquery != null || table.FunctionCall != null || table.TableOperators.Count > 0
-            || (stmt.Joins != null && stmt.Joins.Count > 0)
+            || (stmt.Joins is { Count: > 0 } && !SelectExecutionEngine.OnlyInnerOrLeftJoins(stmt))
             || table.ConnectionName != null || table.DatabaseName != null || table.SchemaName != null
             || string.IsNullOrEmpty(table.TableName))
             return null;
@@ -1314,7 +1343,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                     foreach (var arg in fn.Arguments) { var q = InlineAliases(arg, aliases, srcBase); newArgs.Add(q); if (!ReferenceEquals(q, arg)) changed = true; }
                     if (!changed) return expr;
                     return new FunctionCallExpression(fn.FunctionName, newArgs)
-                    { IsDistinct = fn.IsDistinct, Window = fn.Window, WithinGroupOrderBy = fn.WithinGroupOrderBy, Filter = fn.Filter, JsonTable = fn.JsonTable };
+                    { IsDistinct = fn.IsDistinct, Window = fn.Window, WithinGroupOrderBy = fn.WithinGroupOrderBy, Filter = fn.Filter, IgnoreNulls = fn.IgnoreNulls, JsonTable = fn.JsonTable };
                 }
             case InExpression inExpr when inExpr.Subquery == null:
                 {
@@ -1365,4 +1394,9 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                 return expr;
         }
     }
+
+    /// <summary>A SELECT without FROM reads the one row of DUAL.</summary>
+    private static bool IsWithoutTable(SelectStatement stmt) =>
+        stmt.Joins.Count == 0 && stmt.FromTable is { Subquery: null, FunctionCall: null, ConnectionName: null } from
+        && from.TableName.Equals("DUAL", StringComparison.OrdinalIgnoreCase);
 }

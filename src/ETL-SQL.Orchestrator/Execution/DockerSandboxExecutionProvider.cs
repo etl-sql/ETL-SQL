@@ -130,6 +130,26 @@ public sealed record DockerSandboxExecutionOptions
     public string? IopsThrottleDevice { get; init; }
 
     /// <summary>
+    /// How often a running sandbox's cgroup CPU and memory counters are read from the host side.
+    /// Metered sandbox CPU and peak memory come only from these samples, never from the engine's
+    /// own envelope, so a run shorter than one interval is metered with neither.
+    /// </summary>
+    public TimeSpan HostCounterSampleInterval { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// How long a run may go without a successful counter read, counted back from its end, before
+    /// the unread time is charged at the profile's limits (fail closed). Covers container start-up,
+    /// the exit race and a slow <c>docker exec</c>; must be at least the sample interval.
+    /// </summary>
+    public TimeSpan HostCounterGracePeriod { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// When true, container preparation refuses images whose <c>etl-sql.sandbox.worker-protocol</c>
+    /// label is not exactly <c>2</c>. Remains <c>false</c> while the framed Docker transport is dormant.
+    /// </summary>
+    public bool RequireWorkerProtocolV2 { get; init; }
+
+    /// <summary>
     /// The host group the sandbox shares its writable mounts through. It is the orchestrator's own
     /// effective group; it is settable only so tests can exercise both shapes on any host.
     /// </summary>
@@ -143,14 +163,10 @@ public sealed record DockerSandboxExecutionOptions
 /// </summary>
 public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
 {
+    private const string CapabilityMount = "/var/lib/etl-sql/capabilities";
     internal const string AdmissionLabel = "com.etlsql.sandbox.admission";
     internal const string TenantLabel = "com.etlsql.sandbox.tenant";
     internal const string AssignmentLabel = "com.etlsql.sandbox.assignment";
-    private static readonly HashSet<string> HardenedRuntimes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "runsc", "io.containerd.runsc.v1", "io.containerd.runsc.v2",
-        "kata", "kata-qemu", "io.containerd.kata.v2"
-    };
     private readonly DockerSandboxExecutionOptions _options;
     private readonly ISandboxCommandRunner _commands;
     private readonly IImmutableSandboxArtifactStore _artifacts;
@@ -192,6 +208,9 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
             throw new InvalidOperationException("The hardened Docker provider accepts only Hardened or Dedicated work.");
         if (request.RequiredIsolationTier >= SandboxIsolationTier.Hardened && _options.Mode == DockerSandboxMode.Standard)
             throw new InvalidOperationException("The Standard Docker provider accepts only Standard work.");
+        SandboxCpuBudget.Validate(request.Limits);
+        if (_options.Mode == DockerSandboxMode.Hardened)
+            SandboxMemoryBudget.RequireHardenedMinimum(request.Limits.MaxMemoryBytes, "The sandbox profile");
         if (request.Limits.MaxIops is not null && string.IsNullOrWhiteSpace(_options.IopsThrottleDevice))
             throw new InvalidOperationException(
                 "This sandbox host declares no block device for I/O throttling and cannot enforce the " +
@@ -237,6 +256,11 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
         RequireDockerMountSource(machineKeyPath);
 
         var image = await InspectImageAsync(cancellationToken);
+        if (_options.RequireWorkerProtocolV2)
+        {
+            await DockerSandboxProtocolV2.InspectWorkerProtocolAsync(
+                _commands, _options.DockerExecutable, _options.Image, cancellationToken);
+        }
         if (request.ExecutionIdentity is not null)
         {
             var identityVersion = await RequireSuccessAsync(
@@ -274,7 +298,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
             var evidence = new SandboxProviderEvidence(
                 "docker-oci", version.Trim(), _options.Runtime, tier, image, _options.HostPolicyVersion);
             return new DockerSandboxAttempt(
-                _options, _commands, containerName, request.Limits.MaxDuration, evidence);
+                _options, _commands, containerName, request.Limits, evidence);
         }
         catch (Exception preparationFailure)
         {
@@ -371,22 +395,16 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
         var args = new List<string>
         {
             "create", "--name", containerName,
-            "--runtime", _options.Runtime,
-            "--network", "none",
-            "--read-only",
-            "--user", _options.User,
-            "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges",
-            "--pids-limit", request.Limits.MaxProcesses.ToString(CultureInfo.InvariantCulture),
-            "--cpus", request.Limits.MaxCpuCores.ToString("0.###", CultureInfo.InvariantCulture),
-            "--memory", request.Limits.MaxMemoryBytes.ToString(CultureInfo.InvariantCulture),
-            "--memory-swap", request.Limits.MaxMemoryBytes.ToString(CultureInfo.InvariantCulture),
-            "--tmpfs", $"/workspace/scratch:rw,noexec,nosuid,nodev,size={request.Limits.MaxScratchBytes}",
+        };
+        DockerSandboxProtocolV2.AppendHardeningAndResourceLimits(args, _options.Runtime, _options.User, request.Limits);
+        args.AddRange(
+        [
             "--mount", $"type=bind,source={workspace.InputPath},target=/workspace/input,readonly",
             "--mount", $"type=bind,source={workspace.OutputPath},target=/workspace/output",
             "--mount", $"type=bind,source={sessionPath},target=/var/lib/etl-sql/sessions",
             "--mount", $"type=bind,source={machineKeyPath},target=/run/secrets/etlsql-machine-key,readonly",
             "--env", "Session__Root=/var/lib/etl-sql/sessions",
+            "--env", ETL_SQL.Core.Execution.Effects.HostedExecution.HostedRunEnvironmentName + "=1",
             // Without this, the job directories the sandbox uid creates under the session mount are
             // 0755 and this account can never remove them. With a shared group the mask keeps them
             // owner-and-group only; see SandboxFilePermissions.
@@ -421,7 +439,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
             // --log also selects the script log directory, which otherwise defaults to a path under
             // the read-only working directory.
             "run", "/workspace/input/job.etlsql", "--json", "--log", "/workspace/scratch/logs/scripts"
-        };
+        ]);
         // The writable mounts are 2770 in this process's group; the sandbox reaches them through it.
         if (_options.SharedGroupId is { } sharedGroup)
             args.InsertRange(args.IndexOf("--user") + 2,
@@ -430,9 +448,9 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
         {
             args.InsertRange(args.IndexOf("--workdir"),
             [
-                "--mount", $"type=bind,source={capabilityPath},target=/run/secrets/capabilities,readonly",
-                "--env", "ETLSQL_CAPABILITY_ROOT=/run/secrets/capabilities",
-                "--env", "Security__ApprovedSafeZones__2=/run/secrets/capabilities"
+                "--mount", $"type=bind,source={capabilityPath},target={CapabilityMount},readonly",
+                "--env", $"ETLSQL_CAPABILITY_ROOT={CapabilityMount}",
+                "--env", $"Security__ApprovedSafeZones__2={CapabilityMount}"
             ]);
         }
         if (identityPath is not null)
@@ -611,7 +629,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                 throw new ArgumentException("The sandbox image must have a canonical sha256 digest.", nameof(options));
             if (!options.Image.EndsWith("@" + digest, StringComparison.Ordinal))
                 throw new ArgumentException("The sandbox image reference must be pinned to ImageDigest.", nameof(options));
-            if (!HardenedRuntimes.Contains(options.Runtime))
+            if (!ETL_SQL.Core.Security.HardenedOciRuntimes.IsAllowed(options.Runtime))
                 throw new ArgumentException("Hardened sandbox runtime must be an allowlisted gVisor or Kata runtime.", nameof(options));
         }
         else if (options.Mode == DockerSandboxMode.Standard)
@@ -638,9 +656,14 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                     throw new ArgumentException("The sandbox image reference must be pinned to ImageDigest.", nameof(options));
             }
 
-            if (HardenedRuntimes.Contains(options.Runtime))
+            if (ETL_SQL.Core.Security.HardenedOciRuntimes.IsAllowed(options.Runtime))
                 throw new ArgumentException("Standard sandbox mode cannot use a Hardened runtime.", nameof(options));
         }
+        if (options.HostCounterSampleInterval <= TimeSpan.Zero)
+            throw new ArgumentException("The sandbox counter sample interval must be positive.", nameof(options));
+        if (options.HostCounterGracePeriod < options.HostCounterSampleInterval)
+            throw new ArgumentException(
+                "The sandbox counter grace period must be at least the sample interval.", nameof(options));
         if (!Path.IsPathFullyQualified(options.SessionRoot))
             throw new ArgumentException("The sandbox session root must be absolute.", nameof(options));
         if (!Path.IsPathFullyQualified(options.MachineKeyRoot))
@@ -655,7 +678,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
         DockerSandboxExecutionOptions options,
         ISandboxCommandRunner commands,
         string containerName,
-        TimeSpan maxDuration,
+        SandboxResourceLimits limits,
         SandboxProviderEvidence evidence) : ISandboxAttempt
     {
         public SandboxProviderEvidence Evidence { get; } = evidence;
@@ -663,34 +686,169 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
         public async Task<SandboxExecutionOutcome> RunAsync(CancellationToken cancellationToken)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(maxDuration);
+            timeout.CancelAfter(limits.MaxDuration);
+            using var sampling = new CancellationTokenSource();
+            var counters = new HostCounters();
+            var clock = Stopwatch.StartNew();
+            var sampler = SampleHostCountersAsync(counters, clock, sampling.Token);
             try
             {
-                var result = await commands.RunAsync(
-                    options.DockerExecutable, ["start", "--attach", containerName], timeout.Token);
+                SandboxCommandResult result;
+                try
+                {
+                    result = await commands.RunAsync(
+                        options.DockerExecutable, ["start", "--attach", containerName], timeout.Token);
+                }
+                finally
+                {
+                    counters.End(clock.Elapsed);
+                    await sampling.CancelAsync();
+                    await sampler;
+                }
+
                 var parsed = ProcessJobExecutor.ParseResult(
-                    result.ExitCode, result.StandardOutput, result.StandardError, 0, 0);
+                    result.ExitCode, result.StandardOutput, result.StandardError, 0, 0, out var envelopeRead);
+                if (!parsed.CountersAvailable)
+                {
+                    parsed = await EnrichMissingEnvelopeFailureAsync(parsed, result.ExitCode);
+                }
+
+                // SA31: CPU and peak memory are what the host measured, never the engine's own claim;
+                // the envelope keeps only engine-internal counters (rows, spill bytes).
+                parsed = WithHostCounters(parsed, counters);
+
+                // Success is the container's exit code, not only the envelope's claim (ParseResult
+                // already discards an envelope that contradicts the exit code).
                 return new SandboxExecutionOutcome(
-                    parsed.Success ? SandboxTerminalStatus.Succeeded : SandboxTerminalStatus.Failed,
+                    parsed.Success && result.ExitCode == 0 ? SandboxTerminalStatus.Succeeded : SandboxTerminalStatus.Failed,
                     result.ExitCode,
                     parsed.ErrorMessage,
-                    parsed);
+                    parsed)
+                {
+                    EnvelopeRead = envelopeRead,
+                };
             }
             catch (OperationCanceledException)
             {
+                var wasCancelled = cancellationToken.IsCancellationRequested;
+                var message = wasCancelled
+                    ? "Sandbox execution was cancelled."
+                    : "Sandbox execution exceeded its server-owned duration limit.";
                 return new SandboxExecutionOutcome(
-                    cancellationToken.IsCancellationRequested
+                    wasCancelled
                         ? SandboxTerminalStatus.Cancelled
                         : SandboxTerminalStatus.Failed,
                     null,
-                    cancellationToken.IsCancellationRequested
-                        ? "Sandbox execution was cancelled."
-                        : "Sandbox execution exceeded its server-owned duration limit.",
-                    new ScriptExecutionResult(false, 0,
-                        cancellationToken.IsCancellationRequested
-                            ? "Sandbox execution was cancelled."
-                            : "Sandbox execution exceeded its server-owned duration limit."));
+                    message,
+                    WithHostCounters(
+                        new ScriptExecutionResult(
+                            false,
+                            0,
+                            message,
+                            WasCancelled: wasCancelled,
+                            CountersAvailable: false),
+                        counters));
             }
+        }
+
+        /// <summary>
+        /// Puts the host's measurements on <paramref name="result"/>. Time at the end of the run that
+        /// no successful read covers, beyond the grace period, is charged at the profile's limits:
+        /// <c>MaxCpuCores</c> for every unread second and <c>MaxMemoryBytes</c> as the peak. The
+        /// cgroup counters are cumulative, so a gap between two successful reads loses nothing;
+        /// only the unread tail can hide usage.
+        /// </summary>
+        private ScriptExecutionResult WithHostCounters(ScriptExecutionResult result, HostCounters counters)
+        {
+            var unread = counters.UnreadTail(options.HostCounterGracePeriod);
+            SandboxCounterObservability.RecordUnread(unread);
+            if (unread <= TimeSpan.Zero)
+            {
+                return result with
+                {
+                    CpuTimeSeconds = counters.CpuMicroseconds / 1_000_000d,
+                    PeakMemoryBytes = counters.PeakMemoryBytes
+                };
+            }
+
+            Trace.TraceWarning(
+                "Sandbox {0}: no counter read covered the last {1:F1} s; charging it at the profile limits.",
+                containerName, unread.TotalSeconds);
+            return result with
+            {
+                CpuTimeSeconds = counters.CpuMicroseconds / 1_000_000d + unread.TotalSeconds * limits.MaxCpuCores,
+                PeakMemoryBytes = Math.Max(counters.PeakMemoryBytes, limits.MaxMemoryBytes)
+            };
+        }
+
+        /// <summary>
+        /// Reads the container's cgroup v2 counters until the run ends. The files are kernel-maintained
+        /// and the root and <c>/sys</c> are read-only, so tenant code cannot rewrite them. A sample that
+        /// fails (the container has exited, or the runtime exposes no cgroup v2 files) is skipped.
+        /// </summary>
+        private async Task SampleHostCountersAsync(HostCounters counters, Stopwatch clock, CancellationToken stop)
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(options.HostCounterSampleInterval, stop);
+                    // The counters a read returns are at least as fresh as the moment it was sent.
+                    var sentAt = clock.Elapsed;
+                    var sample = await commands.RunAsync(
+                        options.DockerExecutable,
+                        ["exec", containerName, "cat", "/sys/fs/cgroup/cpu.stat",
+                         "/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.peak"],
+                        stop);
+                    var measured = counters.Observe(sample.StandardOutput, sentAt);
+                    SandboxCounterObservability.RecordSample(measured);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    // Any failed read, of any kind, is only a missed read: the run's outcome must
+                    // never depend on the sampler, and the unread tail is charged fail-closed.
+                    SandboxCounterObservability.RecordSample(measured: false);
+                    System.Diagnostics.Trace.TraceWarning("Sandbox counter sample failed: {0}", ex.GetType().Name);
+                }
+            }
+        }
+
+        private async Task<ScriptExecutionResult> EnrichMissingEnvelopeFailureAsync(
+            ScriptExecutionResult parsed,
+            int exitCode)
+        {
+            try
+            {
+                var inspect = await commands.RunAsync(
+                    options.DockerExecutable,
+                    ["inspect", "--format", "{{.State.OOMKilled}}|{{.State.ExitCode}}", containerName],
+                    CancellationToken.None);
+                if (inspect.ExitCode == 0 && !string.IsNullOrWhiteSpace(inspect.StandardOutput))
+                {
+                    var parts = inspect.StandardOutput.Trim().Split('|', 2);
+                    if (parts.Length >= 1 && bool.TryParse(parts[0], out var oomKilled) && oomKilled)
+                    {
+                        var oomMessage = $"Sandbox execution was terminated by out-of-memory kill (exit {exitCode}).";
+                        return parsed with
+                        {
+                            Success = false,
+                            ErrorMessage = oomMessage,
+                            CountersAvailable = false
+                        };
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+            {
+                // Preserve original exit-code diagnostic when inspect is unavailable in unit doubles or after removal.
+                System.Diagnostics.Trace.TraceWarning("Sandbox inspect after missing envelope failed: {0}", ex.GetType().Name);
+            }
+
+            return parsed;
         }
 
         public async Task DestroyAsync(CancellationToken cancellationToken)
@@ -704,6 +862,87 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                 options.DockerExecutable, ["inspect", containerName], cancellationToken);
             if (!IsContainerAbsent(inspect))
                 throw new InvalidOperationException("Sandbox removal did not prove runtime detachment.");
+        }
+    }
+}
+
+/// <summary>The largest host-observed cgroup counters of one sandbox attempt.</summary>
+internal sealed class HostCounters
+{
+    private long _cpuMicroseconds;
+    private long _peakMemoryBytes;
+    private long _lastMeasuredTicks;
+    private long _endTicks = -1;
+
+    public long CpuMicroseconds => Interlocked.Read(ref _cpuMicroseconds);
+    public long PeakMemoryBytes => Interlocked.Read(ref _peakMemoryBytes);
+
+    /// <summary>Records when the run ended, measured on the same clock as the reads.</summary>
+    public void End(TimeSpan elapsed) => Interlocked.Exchange(ref _endTicks, elapsed.Ticks);
+
+    /// <summary>
+    /// The end of the run that no successful CPU read covered, less <paramref name="grace"/>. A run
+    /// with no successful read is unread from its start.
+    /// </summary>
+    public TimeSpan UnreadTail(TimeSpan grace)
+    {
+        var end = Interlocked.Read(ref _endTicks);
+        if (end < 0) return TimeSpan.Zero;
+        var unread = TimeSpan.FromTicks(end - Interlocked.Read(ref _lastMeasuredTicks)) - grace;
+        return unread > TimeSpan.Zero ? unread : TimeSpan.Zero;
+    }
+
+    /// <summary>
+    /// Observes one read sent at <paramref name="sentAt"/>. It covers the run up to that moment only
+    /// when it carried both CPU usage and a memory value; a read missing either does not, so the
+    /// fail-closed charge still applies to the dimension it lacked.
+    /// </summary>
+    public bool Observe(string output, TimeSpan sentAt)
+    {
+        var measured = Observe(output);
+        if (measured) Raise(ref _lastMeasuredTicks, sentAt.Ticks);
+        return measured;
+    }
+
+    /// <summary>
+    /// Parses <c>cat cpu.stat memory.current memory.peak</c>: <c>usage_usec N</c> from cpu.stat, and
+    /// bare numbers from the memory files, the largest of which is the peak. A partial read (an
+    /// older kernel without <c>memory.peak</c>) still counts what it holds; anything else is ignored.
+    /// </summary>
+    public bool Observe(string output)
+    {
+        var cpuRead = false;
+        var memoryRead = false;
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (line.StartsWith("usage_usec ", StringComparison.Ordinal))
+            {
+                if (long.TryParse(line.AsSpan("usage_usec ".Length), System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out var usec))
+                {
+                    Raise(ref _cpuMicroseconds, usec);
+                    cpuRead = true;
+                }
+            }
+            else if (long.TryParse(line, System.Globalization.NumberStyles.None,
+                         System.Globalization.CultureInfo.InvariantCulture, out var bytes))
+            {
+                Raise(ref _peakMemoryBytes, bytes);
+                memoryRead = true;
+            }
+        }
+
+        return cpuRead && memoryRead;
+    }
+
+    private static void Raise(ref long field, long value)
+    {
+        var current = Interlocked.Read(ref field);
+        while (value > current)
+        {
+            var seen = Interlocked.CompareExchange(ref field, value, current);
+            if (seen == current) return;
+            current = seen;
         }
     }
 }

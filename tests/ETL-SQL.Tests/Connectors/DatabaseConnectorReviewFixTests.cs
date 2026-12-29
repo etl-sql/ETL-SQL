@@ -257,6 +257,14 @@ public sealed class DatabaseConnectorReviewFixTests
     }
 
     [Fact]
+    public async Task OdbcConnector_GetProceduresWithAMalformedString_IsAnExecutionException()
+    {
+        // Used to return an empty list, so a broken connection looked like a database with no procedures.
+        await Assert.ThrowsAsync<ExecutionException>(() =>
+            new OdbcConnector().GetProceduresAsync(Context().Object, "invalid"));
+    }
+
+    [Fact]
     public async Task PostgresConnector_GetProceduresWithAMalformedString_IsAnExecutionException()
     {
         await Assert.ThrowsAsync<ExecutionException>(() =>
@@ -460,5 +468,123 @@ public sealed class DatabaseConnectorReviewFixTests
     {
         Assert.Equal(1800, ETL_SQL.Connectors.Shared.DataWarehouseTimeouts.DefaultSeconds(Context().Object));
         Assert.Equal(1800, ETL_SQL.Connectors.Shared.DataWarehouseTimeouts.DefaultSeconds(null));
+    }
+
+    // ── #494: ODBC markers in comments and in the quoting of the database behind the driver ──
+
+    [Theory]
+    [InlineData("SELECT a -- it's ? or @p1\nFROM t WHERE x = ")]
+    [InlineData("SELECT a /* it's ? or @p1 */ FROM t WHERE x = ")]
+    [InlineData("SELECT a AS \"it's ? or @p1\" FROM t WHERE x = ")]
+    [InlineData("SELECT a AS [it's ? or @p1] FROM t WHERE x = ")]
+    [InlineData("SELECT a AS `it's ? or @p1` FROM t WHERE x = ")]
+    [InlineData("SELECT 'it''s ? or @p1' FROM t WHERE x = ")]
+    public void Odbc_AMarkerOutsideTheCode_NeitherShiftsNorSuppressesAValue(string before)
+    {
+        foreach (var (marker, value) in new[] { ("?", "zero"), ("?2", "one"), ("@p1", "one") })
+        {
+            var (sql, values) = OdbcDataSource.BindPositionally(before + marker, ["zero", "one"]);
+
+            Assert.Equal(before + "?", sql);
+            Assert.Equal([value], values);
+        }
+    }
+
+    [Theory]
+    [InlineData("SELECT 1")]
+    [InlineData("SELECT 1 -- @p0 and ?")]
+    [InlineData("SELECT '?', '@p0'")]
+    public void Odbc_AValueThatNoMarkerUses_IsNotAttached(string text)
+    {
+        var (sql, values) = OdbcDataSource.BindPositionally(text, ["zero"]);
+
+        Assert.Equal(text, sql);
+        Assert.Empty(values);
+    }
+
+    [Fact]
+    public void Odbc_RepeatedAndUnorderedMarkers_BindInOrderOfUse()
+    {
+        var (sql, values) = OdbcDataSource.BindPositionally(
+            "SELECT ?3, ?, @p0, ?3, ? /* it's */ -- it's\n, @p2", ["a", "b", "c"]);
+
+        Assert.Equal("SELECT ?, ?, ?, ?, ? /* it's */ -- it's\n, ?", sql);
+        Assert.Equal(["c", "a", "a", "c", "b", "c"], values);
+    }
+
+    [Theory]
+    [InlineData("MySQL", @"SELECT 'it\'s ?2', # it's ?2")]
+    [InlineData("MariaDB", @"SELECT 'it\'s ?2', # it's ?2")]
+    [InlineData("PostgreSQL", "SELECT $$it's ?2$$, E'it\\'s ?2', /* a /* b */ it's ?2 */")]
+    [InlineData("Microsoft SQL Server", "SELECT [it's ?2], /* a /* b */ it's ?2 */")]
+    [InlineData("Oracle", "SELECT q'[it's ?2]', nq'[it's ?2]',")]
+    [InlineData("Snowflake", "SELECT $$it's ?2$$, // it's ?2")]
+    [InlineData("Google BigQuery", "SELECT \"\"\"it's \"?2\" \"\"\", # it's ?2")]
+    [InlineData("SQLite", "SELECT `it's ?2`, [it's ?2],")]
+    [InlineData("ACCESS", "SELECT `it's ?2`, [it's ?2],")]
+    [InlineData("", "SELECT `it's ?2`, [it's ?2],")]
+    public void Odbc_UsesTheQuotingOfTheDatabaseBehindTheDriver(string product, string before)
+    {
+        var (sql, values) = OdbcDataSource.BindPositionally(before + "\n?1", ["zero", "one"], OdbcDataSource.ScannerDialect(product));
+
+        Assert.Equal(before + "\n?", sql);
+        Assert.Equal(["zero"], values);
+    }
+
+    [Fact]
+    public void Odbc_AMarkerInAPostgresArraySubscript_IsBound()
+    {
+        var (sql, values) = OdbcDataSource.BindPositionally("SELECT a[?1]", [2], OdbcDataSource.ScannerDialect("PostgreSQL"));
+
+        Assert.Equal("SELECT a[?]", sql);
+        Assert.Equal([2], values);
+    }
+
+    [Theory]
+    [InlineData("SELECT ?, ?", "bare marker number 2")]
+    [InlineData("SELECT ?2", "marker ?2")]
+    [InlineData("SELECT @p1", "marker @p1")]
+    [InlineData("SELECT @p99999999999", "@p99999999999")]
+    public void Odbc_AMarkerWithoutAValue_IsAnErrorThatNamesIt(string sql, string named)
+    {
+        var ex = Assert.Throws<ExecutionException>(() => OdbcDataSource.BindPositionally(sql, ["zero"]));
+
+        Assert.Contains(named, ex.Message);
+    }
+
+    // ── #497: Neo4j markers without a value ──
+
+    [Theory]
+    [InlineData("RETURN ?0", "?0 is not valid")]
+    [InlineData("RETURN ?3", "?3 has no value: WITH supplies 2 values")]
+    [InlineData("RETURN ?, ?, ?", "bare marker number 3 has no value: WITH supplies 2 values")]
+    [InlineData("RETURN ?99999999999", "?99999999999 is not valid")]
+    [Trait("CompatBreak", "0.24")]
+    public void Neo4j_AMarkerWithoutAValue_IsAnErrorThatNamesIt(string cypher, string message)
+    {
+        var ex = Assert.Throws<ExecutionException>(
+            () => Neo4jDataSource.RewritePositionalParameters(cypher, [1m, 2m], []));
+
+        Assert.Contains(message, ex.Message);
+    }
+
+    [Fact]
+    public void Neo4j_WithoutValues_SendsTheQueryAsWritten()
+    {
+        var bound = new Dictionary<string, object?>();
+
+        Assert.Equal("RETURN ?, ?1", Neo4jDataSource.RewritePositionalParameters("RETURN ?, ?1", [], bound));
+        Assert.Empty(bound);
+    }
+
+    [Fact]
+    public void Neo4j_ARelationshipWithoutADirection_IsNotAComment()
+    {
+        var bound = new Dictionary<string, object?>();
+
+        Assert.Equal("MATCH (a {id: $p2})--(b {id: $p1}) RETURN b // -- it's ?",
+            Neo4jDataSource.RewritePositionalParameters("MATCH (a {id: ?2})--(b {id: ?1}) RETURN b // -- it's ?", [1m, 2m], bound));
+        Assert.Equal(1m, bound["p1"]);
+        Assert.Equal(2m, bound["p2"]);
     }
 }

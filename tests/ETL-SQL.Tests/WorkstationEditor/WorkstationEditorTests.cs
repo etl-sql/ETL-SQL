@@ -440,6 +440,50 @@ public sealed class WorkstationEditorTests
         Assert.Equal(HttpStatusCode.OK, authenticatedResponse.StatusCode);
     }
 
+    /// <summary>
+    /// The parser recovers from a syntax error by skipping the broken statement, so a parse can
+    /// succeed with a visual missing. Desktop Studio adopted that design and the canvas dropped the
+    /// visual the author was typing in; the canvas must keep the last valid design instead. The
+    /// route now reports the error the way the Portal's does, and returns no design to adopt.
+    /// Found by the ST60 failure-and-repair journey.
+    /// </summary>
+    [Fact]
+    public async Task DesignerParse_ReportsARecoveredSyntaxErrorInsteadOfADesignMissingAVisual()
+    {
+        using var temp = new TempWorkspace();
+        await using var app = WorkstationEditorApp.Create([], new WorkstationEditorOptions(
+            temp.Root, null, 0, false, "test-token"));
+        await app.StartAsync();
+        using var client = new HttpClient { BaseAddress = new Uri(WorkstationEditorApp.GetListeningUrl(app)) };
+
+        async Task<System.Text.Json.JsonElement> ParseAsync(string script)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/designer/parse")
+            {
+                Content = JsonContent.Create(new { script }),
+            };
+            request.Headers.Add("X-ETLSQL-EDITOR-TOKEN", "test-token");
+            using var response = await client.SendAsync(request);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).Clone();
+        }
+
+        const string valid = """
+            SELECT 'Hardware' AS Category, 10 AS Total INTO #t;
+            CREATE VISUAL price_list AS TABLE (SOURCE = #t, TITLE = 'Price list');
+            CREATE VISUAL category_totals AS BAR (SOURCE = #t, MAPPINGS (X = Category, Y = Total));
+            CREATE PAGE [Main] AS DASHBOARD (LAYOUT (STRUCTURE = 'A B', MAP ('A' = price_list, 'B' = category_totals)));
+            """;
+        var parsed = await ParseAsync(valid);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, parsed.GetProperty("error").ValueKind);
+
+        var broken = await ParseAsync(valid.Replace("CREATE VISUAL category_totals", "OOPS CREATE VISUAL category_totals", StringComparison.Ordinal));
+        Assert.StartsWith("Line 3", broken.GetProperty("error").GetString());
+        var visuals = broken.GetProperty("designState").GetProperty("pages").EnumerateArray()
+            .SelectMany(page => page.GetProperty("visuals").EnumerateArray());
+        Assert.Empty(visuals);
+    }
+
     [Fact]
     public async Task ConnectorSchema_ReturnsMockDbFromTheDesktopHostRegistry()
     {

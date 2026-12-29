@@ -1,6 +1,7 @@
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -28,24 +29,27 @@ public class ThrowStatementHandler : IStatementHandler
 
         if (stmt.Message == null && stmt.ErrorNumber == null && stmt.State == null)
         {
-            // Bare THROW; (re-throw)
-            if (context.LastError != null)
+            // Bare THROW; re-raises the error the enclosing CATCH block is handling (GitHub #163).
+            // LastError cannot serve: every statement clears it for @@ERROR, this THROW included,
+            // so it was always empty here. TRY/CATCH keeps the handled error in ActiveException
+            // and restores the outer one when the CATCH block ends.
+            if (context.ActiveException is { } caught)
             {
                 throw new ExecutionException(
-                    context.LastError.Message,
+                    caught.Message ?? defaultMessage,
                     null,
-                    context.LastError.Line,
+                    caught.Line,
                     0,
-                    context.LastError.Number,
-                    context.LastError.Severity,
-                    context.LastError.State);
+                    caught.Number,
+                    caught.Severity,
+                    caught.State);
             }
             throw new ExecutionException(defaultMessage);
         }
 
-        int number = stmt.ErrorNumber != null ? Convert.ToInt32(await context.EvaluateValue(stmt.ErrorNumber, new Row())) : 50000;
+        int number = stmt.ErrorNumber != null ? Convert.ToInt32(await context.EvaluateOperand(stmt.ErrorNumber, new Row())) : 50000;
         string message = stmt.Message != null ? (await context.EvaluateValue(stmt.Message, new Row()))?.ToString() ?? defaultMessage : defaultMessage;
-        int state = stmt.State != null ? Convert.ToInt32(await context.EvaluateValue(stmt.State, new Row())) : 1;
+        int state = stmt.State != null ? Convert.ToInt32(await context.EvaluateOperand(stmt.State, new Row())) : 1;
 
         throw new ExecutionException(message, null, 0, 0, number, 16, state);
     }

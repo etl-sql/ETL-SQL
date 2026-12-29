@@ -44,7 +44,7 @@ namespace ETL_SQL.Tests.Orchestration
             var engineLoggerMock = new Mock<IEngineLogger>();
             var securityService = new SecurityService(engineLoggerMock.Object);
             var config = new ConfigurationBuilder().Build();
-            var sessionStateManager = new SessionStateManager(engineLoggerMock.Object, securityService, config, new SqliteSessionMetadataStoreFactory());
+            var sessionStateManager = new SessionStateManager(engineLoggerMock.Object, config, new SqliteSessionMetadataStoreFactory());
 
             services.AddSingleton(new Mock<IFunctionRegistry>().Object);
             services.AddSingleton(new Mock<ILineageTracker>().Object);
@@ -85,10 +85,9 @@ namespace ETL_SQL.Tests.Orchestration
             await evaluator.DisposeAsync();
 
             // 5. Verify the resources are free by reserving the full amount again
-            var reserveTask = bufferManager.ReserveMemoryAsync("other", 10 * 1024 * 1024);
-            var completedTask = await Task.WhenAny(reserveTask, Task.Delay(2000));
-
-            Assert.Equal(reserveTask, completedTask); // Should have completed immediately because 10MB is free now
+            // Completes at once because the 10 MB is free again; the timeout only bounds a hang.
+            using var lease = await bufferManager.ReserveMemoryAsync("other", 10 * 1024 * 1024)
+                .WaitAsync(TimeSpan.FromSeconds(2));
         }
 
         [Fact]
@@ -118,10 +117,8 @@ namespace ETL_SQL.Tests.Orchestration
             bufferManager.PruneZombies();
 
             // 5. Verify 8MB is free again
-            var reserveTask = bufferManager.ReserveMemoryAsync("other", 8 * 1024 * 1024);
-            var completedTask = await Task.WhenAny(reserveTask, Task.Delay(2000));
-
-            Assert.Equal(reserveTask, completedTask);
+            using var lease = await bufferManager.ReserveMemoryAsync("other", 8 * 1024 * 1024)
+                .WaitAsync(TimeSpan.FromSeconds(2));
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]

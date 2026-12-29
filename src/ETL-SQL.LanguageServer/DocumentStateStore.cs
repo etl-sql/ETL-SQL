@@ -113,67 +113,11 @@ namespace ETL_SQL.LSP
 
         private static IReadOnlyDictionary<string, DocumentDeclaration> BuildDeclarationIndex(Script script)
         {
-            var declarations = new Dictionary<string, DocumentDeclaration>(StringComparer.OrdinalIgnoreCase);
-            if (script.Statements == null) return declarations;
-
-            foreach (var statement in script.Statements)
-                AddDeclarations(statement, declarations);
-
+            var shared = ETL_SQL.Analysis.Services.ScriptDeclarationIndex.Build(script);
+            var declarations = new Dictionary<string, DocumentDeclaration>(shared.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var kvp in shared)
+                declarations[kvp.Key] = new DocumentDeclaration(kvp.Value.Name, kvp.Value.Line, kvp.Value.Column);
             return declarations;
-        }
-
-        private static void AddDeclarations(Statement stmt, Dictionary<string, DocumentDeclaration> declarations)
-        {
-            switch (stmt)
-            {
-                case SectionLabelStatement sls:
-                    AddDeclaration(declarations, sls.LabelName, sls.Line, sls.Column);
-                    break;
-                case DeclareStatement ds:
-                    AddDeclaration(declarations, ds.VariableName, ds.Line, ds.Column);
-                    break;
-                case CreateTableStatement cts:
-                    AddDeclaration(declarations, cts.TargetTable.TableName, cts.Line, cts.Column);
-                    break;
-                case CreateConnectionStatement ccs:
-                    AddDeclaration(declarations, ccs.ConnectionName, ccs.Line, ccs.Column);
-                    break;
-                case ForStatement fs:
-                    AddDeclaration(declarations, fs.VariableName, fs.Line, fs.Column);
-                    AddDeclarations(fs.Body, declarations);
-                    break;
-                case ForeachStatement fes:
-                    AddDeclaration(declarations, fes.VariableName, fes.Line, fes.Column);
-                    AddDeclarations(fes.Body, declarations);
-                    break;
-                case BlockStatement block:
-                    foreach (var child in block.Statements)
-                        AddDeclarations(child, declarations);
-                    break;
-                case IfStatement ifStmt:
-                    AddDeclarations(ifStmt.IfBody, declarations);
-                    if (ifStmt.ElseIfClauses != null)
-                    {
-                        foreach (var elseIf in ifStmt.ElseIfClauses)
-                            AddDeclarations(elseIf.Body, declarations);
-                    }
-                    if (ifStmt.ElseBody != null)
-                        AddDeclarations(ifStmt.ElseBody, declarations);
-                    break;
-                case WhileStatement whileStmt:
-                    AddDeclarations(whileStmt.Body, declarations);
-                    break;
-                case TryCatchStatement tryCatch:
-                    AddDeclarations(tryCatch.TryBody, declarations);
-                    AddDeclarations(tryCatch.CatchBody, declarations);
-                    break;
-            }
-        }
-
-        private static void AddDeclaration(Dictionary<string, DocumentDeclaration> declarations, string name, int line, int column)
-        {
-            if (string.IsNullOrWhiteSpace(name)) return;
-            declarations.TryAdd(name, new DocumentDeclaration(name, line, column));
         }
     }
 

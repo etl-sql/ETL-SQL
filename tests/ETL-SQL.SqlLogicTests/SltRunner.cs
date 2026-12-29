@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Runtime;
 using System.Security.Cryptography;
@@ -10,6 +11,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Connectors;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Execution;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Functions;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
@@ -26,7 +28,7 @@ using Xunit;
 
 namespace ETL_SQL.SqlLogicTests
 {
-    public class SltRunner : IDisposable
+    public partial class SltRunner : IDisposable
     {
         private static readonly long TotalSystemMemoryBytes = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
         private const double MemoryGuardFraction = 0.75;
@@ -34,7 +36,7 @@ namespace ETL_SQL.SqlLogicTests
         private static int _instanceCounter;
 
         private readonly ILogger _logger;
-        private readonly Evaluator _evaluator;
+        private Evaluator _evaluator;
         private readonly int _instanceId = System.Threading.Interlocked.Increment(ref _instanceCounter);
         private int _queryCount;
 
@@ -51,8 +53,50 @@ namespace ETL_SQL.SqlLogicTests
         /// </summary>
         public static long QueriesSpilled => System.Threading.Interlocked.Read(ref _queriesSpilled);
 
+        private static long _columnStoredTables;
+
+        /// <summary>Tables that <see cref="UseColumnStorage"/> stored by column.</summary>
+        public static long ColumnStoredTables => System.Threading.Interlocked.Read(ref _columnStoredTables);
+
+        /// <summary>
+        /// Stores the corpus tables by column where the engine can. It does that only for a table whose name starts
+        /// with '#', and the corpus uses plain names, so without this option nearly every query reads a table that is
+        /// stored by row. COUNT(DISTINCT x) is in the corpus, and still returned one row per input row for a
+        /// column-stored table (#346).
+        /// </summary>
+        public bool UseColumnStorage { get; set; } =
+            Environment.GetEnvironmentVariable("ETL_SQL_SLT_COLUMN_STORAGE") == "1";
+
+        /// <summary>Where the file comes from. Imported files use the result format of their own project.</summary>
+        internal SltSource Source { get; set; }
+
+        /// <summary>Prints text in an integer column the way SQLite does. For files imported from SQLite only.</summary>
+        internal bool UseSqliteFormat => Source == SltSource.Sqlite;
+
+        /// <summary>The number of queries that needed <see cref="UseSqliteFormat"/>.</summary>
+        internal int TextAsIntegerQueries { get; private set; }
+
+        private Mock<ExecutePushdownStatementHandler> _pushdown = null!;
+
+        /// <summary>
+        /// The corpus tests ETL-SQL, not a database behind it. Fails unless every table is held by the engine itself and
+        /// no query was handed to a connector.
+        /// </summary>
+        public void AssertRanInEngine()
+        {
+            var elsewhere = _evaluator.Connections
+                .Where(c => c.Key != "slt" && c.Value is not IEngineLocalDataSource)
+                .Select(c => $"{c.Key} ({c.Value.GetType().Name})").ToList();
+            if (elsewhere.Count > 0)
+                throw new InvalidOperationException($"These tables are not held by the engine: {string.Join(", ", elsewhere)}.");
+            if (_pushdown.Invocations.Any(call => call.Method.Name.StartsWith("Execute", StringComparison.Ordinal)))
+                throw new InvalidOperationException("A query was handed to a connector.");
+        }
+
         public static void ResetSpillCoverage()
         {
+            System.Threading.Interlocked.Exchange(ref _columnStoredTables, 0);
+            System.Threading.Interlocked.Exchange(ref _sessionsReopened, 0);
             System.Threading.Interlocked.Exchange(ref _queriesRun, 0);
             System.Threading.Interlocked.Exchange(ref _queriesSpilled, 0);
         }
@@ -136,15 +180,16 @@ SET TELEMETRY = OFF;";
                 // Inside the try: a statement that does not parse is a failed statement too.
                 var tokens = new Lexer(record.Sql).Tokenize();
                 var script = new Parser(tokens, record.Sql).Parse();
+                if (UseSavedSession) await ReopenSessionBeforeAsync(script, record.Sql, isQueryLike);
                 var spilledBefore = _evaluator.Telemetry?.TotalSpilledBytes ?? 0;
-                await _evaluator.Evaluate(script, cts.Token);
+                await EvaluateAsync(script, cts.Token);
 
                 if (isQueryLike)
                 {
                     System.Threading.Interlocked.Increment(ref _queriesRun);
                     if ((_evaluator.Telemetry?.TotalSpilledBytes ?? 0) > spilledBefore)
                         System.Threading.Interlocked.Increment(ref _queriesSpilled);
-                    VerifyResults(record, _evaluator.LastResult);
+                    VerifyResults(record, _evaluator.LastResult, script);
                 }
 
                 // Clear results to prevent memory accumulation during long test runs
@@ -220,7 +265,10 @@ SET TELEMETRY = OFF;";
                         {
                             System.IO.File.AppendAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "slt_failure_debug.log"), $"Debug logging failed: {debugEx.Message}\n");
                         }
-                        catch { }
+                        catch (System.IO.IOException logEx)
+                        {
+                            Console.Error.WriteLine($"The SLT failure log can't be written: {logEx.Message}");
+                        }
                     }
                     throw new Exception($"Line {record.LineNumber}: Statement failed: {ex.Message}", ex);
                 }
@@ -231,6 +279,34 @@ SET TELEMETRY = OFF;";
                 throw new Exception($"Line {record.LineNumber}: Expected failure, but statement succeeded. SQL: {record.Sql}");
             if (record.ExpectedError != null && !failure.Message.Contains(record.ExpectedError, StringComparison.OrdinalIgnoreCase))
                 throw new Exception($"Line {record.LineNumber}: Expected an error containing '{record.ExpectedError}', got: {failure.Message}", failure);
+        }
+
+        /// <summary>
+        /// With <see cref="UseColumnStorage"/>, creates a table under a '#' name, so that the engine itself chooses its
+        /// storage, and then gives it the name that the corpus uses.
+        /// </summary>
+        private async Task EvaluateAsync(Script script, System.Threading.CancellationToken token)
+        {
+            if (!UseColumnStorage
+                || script.Statements is not [CreateTableStatement { TargetTable: { ConnectionName: null } target } create]
+                || target.TableName.StartsWith('#')
+                || _evaluator.Connections.ContainsKey(target.TableName))
+            {
+                await _evaluator.Evaluate(script, token);
+                if (UseColumnStorage)
+                    foreach (var made in script.Statements.OfType<CreateTableStatement>())
+                        if (_evaluator.Connections.TryGetValue(made.TargetTable.TableName, out var source) && source is AppendOnlyColumnDataSource)
+                            System.Threading.Interlocked.Increment(ref _columnStoredTables);
+                return;
+            }
+
+            var name = target.TableName;
+            var renamed = new CreateTableStatement(new TableReference("#" + name), create.IfNotExists, create.Columns) { OrReplace = create.OrReplace };
+            renamed.TableConstraints.AddRange(create.TableConstraints);
+            await _evaluator.Evaluate(script with { Statements = [renamed] }, token);
+            if (!_evaluator.Connections.Remove("#" + name, out var table)) return;
+            _evaluator.Connections[name] = table;
+            if (table is AppendOnlyColumnDataSource) System.Threading.Interlocked.Increment(ref _columnStoredTables);
         }
 
         private void ThrowIfMemoryExceeded()
@@ -262,7 +338,7 @@ SET TELEMETRY = OFF;";
                 // otherwise all share one "unknown" log and overwrite each other -- the same
                 // collision this per-file naming exists to remove.
                 var name = CurrentFile != null
-                    ? System.IO.Path.GetFileNameWithoutExtension(CurrentFile)
+                    ? $"{System.IO.Path.GetFileNameWithoutExtension(CurrentFile)}-{_instanceId}"
                     : $"unnamed-{_instanceId}";
                 return System.IO.Path.Combine(
                     AppDomain.CurrentDomain.BaseDirectory, $"slt_progress.{name}.log");
@@ -285,7 +361,10 @@ SET TELEMETRY = OFF;";
                 // separate means every worker's last statement is still on disk to compare.
                 System.IO.File.WriteAllText(ProgressFilePath, prefix + Environment.NewLine);
             }
-            catch { }
+            catch (System.IO.IOException ex)
+            {
+                Console.Error.WriteLine($"The SLT progress file can't be written: {ex.Message}");
+            }
 
             // Every 50 queries also emit memory stats so you can spot the spike.
             if (_queryCount % 50 == 0)
@@ -303,8 +382,10 @@ SET TELEMETRY = OFF;";
         private static readonly Regex _hashPattern =
             new(@"^(\d+) values hashing to ([0-9a-f]+)$", RegexOptions.Compiled);
 
-        private void VerifyResults(SltRecord record, DataTable? actual)
+        private void VerifyResults(SltRecord record, DataTable? actual, Script script)
         {
+            if (record.ExpectedClrTypes != null)
+                SltRuntimeTypes.Verify(record.ExpectedClrTypes, actual, record.LineNumber);
             var expectedTrimmed = (record.ExpectedResult ?? "").Trim('\r', '\n');
 
             if (actual == null)
@@ -314,8 +395,26 @@ SET TELEMETRY = OFF;";
                 return;
             }
 
+            if (Source is SltSource.DuckDb or SltSource.DataFusion && !_hashPattern.IsMatch(expectedTrimmed))
+            {
+                var hasOrder = script.Statements.LastOrDefault() switch
+                {
+                    SelectStatement select => select.OrderBy is { Count: > 0 } || select.OrderByAll,
+                    SetOperationStatement set => set.Tail is { } tail && (tail.OrderBy is { Count: > 0 } || tail.OrderByAll),
+                    _ => true
+                };
+                if (SltImportedFormat.Compare(Source, record, actual, hasOrder) is { } problem)
+                    throw new Exception($"Line {record.LineNumber}: {problem}");
+                return;
+            }
+
+            // Without a code for each column, the values of a wrong number of columns could still match.
+            if (!UseSqliteFormat && !string.IsNullOrEmpty(record.ColumnTypes) && record.ColumnTypes.Length != actual.ColumnNames.Count)
+                throw new Exception($"Line {record.LineNumber}: The query returns {actual.ColumnNames.Count} column(s), but the record has {record.ColumnTypes.Length} result code(s): {record.ColumnTypes}.");
+
             // Build rows as string arrays using SLT-canonical formatting
             var rows = new List<string[]>();
+            var textAsInteger = false;
             foreach (var r in actual.Rows)
             {
                 var rowVals = new string[actual.ColumnNames.Count];
@@ -326,10 +425,22 @@ SET TELEMETRY = OFF;";
                     {
                         typeChar = char.ToUpperInvariant(record.ColumnTypes[c]);
                     }
-                    rowVals[c] = FormatSltValue(r[c], typeChar);
+                    if (UseSqliteFormat && typeChar == 'I' && r[c] is string text
+                        && !decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+                    {
+                        rowVals[c] = SqliteCorpus.TextAsInteger(text);
+                        textAsInteger = true;
+                    }
+                    else
+                    {
+                        if (!UseSqliteFormat && typeChar == 'I' && HasFraction(r[c]))
+                            throw new Exception($"Line {record.LineNumber}: Column {c + 1} has a fraction, which result code I would hide: {r[c]}. Use D, R or T.");
+                        rowVals[c] = FormatSltValue(r[c], typeChar);
+                    }
                 }
                 rows.Add(rowVals);
             }
+            if (textAsInteger) TextAsIntegerQueries++;
 
             // Softened type checking validation (SQLite dynamically typed tests)
             // No strict assertions since dynamic types are expected in the SLT corpus.
@@ -380,6 +491,14 @@ SET TELEMETRY = OFF;";
             }
         }
 
+        private static bool HasFraction(object? value) => value switch
+        {
+            decimal number => number != decimal.Truncate(number),
+            double number => double.IsFinite(number) && number != Math.Truncate(number),
+            float number => float.IsFinite(number) && number != MathF.Truncate(number),
+            _ => false
+        };
+
         /// <summary>
         /// Formats one result value the way the record's column type asks for. A value the type
         /// cannot hold is a failure, not a zero: `I` and `R` used to turn any text that was not a
@@ -387,11 +506,17 @@ SET TELEMETRY = OFF;";
         /// </summary>
         internal static string FormatSltValue(object? value, char typeChar)
         {
+            // Numeric binary rejection, case folding and unknown-code rejection were approved
+            // by the Product Owner on 2026-12-14 in #238.
+            typeChar = char.ToUpperInvariant(typeChar);
+            if (!"IRDT".Contains(typeChar) || (value is byte[] && typeChar != 'T'))
+                throw new FormatException($"Unsupported value or result code '{typeChar}'.");
             if (value == null || value == DBNull.Value) return "NULL";
             if (value is byte[] bytes)
                 return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
 
-            if (typeChar is 'I' or 'R')
+            if (typeChar is 'I' or 'D') return FormatExact(value, typeChar);
+            if (typeChar == 'R')
             {
                 double d = value switch
                 {
@@ -409,9 +534,7 @@ SET TELEMETRY = OFF;";
                 if (double.IsNaN(d)) return "NaN";
                 if (double.IsPositiveInfinity(d)) return "Inf";
                 if (double.IsNegativeInfinity(d)) return "-Inf";
-                return typeChar == 'I'
-                    ? ((long)Math.Truncate(d)).ToString(System.Globalization.CultureInfo.InvariantCulture)
-                    : d.ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
+                return d.ToString("F3", CultureInfo.InvariantCulture);
             }
 
             if (value is bool bv) return bv ? "1" : "0";
@@ -421,6 +544,42 @@ SET TELEMETRY = OFF;";
                 return ((long)wd).ToString(System.Globalization.CultureInfo.InvariantCulture);
             // The engine's invariant text, so a raw date or number reads the same on every host.
             return ETL_SQL.Core.Data.TypeConverter.ToInvariantText(value) ?? "NULL";
+        }
+
+        private static string FormatExact(object value, char code)
+        {
+            var culture = CultureInfo.InvariantCulture;
+            if (value is double or float)
+            {
+                var number = Convert.ToDouble(value, culture);
+                if (double.IsNaN(number)) return "NaN";
+                if (double.IsInfinity(number)) return number < 0 ? "-Inf" : "Inf";
+                if (number == 0) return "0";
+                if (code == 'D') return ((IFormattable)value).ToString("R", culture);
+                return new System.Numerics.BigInteger(number).ToString(culture);
+            }
+            if (value is bool flag) return flag ? "1" : "0";
+            if (value is decimal dec)
+                return (code == 'I' ? decimal.Truncate(dec) : dec).ToString(culture);
+            if (value is byte or sbyte or short or ushort or int or uint or long or ulong)
+                return ((IFormattable)value).ToString(null, culture);
+
+            var text = ETL_SQL.Core.Data.TypeConverter.ToInvariantText(value) ?? "";
+            if (text is "NaN" or "Inf" or "-Inf") return text;
+            // Check scale and mantissa before parsing. Decimal.TryParse alone may round.
+            var match = Regex.Match(text, @"\A[+-]?(?<whole>[0-9]*)(?:\.(?<fraction>[0-9]*))?(?:[eE](?<exponent>[+-]?[0-9]+))?\z",
+                RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+            var fraction = match.Groups["fraction"].Value;
+            var digits = match.Groups["whole"].Value + fraction;
+            var exponent = match.Groups["exponent"];
+            int power = 0;
+            if (!match.Success || digits.Length == 0 ||
+                (exponent.Success && !int.TryParse(exponent.Value, NumberStyles.AllowLeadingSign, culture, out power)) ||
+                (long)fraction.Length - power > 28 ||
+                !decimal.TryParse(digits, NumberStyles.None, culture, out _) ||
+                !decimal.TryParse(text, NumberStyles.Float, culture, out decimal parsed))
+                throw new FormatException($"Column type '{code}' received a non-numeric value '{text}' or inexact decimal.");
+            return (code == 'I' ? decimal.Truncate(parsed) : parsed).ToString(culture);
         }
 
         private static double ParseNumber(object value, char typeChar)
@@ -439,20 +598,26 @@ SET TELEMETRY = OFF;";
             return BitConverter.ToString(hash).Replace("-", "").ToLower();
         }
 
-        private Evaluator CreateEvaluator(ILogger l)
+        internal static ETL_SQL.Engine.Functions.FunctionRegistry Functions()
         {
-            var services = new ServiceCollection();
-
-            var security = new SecurityService(l) { IsTestMode = true };
             var registry = new ETL_SQL.Engine.Functions.FunctionRegistry();
             FileFunctions.Register(registry);
             StandardFunctions.Register(registry);
             JsonFunctions.Register(registry);
             XmlFunctions.Register(registry);
             FuzzyFunctions.Register(registry);
+            return registry;
+        }
 
-            var tracker = new Mock<ILineageTracker>();
-            tracker.Setup(t => t.GlobalMetadata).Returns(new System.Collections.Concurrent.ConcurrentDictionary<string, string>());
+        private Evaluator CreateEvaluator(ILogger l)
+        {
+            var services = new ServiceCollection();
+
+            var security = new SecurityService(l) { IsTestMode = true };
+            var registry = Functions();
+
+            // The real tracker: SELECT INTO reads what it returns, so with a mock no suite could run SELECT INTO.
+            ILineageTracker tracker = new LineageTracker(l);
 
             var docker = new Mock<IDockerManager>();
             var sessions = new Mock<ISessionStateManager>();
@@ -460,7 +625,7 @@ SET TELEMETRY = OFF;";
             // fails closed. Derive one per session so a reopened session reads its own extents.
             sessions.Setup(m => m.GetSpillKey(It.IsAny<string>()))
                 .Returns((string id) => SHA256.HashData(Encoding.UTF8.GetBytes("slt-spill:" + id)));
-            var pushdown = new Mock<ExecutePushdownStatementHandler>(l);
+            var pushdown = _pushdown = new Mock<ExecutePushdownStatementHandler>(l);
             var bufferManager = new Mock<IBufferManager>();
 
             var connectors = new ConnectorRegistry();
@@ -477,33 +642,39 @@ SET TELEMETRY = OFF;";
             services.AddSingleton(l);
             services.AddSingleton(security);
             services.AddSingleton<IFunctionRegistry>(registry);
-            services.AddSingleton(tracker.Object);
+            services.AddSingleton(tracker);
             services.AddSingleton(docker.Object);
-            services.AddSingleton<ISessionStateManager>(sessions.Object);
+            ISessionStateManager sessionManager = UseSavedSession ? Sessions(l, security, configuration) : sessions.Object;
+            services.AddSingleton(sessionManager);
             services.AddSingleton(pushdown.Object);
             services.AddSingleton(bufferManager.Object);
             services.AddSingleton<IConnectorRegistry>(connectors);
-
-            var serviceProvider = services.BuildServiceProvider();
 
             // Every handler the engine ships, as the hosts register them. A hand-written list of 26
             // had drifted from the engine's 67, so a corpus statement of any other kind failed as
             // "no handler" instead of being tested. A handler whose services this runner does not
             // provide is named in UnavailableHandlers, which SltRunnerHandlerTests pins.
-            var handlers = new List<IStatementHandler>();
+            // They are services, because each branch of PARALLEL asks the provider for its own handlers.
+            using var available = services.BuildServiceProvider();
             var unavailable = new List<string>();
             foreach (var type in typeof(DeclareStatementHandler).Assembly.GetTypes()
                 .Where(t => typeof(IStatementHandler).IsAssignableFrom(t) && !t.IsInterface && !t.IsAbstract)
                 .OrderBy(t => t.FullName, StringComparer.Ordinal))
             {
-                if (type == typeof(ExecutePushdownStatementHandler)) { handlers.Add(pushdown.Object); continue; }
-                try { handlers.Add((IStatementHandler)ActivatorUtilities.CreateInstance(serviceProvider, type)); }
+                if (type == typeof(ExecutePushdownStatementHandler)) { services.AddSingleton<IStatementHandler>(pushdown.Object); continue; }
+                try
+                {
+                    ActivatorUtilities.CreateInstance(available, type);
+                    services.AddTransient(provider => (IStatementHandler)ActivatorUtilities.CreateInstance(provider, type));
+                }
                 catch (InvalidOperationException) { unavailable.Add(type.Name); }
             }
             UnavailableHandlers = unavailable;
 
-            var evaluator = new Evaluator(handlers, serviceProvider, registry, tracker.Object, docker.Object, connectors, sessions.Object, security, l, new ETL_SQL.Core.Metadata.LanguageHelpRegistry(), new EvaluatorComponentRegistry());
+            var serviceProvider = services.BuildServiceProvider();
+            var evaluator = new Evaluator(serviceProvider.GetServices<IStatementHandler>(), serviceProvider, registry, tracker, docker.Object, connectors, sessionManager, security, l, new ETL_SQL.Core.Metadata.LanguageHelpRegistry(), new EvaluatorComponentRegistry());
             evaluator.IsPersistentSession = false;
+            if (UseSavedSession) KeepInSession(evaluator);
             return evaluator;
         }
 
@@ -539,6 +710,7 @@ SET TELEMETRY = OFF;";
         public void Dispose()
         {
             _evaluator.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            if (System.IO.Directory.Exists(_sessionFolder)) System.IO.Directory.Delete(_sessionFolder, recursive: true);
         }
     }
 }

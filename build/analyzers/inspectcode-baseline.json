@@ -1,0 +1,2366 @@
+{
+  "schemaVersion": 1,
+  "tool": "JetBrains ReSharper Command Line Tools 2026.3.0.2",
+  "total": 471,
+  "counts": {
+    "UnusedMember.Global": 341,
+    "UnusedType.Global": 130
+  },
+  "findings": [
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Analysis/Linting/Grammar/GrammarStateTree.cs",
+      "message": "Property 'StartNodes' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Analysis/Linting/ILintRule.cs",
+      "message": "Property 'Description' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Analysis/Linting/Rules/PageLayoutValidationRule.cs",
+      "message": "Class 'PageLayoutValidationRule' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Analysis/Linting/Rules/SchemaValidationRule.cs",
+      "message": "Constructor 'SchemaValidationRule' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.App/App/Admin/PortalAdminClient.cs",
+      "message": "Enum member 'Success' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.App/App/Portability/TenantChunkedContentImport.cs",
+      "message": "Method 'ForUnboundTarget' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.App/App/Portability/TenantChunkedContentImport.cs",
+      "message": "Property 'Count' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Connectors.Cloud/AzureBlobConnector.cs",
+      "message": "Method 'GetTablesAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Connectors.Files/Excel/ExcelDataSource.cs",
+      "message": "Method 'GetViewsAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Connectors.Remote/SftpConnector.cs",
+      "message": "Constructor 'SftpConnector' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Ast.cs",
+      "message": "Accessor 'Metadata.set' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Ast.cs",
+      "message": "Accessor 'Options.set' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Ast.cs",
+      "message": "Constructor 'DeclareStatement' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Ast.cs",
+      "message": "Property 'DerivedFromDescriptions' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Ast.cs",
+      "message": "Property 'Description' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Ast.cs",
+      "message": "Property 'LeadingTrivia' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Ast.cs",
+      "message": "Property 'TrailingTrivia' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/CliContext.cs",
+      "message": "Property 'DocsVal' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/CliContext.cs",
+      "message": "Property 'IsGenerateMode' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Common/ILoggerService.cs",
+      "message": "Method 'InitializeAppLogger' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Common/JsonExtractor.cs",
+      "message": "Method 'GetColumnsAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Common/LogSanitizer.cs",
+      "message": "Method 'Clean' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Common/LruCache.cs",
+      "message": "Method 'Set' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/ColumnBatchAdapter.cs",
+      "message": "Method 'ToDataTable' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/ColumnBatchPartitioning.cs",
+      "message": "Property 'AllocatedBytes' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/DatabaseConnectors.cs",
+      "message": "Method 'GetAllConnectorFunctions' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/DatabaseConnectors.cs",
+      "message": "Method 'GetAllConnectorKeywords' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/DatabaseConnectors.cs",
+      "message": "Method 'GetAllConnectorOptionValues' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/DataModel.cs",
+      "message": "Method 'CloneWithSchema' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/DataSources.cs",
+      "message": "Method 'ExistsAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/DataSources.cs",
+      "message": "Method 'Lookup' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/DataSources.cs",
+      "message": "Method 'ValidateRow' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/IJobHistoryStore.cs",
+      "message": "Property 'HasResumeSession' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/InMemoryTableIndex.cs",
+      "message": "Method 'SetIndex' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/InMemoryTableIndex.cs",
+      "message": "Method 'TryGetIndex' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/SessionState.cs",
+      "message": "Property 'CreatedAt' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/SessionState.cs",
+      "message": "Property 'LastModifiedAt' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/SessionState.cs",
+      "message": "Property 'LastScriptSource' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/SessionState.cs",
+      "message": "Property 'OwnerMachine' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Data/SessionState.cs",
+      "message": "Property 'OwnerUser' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Execution/IOperationLedger.cs",
+      "message": "Enum member 'Failed' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Execution/IOperationLedger.cs",
+      "message": "Enum member 'Started' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Execution/IOperationLedger.cs",
+      "message": "Property 'ErrorMessage' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Execution/IOperationLedger.cs",
+      "message": "Property 'ExitCode' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Execution/IOperationLedger.cs",
+      "message": "Property 'OperationId' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Execution/IOperationLedger.cs",
+      "message": "Property 'OperationType' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Formatting/AstSerializer.cs",
+      "message": "Method 'Format' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/ConnectionCatalog.cs",
+      "message": "Property 'ProtectionScope' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/ConnectorPolicyAuthorizer.cs",
+      "message": "Property 'AuthorizationFailure' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/FileSystemPolicyAuthorizer.cs",
+      "message": "Property 'AuthorizationFailure' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/GatewayOperationProtocol.cs",
+      "message": "Enum member 'Grpc' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/GatewayOperationProtocol.cs",
+      "message": "Enum member 'WebSocket' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/GatewayOperationProtocol.cs",
+      "message": "Property 'OperationId' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Core/Governance/GatewayOperationProtocol.cs",
+      "message": "Enum 'GatewayTransport' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/GovernancePolicyDecision.cs",
+      "message": "Method 'Allowed' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/GovernancePolicyScope.cs",
+      "message": "Enum member 'Orchestrator' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/GovernancePolicyScope.cs",
+      "message": "Enum member 'Portal' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/GovernancePolicyScope.cs",
+      "message": "Enum member 'Storage' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/GovernancePolicyValueKind.cs",
+      "message": "Enum member 'Path' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/GovernancePolicyValueKind.cs",
+      "message": "Enum member 'SecretReference' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/GovernancePolicyValueKind.cs",
+      "message": "Enum member 'Uri' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/IGatewayOutcomeStore.cs",
+      "message": "Method 'Validate' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/InfrastructureEgressFence.cs",
+      "message": "Method 'UseExemptionsForScope' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/OrganizationPolicyDocument.cs",
+      "message": "Enum member 'TrustedOrchestrator' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/OrganizationPolicyDocument.cs",
+      "message": "Property 'SupportedSchemaVersions' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/PolicyAuthority.cs",
+      "message": "Method 'Validate' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/SecurityEventContract.cs",
+      "message": "Enum member 'CapabilityAccessed' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Governance/SecurityEventRuntime.cs",
+      "message": "Property 'Decision' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Hosted/HostedClientContracts.cs",
+      "message": "Constant 'DesktopStudioDefault' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Hosted/HostedClientContracts.cs",
+      "message": "Constant 'VsCode' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/IExecutionContext.cs",
+      "message": "Accessor 'MaxFileOperations.get' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/IExecutionContext.cs",
+      "message": "Accessor 'Parameters.set' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/IExecutionContext.cs",
+      "message": "Accessor 'TelemetryEnabled.get' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/IExecutionContext.cs",
+      "message": "Method 'FunctionExists' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/IExecutionContext.cs",
+      "message": "Method 'ProcedureExists' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/IExecutionContext.cs",
+      "message": "Method 'ResolveIdentifier' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/IExecutionContext.cs",
+      "message": "Property 'QueryContext' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/IExecutionContext.cs",
+      "message": "Property 'TransactionContext' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/IFileSystem.cs",
+      "message": "Method 'GetDirectories' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/IFileSystem.cs",
+      "message": "Method 'GetFiles' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/IFileSystem.cs",
+      "message": "Method 'ReadAllText' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/IMetadataManager.cs",
+      "message": "Method 'ClearCache' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/LineageTracker.cs",
+      "message": "Constructor 'LineageEntry' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/LineageTracker.cs",
+      "message": "Method 'GetOperation' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/LineageTracker.cs",
+      "message": "Method 'GetTarget' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Multitenancy/TenantId.cs",
+      "message": "Property 'IsEmpty' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Multitenancy/TenantMeteringLedger.cs",
+      "message": "Enum member 'Api' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Multitenancy/TenantMeteringLedger.cs",
+      "message": "Enum member 'Directory' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Multitenancy/TenantMeteringLedger.cs",
+      "message": "Enum member 'Export' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Multitenancy/TenantMeteringLedger.cs",
+      "message": "Enum member 'File' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Multitenancy/TenantMeteringLedger.cs",
+      "message": "Enum member 'Interactive' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Multitenancy/TenantMeteringLedger.cs",
+      "message": "Enum member 'Messaging' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Multitenancy/TenantMeteringLedger.cs",
+      "message": "Enum member 'Refresh' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Multitenancy/TenantMeteringLedger.cs",
+      "message": "Enum member 'Support' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Multitenancy/TenantMeteringLedger.cs",
+      "message": "Enum member 'Warehouse' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/Components/ExtensionParser.cs",
+      "message": "Method 'ParseVerifyFileIntegrity' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/Components/PortalParser.cs",
+      "message": "Method 'ParseShowPortal' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/StatementParser.cs",
+      "message": "Method 'CaptureRawBlock' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/StatementParser.cs",
+      "message": "Method 'ParseForeignKeyReference' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'ACOS' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'ACTIVE_DIRECTORY' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'ASCII' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'ASIN' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'ATAN' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'ATAN2' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'BACK' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'BIGQUERY' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'BINARY_CHECKSUM' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'CHAR_LENGTH' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'CHARACTER_LENGTH' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'CHECKSUM' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'COS' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'CSV' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'DATA_SOURCE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'DATABASE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'DATALENGTH' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'DATETIMEFROMPARTS' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'DATETIMEOFFSETSFROMPARTS' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'DELETE_EXTRA' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'EXCLUDE_FROM_PRINT' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'EXPECTED_HASH' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'FIELDTERMINATOR' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'FIRSTROW' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'FROM_ENCODING' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'HASH_FILE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'HASHBYTES' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'HISTORY' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'INTERVAL' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'KAFKA' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'KEEP_TOGETHER' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'LIMIT_TYPE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'LIMIT_VALUE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'MARGINS' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'MAXERRORS' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'MOCKDB' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'MONGODB' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'MSSQL' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'NEWID' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'NEWSEQUENTIALID' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'OCTET_LENGTH' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'ODBC' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'ORACLE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'PAGE_BREAK_AFTER' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'PAGE_BREAK_BEFORE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'PAGE_LAYOUT' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'PAGE_SIZE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'PATINDEX' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'PDF' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'POSTGRES' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'PRINT_LAYOUT' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'QUOTENAME' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'RANDOM_DECIMAL' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'RANDOM_INT' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'RANDOM' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'RECIPIENTS' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'REPLICATE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'ROWTERMINATOR' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'S3' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'SEQUENCE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'SHAREPOINT' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'SIN' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'SNOWFLAKE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'SQLITE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'STR' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'STRING_ESCAPE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'STRING_SPLIT' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'STUFF' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'TAB' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'TAN' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'TIMEFROMPARTS' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'TO_ENCODING' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'TO_STR' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'TRANSLATE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'TRUNC' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'UNICODE' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'UNIT' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Parser/TokenType.cs",
+      "message": "Enum member 'UNITS' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Portability/SharedBackupSurface.cs",
+      "message": "Enum member 'Rebuild' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Portability/SharedBackupSurface.cs",
+      "message": "Enum member 'RestoreDisabled' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Portability/TenantPortabilityInventory.cs",
+      "message": "Enum member 'Failed' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Portability/TenantPortabilityInventory.cs",
+      "message": "Enum member 'Redacted' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Portability/TenantPortabilityInventory.cs",
+      "message": "Enum member 'Skipped' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Reliability/ProviderNeutralFaultCertification.cs",
+      "message": "Enum member 'AfterAuthorityCheck' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Reliability/ProviderNeutralFaultCertification.cs",
+      "message": "Property 'HitCount' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/ReportAst.cs",
+      "message": "Method 'FieldList' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Reporting/DetailSurfaceContract.cs",
+      "message": "Enum member 'Warning' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Security/KeyMaterialEnvelope.cs",
+      "message": "Method 'ProtectAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Security/KeyMaterialEnvelope.cs",
+      "message": "Method 'UnprotectAsync' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Core/Security/KeyMaterialEnvelope.cs",
+      "message": "Class 'KeyMaterialEnvelope' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/SecurityService.cs",
+      "message": "Method 'ExecuteInternalAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/SecurityService.cs",
+      "message": "Method 'SanitizeUsePasswordForSave' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Services/LanguageService.cs",
+      "message": "Enum member 'Snippet' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Spill/ISpillStore.cs",
+      "message": "Property 'ChunkName' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Core/StatementSqlEqualityComparer.cs",
+      "message": "Class 'StatementSqlEqualityComparer' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Core/Storage/IObjectStore.cs",
+      "message": "Property 'Unconditional' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Engines/JoinEngine.cs",
+      "message": "Method 'GetJoinRows' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Engines/JoinEngine.cs",
+      "message": "Method 'GetJoinRowsAsyncEnumerable' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Engines/JoinKey.cs",
+      "message": "Property 'Kind' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Engines/MemoryGovernor.cs",
+      "message": "Property 'Enabled' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Engines/RowPacker.cs",
+      "message": "Method 'PackInto' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Engines/SortKey.cs",
+      "message": "Property 'RawObject' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.cs",
+      "message": "Method 'EvaluateDelete' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.cs",
+      "message": "Method 'EvaluateUpdate' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.cs",
+      "message": "Property 'MetricsReporter' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.cs",
+      "message": "Property 'Options' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.cs",
+      "message": "Property 'ProcedureExecutor' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.cs",
+      "message": "Property 'QueryCompiler' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.Expressions.cs",
+      "message": "Method 'MathOp' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.Telemetry.cs",
+      "message": "Accessor 'IsProfiling.set' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.Telemetry.cs",
+      "message": "Property 'AggregateExpansionRatio' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.Telemetry.cs",
+      "message": "Property 'AggregateGroupsCount' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.Telemetry.cs",
+      "message": "Property 'PartitionsCount' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.Telemetry.cs",
+      "message": "Property 'ProfileMetrics' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.Telemetry.cs",
+      "message": "Property 'RowsProcessed' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.Variables.cs",
+      "message": "Method 'EvaluateCreateFunction' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Evaluator.Variables.cs",
+      "message": "Method 'EvaluateCreateProcedure' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/EvaluatorOptions.cs",
+      "message": "Property 'DisplayExecuteTree' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/EvaluatorOptions.cs",
+      "message": "Property 'MaxMessages' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/EvaluatorOptions.cs",
+      "message": "Property 'ReuseLoopNodes' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/ExecuteTreeVisualizer.cs",
+      "message": "Method 'SetDisplayEnabled' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Functions/TextCleaningEngine.cs",
+      "message": "Constant 'DefaultRulesSpec' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/AlterPortalSubscriptionHandler.cs",
+      "message": "Class 'AlterPortalSubscriptionHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/AlterReportObjectStatementHandler.cs",
+      "message": "Class 'AlterReportObjectStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/AlterTableStatementHandler.cs",
+      "message": "Class 'AlterTableStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/AssertStatementHandler.cs",
+      "message": "Class 'AssertStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/AssertTableStatementHandler.cs",
+      "message": "Class 'AssertTableStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/BeginTransactionStatementHandler.cs",
+      "message": "Class 'BeginTransactionStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/BreakStatementHandler.cs",
+      "message": "Class 'BreakStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/BulkInsertStatementHandler.cs",
+      "message": "Class 'BulkInsertStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/BundleStatementHandlers.cs",
+      "message": "Class 'ExportScriptStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/BundleStatementHandlers.cs",
+      "message": "Class 'PublishBundleStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/BundleStatementHandlers.cs",
+      "message": "Class 'ValidateBundleStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ClearSessionStatementHandler.cs",
+      "message": "Class 'ClearSessionStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/CommitTransactionStatementHandler.cs",
+      "message": "Class 'CommitTransactionStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/CompareDatasetsStatementHandler.cs",
+      "message": "Class 'CompareDatasetsStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ContinueStatementHandler.cs",
+      "message": "Class 'ContinueStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ConvertFileEncodingStatementHandler.cs",
+      "message": "Class 'ConvertFileEncodingStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/CreateBindingStatementHandler.cs",
+      "message": "Class 'CreateBindingStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/CreateFunctionStatementHandler.cs",
+      "message": "Class 'CreateFunctionStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/CreateIndexStatementHandler.cs",
+      "message": "Class 'CreateIndexStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/CreateLineageStatementHandler.cs",
+      "message": "Class 'CreateLineageStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/CreatePgpKeyPairStatementHandler.cs",
+      "message": "Class 'CreatePgpKeyPairStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/CreatePortalSubscriptionHandler.cs",
+      "message": "Class 'CreatePortalSubscriptionHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/CreateProcedureStatementHandler.cs",
+      "message": "Class 'CreateProcedureStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/CreateSetsStatementHandler.cs",
+      "message": "Class 'CreateSetsStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/CreateTagStatementHandler.cs",
+      "message": "Class 'CreateTagStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/CreateTemplateStatementHandler.cs",
+      "message": "Class 'CreateTemplateStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/CreateViewStatementHandler.cs",
+      "message": "Class 'CreateViewStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/DeleteLineageStatementHandler.cs",
+      "message": "Class 'DeleteLineageStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/DeleteStatementHandler.cs",
+      "message": "Class 'DeleteStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/DeleteTagStatementHandler.cs",
+      "message": "Class 'DeleteTagStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/DirectoryOperationStatementHandler.cs",
+      "message": "Class 'DirectoryOperationStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/DockerStatementHandler.cs",
+      "message": "Class 'DockerStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/DropFunctionStatementHandler.cs",
+      "message": "Class 'DropFunctionStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/DropIndexStatementHandler.cs",
+      "message": "Class 'DropIndexStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/DropProcedureStatementHandler.cs",
+      "message": "Class 'DropProcedureStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/DropSetsStatementHandler.cs",
+      "message": "Class 'DropSetsStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/DropTableStatementHandler.cs",
+      "message": "Class 'DropTableStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/DropViewStatementHandler.cs",
+      "message": "Class 'DropViewStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ExecStatementHandler.cs",
+      "message": "Class 'ExecStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ExecuteRemoteBlockStatementHandler.cs",
+      "message": "Class 'ExecuteRemoteBlockStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ExecuteStatementHandler.cs",
+      "message": "Class 'ExecuteStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ExpectSchemaStatementHandler.cs",
+      "message": "Class 'ExpectSchemaStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ExportDatasetStatementHandler.cs",
+      "message": "Class 'ExportDatasetStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ForStatementHandler.cs",
+      "message": "Class 'ForStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/GenerateCalendarStatementHandler.cs",
+      "message": "Class 'GenerateCalendarStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/GotoStatementHandler.cs",
+      "message": "Class 'GotoStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/GrantBindingStatementHandler.cs",
+      "message": "Class 'GrantBindingStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/HelpStatementHandler.cs",
+      "message": "Class 'HelpStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/IfStatementHandler.cs",
+      "message": "Class 'IfStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/KillJobStatementHandler.cs",
+      "message": "Class 'KillJobStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/LineageStatementHandler.cs",
+      "message": "Class 'LineageStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/LintStatementHandler.cs",
+      "message": "Class 'LintStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/MergeFilesStatementHandler.cs",
+      "message": "Class 'MergeFilesStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/MergeStatementHandler.cs",
+      "message": "Class 'MergeStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ParallelForStatementHandler.cs",
+      "message": "Class 'ParallelForStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/PublishDatasetStatementHandler.cs",
+      "message": "Class 'PublishDatasetStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/RaiseErrorStatementHandler.cs",
+      "message": "Class 'RaiseErrorStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/RefreshDatasetStatementHandler.cs",
+      "message": "Class 'RefreshDatasetStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ReindexStatementHandler.cs",
+      "message": "Class 'ReindexStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ReplayQuarantineStatementHandler.cs",
+      "message": "Class 'ReplayQuarantineStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/RequireVersionStatementHandler.cs",
+      "message": "Class 'RequireVersionStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ReturnStatementHandler.cs",
+      "message": "Class 'ReturnStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/RevokeBindingStatementHandler.cs",
+      "message": "Class 'RevokeBindingStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/RollbackTransactionStatementHandler.cs",
+      "message": "Class 'RollbackTransactionStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/RunScriptStatementHandler.cs",
+      "message": "Class 'RunScriptStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/SectionLabelStatementHandler.cs",
+      "message": "Class 'SectionLabelStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/SetAllowPlaintextSecretsStatementHandler.cs",
+      "message": "Class 'SetAllowPlaintextSecretsStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/SetDateFormatHandler.cs",
+      "message": "Class 'SetDateFormatHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/SetPersistStatementHandler.cs",
+      "message": "Class 'SetPersistStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/SetSavePolicyStatementHandlers.cs",
+      "message": "Class 'SetConnectionEncryptionStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/SetSavePolicyStatementHandlers.cs",
+      "message": "Class 'SetNoSaveConnectionStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/SetSavePolicyStatementHandlers.cs",
+      "message": "Class 'SetNoSaveSensitiveStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/SetScriptHashPolicyHandler.cs",
+      "message": "Class 'SetScriptHashPolicyHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/SetSecurityOverrideStatementHandler.cs",
+      "message": "Class 'SetSecurityOverrideStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/SetShowPasswordStatementHandler.cs",
+      "message": "Class 'SetShowPasswordStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/SetTemplatePathStatementHandler.cs",
+      "message": "Class 'SetTemplatePathStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/SetWeekStartDayHandler.cs",
+      "message": "Class 'SetWeekStartDayHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowBundleStatementHandlers.cs",
+      "message": "Class 'ShowBundleDependenciesStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowBundleStatementHandlers.cs",
+      "message": "Class 'ShowBundleFilesStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowBundleStatementHandlers.cs",
+      "message": "Class 'ShowBundleVersionsStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowBundleStatementHandlers.cs",
+      "message": "Class 'ShowPublishedBundlesStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowConnectionConfigStatementHandler.cs",
+      "message": "Class 'ShowConnectionConfigStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowConnectionsStatementHandler.cs",
+      "message": "Class 'ShowConnectionsStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowDataQualityRulesStatementHandler.cs",
+      "message": "Class 'ShowDataQualityRulesStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowHostMetricsStatementHandler.cs",
+      "message": "Class 'ShowHostMetricsStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowJobHistoryStatementHandler.cs",
+      "message": "Class 'ShowJobHistoryStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowJobsStatementHandler.cs",
+      "message": "Class 'ShowJobsStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowJobStateStatementHandler.cs",
+      "message": "Class 'ShowJobStateStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowLineageHistoryStatementHandler.cs",
+      "message": "Class 'ShowLineageHistoryForJobStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowLineageHistoryStatementHandler.cs",
+      "message": "Class 'ShowLineageHistoryForMissingTagsStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowLineageHistoryStatementHandler.cs",
+      "message": "Class 'ShowLineageHistoryForTableStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowLineageHistoryStatementHandler.cs",
+      "message": "Class 'ShowLineageHistoryForTagStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowLineageHistoryStatementHandler.cs",
+      "message": "Class 'ShowProtectedDataStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowLocksStatementHandler.cs",
+      "message": "Class 'ShowLocksStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowProfileStatementHandler.cs",
+      "message": "Class 'ShowProfileStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowSafeZonesStatementHandler.cs",
+      "message": "Class 'ShowSafeZonesStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowSessionsStatementHandler.cs",
+      "message": "Class 'ShowSessionsStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowTablesStatementHandler.cs",
+      "message": "Class 'ShowTablesStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowVariablesStatementHandler.cs",
+      "message": "Class 'ShowVariablesStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowVersionStatementHandler.cs",
+      "message": "Class 'ShowVersionStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ShowViewsStatementHandler.cs",
+      "message": "Class 'ShowViewsStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/SplitFileStatementHandler.cs",
+      "message": "Class 'SplitFileStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/SyncDirectoryStatementHandler.cs",
+      "message": "Class 'SyncDirectoryStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/TestConnectionStatementHandler.cs",
+      "message": "Class 'TestConnectionStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ThrowStatementHandler.cs",
+      "message": "Class 'ThrowStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ToolCatalogStatementHandlers.cs",
+      "message": "Class 'CreateToolStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/ToolCatalogStatementHandlers.cs",
+      "message": "Class 'DropToolStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/TransformStatementHandler.cs",
+      "message": "Class 'TransformStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/TruncateTableStatementHandler.cs",
+      "message": "Class 'TruncateTableStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/TryCatchStatementHandler.cs",
+      "message": "Class 'TryCatchStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/UseDatasetStatementHandler.cs",
+      "message": "Class 'UseDatasetStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/UsePasswordStatementHandler.cs",
+      "message": "Class 'UsePasswordStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/UseSetsStatementHandler.cs",
+      "message": "Class 'UseSetsStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/VerifyFileIntegrityStatementHandler.cs",
+      "message": "Class 'VerifyFileIntegrityStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/WaitForFileStatementHandler.cs",
+      "message": "Class 'WaitForFileStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Engine/Handlers/WaitForStatementHandler.cs",
+      "message": "Class 'WaitForStatementHandler' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Services/ExecutionMetricsReporter.cs",
+      "message": "Method 'Clear' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Services/ExecutionMetricsReporter.cs",
+      "message": "Property 'ProfileMetrics' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Services/SchemaManager.cs",
+      "message": "Method 'EvaluateDropConnection' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Services/SchemaManager.cs",
+      "message": "Method 'EvaluateDropFunction' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/Services/SchemaManager.cs",
+      "message": "Method 'EvaluateDropProcedure' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Engine/TransactionManager.cs",
+      "message": "Method 'RollbackTransaction' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Gateway/GatewayHost.cs",
+      "message": "Enum member 'Faulted' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Orchestrator.Service/OrchestratorObservability.cs",
+      "message": "Constant 'ServiceName' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Orchestrator/Channels/IJobChannel.cs",
+      "message": "Method 'CancelJobAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Orchestrator/Execution/JobThrottle.cs",
+      "message": "Property 'ReservedShortSlots' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Orchestrator/Execution/ProcessJobExecutor.cs",
+      "message": "Property 'UseProcessSpawning' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Orchestrator/Execution/SandboxExecutionCoordinator.cs",
+      "message": "Enum member 'Local' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Orchestrator/Execution/SandboxExecutionHosting.cs",
+      "message": "Method 'AddStandardDockerSandboxExecution' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Orchestrator/Storage/RelationalJobHistoryStore.Bundles.cs",
+      "message": "Method 'MigrateLegacyDefaultBundlesAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Orchestrator/Storage/RelationalSandboxAdmissionLedger.cs",
+      "message": "Property 'PoolId' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Portal.Data/StewardshipEntities.cs",
+      "message": "Class 'StewardshipEntityNotes' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Controllers/BrowserManifestResults.cs",
+      "message": "Method 'StoredBrowserManifest' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Portal/Data/PortalDbContextFactory.cs",
+      "message": "Class 'PortalDbContextFactory' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Models/AdminModels.cs",
+      "message": "Property 'GroupIds' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Models/AdminModels.cs",
+      "message": "Property 'UserIds' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Models/SubscriptionModels.cs",
+      "message": "Property 'SubscriptionIds' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Portal/Models/SubscriptionModels.cs",
+      "message": "Record 'CreateSmtpRequest' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Portal/Models/SubscriptionModels.cs",
+      "message": "Record 'SmtpConnectionDto' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Portal/Models/SubscriptionModels.cs",
+      "message": "Record 'UpdateSmtpRequest' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/DatasetMoveService.cs",
+      "message": "Property 'Succeeded' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/DesignerAnalysisService.cs",
+      "message": "Property 'MaxStatements' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/DisabledPortalModuleHostedService.cs",
+      "message": "Property 'ModuleName' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/DisabledPortalModuleHostedService.cs",
+      "message": "Property 'ServiceName' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/DocumentationLibraryService.cs",
+      "message": "Method 'Search' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/ExecutionJobService.cs",
+      "message": "Method 'ActiveExecutionsForTenant' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/FleetHealthAggregator.cs",
+      "message": "Method 'AggregateAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/PortalObservability.cs",
+      "message": "Constant 'ServiceName' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/PortalPathGuard.cs",
+      "message": "Method 'TryResolveDataset' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/PortalPathGuard.cs",
+      "message": "Method 'TryResolveMap' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/PortalScriptSourceControlService.cs",
+      "message": "Method 'IsBaseRevisionCurrent' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/PortalStorageUsageSampler.cs",
+      "message": "Field 'SampleInterval' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/PortalTenantJobEvidenceStore.cs",
+      "message": "Method 'GetJobStateAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/PortalTenantLineageCatalog.cs",
+      "message": "Method 'GetMissingMetadataAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/ReportScriptInspectionService.cs",
+      "message": "Method 'ReadScriptMetadataAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/ScriptDagProjectionService.cs",
+      "message": "Property 'Empty' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/SharedIdentityPartitionStore.cs",
+      "message": "Property 'TenantId' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Portal/Services/StewardshipService.cs",
+      "message": "Constant 'Glossary' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting.Contracts/ChartSpec.cs",
+      "message": "Enum member 'Interval' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting.Contracts/ChartSpec.cs",
+      "message": "Enum member 'Preserve' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting.Contracts/ColorContrast.cs",
+      "message": "Method 'CalculateLuminance' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting.Contracts/ConstrainedHtmlPolicy.cs",
+      "message": "Constant 'MaxConditionalDepth' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Authoring/DesignerScriptGenerationService.cs",
+      "message": "Method 'BuildReportStyleOptions' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Baselines/VisualCapabilityMatrix.cs",
+      "message": "Enum member 'TemporaryDependency' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Baselines/VisualCapabilityMatrix.cs",
+      "message": "Method 'ToJson' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Baselines/VisualCapabilityMatrix.cs",
+      "message": "Property 'TerminalFallbackVisualTypes' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Builders/StyleBuilder.cs",
+      "message": "Method 'BuildTooltipManifestAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/HtmlVisual/HtmlSanitizer.cs",
+      "message": "Method 'CountElementNodes' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/HtmlVisual/HtmlVisualBudgets.cs",
+      "message": "Constant 'MaxReportOutputBytes' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/HtmlVisual/HtmlVisualBudgets.cs",
+      "message": "Constant 'MaxReportOutputNodes' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/HtmlVisual/HtmlVisualBudgets.cs",
+      "message": "Constant 'MaxReportRenderWork' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/HtmlVisual/HtmlVisualBudgets.cs",
+      "message": "Property 'Maximum' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/PortalConfig.cs",
+      "message": "Property 'TenantId' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Renderers/PlotPlanTerminalRenderer.cs",
+      "message": "Method 'Sparkline' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Renderers/RendererBase.cs",
+      "message": "Method 'BuildAxisOpts' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Renderers/RendererBase.cs",
+      "message": "Method 'FormatValue' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Renderers/RendererBase.cs",
+      "message": "Method 'GetColor' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Renderers/RendererBase.cs",
+      "message": "Method 'LegendOpt' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Renderers/RendererBase.cs",
+      "message": "Method 'Serialize' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Renderers/RendererBase.cs",
+      "message": "Method 'SortXLabels' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Renderers/RendererBase.cs",
+      "message": "Method 'TitleOpt' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Renderers/RendererBase.cs",
+      "message": "Method 'ToDouble' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/ReportManifest.cs",
+      "message": "Property 'Color' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/ReportManifest.cs",
+      "message": "Property 'DesignTokens' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/ReportManifest.cs",
+      "message": "Property 'Max' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/ReportManifest.cs",
+      "message": "Property 'Min' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.Reporting/ReportManifest.cs",
+      "message": "Class 'DataBarMetaManifest' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/Semantics/ConnectedMarkResolver.cs",
+      "message": "Method 'SelectFacet' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/SnapshotPackageService.cs",
+      "message": "Method 'ToPackageKey' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.Reporting/SvgChartRenderer.cs",
+      "message": "Method 'RenderFocused' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.TUI/UI/ConsoleEditor.cs",
+      "message": "Method 'EnqueueKeys' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.TUI/UI/EditorFileHandler.cs",
+      "message": "Method 'SaveAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.TUI/UI/EditorRenderer.cs",
+      "message": "Property 'LastWidth' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.TUI/UI/ETLSuggestEngine.cs",
+      "message": "Method 'IsKeyword' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.TUI/UI/ExecuteTreeDemoRunner.cs",
+      "message": "Method 'RunDemoAsync' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.TUI/UI/ExecuteTreeDemoRunner.cs",
+      "message": "Class 'ExecuteTreeDemoRunner' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.TUI/UI/FileChangeTracker.cs",
+      "message": "Method 'Forget' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.TUI/UI/IConsoleInterface.cs",
+      "message": "Accessor 'CursorVisible.get' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.TUI/UI/IConsoleInterface.cs",
+      "message": "Method 'Clear' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.TUI/UI/IConsoleInterface.cs",
+      "message": "Method 'ReadKey' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.TUI/UI/IConsoleInterface.cs",
+      "message": "Property 'WindowHeight' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.TUI/UI/IConsoleInterface.cs",
+      "message": "Property 'WindowWidth' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.TUI/UI/ResultViewer.cs",
+      "message": "Method 'View' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "src/ETL-SQL.TUI/UI/ResultViewer.cs",
+      "message": "Class 'ResultViewer' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.TUI/UI/SidebarPanel.cs",
+      "message": "Enum member 'File' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.TUI/UI/SuggestionProviders.cs",
+      "message": "Property 'CatalogBackedConnections' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.WorkstationEditor/StudioSessionRegistry.cs",
+      "message": "Method 'FindPortAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.WorkstationEditor/StudioSessionRegistry.cs",
+      "message": "Method 'FindWorkspaceAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.WorkstationEditor/StudioSessionRegistry.cs",
+      "message": "Property 'StorageRoot' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "src/ETL-SQL.WorkstationEditor/WorkstationEditorOptions.cs",
+      "message": "Property 'LocalhostUrl' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.Portal.BrowserTests/AssistiveTranscript.cs",
+      "message": "Property 'Entries' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.Portal.BrowserTests/PortalJourneyFixture.cs",
+      "message": "Constructor 'PortalJourneyFixture' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "tests/ETL-SQL.Portal.BrowserTests/RoleJourneyTests.cs",
+      "message": "Record 'RoleExpectation' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.Portal.Tests/StudioPipelineRunTests.cs",
+      "message": "Constructor 'StudioPipelineRunFixture' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.Portal.Tests/StudioPipelineScheduleTests.cs",
+      "message": "Constructor 'StudioPipelineScheduleFixture' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.SqlLogicTests/SltParser.cs",
+      "message": "Enum member 'HashThreshold' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.SqlLogicTests/SltParser.cs",
+      "message": "Enum member 'None' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.SqlLogicTests/SltRunner.cs",
+      "message": "Accessor 'IsPersistentSession.get' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.SqlLogicTests/SltRunner.cs",
+      "message": "Accessor 'SessionId.get' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.SqlLogicTests/SltRunner.cs",
+      "message": "Accessor 'SessionRoot.get' is never used"
+    },
+    {
+      "rule": "UnusedType.Global",
+      "file": "tests/ETL-SQL.SqlLogicTests/SltTestAttributes.cs",
+      "message": "Class 'SltTheoryAttribute' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.Tests/Core/EbnfConformanceTests.cs",
+      "message": "Method 'Recognizes' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.Tests/Integration/Connectors/KafkaFixture.cs",
+      "message": "Property 'TopicName' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.Tests/Reporting/CascadingSlicers/CascadingStateTransitionExpectation.cs",
+      "message": "Enum member 'AlwaysResetToNull' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.Tests/Reporting/CascadingSlicers/CascadingStateTransitionExpectation.cs",
+      "message": "Enum member 'RetainIfEligibleElseResetToNull' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.Tests/Reporting/Conformance/RepresentativeVisualConformanceHarness.cs",
+      "message": "Method 'RenderEChartsJson' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/ETL-SQL.Tests/Scale/StreamingRowSource.cs",
+      "message": "Method 'GrpBucketVal' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'AddJobNotificationAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'AddJobScheduleAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'DeleteJobAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'DeleteNotificationAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'DeleteScheduleAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'GetJobHistoryDailyAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'GetJobNotificationsAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'GetJobSchedulesAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'GetJobStatesAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'GetNotificationAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'GetScheduleAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'ReleaseJobLeaseAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'RemoveJobNotificationAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'RemoveJobScheduleAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'SetNotificationEnabledAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'SetScheduleEnabledAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'TryAcquireJobLeaseAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'TryRenewJobLeaseAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'TryUpdateJobLastRunFencedAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'UpdateJobLastRunAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'UpdateJobScheduleRunAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/JobStoreNameAddressingTestExtensions.cs",
+      "message": "Method 'ValidateFenceTokenAsync' is never used"
+    },
+    {
+      "rule": "UnusedMember.Global",
+      "file": "tests/TestSupport/LoadAwareWait.cs",
+      "message": "Property 'BudgetScale' is never used"
+    }
+  ]
+}

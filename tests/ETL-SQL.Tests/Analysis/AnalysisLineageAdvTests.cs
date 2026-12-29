@@ -118,7 +118,7 @@ namespace ETL_SQL.Tests.Analysis
                 Assert.Contains("#Exported", content);
 
                 // Metadata verification
-                Assert.Contains("| Timestamp | Operation | Sources | Metadata |", content); // Audit log header
+                Assert.Contains("| Timestamp | Operation | Target | Sources | Metadata |", content); // Audit log header
                 Assert.Contains("owner", content);
                 Assert.Contains("chuck", content);
                 Assert.Contains("To export", content);

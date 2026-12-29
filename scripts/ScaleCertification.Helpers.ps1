@@ -257,7 +257,7 @@ function Copy-ScaleCertificationFixture {
     }
     $support = Join-Path $Destination 'support'
     New-Item -ItemType Directory -Path $support | Out-Null
-    foreach ($file in @('ScenarioResourceSampler.cs','StreamingRowSource.cs')) {
+    foreach ($file in @('ScenarioResourceSampler.cs','StreamingRowSource.cs','SpillValueCheck.cs')) {
         Copy-Item -LiteralPath (Join-Path $RepositoryRoot "tests/ETL-SQL.Tests/Scale/$file") -Destination (Join-Path $support $file)
     }
 }

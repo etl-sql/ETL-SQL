@@ -21,7 +21,7 @@ etl-sql run <script> [options]
 | `--batch-size, -b` | The size of data chunks to process in memory. |
 | `--job-name` | Identity to record this run under. Defaults to the script's file name. |
 | `--json` | Output results and messages in structured JSON format. |
-| `--log, -l` | Enable logging. Optional: specify path/directory. |
+| `--log, -l` | Directory for the script log (default: logs in the current directory). The application log always goes to Logging:AppLog:Directory. |
 | `--no-record` | Do not record this run, overriding Engine:AuditAdHocRuns. |
 | `--output-json` | Write versioned, counts-only run evidence to the specified JSON file. |
 | `--page, -pa` | Pause and page between multiple result sets in the console. |
@@ -54,9 +54,9 @@ ETL-SQL run nightly_load.etlsql --json --silent
 # Counts-only quality summary plus a versioned CI evidence artifact
 ETL-SQL run nightly_load.etlsql --quality-summary --output-json artifacts/quality.json
 
-# Persistent session — connections survive between runs
-ETL-SQL run setup_connections.etlsql --session prod-session
+# Checkpoint at each section label, then resume from the last one after a failure
 ETL-SQL run nightly_load.etlsql --session prod-session
+ETL-SQL run nightly_load.etlsql --session prod-session --resume
 
 # Live progress tree in the terminal
 ETL-SQL run heavy_transform.etlsql --progress --perf

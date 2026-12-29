@@ -12,7 +12,7 @@ public class AggregateWithoutGroupByRule : ILintRule
 
     private static readonly HashSet<string> _aggregates = new(new[]
     {
-        "COUNT", "SUM", "AVG", "MIN", "MAX", "STRING_AGG", "LIST_AGG",
+        "COUNT", "SUM", "AVG", "MIN", "MAX", "STRING_AGG", "LIST_AGG", "LISTAGG",
         "PERCENTILE_CONT", "PERCENTILE_DISC", "VAR", "VARP", "VAR_SAMP", "VAR_POP",
         "STDEV", "STDEVP", "STDDEV", "STDDEV_SAMP", "STDDEV_POP",
         "CORR", "COVAR_SAMP", "COVAR_POP", "APPROX_COUNT_DISTINCT", "MEDIAN"

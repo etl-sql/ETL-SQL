@@ -1,10 +1,13 @@
 # Data Stewardship and Lineage Impact Analysis
 
-Data stewardship in ETL-SQL is script-first: ownership, classification, and privacy metadata live directly inside `.etlsql` and `.rptsql` files as tags. As pipelines execute, the engine captures column-level lineage and writes metadata into the catalog, enabling automated gap detection, protected data discovery, and upstream/downstream impact analysis.
+Record ownership, classification, and privacy metadata as tags in `.etlsql` and `.rptsql` scripts.
+The engine captures lineage for supported operations. Inspect it in the current run, or use a
+configured catalog for cross-run metadata, asset review, and impact analysis.
 
 ---
 
-> **Applies to:** every deployment profile (Solo, Team, Enterprise, SaaS). Lineage is captured automatically by the local CLI and shared across Portal and Orchestrator environments.
+> **Applies to:** standalone sessions and managed deployments. Portal impact analysis and shared
+> history require their configured services. See [lineage persistence](../../architecture/lineage.md#4-cross-run-history-lineage-catalog).
 
 ## Script-First Stewardship Tags
 
@@ -50,7 +53,9 @@ INSERT TAG FOR TABLE #orders_curated COLUMN customer_id (
 
 ## Example 1: Finding Metadata Gaps in CI/CD
 
-Query `eng.missing_tags` to fail pre-release checks if published outputs are missing required ownership or classification metadata.
+Query `eng.missing_tags` to inspect missing ownership or classification metadata. If you need a
+CI gate, have CI assert against the result. Workspace lint and enrolled Portal publish rules
+enforce their own configured scopes.
 
 ```sql
 SELECT
@@ -66,7 +71,8 @@ LIMIT 100;
 
 ## Example 2: Auditing Protected Data (PII / PHI / PCI)
 
-Query `eng.protected_data` to locate all sensitive or restricted fields across pipelines and reports:
+Query `eng.protected_data` to review the fields identified by recorded protection or
+classification tags:
 
 ```sql
 SELECT
@@ -79,6 +85,11 @@ FROM eng.protected_data
 LIMIT 500;
 ```
 
+Use [`etl-sql scan --pii`](../../reference/cli/scan.md) for suggestions from supported source
+schemas. The scanner does not classify row values or apply tags. Review its findings and add
+appropriate tags yourself. Use [`MASK_PII`](../../reference/transform/mask_pii.md) to apply a
+selected masking method to specified columns. The tags serve as metadata.
+
 ---
 
 ## Example 3: Running Upstream and Downstream Impact Analysis
@@ -89,7 +100,7 @@ Before modifying a table schema, renaming a column, or dropping a dataset, inspe
 GET /api/catalog/impact?kind=table&name=sales.Orders&direction=downstream&depth=4
 ```
 
-The response returns all affected reports, datasets, subscriptions, and steward-owned assets.
+The response lists affected assets it can resolve from recorded catalog dependencies.
 
 ---
 

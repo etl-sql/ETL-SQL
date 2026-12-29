@@ -887,12 +887,39 @@ public static class AdvancedChartSemanticValidator
             Add(results, layerNode, message);
     }
 
+    // EM nudges conditioned LINE and zero-baseline/ribbon AREA; BAND nudges conditioned LINE only.
+    private static bool IsSupportedConnectedNudge(AdvancedChartDefinition chart, AdvancedChartLayer layer, IReadOnlyList<AdvancedChartEncoding> bindings)
+    {
+        if (chart.Coordinate.Kind != AdvancedChartCoordinateKind.Cartesian ||
+            chart.Layers.Length != 1 ||
+            chart.Facet is not null ||
+            layer.Position is not { Kind: AdvancedChartPositionKind.Nudge, Unit: AdvancedChartPositionUnit.Em or AdvancedChartPositionUnit.Band } ||
+            !string.Equals(layer.NullHandling, "GAP", StringComparison.OrdinalIgnoreCase) ||
+            !layer.Styles.Any(style => style.Name.Equals("INTERPOLATION", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(LiteralText(style.Value)?.Trim(), "LINEAR", StringComparison.OrdinalIgnoreCase)) ||
+            bindings.Any(binding => binding.Channel == AdvancedChartChannel.Color))
+            return false;
+
+        // A BAND fraction moves the path by at most one fitted plot width or height.
+        if (layer.Position.Unit == AdvancedChartPositionUnit.Band && (Math.Abs(layer.Position.X) > 1m || Math.Abs(layer.Position.Y) > 1m))
+            return false;
+        if (layer.Mark == AdvancedChartMarkKind.Line) return true;
+        if (layer.Mark != AdvancedChartMarkKind.Area || layer.Position.Unit != AdvancedChartPositionUnit.Em) return false;
+
+        var channels = bindings.Select(binding => binding.Channel).ToHashSet();
+        var isRibbon = channels.SetEquals([AdvancedChartChannel.X, AdvancedChartChannel.YStart, AdvancedChartChannel.YEnd]);
+        if (isRibbon) return layer.AreaBaseline is null;
+        return channels.SetEquals([AdvancedChartChannel.X, AdvancedChartChannel.Y]) &&
+            string.Equals(layer.AreaBaseline, "ZERO", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static void ValidateConditions(List<Diagnostic> results, AdvancedChartDefinition chart, AdvancedChartLayer layer, AstNode layerNode)
     {
         var bindings = EffectiveEncodings(chart, layer);
         var positions = bindings.Where(binding => binding.Channel != AdvancedChartChannel.Color).ToArray();
+        var connectedNudge = IsSupportedConnectedNudge(chart, layer, bindings);
         var composition = chart.Layers.Any(candidate => candidate.Mark is (AdvancedChartMarkKind.Line or AdvancedChartMarkKind.Area) && candidate.Conditions.Length > 0) &&
-            (chart.Coordinate.Kind == AdvancedChartCoordinateKind.TransposedCartesian || chart.Layers.Length > 1 || chart.Facet is not null || chart.Layers.Any(candidate => candidate.Mark is (AdvancedChartMarkKind.Line or AdvancedChartMarkKind.Area) && candidate.Conditions.Length > 0 && (candidate.Styles.Any(style => style.Name.Equals("INTERPOLATION", StringComparison.OrdinalIgnoreCase) && LiteralText(style.Value)?.Trim().ToUpperInvariant() is "SMOOTH" or "STEP_BEFORE" or "STEP_AFTER") || candidate.Conditions.Any(condition => condition.Channel is AdvancedChartConditionChannel.Size or AdvancedChartConditionChannel.Shape or AdvancedChartConditionChannel.Text) || string.Equals(candidate.NullHandling, "ZERO", StringComparison.OrdinalIgnoreCase) || EffectiveEncodings(chart, candidate).Any(binding => binding.Channel == AdvancedChartChannel.Color))));
+            (chart.Coordinate.Kind == AdvancedChartCoordinateKind.TransposedCartesian || chart.Layers.Length > 1 || chart.Facet is not null || chart.Layers.Any(candidate => candidate.Mark is (AdvancedChartMarkKind.Line or AdvancedChartMarkKind.Area) && candidate.Conditions.Length > 0 && (IsSupportedConnectedNudge(chart, candidate, EffectiveEncodings(chart, candidate)) || candidate.Styles.Any(style => style.Name.Equals("INTERPOLATION", StringComparison.OrdinalIgnoreCase) && LiteralText(style.Value)?.Trim().ToUpperInvariant() is "SMOOTH" or "STEP_BEFORE" or "STEP_AFTER") || candidate.Conditions.Any(condition => condition.Channel is AdvancedChartConditionChannel.Size or AdvancedChartConditionChannel.Shape or AdvancedChartConditionChannel.Text) || string.Equals(candidate.NullHandling, "ZERO", StringComparison.OrdinalIgnoreCase) || EffectiveEncodings(chart, candidate).Any(binding => binding.Channel == AdvancedChartChannel.Color))));
         var ribbon = layer.Mark == AdvancedChartMarkKind.Area && positions.Select(binding => binding.Channel).ToHashSet()
             .SetEquals([AdvancedChartChannel.X, AdvancedChartChannel.YStart, AdvancedChartChannel.YEnd]);
         var sharedAxes = true;
@@ -911,7 +938,7 @@ public static class AdvancedChartSemanticValidator
         var connectedLine = layer.Mark is (AdvancedChartMarkKind.Line or AdvancedChartMarkKind.Area) &&
             (layer.Mark != AdvancedChartMarkKind.Area || (ribbon ? layer.AreaBaseline is null : string.Equals(layer.AreaBaseline, "ZERO", StringComparison.OrdinalIgnoreCase))) &&
             chart.Coordinate.Kind is (AdvancedChartCoordinateKind.Cartesian or AdvancedChartCoordinateKind.TransposedCartesian) && sharedAxes &&
-            layer.Position.Kind == AdvancedChartPositionKind.Identity &&
+            (layer.Position.Kind == AdvancedChartPositionKind.Identity || connectedNudge) &&
             (string.Equals(layer.NullHandling, "GAP", StringComparison.OrdinalIgnoreCase) || string.Equals(layer.NullHandling, "CONNECT", StringComparison.OrdinalIgnoreCase) || string.Equals(layer.NullHandling, "ZERO", StringComparison.OrdinalIgnoreCase)) &&
             layer.Styles.Any(style => style.Name.Equals("INTERPOLATION", StringComparison.OrdinalIgnoreCase) &&
                 LiteralText(style.Value)?.Trim().ToUpperInvariant() is "LINEAR" or "SMOOTH" or "STEP_BEFORE" or "STEP_AFTER") &&

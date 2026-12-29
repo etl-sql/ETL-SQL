@@ -61,6 +61,13 @@ internal sealed class InstrumentedDatasetRegistry(IDatasetRegistry inner) : IDat
             return (true, (int?)null);
         });
 
+    public Task DeleteUnfinishedAsync(int datasetId, string name) =>
+        ObserveAsync("delete_unfinished", async () =>
+        {
+            await inner.DeleteUnfinishedAsync(datasetId, name).ConfigureAwait(false);
+            return (true, (int?)datasetId);
+        });
+
     public Task RegisterRefreshJobAsync(int reportId, string orchestratorJobName, string refreshInterval) =>
         ObserveAsync("register_refresh_job", async () =>
         {
@@ -84,13 +91,19 @@ internal sealed class InstrumentedDatasetRegistry(IDatasetRegistry inner) : IDat
             return (true, (int?)null);
         });
 
-    public string BuildDatasetFilePath(int datasetId, string name)
+    public string BuildDatasetFilePath(int datasetId, string name) =>
+        ObservePath(datasetId, () => inner.BuildDatasetFilePath(datasetId, name));
+
+    public string NewDatasetFilePath(int datasetId, string name) =>
+        ObservePath(datasetId, () => inner.NewDatasetFilePath(datasetId, name));
+
+    private static string ObservePath(int datasetId, Func<string> build)
     {
         var sw = Stopwatch.StartNew();
         using var activity = DatasetObservability.StartOperation("build_path");
         try
         {
-            var result = inner.BuildDatasetFilePath(datasetId, name);
+            var result = build();
             sw.Stop();
             DatasetObservability.CompleteOperation(activity, "build_path", "success", sw.ElapsedMilliseconds, datasetId);
             return result;

@@ -209,7 +209,7 @@ namespace ETL_SQL.Tests.Engine
                 CREATE TABLE #dim (Name VARCHAR(100));
                 INSERT INTO #dim (Name) VALUES ('divert');
                 import_joined_rows:
-                SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE, Name
+                SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE, #src.Name
                 INTO #clean FROM #src
                 JOIN #dim ON #src.Name = #dim.Name
                 ON FAILURE QUARANTINE TO #q;");
@@ -245,7 +245,7 @@ namespace ETL_SQL.Tests.Engine
             Assert.NotNull(row.DataQualityReplayProvenance);
             var provenance = row.DataQualityReplayProvenance!;
             Assert.Equal("#src", provenance.SourceTable);
-            Assert.Equal(1m, provenance.SourceRow["Id"]);
+            Assert.Equal(1, provenance.SourceRow["Id"]);
             Assert.Equal("match", provenance.SourceRow["Name"]);
             Assert.DoesNotContain(
                 row.GetColumnNames(),
@@ -294,6 +294,62 @@ namespace ETL_SQL.Tests.Engine
         }
 
         [Fact]
+        public async Task MissingLocalQuarantineRequiresProvisioning()
+        {
+            var eval = NewEvaluator();
+            await Seed(eval, "(NULL, 'divert')");
+            var error = await Assert.ThrowsAsync<ExecutionException>(() => Run(eval, @"
+                SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE, Name INTO #clean FROM #src
+                ON FAILURE QUARANTINE TO missing_local;"));
+            Assert.Contains("connection.table", error.Message);
+            Assert.False(eval.Connections.ContainsKey("missing_local"));
+        }
+
+        [Fact]
+        [Trait("Category", "Integration")]
+        [Trait("Connector", "POSTGRES")]
+        public async Task PostgresQuarantineCapturesAndReplays()
+        {
+            await using var postgres = new Testcontainers.PostgreSql.PostgreSqlBuilder("postgres:16-alpine").Build();
+            await postgres.StartAsync();
+            await using var db = new Npgsql.NpgsqlConnection(postgres.GetConnectionString());
+            await db.OpenAsync();
+            await using var command = db.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE intake_quarantine (
+                    id numeric, email text, __dq_rule text, __dq_column text, __dq_value text,
+                    __dq_reason text, __dq_ts timestamptz, __dq_run_id text, __dq_capture_scope text,
+                    __dq_status text, __dq_row_id text, __dq_origin_row_id text)
+                """;
+            await command.ExecuteNonQueryAsync();
+            var eval = NewEvaluator();
+            eval.Connections["pg"] = new ETL_SQL.Connectors.Postgres.PostgresDataSource(eval, postgres.GetConnectionString());
+            eval.JobName = "nightly_import";
+            eval.JobMetrics = new CapturingMetricsProvider();
+            await Run(eval, "SELECT 1 AS id, 'bad-email' AS email INTO #src;");
+            await Run(eval, """
+                import_rows:
+                SELECT id, email EXPECT MATCHES '^[^@]+@[^@]+$' ON FAILURE QUARANTINE
+                INTO #clean FROM #src ON FAILURE QUARANTINE TO pg.intake_quarantine;
+                """);
+            await using (var transaction = await db.BeginTransactionAsync())
+            {
+                command.CommandText = """
+                    UPDATE intake_quarantine SET email = 'valid@example.org', __dq_status = 'released'
+                    WHERE email = 'bad-email' AND __dq_status = 'quarantined' AND __dq_column = 'email'
+                    """;
+                Assert.Equal(1, await command.ExecuteNonQueryAsync());
+                await transaction.CommitAsync();
+            }
+            await Run(eval, "REPLAY QUARANTINE pg.intake_quarantine;");
+            Assert.Equal("replayed", Assert.Single(eval.LastResult!.Rows)["Status"]);
+            command.CommandText = "SELECT __dq_status FROM intake_quarantine";
+            Assert.Equal("replayed", await command.ExecuteScalarAsync());
+            await Run(eval, "SELECT * FROM #clean;");
+            Assert.Equal("valid@example.org", Assert.Single(eval.LastResult!.Rows)["email"]);
+        }
+
+        [Fact]
         public async Task ReplayQuarantine_ReplaysReleasedRowsFromManifest()
         {
             var provider = new CapturingMetricsProvider();
@@ -327,6 +383,50 @@ namespace ETL_SQL.Tests.Engine
             await Run(eval, "SELECT __dq_status FROM #q;");
             var quarantineRow = Assert.Single(eval.LastResult!.Rows);
             Assert.Equal(DataQualityColumns.ReplayedStatus, quarantineRow[DataQualityColumns.Status]);
+        }
+
+        [Fact]
+        public async Task ReplayQuarantine_InAPreview_TakesNoLeaseAndLeavesTheRowsReleased()
+        {
+            var provider = new CapturingMetricsProvider();
+            var eval = NewEvaluator();
+            eval.JobName = "nightly_import";
+            eval.JobMetrics = provider;
+            await Seed(eval, "(NULL, 'divert')");
+            await Run(eval, @"
+                import_rows:
+                SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE, Name
+                INTO #clean FROM #src
+                ON FAILURE QUARANTINE TO #q;");
+            await Run(eval, "UPDATE #q SET Id = 10, __dq_status = 'released' WHERE __dq_status = 'quarantined';");
+
+            await Run(eval, "SET WHAT_IF ON; REPLAY QUARANTINE #q; SET WHAT_IF OFF;");
+            Assert.Equal(0, provider.LeasesAcquired);
+
+            await Run(eval, "REPLAY QUARANTINE #q;");
+            Assert.Equal(1L, Assert.Single(eval.LastResult!.Rows)["ReleasedRows"]);
+        }
+
+        // Record 46 X-2: a run that records its effects refuses to resume from a checkpoint, but a quarantine
+        // replay is not a resume. The script asks for it and its statements run, so it works in a hosted run.
+        [Fact]
+        public async Task ReplayQuarantine_RunsWhileTheRunRecordsItsEffects()
+        {
+            var eval = NewEvaluator();
+            eval.JobName = "nightly_import";
+            eval.JobMetrics = new CapturingMetricsProvider();
+            await Seed(eval, "(NULL, 'divert')");
+            await Run(eval, @"
+                import_rows:
+                SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE, Name
+                INTO #clean FROM #src
+                ON FAILURE QUARANTINE TO #q;");
+            await Run(eval, "UPDATE #q SET Id = 10, __dq_status = 'released' WHERE __dq_status = 'quarantined';");
+
+            using (ETL_SQL.Core.Execution.Effects.MutationGuard.Attach(new ETL_SQL.Core.Execution.Effects.EffectRegister()))
+                await Run(eval, "REPLAY QUARANTINE #q;");
+
+            Assert.Equal("replayed", Assert.Single(eval.LastResult!.Rows)["Status"]);
         }
 
         [Fact]
@@ -556,7 +656,7 @@ namespace ETL_SQL.Tests.Engine
 
             // Still removed from the main output.
             var clean = Assert.Single(await ReadRows(eval, "#clean"));
-            Assert.Equal(1m, clean["Id"]);
+            Assert.Equal(1, clean["Id"]);
 
             // Still carrying the __dq_* context, so the script can act on them.
             var diverted = Assert.Single(await ReadRows(eval, "#handled"));
@@ -747,7 +847,7 @@ namespace ETL_SQL.Tests.Engine
 
             await Run(eval, "SELECT Id, Name, Region FROM #clean;");
             var cleanRow = Assert.Single(eval.LastResult!.Rows);
-            Assert.Equal(1m, cleanRow["Id"]);
+            Assert.Equal(1, cleanRow["Id"]);
             Assert.Equal("missing", cleanRow["Name"]);
             Assert.Equal("NA", cleanRow["Region"]);
         }
@@ -775,7 +875,7 @@ namespace ETL_SQL.Tests.Engine
                 CREATE TABLE #dim (Name VARCHAR(100));
                 INSERT INTO #dim (Name) VALUES ('divert');
                 import_joined_rows:
-                SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE, Name
+                SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE, #src.Name
                 INTO #clean FROM #src
                 JOIN #dim ON #src.Name = #dim.Name
                 ON FAILURE QUARANTINE TO #q;");
@@ -965,8 +1065,8 @@ namespace ETL_SQL.Tests.Engine
 
             Assert.Equal(2, await CountRows(eval, "#clean"));
             var quarantined = Assert.Single(await ReadRows(eval, "#bad"));
-            Assert.Equal(2m, quarantined["TenantId"]);
-            Assert.Equal(7m, quarantined["CustomerId"]);
+            Assert.Equal(2, quarantined["TenantId"]);
+            Assert.Equal(7, quarantined["CustomerId"]);
         }
 
         [Fact]
@@ -1092,7 +1192,7 @@ namespace ETL_SQL.Tests.Engine
                 ON FAILURE QUARANTINE TO #bad;");
 
             var clean = await ReadRows(eval, "#clean");
-            Assert.Equal(new object?[] { 2m, 3m }, clean.Select(r => r["Id"]).ToArray());
+            Assert.Equal(new object?[] { 2, 3 }, clean.Select(r => r["Id"]).ToArray());
             Assert.Equal(2, await CountRows(eval, "#bad"));
         }
 
@@ -1269,7 +1369,7 @@ namespace ETL_SQL.Tests.Engine
                 ON FAILURE QUARANTINE TO #bad;");
 
             var clean = Assert.Single(await ReadRows(eval, "#clean"));
-            Assert.Equal(9m, clean["Id"]);
+            Assert.Equal(9, clean["Id"]);
         }
 
         [Fact]
@@ -1402,7 +1502,7 @@ namespace ETL_SQL.Tests.Engine
 
             // Plain UNIQUE keeps nothing from a duplicated group — both Id=1 rows are diverted.
             var clean = await ReadRows(eval, "#clean");
-            Assert.Equal(2m, Assert.Single(clean)["Id"]);
+            Assert.Equal(2, Assert.Single(clean)["Id"]);
             Assert.Equal(2, await CountRows(eval, "#q"));
             Assert.Equal(2, eval.DataQuality.RowsQuarantined);
         }

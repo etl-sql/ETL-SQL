@@ -15,7 +15,7 @@ SUM(expression) OVER (...)
 
 ## Returns
 
-Returns the total of all non-NULL input values.
+Returns the total of all non-NULL input values. The total has the type of the input, so the sum of a `FLOAT` column is a `FLOAT`.
 
 ## Null Behavior
 

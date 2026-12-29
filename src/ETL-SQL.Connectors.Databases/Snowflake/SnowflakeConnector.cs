@@ -12,6 +12,10 @@ namespace ETL_SQL.Connectors.Snowflake
     /// </summary>
     public class SnowflakeConnector : IConnector
     {
+        // COMPAT_BREAK: 0.24 — a table was emptied and then filled, so a failure could lose its rows (#260).
+        internal static readonly WriteContract Contract = WriteContract.RefusesReplacement with { Native = NativeChanges.UpdateAndDelete };
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
         public string Name => "SNOWFLAKE";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();
         public int CommandTimeoutSeconds => 1800;

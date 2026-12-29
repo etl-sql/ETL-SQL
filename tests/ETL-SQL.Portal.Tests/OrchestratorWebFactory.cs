@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
+using ETL_SQL.Core.Multitenancy;
 using ETL_SQL.Orchestrator.Scheduling;
 using ETL_SQL.Orchestrator.Service;
 using ETL_SQL.Orchestrator.Storage;
@@ -19,16 +20,33 @@ namespace ETL_SQL.Portal.Tests;
 
 public class OrchestratorWebFactory : WebApplicationFactory<OrchestratorMarker>
 {
+    private sealed class TestStorageHost(string tenant, string root) : ITenantStorageHostAuthorityProvider
+    {
+        private readonly TenantStorageHostAuthority authority = TenantStorageHostAuthority.FromServerConfiguration(
+            TenantContext.FromHostConfiguration(tenant),
+            Path.Combine(root, "checkpoints", tenant),
+            Path.Combine(root, "scratch", tenant),
+            [("scripts", Path.Combine(root, "scripts"), TenantStorageAccess.Read)]);
+
+        public TenantStorageHostAuthority GetAuthority(TenantContext? persistedContext = null) => authority;
+    }
+
     protected virtual bool EnableApplicationFileLogging => false;
     public const string IdentitySecret = "test-only-federated-orchestrator-identity-secret";
     public string TempDir { get; }
     private readonly bool requireFederatedIdentity;
+    private readonly string? inProcessTenant;
     private readonly bool ownsTempDir;
     private SchedulerService? scheduler;
 
-    public OrchestratorWebFactory(string? tempDir = null, bool requireFederatedIdentity = false)
+    /// <param name="inProcessTenant">
+    /// For a federated host: dedicate it to this tenant and declare it one trusted domain, so its jobs
+    /// run in-process (as a production host may). Otherwise a federated host runs jobs in workers.
+    /// </param>
+    public OrchestratorWebFactory(string? tempDir = null, bool requireFederatedIdentity = false, string? inProcessTenant = null)
     {
         this.requireFederatedIdentity = requireFederatedIdentity;
+        this.inProcessTenant = inProcessTenant;
         ownsTempDir = tempDir is null;
         TempDir = tempDir ?? Path.Combine(Path.GetTempPath(), $"orch_test_{Guid.NewGuid():N}");
         Directory.CreateDirectory(TempDir);
@@ -51,7 +69,7 @@ public class OrchestratorWebFactory : WebApplicationFactory<OrchestratorMarker>
 
         builder.ConfigureAppConfiguration((_, cfg) =>
         {
-            cfg.AddInMemoryCollection(new Dictionary<string, string?>
+            var settings = new Dictionary<string, string?>
             {
                 ["Orchestrator:DatabasePath"] = orchDbPath,
                 ["Orchestrator:ScriptRoot"] = scriptRoot,
@@ -62,14 +80,42 @@ public class OrchestratorWebFactory : WebApplicationFactory<OrchestratorMarker>
                 ["Orchestrator:RequireFederatedIdentity"] = requireFederatedIdentity.ToString(),
                 ["Orchestrator:IdentitySigningSecret"] = requireFederatedIdentity ? IdentitySecret : null,
                 ["Logging:AppLog:Directory"] = Path.Combine(TempDir, "logs"),
-                ["Jobs:UseProcessSpawning"] = "false", // Run jobs in-process during tests
+                ["Jobs:UseProcessSpawning"] = "false",
                 ["Governance:ConnectionCatalog:Provider"] = "Local",
                 ["Governance:ConnectionCatalog:LocalRoot"] = Path.Combine(TempDir, "connections"),
-            });
+            };
+            if (requireFederatedIdentity && inProcessTenant is not null)
+            {
+                foreach (var (key, value) in ETL_SQL.TestSupport.TrustedLocalHost.DeclarationForTenant(inProcessTenant))
+                    settings[key] = value;
+            }
+            else if (requireFederatedIdentity)
+            {
+                // Federated callers carry their own tenants, so more than one partition can reach the
+                // host: it can never be a single trusted domain, and its jobs run in worker processes.
+                settings["Jobs:UseProcessSpawning"] = "true";
+            }
+            else
+            {
+                // A keyless-tenant test host is declared one trusted domain, so jobs run in-process.
+                ETL_SQL.TestSupport.TrustedLocalHost.Declared(settings);
+            }
+
+            cfg.AddInMemoryCollection(settings);
         });
 
         builder.ConfigureServices(services =>
         {
+            if (requireFederatedIdentity && inProcessTenant is not null)
+                services.AddSingleton<ITenantStorageHostAuthorityProvider>(new TestStorageHost(inProcessTenant, TempDir));
+
+            // The default file is relative to the working directory, which all test processes share. A host that
+            // starts ends every process in that file, so it would end the running jobs of another test process.
+            services.RemoveAll<ETL_SQL.Orchestrator.Execution.ChildProcessTracker>();
+            services.AddSingleton(provider => new ETL_SQL.Orchestrator.Execution.ChildProcessTracker(
+                provider.GetRequiredService<ILogger<ETL_SQL.Orchestrator.Execution.ChildProcessTracker>>(),
+                Path.Combine(TempDir, "child-pids.json")));
+
             if (!EnableApplicationFileLogging)
             {
                 // ClearProviders only affects host logging. Engine jobs resolve LoggerService
@@ -132,18 +178,34 @@ public class OrchestratorWebFactory : WebApplicationFactory<OrchestratorMarker>
         SqliteConnection.ClearPool(connection);
         // A supplied directory belongs to the paired Portal factory, which is still running.
         if (!ownsTempDir || !Directory.Exists(TempDir)) return;
-        try
+        // The worker of an ad hoc job (POST /jobs) can end now, and the service then writes its list of
+        // child processes once more. Wait for that, but not for a handle that stays open.
+        var giveUp = DateTime.UtcNow.AddSeconds(5);
+        while (true)
         {
-            Directory.Delete(TempDir, recursive: true);
+            try
+            {
+                if (Directory.Exists(TempDir)) Directory.Delete(TempDir, recursive: true);
+                return;
+            }
+            catch (IOException) when (DateTime.UtcNow < giveUp)
+            {
+                await Task.Delay(50);
+            }
+            catch (IOException ex)
+            {
+                throw StillInUse(ex);
+            }
         }
-        catch (IOException ex)
+
+        IOException StillInUse(IOException ex)
         {
             // A remaining handle is a fixture failure; say which run or file kept it.
             var active = scheduler?.GetMetrics().ActiveJobs ?? 0;
             var remaining = Directory.Exists(TempDir)
                 ? string.Join(", ", Directory.EnumerateFileSystemEntries(TempDir, "*", SearchOption.AllDirectories))
                 : string.Empty;
-            throw new IOException(
+            return new IOException(
                 $"Failed to clean up test directory '{TempDir}'. Runs still active: {active}. Remaining entries: [{remaining}].", ex);
         }
     }

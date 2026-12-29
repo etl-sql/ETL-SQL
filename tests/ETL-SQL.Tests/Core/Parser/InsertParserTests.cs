@@ -23,7 +23,8 @@ namespace ETL_SQL.Tests.Core
             Assert.Single(script.Statements);
             var insert = script.Statements[0] as InsertStatement;
             Assert.NotNull(insert);
-            Assert.Equal(4, insert.Values.Count);
+            Assert.NotNull(insert!.Values);
+            Assert.Equal(4, insert.Values!.Count);
         }
 
         private static Script Parse(string source)

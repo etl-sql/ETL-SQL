@@ -1,8 +1,8 @@
 {
   "name": "etl-sql-vscode",
   "displayName": "ETL-SQL Tools",
-  "description": "SQL-like scripting for multi-source data pipelines. Run scripts against MSSQL, Postgres, Snowflake, BigQuery, SFTP, REST APIs, flat files, and more — with IntelliSense, linting, live results, and interactive report authoring.",
-  "version": "0.23.1",
+  "description": "Use the SQL you already know to build data pipelines, validate data, capture lineage and create reports. Develop with readable, version-controlled scripts designed for humans and AI to work together.",
+  "version": "0.24.0",
   "publisher": "Octocolee",
   "license": "Apache-2.0",
   "author": "Charles Clemens <etlsqlsoftware@gmail.com>",
@@ -54,6 +54,7 @@
     "onLanguage:rptsql",
     "onNotebook:etl-sql-notebook",
     "onView:etlsql-sidebar",
+    "onView:etlsql-hosted-jobs",
     "onView:etlsql-results-view",
     "onCommand:etlsql.previewReport",
     "onCommand:etlsql.openReportDesigner",
@@ -67,7 +68,10 @@
     "onCommand:etlsql.openConnectionWizard",
     "onCommand:etlsql.walkthrough.openPipeline",
     "onCommand:etlsql.walkthrough.runPipeline",
-    "onCommand:etlsql.walkthrough.previewReport"
+    "onCommand:etlsql.walkthrough.previewReport",
+    "onCommand:etlsql.hosted.selectTarget",
+    "onCommand:etlsql.hosted.connect",
+    "onCommand:etlsql.hosted.disconnect"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -104,6 +108,11 @@
           "type": "webview",
           "id": "etlsql-sidebar",
           "name": "Metadata Explorer",
+          "visibility": "visible"
+        },
+        {
+          "id": "etlsql-hosted-jobs",
+          "name": "Hosted Jobs & Runs",
           "visibility": "visible"
         }
       ],
@@ -261,6 +270,47 @@
             "markdownDescription": "Automatically open the interactive split-screen **Report Preview** pane when opening a `.rptsql` file."
           }
         }
+      },
+      {
+        "title": "Hosted Execution",
+        "order": 5,
+        "properties": {
+          "etlsql.hosted.servers": {
+            "type": "array",
+            "scope": "application",
+            "default": [],
+            "markdownDescription": "Saved trusted **ETL-SQL Portal** servers (user-level only). Plain `http://` is allowed only for explicit `localhost` / `127.0.0.1` development hosts.",
+            "items": {
+              "type": "object",
+              "required": ["alias", "label", "origin"],
+              "properties": {
+                "alias": { "type": "string" },
+                "label": { "type": "string" },
+                "origin": { "type": "string" },
+                "environment": { "type": "string" }
+              }
+            }
+          },
+          "etlsql.hosted.defaultServerAlias": {
+            "type": "string",
+            "scope": "resource",
+            "default": "",
+            "markdownDescription": "Optional workspace reference to a saved server **alias** from `etlsql.hosted.servers`. Never auto-trusts unknown URLs; startup always defaults to Local (Offline)."
+          },
+          "etlsql.hosted.pipelineId": {
+            "type": "integer",
+            "scope": "resource",
+            "default": 0,
+            "markdownDescription": "Optional workspace Portal pipeline document ID linked to the active script."
+          },
+          "etlsql.hosted.pipelineLinks": {
+            "type": "object",
+            "scope": "resource",
+            "default": {},
+            "markdownDescription": "Optional map of workspace-relative script paths (or filenames) to saved Portal pipeline IDs.",
+            "additionalProperties": { "type": "integer" }
+          }
+        }
       }
     ],
     "commands": [
@@ -313,6 +363,10 @@
         "command": "etlsql.stopScript",
         "title": "ETL-SQL: Stop Script",
         "icon": "$(primitive-square)"
+      },
+      {
+        "command": "etlsql.insertEncryptedValue",
+        "title": "ETL-SQL: Insert Encrypted Value"
       },
       {
         "command": "etlsql.launchInBrowser",
@@ -390,39 +444,71 @@
       {
         "command": "etlsql.walkthrough.previewReport",
         "title": "ETL-SQL: Preview Sample Dashboard"
+      },
+      {
+        "command": "etlsql.hosted.selectTarget",
+        "title": "ETL-SQL: Select Execution Target"
+      },
+      {
+        "command": "etlsql.hosted.connect",
+        "title": "ETL-SQL: Connect to Hosted Portal"
+      },
+      {
+        "command": "etlsql.hosted.disconnect",
+        "title": "ETL-SQL: Disconnect from Hosted Portal"
+      },
+      {
+        "command": "etlsql.hostedJobs.refresh",
+        "title": "ETL-SQL: Refresh Hosted Jobs & Runs",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "etlsql.hostedJobs.openInPortal",
+        "title": "ETL-SQL: Open in Portal",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "etlsql.hostedJobs.run",
+        "title": "ETL-SQL: Run Hosted Job or Pipeline",
+        "icon": "$(play)"
+      },
+      {
+        "command": "etlsql.hostedJobs.stop",
+        "title": "ETL-SQL: Stop Hosted Run",
+        "icon": "$(debug-stop)"
       }
     ],
     "walkthroughs": [
       {
         "id": "etlsql.getStarted",
         "title": "Get Started with ETL-SQL",
-        "description": "Run a pipeline and preview a dashboard in under a minute, on built-in sample data. No database needed.",
+        "description": "Use familiar SQL to stage orders, check data quality, inspect lineage, and preview a report on built-in sample data.",
         "steps": [
           {
             "id": "openPipeline",
             "title": "Open a sample pipeline",
-            "description": "An extract, transform and load script with data quality rules, on the built-in MOCKDB() sample data.\n[Open Sample Pipeline](command:etlsql.walkthrough.openPipeline)",
+            "description": "Read orders from MOCKDB() and use EXPECT rules to check them as they enter engine staging.\n[Open Sample Pipeline](command:etlsql.walkthrough.openPipeline)",
             "media": { "markdown": "media/walkthrough/1-open-pipeline.md" },
             "completionEvents": [ "onCommand:etlsql.walkthrough.openPipeline" ]
           },
           {
             "id": "runPipeline",
             "title": "Run it with F5",
-            "description": "Press F5 in the pipeline, or use the button. Results open in the ETL-SQL Results panel.\n[Run Sample Pipeline](command:etlsql.walkthrough.runPipeline)",
+            "description": "Run the whole script and inspect regional totals and the lineage behind the summary in ETL-SQL Results.\n[Run Sample Pipeline](command:etlsql.walkthrough.runPipeline)",
             "media": { "markdown": "media/walkthrough/2-run-pipeline.md" },
             "completionEvents": [ "onCommand:etlsql.runScript", "onCommand:etlsql.runSelection" ]
           },
           {
             "id": "previewDashboard",
             "title": "Make it a dashboard",
-            "description": "Add CREATE VISUAL and CREATE PAGE to a .rptsql file and preview it next to the code.\n[Preview Sample Dashboard](command:etlsql.walkthrough.previewReport)",
+            "description": "Open a Report-SQL script that prepares data with SQL and displays it as a bar chart and two KPI cards.\n[Preview Sample Dashboard](command:etlsql.walkthrough.previewReport)",
             "media": { "markdown": "media/walkthrough/3-dashboard.md" },
             "completionEvents": [ "onCommand:etlsql.previewReport" ]
           },
           {
             "id": "next",
             "title": "Keep going",
-            "description": "Connect your own data, or start from a recipe.\n[5-Minute Quickstart](https://github.com/etl-sql/ETL-SQL/blob/main/docs/guides/onboarding/QUICKSTART.md)\n[Report Cookbook](https://github.com/etl-sql/ETL-SQL/blob/main/docs/cookbooks/report/README.md) · [ETL Cookbook](https://github.com/etl-sql/ETL-SQL/blob/main/docs/cookbooks/etl/README.md)",
+            "description": "Add a quality gate to the quickstart or open a cookbook example for your next task.\n[5-Minute Quickstart](https://github.com/etl-sql/ETL-SQL/blob/main/docs/guides/onboarding/QUICKSTART.md)\n[Report Cookbook](https://github.com/etl-sql/ETL-SQL/blob/main/docs/cookbooks/report/README.md) · [ETL Cookbook](https://github.com/etl-sql/ETL-SQL/blob/main/docs/cookbooks/etl/README.md)",
             "media": { "markdown": "media/walkthrough/4-next.md" },
             "completionEvents": [
               "onLink:https://github.com/etl-sql/ETL-SQL/blob/main/docs/guides/onboarding/QUICKSTART.md",
@@ -540,6 +626,16 @@
           "command": "etlsql.runScript",
           "when": "view == etlsql-sidebar",
           "group": "navigation@2"
+        },
+        {
+          "command": "etlsql.hostedJobs.refresh",
+          "when": "view == etlsql-hosted-jobs",
+          "group": "navigation@0"
+        },
+        {
+          "command": "etlsql.hostedJobs.openInPortal",
+          "when": "view == etlsql-hosted-jobs",
+          "group": "navigation@1"
         }
       ],
       "view/item/context": [
@@ -547,6 +643,21 @@
           "command": "etlsql.copyConnection",
           "when": "view == etlsql-sidebar && viewItem == connection-script",
           "group": "inline"
+        },
+        {
+          "command": "etlsql.hostedJobs.run",
+          "when": "view == etlsql-hosted-jobs && (viewItem == hosted-job-run || viewItem == hosted-job-run-stop)",
+          "group": "inline@1"
+        },
+        {
+          "command": "etlsql.hostedJobs.stop",
+          "when": "view == etlsql-hosted-jobs && (viewItem == hosted-job-stop || viewItem == hosted-job-run-stop || viewItem == hosted-run-stoppable)",
+          "group": "inline@2"
+        },
+        {
+          "command": "etlsql.hostedJobs.openInPortal",
+          "when": "view == etlsql-hosted-jobs && (viewItem =~ /^hosted-job-/ || viewItem =~ /^hosted-run-/)",
+          "group": "inline@3"
         }
       ],
       "explorer/context": [
@@ -617,6 +728,7 @@
     "undici": ">=7.30.1 <8.0.0",
     "js-yaml": ">=5.4.1",
     "minimatch": "^11.0.1",
-    "glob": "$glob"
+    "glob": "$glob",
+    "vite": "8.3.8"
   }
 }

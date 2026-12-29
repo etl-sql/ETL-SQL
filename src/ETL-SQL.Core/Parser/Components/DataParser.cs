@@ -172,7 +172,9 @@ public class DataParser : ParserComponent
                 valTok = new IdentifierExpression("OFF") { Line = keyTok.Line, Column = keyTok.Column };
             else
                 valTok = ParseExpression();
-            options[keyTok.Value] = valTok;
+            // COMPAT_BREAK: 0.24.0 — the last value won without a message (#574).
+            if (!options.TryAdd(keyTok.Value, valTok))
+                throw new SyntaxException($"TRANSFORM {algorithm} has the option {keyTok.Value} more than once.", keyTok.Line, keyTok.Column);
             if (!Match(TokenType.COMMA))
             {
                 Consume(TokenType.RPAREN, "Expected ')' or ','");
@@ -185,16 +187,6 @@ public class DataParser : ParserComponent
         {
             Line = startToken.Line,
             Column = startToken.Column
-        };
-    }
-
-    private static string ExpressionToOptionString(Expression expression, string optionName)
-    {
-        return expression switch
-        {
-            LiteralExpression { Value: string s } => s,
-            IdentifierExpression c => c.Name,
-            _ => throw new SyntaxException($"{optionName} must be a string literal or identifier", expression.Line, expression.Column)
         };
     }
 
@@ -1051,10 +1043,11 @@ public class DataParser : ParserComponent
         var assignments = new List<Assignment>();
         do
         {
+            var start = _parser.Current;
             var col = ParseAssignmentTarget();
             Consume(TokenType.EQUALS, "Expected '=' in assignment");
             var expr = ParseExpression();
-            assignments.Add(new Assignment(col, expr));
+            assignments.Add(new Assignment(col, expr) { Line = start.Line, Column = start.Column });
         } while (Match(TokenType.COMMA));
 
         OutputClause? output = null;
@@ -1064,6 +1057,8 @@ public class DataParser : ParserComponent
         if (Match(TokenType.FROM)) fromTable = ParseTableReference(false);
 
         var joins = _parser.ParseJoins();
+        if (joins.Find(join => join.HasSharedColumns) is { } shared)
+            throw new SyntaxException("USING and NATURAL are only for the joins of a SELECT. Use ON", shared.Line, shared.Column);
 
         Expression? whereClause = null;
         if (Match(TokenType.WHERE)) whereClause = ParseExpression();
@@ -1342,21 +1337,9 @@ public class DataParser : ParserComponent
         {
             action = AlterTableActionType.ADD;
             var colName = ConsumeIdentifier("Expected column name").Value;
-            string dataType = "NVARCHAR(MAX)";
-            if (_parser.IsIdentifier(_parser.Current))
-            {
-                dataType = Advance().Value;
-                if (Match(TokenType.LPAREN))
-                {
-                    dataType += "(";
-                    if (Match(TokenType.MAX)) dataType += "MAX";
-                    else dataType += Consume(TokenType.NUMBER, "Expected length").Value;
-                    dataType += ")";
-                    Consume(TokenType.RPAREN, "Expected ')'");
-                }
-            }
+            var dataType = ParseColumnType();
             Expression? defaultExpr = null;
-            if (Match(TokenType.DEFAULT)) defaultExpr = ParseExpression();
+            if (Match(TokenType.DEFAULT)) defaultExpr = _parser.ParseColumnDefault();
             newColumn = new ColumnDefinition(colName, dataType, false, defaultExpr);
         }
         else if (Match(TokenType.DROP))
@@ -1662,6 +1645,37 @@ public class DataParser : ParserComponent
         return new CreateLineageStatement(tableExpr, source) { Line = startToken.Line, Column = startToken.Column };
     }
 
+    /// <summary>The type of a column in CREATE TABLE and ALTER TABLE ADD. A column without one is text.</summary>
+    private string ParseColumnType()
+    {
+        string dataType = "NVARCHAR(MAX)";
+
+        if (_parser.IsIdentifier(_parser.Current))
+        {
+            dataType = Advance().Value;
+            if (Match(TokenType.LPAREN))
+            {
+                dataType += "(";
+                if (Match(TokenType.MAX)) dataType += "MAX";
+                else dataType += Consume(TokenType.NUMBER, "Expected length").Value;
+
+                if (Match(TokenType.COMMA))
+                {
+                    dataType += ",";
+                    // A sign constraint stands where a scale would go: INT(5,+) is five
+                    // positive-only digits, INT(5,-) five negative-only digits. Scale and
+                    // sign are mutually exclusive — a scale implies a signed decimal.
+                    if (Match(TokenType.PLUS)) dataType += "+";
+                    else if (Match(TokenType.MINUS)) dataType += "-";
+                    else dataType += Consume(TokenType.NUMBER, "Expected scale, '+', or '-'").Value;
+                }
+                dataType += ")";
+                Consume(TokenType.RPAREN, "Expected ')'");
+            }
+        }
+        return dataType;
+    }
+
     private Statement ParseCreateTable(Token startToken)
     {
         bool ifNotExists = false;
@@ -1694,31 +1708,7 @@ public class DataParser : ParserComponent
             else
             {
                 var colName = ConsumeIdentifier("Expected column name or constraint").Value;
-                string dataType = "NVARCHAR(MAX)";
-
-                if (_parser.IsIdentifier(_parser.Current))
-                {
-                    dataType = Advance().Value;
-                    if (Match(TokenType.LPAREN))
-                    {
-                        dataType += "(";
-                        if (Match(TokenType.MAX)) dataType += "MAX";
-                        else dataType += Consume(TokenType.NUMBER, "Expected length").Value;
-
-                        if (Match(TokenType.COMMA))
-                        {
-                            dataType += ",";
-                            // A sign constraint stands where a scale would go: INT(5,+) is five
-                            // positive-only digits, INT(5,-) five negative-only digits. Scale and
-                            // sign are mutually exclusive — a scale implies a signed decimal.
-                            if (Match(TokenType.PLUS)) dataType += "+";
-                            else if (Match(TokenType.MINUS)) dataType += "-";
-                            else dataType += Consume(TokenType.NUMBER, "Expected scale, '+', or '-'").Value;
-                        }
-                        dataType += ")";
-                        Consume(TokenType.RPAREN, "Expected ')'");
-                    }
-                }
+                var dataType = ParseColumnType();
 
                 Dictionary<string, string>? metadata = null;
                 while (Match(TokenType.COLUMN_TAG))
@@ -1730,18 +1720,7 @@ public class DataParser : ParserComponent
 
                 while (true)
                 {
-                    if (Match(TokenType.IDENTITY))
-                    {
-                        if (Match(TokenType.LPAREN))
-                        {
-                            ParseExpression();
-                            if (Match(TokenType.COMMA))
-                            {
-                                ParseExpression();
-                            }
-                            Consume(TokenType.RPAREN, "Expected ')' after IDENTITY parameters");
-                        }
-                    }
+                    if (Match(TokenType.IDENTITY)) colDef = ParseIdentity(colDef, columns);
                     else if (Match(TokenType.PRIMARY)) { Consume(TokenType.KEY, "Expected KEY after PRIMARY"); colDef.IsPrimaryKey = true; }
                     else if (Match(TokenType.UNIQUE)) { colDef.IsUnique = true; }
                     else if (Match(TokenType.NOT)) { Consume(TokenType.NULL, "Expected NULL after NOT"); colDef.IsNullable = false; }
@@ -1752,7 +1731,7 @@ public class DataParser : ParserComponent
                         colDef.CheckConstraint = ParseExpression();
                         Consume(TokenType.RPAREN, "Expected ')' after check expression");
                     }
-                    else if (Match(TokenType.DEFAULT)) { colDef.DefaultExpression = ParseExpression(); }
+                    else if (Match(TokenType.DEFAULT)) { colDef.DefaultExpression = _parser.ParseColumnDefault(); }
                     else if (Match(TokenType.REFERENCES)) { colDef.ForeignKey = ParseForeignKeyReference(); }
                     else break;
                 }
@@ -1760,6 +1739,8 @@ public class DataParser : ParserComponent
                 while (Match(TokenType.COLUMN_TAG))
                     _parser.ParseMetadataTags(_parser.Previous.Value, colDef.Metadata);
 
+                if (colDef is { IsIdentity: true, DefaultExpression: not null })
+                    throw new SyntaxException($"Column '{colDef.ColumnName}' cannot have both IDENTITY and DEFAULT.", _parser.Previous.Line, _parser.Previous.Column);
                 columns.Add(colDef);
             }
 
@@ -1772,6 +1753,33 @@ public class DataParser : ParserComponent
         var stmt = new CreateTableStatement(targetTable, ifNotExists, columns) { Line = startToken.Line, Column = startToken.Column };
         stmt.TableConstraints.AddRange(tableConstraints);
         return stmt;
+    }
+
+    /// <summary><c>IDENTITY [(seed [, step])]</c>. Was read and ignored, so the column stayed NULL (#357).</summary>
+    private ColumnDefinition ParseIdentity(ColumnDefinition column, List<ColumnDefinition> earlier)
+    {
+        var at = _parser.Previous;
+        if (column.IsIdentity || earlier.Exists(c => c.IsIdentity))
+            throw new SyntaxException("A table can have only one IDENTITY column.", at.Line, at.Column);
+        long seed = 1, step = 1;
+        if (Match(TokenType.LPAREN))
+        {
+            seed = ParseWholeNumber();
+            if (Match(TokenType.COMMA)) step = ParseWholeNumber();
+            Consume(TokenType.RPAREN, "Expected ')' after IDENTITY parameters");
+        }
+        if (step == 0) throw new SyntaxException("The step of IDENTITY cannot be 0.", at.Line, at.Column);
+        return column with { IsIdentity = true, IdentitySeed = seed, IdentityStep = step };
+
+        long ParseWholeNumber()
+        {
+            var minus = Match(TokenType.MINUS);
+            var number = Consume(TokenType.NUMBER, "Expected a whole number in IDENTITY");
+            return long.TryParse((minus ? "-" : "") + number.Value, System.Globalization.NumberStyles.AllowLeadingSign,
+                System.Globalization.CultureInfo.InvariantCulture, out var value)
+                ? value
+                : throw new SyntaxException("Expected a whole number in IDENTITY", number.Line, number.Column);
+        }
     }
 
     private TableConstraint ParseTableConstraint(string? constraintName)
@@ -1861,6 +1869,7 @@ public class DataParser : ParserComponent
         Expression? algorithm = null;
         Expression? passphrase = null;
         Expression? comment = null;
+        Expression? sshOverwrite = null;
 
         if (Match(TokenType.LPAREN))
         {
@@ -1898,6 +1907,7 @@ public class DataParser : ParserComponent
                         case "ALGORITHM": algorithm = val; break;
                         case "PASSPHRASE": passphrase = val; break;
                         case "COMMENT": comment = val; break;
+                        case "OVERWRITE": sshOverwrite = val; break;
                         default: throw new SyntaxException($"Unknown SSH_KEY_PAIR option: {key}", keyToken.Line, keyToken.Column);
                     }
                     if (!Match(TokenType.COMMA)) { Consume(TokenType.RPAREN, "Expected ')' or ','"); break; }
@@ -1906,7 +1916,7 @@ public class DataParser : ParserComponent
         }
 
         Match(TokenType.SEMICOLON);
-        return new CreateSshKeyPairStatement(path!, bits, algorithm, passphrase, comment) { Line = startToken.Line, Column = startToken.Column };
+        return new CreateSshKeyPairStatement(path!, bits, algorithm, passphrase, comment) { Overwrite = sshOverwrite, Line = startToken.Line, Column = startToken.Column };
     }
 
     private CreateJobStatement ParseCreateJob(Token startToken, ObjectCreationMode mode)
@@ -2013,22 +2023,6 @@ public class DataParser : ParserComponent
         };
     }
 
-    private ScheduleInfo ParseSchedule()
-    {
-        Consume(TokenType.EVERY, "Expected EVERY in SCHEDULE");
-        int interval = int.Parse(Consume(TokenType.NUMBER, "Expected interval number").Value);
-        var unitToken = Advance();
-        string unit = unitToken.Value.ToUpper();
-        if (unit != "SECOND" && unit != "SECONDS" && unit != "MINUTE" && unit != "MINUTES" &&
-            unit != "HOUR" && unit != "HOURS" && unit != "DAY" && unit != "DAYS")
-            throw new SyntaxException($"Unexpected schedule unit: {unit}", unitToken.Line, unitToken.Column);
-        if (unit.EndsWith("S")) unit = unit.Substring(0, unit.Length - 1);
-        string? atTime = null;
-        if (Match(TokenType.AT))
-            atTime = Consume(TokenType.STRING_LITERAL, "Expected time string (e.g. '02:00') after AT").Value;
-        return new ScheduleInfo(interval, unit, atTime);
-    }
-
     private Statement ParseCreateSets(Token startToken)
     {
         Consume(TokenType.BANG, "Expected '!' before set name in CREATE SETS");
@@ -2065,7 +2059,7 @@ public class DataParser : ParserComponent
     private Statement ParseCreatePgpKeyPair(Token startToken)
     {
         var startPos = _parser.Current;
-        Expression? path = null, bits = null, identity = null, passphrase = null;
+        Expression? path = null, bits = null, identity = null, passphrase = null, pgpOverwrite = null;
 
         bool isFunctionStyle = Match(TokenType.LPAREN);
         if (isFunctionStyle)
@@ -2093,6 +2087,7 @@ public class DataParser : ParserComponent
                         case "BITS": bits = val; break;
                         case "IDENTITY": identity = val; break;
                         case "PASSPHRASE": passphrase = val; break;
+                        case "OVERWRITE": pgpOverwrite = val; break;
                         default: throw new SyntaxException($"Unknown PGP_KEY_PAIR option: {key}", keyToken.Line, keyToken.Column);
                     }
                     if (!Match(TokenType.COMMA)) { Consume(TokenType.RPAREN, "Expected ')' or ','"); break; }
@@ -2101,6 +2096,6 @@ public class DataParser : ParserComponent
         }
 
         Match(TokenType.SEMICOLON);
-        return new CreatePgpKeyPairStatement(path!, bits, identity, passphrase) { Line = startToken.Line, Column = startToken.Column };
+        return new CreatePgpKeyPairStatement(path!, bits, identity, passphrase) { Overwrite = pgpOverwrite, Line = startToken.Line, Column = startToken.Column };
     }
 }

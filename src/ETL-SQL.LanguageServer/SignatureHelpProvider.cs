@@ -21,7 +21,6 @@ namespace ETL_SQL.LSP
     /// </summary>
     public class SignatureHelpProvider : ISignatureHelpHandler
     {
-        private readonly ILogger<SignatureHelpProvider> _logger;
         private readonly IMetadataManager _metadata;
         private readonly DocumentStateStore _store;
 
@@ -74,6 +73,19 @@ namespace ETL_SQL.LSP
             { "FLOOR",        ("FLOOR(number)",                      "Returns the largest integer <= the number.",                  new[] { "number" }) },
             { "SQRT",         ("SQRT(number)",                       "Returns the square root.",                                    new[] { "number" }) },
             { "POWER",        ("POWER(base, exponent)",              "Returns base raised to exponent.",                            new[] { "base", "exponent" }) },
+            { "CEIL", ("CEIL(number)", "Returns the smallest integer >= the number (alias for CEILING).", new[] { "number" }) },
+            { "POW", ("POW(base, exponent)", "Returns base raised to exponent (alias for POWER).", new[] { "base", "exponent" }) },
+            { "QUOTIENT", ("QUOTIENT(dividend, divisor)", "Returns the integer quotient of a division.", new[] { "dividend", "divisor" }) },
+            { "TRUNCATE", ("TRUNCATE(number, decimals)", "Cuts a number to a number of decimal places, without rounding.", new[] { "number", "decimals" }) },
+            { "HOUR", ("HOUR(date)", "Returns the hour of a date or time.", new[] { "date" }) },
+            { "MINUTE", ("MINUTE(date)", "Returns the minute of a date or time.", new[] { "date" }) },
+            { "SECOND", ("SECOND(date)", "Returns the second of a date or time.", new[] { "date" }) },
+            { "DATETRUNC", ("DATETRUNC(part, date)", "Truncates a date to the specified date part (alias for DATE_TRUNC).", new[] { "part", "date" }) },
+            { "RANDOM", ("RANDOM()", "Returns a random number from 0 up to 1.", Array.Empty<string>()) },
+            { "RANDOM_INT", ("RANDOM_INT(min, max)", "Returns a random whole number from min to max.", new[] { "min", "max" }) },
+            { "RANDOM_DECIMAL", ("RANDOM_DECIMAL(min, max)", "Returns a random decimal number from min to max.", new[] { "min", "max" }) },
+            { "LISTAGG", ("LISTAGG(expression, separator)", "Joins the values of a group (alias for STRING_AGG).", new[] { "expression", "separator" }) },
+            { "MEDIAN", ("MEDIAN(expression)", "Returns the middle value of a group.", new[] { "expression" }) },
             { "MOD",          ("MOD(dividend, divisor)",             "Returns the remainder of a division.",                        new[] { "dividend", "divisor" }) },
             { "SIN",          ("SIN(radians)",                       "Sine of the angle in radians.",                               new[] { "radians" }) },
             { "COS",          ("COS(radians)",                       "Cosine of the angle in radians.",                             new[] { "radians" }) },
@@ -155,7 +167,7 @@ namespace ETL_SQL.LSP
             // List
             { "APPEND_TO_LIST",   ("APPEND_TO_LIST(list, value)",  "Appends a value to a list.",                                   new[] { "list", "value" }) },
             { "REMOVE_FROM_LIST", ("REMOVE_FROM_LIST(list, value)","Removes a value from a list.",                                 new[] { "list", "value" }) },
-            { "SORT_LIST",        ("SORT_LIST(list)",               "Sorts the elements of a list.",                               new[] { "list" }) },
+            { "SORT_LIST",        ("SORT_LIST(list [, direction])", "Sorts the elements of a list, 'ASC' (default) or 'DESC'.",    new[] { "list", "direction" }) },
 
             // Crypto/ID
             { "HASHBYTES",        ("HASHBYTES('algorithm', expression)", "Returns the hash of the input.",                         new[] { "algorithm", "expression" }) },
@@ -193,9 +205,8 @@ namespace ETL_SQL.LSP
             { "PERCENTILE_DISC",  ("PERCENTILE_DISC(n)",            "Discrete percentile calculation.",                           new[] { "n" }) },
         };
 
-        public SignatureHelpProvider(ILogger<SignatureHelpProvider> logger, IMetadataManager metadata, DocumentStateStore store)
+        public SignatureHelpProvider(IMetadataManager metadata, DocumentStateStore store)
         {
-            _logger = logger;
             _metadata = metadata;
             _store = store;
         }
@@ -242,7 +253,8 @@ namespace ETL_SQL.LSP
                     {
                         Label = $"{regConnector.Name}(options)",
                         Documentation = regConnector.GetHelp(),
-                        Parameters = options.Select(o => new ParameterInformation { Label = o.Key, Documentation = string.Join("|", o.Value) }).ToList()
+                        Parameters = options.Select(o => new ParameterInformation { Label = o.Key, Documentation = string.Join("|", o.Value) })
+                            .Append(new ParameterInformation { Label = LineageName.Option, Documentation = "The name that lineage shows instead of the server and database" }).ToList()
                     };
                     return new SignatureHelp { Signatures = new List<SignatureInformation> { sig }, ActiveSignature = 0, ActiveParameter = activeParam };
                 }

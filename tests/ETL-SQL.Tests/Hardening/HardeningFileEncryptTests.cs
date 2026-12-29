@@ -135,7 +135,7 @@ namespace ETL_SQL.Tests.Hardening
             var sql = @"
                 CREATE CONNECTION c1 AS FLATFILE('data.csv', ENCRYPT=ON);
                 CREATE CONNECTION c2 AS FLATFILE('data.csv', ENCRYPT=ON, PASSWORD='abc');
-                CREATE CONNECTION c3 AS FLATFILE('data.csv', ENCRYPT=ON, KEYFILE='k.pem');
+                CREATE CONNECTION c3 AS FLATFILE('data.csv', ENCRYPT=ON, PGP_KEY='k.asc');
                 CREATE CONNECTION c4 AS FLATFILE('data.csv', ENCRYPT=ON, PASSWORD='abc', ALGORITHM='INVALID');
             ";
 
@@ -149,8 +149,9 @@ namespace ETL_SQL.Tests.Hardening
 
             var errors = new System.Collections.Generic.List<LintResult>(results);
 
-            // c1: Missing password/keyfile
-            Assert.Contains(errors, r => r.Message.Contains("requires either a PASSWORD or a KEYFILE"));
+            // c1: Missing password/key
+            Assert.Contains(errors, r => r.Message.Contains("requires a PASSWORD or a PGP_KEY"));
+            Assert.DoesNotContain(errors, r => r.Message.Contains("'c3'"));
 
             // c2, c3: Valid
             // c4: Invalid algorithm

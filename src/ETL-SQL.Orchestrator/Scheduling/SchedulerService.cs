@@ -78,7 +78,8 @@ namespace ETL_SQL.Orchestrator.Scheduling
         string ScriptText,
         ExecutionIdentity? Identity,
         string? SubmittedBy,
-        TaskCompletionSource<long> Started);
+        TaskCompletionSource<long> Started,
+        bool JobStateRefused);
 
     /// <summary>
     /// Background service that manages the scheduling and execution of automated ETL-SQL jobs.
@@ -94,7 +95,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
         private readonly JobThrottle _throttle;
         private readonly ETL_SQL.Core.Execution.ISessionStateManager _sessionManager;
         private readonly INodeCapacityMonitor _capacityMonitor;
-        private readonly ITenantMeteringLedger? _meteringLedger;
+        private readonly TenantMeteringDelivery? _meteringDelivery;
         private readonly IScheduledToolPrincipalLookup? _toolPrincipalLookup;
         // Decides when a schedule link is due and where it is armed next. Leases and history
         // stamps stay on the system clock.
@@ -114,13 +115,17 @@ namespace ETL_SQL.Orchestrator.Scheduling
         private readonly string _leaseOwnerId =
             $"{Environment.MachineName}:{Environment.ProcessId}:{Guid.NewGuid():N}";
 
+        /// <summary>Optional inactive-by-default durable dispatch cutover runtime (null until activation).</summary>
+        internal ETL_SQL.Orchestrator.Storage.Dispatch.ColdCutoverRuntime? Cutover { get; init; }
+
         public SchedulerService(IServiceProvider serviceProvider, IJobHistoryStore store,
             ILogger<SchedulerService> logger, JobThrottle throttle, IConfiguration configuration,
             ETL_SQL.Core.Execution.ISessionStateManager sessionManager,
             INodeCapacityMonitor? capacityMonitor = null,
             ITenantMeteringLedger? meteringLedger = null,
             TimeProvider? clock = null,
-            IScheduledToolPrincipalLookup? toolPrincipalLookup = null)
+            IScheduledToolPrincipalLookup? toolPrincipalLookup = null,
+            TenantMeteringDelivery? meteringDelivery = null)
         {
             _clock = clock ?? TimeProvider.System;
             _serviceProvider = serviceProvider;
@@ -130,7 +135,11 @@ namespace ETL_SQL.Orchestrator.Scheduling
             _configuration = configuration;
             _sessionManager = sessionManager;
             _capacityMonitor = capacityMonitor ?? new NodeCapacityMonitor(configuration);
-            _meteringLedger = meteringLedger;
+            // Without a configured outbox, a refused event is logged and counted but not kept.
+            _meteringDelivery = meteringDelivery ?? (meteringLedger is null
+                ? null
+                : new TenantMeteringDelivery(meteringLedger, configuration["Orchestrator:TenantId"], logger,
+                    outbox: null, options: null, clock: null, jitter: null));
             _toolPrincipalLookup = toolPrincipalLookup;
         }
 
@@ -167,6 +176,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
         private DateTime _lastHistoryPrune = DateTime.MinValue;
         private Task? _runTask;
         private Task? _cancelPollTask;
+        private Task? _meteringDrainTask;
 
         /// <summary>Starts the background scheduler loop.</summary>
         public void Start()
@@ -178,6 +188,8 @@ namespace ETL_SQL.Orchestrator.Scheduling
             _runTask = Task.Run(() => RunAsync(_cts.Token));
             if (_store is IJobRunCancelStore cancels)
                 _cancelPollTask = Task.Run(() => PollRunCancelsAsync(cancels, _cts.Token));
+            if (_meteringDelivery is { HasOutbox: true } delivery)
+                _meteringDrainTask = Task.Run(() => DrainMeteringOutboxAsync(delivery, _cts.Token));
             _ = _runTask.ContinueWith(t =>
                 _logger.LogError(t.Exception, "Scheduler background task terminated unexpectedly."),
                 TaskContinuationOptions.OnlyOnFaulted);
@@ -225,6 +237,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     catch (OperationCanceledException) when (!shutdown.IsCancellationRequested)
                     {
                         // The scheduler loop exits when its own cancellation token is signalled.
+                        _logger.LogDebug("Scheduler loop stopped on cancellation.");
                     }
                     catch (Exception ex) when (_runTask.IsCompleted && !shutdown.IsCancellationRequested)
                     {
@@ -233,6 +246,8 @@ namespace ETL_SQL.Orchestrator.Scheduling
                 }
                 if (_cancelPollTask != null)
                     await _cancelPollTask.WaitAsync(shutdown.Token).ConfigureAwait(false);
+                if (_meteringDrainTask != null)
+                    await _meteringDrainTask.WaitAsync(shutdown.Token).ConfigureAwait(false);
                 await Task.WhenAll(_jobTasks.Values).WaitAsync(shutdown.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -296,9 +311,10 @@ namespace ETL_SQL.Orchestrator.Scheduling
                 int maxRuntimeHours = _configuration.GetValue<int>("Orchestrator:MaxJobRuntimeHours", 24);
                 if (maxRuntimeHours > 0)
                 {
-                    int reconciled = await _store.ReconcileStaleRunningAsync(TimeSpan.FromHours(maxRuntimeHours));
-                    if (reconciled > 0)
-                        _logger.LogWarning("Marked {Count} orphaned RUNNING job-history row(s) as INTERRUPTED on startup.", reconciled);
+                    var reconciled = await _store.ReconcileStaleRunningAsync(TimeSpan.FromHours(maxRuntimeHours));
+                    if (reconciled.Count > 0)
+                        _logger.LogWarning("Marked {Count} orphaned RUNNING job-history row(s) as INTERRUPTED on startup.", reconciled.Count);
+                    await MeterInterruptedRunsAsync(reconciled);
                 }
             }
             catch (Exception ex)
@@ -388,9 +404,10 @@ namespace ETL_SQL.Orchestrator.Scheduling
                             {
                                 if (maxRuntimeHours > 0)
                                 {
-                                    int reconciled = await _store.ReconcileStaleRunningAsync(TimeSpan.FromHours(maxRuntimeHours));
-                                    if (reconciled > 0)
-                                        _logger.LogWarning("Marked {Count} RUNNING job-history row(s) exceeding the max runtime ({Hours}h) as INTERRUPTED.", reconciled, maxRuntimeHours);
+                                    var reconciled = await _store.ReconcileStaleRunningAsync(TimeSpan.FromHours(maxRuntimeHours));
+                                    if (reconciled.Count > 0)
+                                        _logger.LogWarning("Marked {Count} RUNNING job-history row(s) exceeding the max runtime ({Hours}h) as INTERRUPTED.", reconciled.Count, maxRuntimeHours);
+                                    await MeterInterruptedRunsAsync(reconciled);
                                 }
 
                                 // Roll up BEFORE pruning raw rows, so daily trend captures rows about to
@@ -407,7 +424,16 @@ namespace ETL_SQL.Orchestrator.Scheduling
 
                                 if (historyRetentionDays > 0)
                                 {
-                                    int pruned = await _store.PruneHistoryAsync(TimeSpan.FromDays(historyRetentionDays));
+                                    int pruned;
+                                    if (Cutover?.IsEnabled == true)
+                                    {
+                                        var cycle = await Cutover.RunRetentionCycleAsync(TimeSpan.FromDays(historyRetentionDays));
+                                        pruned = cycle.Value;
+                                    }
+                                    else
+                                    {
+                                        pruned = await _store.PruneHistoryAsync(TimeSpan.FromDays(historyRetentionDays));
+                                    }
                                     if (pruned > 0)
                                         _logger.LogInformation("Orchestrator: pruned {Count} job-history row(s) older than {Days} day(s).", pruned, historyRetentionDays);
                                 }
@@ -533,11 +559,16 @@ namespace ETL_SQL.Orchestrator.Scheduling
         /// caller. The stored definition is not changed, the run is never retried, and it does not
         /// count toward quarantine.
         /// </summary>
+        /// <param name="managesJob">
+        /// The caller holds MANAGE on the job. Without it, the run may use the job's saved state only if the text is the
+        /// one that the job stores: the state decides which rows later runs load (#605).
+        /// </param>
         public async Task<RevisionRunResult> RunRevisionAsync(
             JobId jobId,
             string scriptText,
             ExecutionIdentity? identity,
             string? submittedBy,
+            bool managesJob,
             CancellationToken cancellationToken = default)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(scriptText);
@@ -571,7 +602,8 @@ namespace ETL_SQL.Orchestrator.Scheduling
 
             var revision = new RevisionRun(
                 scriptText, identity, submittedBy,
-                new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously));
+                new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously),
+                JobStateRefused: !managesJob && !string.Equals(scriptText, job.Script, StringComparison.Ordinal));
             QueueJob(job, async () =>
             {
                 try
@@ -597,10 +629,19 @@ namespace ETL_SQL.Orchestrator.Scheduling
         public bool IsRevisionRunActive(long historyId) => _revisionRunJobs.ContainsKey(historyId);
 
         /// <summary>Resumes one failed persistent run from its last completed named checkpoint.</summary>
-        public async Task<ResumeTriggerResult> ResumeJobAsync(long historyId)
+        public async Task<ResumeTriggerResult> ResumeJobAsync(
+            long historyId,
+            ExecutionIdentity? callerIdentity = null,
+            string? expectedTenantId = null,
+            JobId? expectedJobId = null)
         {
             var history = await _store.GetHistoryEntryAsync(historyId);
             if (history is null)
+                return new(ResumeTriggerStatus.RunNotFound, Reason: "Run history was not found.");
+            if ((expectedTenantId is not null || expectedJobId.HasValue)
+                && !string.Equals(history.TenantId, expectedTenantId, StringComparison.Ordinal))
+                return new(ResumeTriggerStatus.RunNotFound, Reason: "Run history was not found.");
+            if (expectedJobId.HasValue && history.JobId != expectedJobId.Value)
                 return new(ResumeTriggerStatus.RunNotFound, Reason: "Run history was not found.");
 
             if (!IsResumeFailureStatus(history.Status))
@@ -629,7 +670,8 @@ namespace ETL_SQL.Orchestrator.Scheduling
             var job = history.JobId.IsAssigned
                 ? await _store.GetJobByIdAsync(history.JobId)
                 : null;
-            if (job is null)
+            if (job is null || job.Id != history.JobId
+                || !string.Equals(job.TenantId, history.TenantId, StringComparison.Ordinal))
                 return new(ResumeTriggerStatus.JobNotFound,
                     history.CheckpointLabel,
                     "The saved job no longer exists.");
@@ -669,7 +711,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     "The job already has an execution in progress.");
 
             QueueJob(job, () => ExecuteAdmittedJobAsync(
-                job, initialSessionId: history.SessionId, resumeFromCheckpoint: true));
+                job, initialSessionId: history.SessionId, resumeFromCheckpoint: true, callerIdentity: callerIdentity));
 
             return new(ResumeTriggerStatus.Accepted, history.CheckpointLabel);
         }
@@ -940,6 +982,16 @@ namespace ETL_SQL.Orchestrator.Scheduling
         {
             _logger.LogInformation("Job runner: {JobName} starting execution cycle (MaxRetries={Max}).", job.Name, job.MaxRetries);
 
+            // RG10: the due list this run came from may be stale. Another instance may have run and recorded
+            // the same occurrence and released the lease since the list was read; the lease now held makes a
+            // fresh read decisive, so an occurrence that is no longer due is not run again.
+            if (scheduledOccurrence && !await IsOccurrenceStillDueAsync(job))
+            {
+                _logger.LogInformation(
+                    "Job {JobName}: its occurrence was already run by another instance; not running it again.", job.Name);
+                return;
+            }
+
             // A revision run executes the submitted text, so the stored hash policy does not apply
             // to it; the hash recorded on the run is the hash of what actually ran.
             var script = revision?.ScriptText ?? job.Script;
@@ -957,7 +1009,13 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     if (job.HashPolicy.Equals("Block", StringComparison.OrdinalIgnoreCase))
                     {
                         long blockedId = 0;
-                        try { blockedId = await _store.LogJobStartAsync(job.Id); } catch { }
+                        try { blockedId = await _store.LogJobStartAsync(job.Id); }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            // The block still stands; only its history row is missing, so say so.
+                            _logger.LogError("Could not record the BLOCKED run of job {JobName} (script hash mismatch): {ErrorType}",
+                                ETL_SQL.Core.Common.LogSanitizer.Clean(job.Name), ex.GetType().Name);
+                        }
                         var blockedSw = System.Diagnostics.Stopwatch.StartNew();
                         using var blockedActivity = SchedulerObservability.StartScheduledJobActivity(blockedId, currentHash, attempt: 0);
                         if (blockedId > 0)
@@ -969,7 +1027,13 @@ namespace ETL_SQL.Orchestrator.Scheduling
                         // A blocked run still consumed its occurrence: advance the schedule so the job
                         // does not re-fire immediately and block again on every tick.
                         var blockedNextRun = await AdvanceScheduleLinksAsync(job, _clock.GetUtcNow().UtcDateTime) ?? CalculateNextRun(job);
-                        try { await _store.TryUpdateJobLastRunFencedAsync(job.Id, DateTime.Now, blockedNextRun, fenceToken); } catch { }
+                        try { await _store.TryUpdateJobLastRunFencedAsync(job.Id, DateTime.Now, blockedNextRun, fenceToken); }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            // Without the advance the job fires again next tick and is blocked again.
+                            _logger.LogError("Could not advance the schedule of blocked job {JobName}: {ErrorType}",
+                                ETL_SQL.Core.Common.LogSanitizer.Clean(job.Name), ex.GetType().Name);
+                        }
                         return;
                     }
                 }
@@ -984,6 +1048,17 @@ namespace ETL_SQL.Orchestrator.Scheduling
 
             using var cycleCts = CancellationTokenSource.CreateLinkedTokenSource(_cts?.Token ?? default);
             long lastHistoryId = 0;
+
+            // A scheduled run consumes its occurrence before the script starts. An instance that dies
+            // mid-run then leaves nothing due for another instance to run again; startup reconciliation
+            // marks its history row INTERRUPTED for an operator to reconcile (RG10).
+            if (revision is null && !await ClaimOccurrenceAsync(job, fenceToken))
+                return;
+
+            // An unattended hosted run: statement-level retries need positive evidence of no effect (RG10).
+            // It carries the job's identity, so the run reads and saves the state of this job (#605).
+            var jobStateRefused = revision?.JobStateRefused ?? false;
+            using var hostedRun = ETL_SQL.Core.Execution.Effects.HostedExecution.Enter(job.Id, jobStateRefused);
 
             // Renew the lease while the job runs (retries with backoff can far outlive the lease
             // duration). Losing the lease cancels the run: another instance may now own the job.
@@ -1010,6 +1085,11 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     {
                         _logger.LogError(ex, "Failed to log job start for {JobName}.", job.Name);
                     }
+                    // SA30 §2.4: one identity per attempt, shared by the sandbox run and its metering
+                    // event, even when no history row exists to name it.
+                    var attemptRunId = historyId > 0
+                        ? $"history-{historyId}"
+                        : FallbackAttemptRunId(job.Id, attempt);
 
                     if (revision is not null)
                     {
@@ -1025,11 +1105,14 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     var attemptSw = System.Diagnostics.Stopwatch.StartNew();
                     using var attemptActivity = SchedulerObservability.StartScheduledJobActivity(historyId, currentHash, attempt);
                     var attemptStatus = "FAILURE";
+                    var attemptAmbiguous = false;
+                    var scriptStarted = false;
                     long attemptRows = 0;
                     long attemptPeakMemory = 0;
                     double attemptCpuSeconds = 0;
                     long attemptQueueWaitMs = 0;
                     var usedSandbox = false;
+                    var sandboxAttempted = false;
                     var timeoutSeconds = ReadJobTimeoutSeconds(job.Options);
                     using var attemptCts = timeoutSeconds is > 0
                         ? CancellationTokenSource.CreateLinkedTokenSource(cycleCts.Token)
@@ -1062,15 +1145,18 @@ namespace ETL_SQL.Orchestrator.Scheduling
                             if (effectiveIdentity is not null && !sandboxExecutor.SupportsSubmitterIdentity)
                                 throw new InvalidOperationException(
                                     "Sandbox execution cannot carry the job's execution identity.");
-                            usedSandbox = true;
+                            sandboxAttempted = true;
+                            scriptStarted = true;
                             lastResult = await sandboxExecutor.ExecuteAsync(
                                 revision is null ? job : job with { Script = script },
-                                historyId, attempt, sessionId, resumeFromCheckpoint, queueWaitMs,
+                                attemptRunId, attempt, sessionId, resumeFromCheckpoint, queueWaitMs,
                                 variableOverrides, attemptToken, effectiveIdentity);
+                            usedSandbox = true;
                         }
                         else
                         {
                             var executor = scope.ServiceProvider.GetRequiredService<IScriptExecutor>();
+                            scriptStarted = true;
                             lastResult = revision is not null
                                 ? await executor.ExecuteTextAsync(
                                     script, sessionId, attemptToken, job.Name, queueWaitMs,
@@ -1110,7 +1196,12 @@ namespace ETL_SQL.Orchestrator.Scheduling
                             var safeError = SecretRedactor.Redact(lastResult.ErrorMessage);
                             _logger.LogWarning("Job {JobName} finished with failure on attempt {Attempt}/{Max}: {Error}",
                                 job.Name, attempt, maxAttempts, safeError);
-                            attemptStatus = UnsuccessfulStatus(historyId);
+                            attemptAmbiguous = lastResult.IsAmbiguous;
+                            attemptStatus = lastResult.IsAmbiguous
+                                ? "AMBIGUOUS"
+                                : lastResult.WasCancelled
+                                    ? "CANCELLED"
+                                    : UnsuccessfulStatus(historyId);
                             attemptRows = lastResult.RowsProcessed;
                             attemptPeakMemory = lastResult.PeakMemoryBytes;
                             attemptCpuSeconds = lastResult.CpuTimeSeconds;
@@ -1120,11 +1211,16 @@ namespace ETL_SQL.Orchestrator.Scheduling
                                 sessionId, currentHash, hashMatched);
                         }
                     }
-                    catch (OperationCanceledException) when (attemptCts is { IsCancellationRequested: true } && !cycleCts.IsCancellationRequested)
+                    catch (OperationCanceledException timeoutEx) when (attemptCts is { IsCancellationRequested: true } && !cycleCts.IsCancellationRequested)
                     {
+                        usedSandbox |= sandboxAttempted && SandboxExecutionCoordinator.TenantCodeStarted(timeoutEx);
                         _logger.LogWarning("Job {JobName} timed out on attempt {Attempt} after {TimeoutSeconds}s.",
                             job.Name, attempt, timeoutSeconds);
-                        lastResult = new ScriptExecutionResult(false, 0, $"Job execution timed out after {timeoutSeconds}s.");
+                        lastResult = new ScriptExecutionResult(
+                            false,
+                            0,
+                            $"Job execution timed out after {timeoutSeconds}s.",
+                            CountersAvailable: !sandboxAttempted);
                         finalStatus = "FAILURE";
                         attemptStatus = UnsuccessfulStatus(historyId);
                         await PersistAttemptEvidenceAsync(job, historyId, attemptStatus, lastResult,
@@ -1133,9 +1229,39 @@ namespace ETL_SQL.Orchestrator.Scheduling
                     catch (Exception ex)
                     {
                         _logger.LogError(ex, "Error executing job {JobName} on attempt {Attempt}.", job.Name, attempt);
-                        lastResult = new ScriptExecutionResult(false, 0, SecretRedactor.Redact(ex.Message));
+                        usedSandbox |= sandboxAttempted && SandboxExecutionCoordinator.TenantCodeStarted(ex);
+                        if (ex is SandboxTeardownException or SandboxPrepareTeardownException)
+                        {
+                            usedSandbox = true;
+                            attemptAmbiguous = true;
+                            attemptStatus = "AMBIGUOUS";
+                            lastResult = new ScriptExecutionResult(
+                                false,
+                                0,
+                                SecretRedactor.Redact(ex.Message),
+                                RetryAllowed: false,
+                                IsAmbiguous: true,
+                                CountersAvailable: false);
+                        }
+                        // Only an operator's cancel request is CANCELLED. Lease loss and host shutdown
+                        // also cancel cycleCts, but the run was taken away, not cancelled: it stays a
+                        // FAILURE, as UnsuccessfulStatus records it.
+                        else if (ex is OperationCanceledException && historyId > 0 && _cancelRequested.ContainsKey(historyId))
+                        {
+                            attemptStatus = "CANCELLED";
+                            lastResult = new ScriptExecutionResult(
+                                false,
+                                0,
+                                "Job execution was cancelled.",
+                                WasCancelled: true,
+                                CountersAvailable: false);
+                        }
+                        else
+                        {
+                            lastResult = new ScriptExecutionResult(false, 0, SecretRedactor.Redact(ex.Message));
+                            attemptStatus = UnsuccessfulStatus(historyId);
+                        }
                         finalStatus = "FAILURE";
-                        attemptStatus = UnsuccessfulStatus(historyId);
                         await PersistAttemptEvidenceAsync(job, historyId, attemptStatus, lastResult,
                             sessionId, currentHash, hashMatched);
                     }
@@ -1189,53 +1315,60 @@ namespace ETL_SQL.Orchestrator.Scheduling
                                     "Failed to persist tenant usage for job {JobName}, history {HistoryId}.",
                                     job.Name, historyId);
                             }
+                        }
 
-                            if (_meteringLedger is not null)
+                        // The ledger records every tenant attempt, with or without a history row.
+                        if (_meteringDelivery is not null && !string.IsNullOrWhiteSpace(job.TenantId))
+                        {
+                            try
                             {
-                                try
+                                var statements = lastResult?.StatementMetrics ?? [];
+                                var meteringStatus = attemptStatus switch
                                 {
-                                    var configuredTenant = _configuration["Orchestrator:TenantId"];
-                                    var tenant = string.IsNullOrWhiteSpace(configuredTenant)
-                                        ? ETL_SQL.Core.Multitenancy.TenantContext.FromVerifiedCredential(job.TenantId)
-                                        : ETL_SQL.Core.Multitenancy.TenantContext.FromHostConfiguration(configuredTenant);
-                                    tenant.RequireTenant(job.TenantId);
-                                    var statements = lastResult?.StatementMetrics ?? [];
-                                    await _meteringLedger.AppendAsync(tenant, new TenantMeteringEvent
-                                    {
-                                        SourceEventId = $"history-{historyId}",
-                                        Source = TenantMeteringSource.Scheduler,
-                                        WorkloadClass = job.JobType == JobTargetKind.Report
-                                            ? TenantWorkloadClass.Report
-                                            : TenantWorkloadClass.Script,
-                                        ConnectorClass = TenantConnectorClass.None,
-                                        Status = attemptStatus switch
-                                        {
-                                            "SUCCESS" => TenantMeteringStatus.Succeeded,
-                                            "CANCELLED" => TenantMeteringStatus.Cancelled,
-                                            _ => TenantMeteringStatus.Failed
-                                        },
-                                        Rows = attemptRows,
-                                        SandboxCpuMilliseconds = usedSandbox
-                                            ? ToMilliseconds(attemptCpuSeconds)
-                                            : 0,
-                                        SandboxPeakMemoryBytes = usedSandbox ? attemptPeakMemory : 0,
-                                        SandboxIoReadBytes = usedSandbox
-                                            ? statements.Sum(metric => Math.Max(0, metric.SpillReadBytes))
-                                            : 0,
-                                        SandboxIoWriteBytes = usedSandbox
-                                            ? statements.Sum(metric => Math.Max(0, metric.SpilledBytes))
-                                            : 0,
-                                        ConcurrencyUnits = 1,
-                                        DurationMilliseconds = attemptSw.ElapsedMilliseconds,
-                                        RecordedAtUtc = DateTimeOffset.UtcNow
-                                    }, CancellationToken.None);
-                                }
-                                catch (Exception ex)
+                                    "SUCCESS" => TenantMeteringStatus.Succeeded,
+                                    "CANCELLED" => TenantMeteringStatus.Cancelled,
+                                    "AMBIGUOUS" => TenantMeteringStatus.Ambiguous,
+                                    _ when attemptAmbiguous || (usedSandbox && lastResult?.CountersAvailable == false) => TenantMeteringStatus.Ambiguous,
+                                    _ => TenantMeteringStatus.Failed
+                                };
+                                long ioReadBytes = !usedSandbox
+                                    ? 0
+                                    : lastResult is { TotalSpillReadBytes: >= 0 }
+                                        ? lastResult.TotalSpillReadBytes
+                                        : statements.Sum(metric => Math.Max(0, metric.SpillReadBytes));
+                                long ioWriteBytes = !usedSandbox
+                                    ? 0
+                                    : lastResult is { TotalSpilledBytes: >= 0 }
+                                        ? lastResult.TotalSpilledBytes
+                                        : statements.Sum(metric => Math.Max(0, metric.SpilledBytes));
+                                await _meteringDelivery.DeliverAsync(job.TenantId, new TenantMeteringEvent
                                 {
-                                    _logger.LogError(ex,
-                                        "Failed to append counts-only tenant metering for job {JobName}, history {HistoryId}.",
-                                        job.Name, historyId);
-                                }
+                                    SourceEventId = attemptRunId,
+                                    Source = TenantMeteringSource.Scheduler,
+                                    WorkloadClass = job.JobType == JobTargetKind.Report
+                                        ? TenantWorkloadClass.Report
+                                        : TenantWorkloadClass.Script,
+                                    ConnectorClass = TenantConnectorClass.None,
+                                    Status = meteringStatus,
+                                    Rows = attemptRows,
+                                    SandboxCpuMilliseconds = usedSandbox
+                                        ? ToMilliseconds(attemptCpuSeconds)
+                                        : 0,
+                                    SandboxPeakMemoryBytes = usedSandbox ? attemptPeakMemory : 0,
+                                    SandboxIoReadBytes = ioReadBytes,
+                                    SandboxIoWriteBytes = ioWriteBytes,
+                                    ConcurrencyUnits = (!sandboxAttempted || usedSandbox) ? 1 : 0,
+                                    DurationMilliseconds = attemptSw.ElapsedMilliseconds,
+                                    RecordedAtUtc = DateTimeOffset.UtcNow
+                                });
+                            }
+                            catch (Exception ex)
+                            {
+                                // Delivery never throws; this guards building the event. Metering is
+                                // evidence, never execution authority.
+                                _logger.LogError(ex,
+                                    "Failed to record counts-only tenant metering for job {JobName}, run {RunId}.",
+                                    job.Name, attemptRunId);
                             }
                         }
                     }
@@ -1247,6 +1380,19 @@ namespace ETL_SQL.Orchestrator.Scheduling
                         _logger.LogError(
                             "Job {JobName} will not be retried because its failure has an ambiguous external write outcome.",
                             job.Name);
+                        break;
+                    }
+
+                    // RG10: an attempt that reached the executor may have written or sent something
+                    // before it failed, so running the script again could repeat it. Only an attempt
+                    // known not to have started is retried automatically.
+                    // COMPAT_BREAK: 0.24 — MAX_RETRIES used to retry any failed attempt.
+                    if (attempt < maxAttempts && scriptStarted && lastResult?.ExecutionNotStarted != true)
+                    {
+                        _logger.LogError(
+                            "Job {JobName} will not be retried automatically: attempt {Attempt} had started the script, " +
+                            "so some of its effects may already have happened. Reconcile them before running the job again.",
+                            job.Name, attempt);
                         break;
                     }
 
@@ -1324,6 +1470,145 @@ namespace ETL_SQL.Orchestrator.Scheduling
                 await QuarantineIfRepeatedlyFailingAsync(job);
         }
 
+        /// <summary>
+        /// Records the run of a scheduled occurrence (last run and next run, fenced by the lease) before
+        /// its script starts. False means the run must not start: the lease moved to another instance,
+        /// or the store could not record it, in which case the job stays due and runs on a later tick.
+        /// </summary>
+        /// <summary>
+        /// Whether a scheduled occurrence is still due, read under the execution lease. It applies the
+        /// rules of the due queries to the job's current row and schedule links. A read that fails counts
+        /// as not due: the occurrence stays recorded as it is and the next tick reads it again.
+        /// </summary>
+        internal async Task<bool> IsOccurrenceStillDueAsync(JobDefinition job)
+        {
+            try
+            {
+                var current = await _store.GetJobByIdAsync(job.Id);
+                if (current is null || !current.IsEnabled) return false;
+
+                if (_store is IJobCatalogStore catalog)
+                {
+                    var links = await catalog.GetJobSchedulesAsync(job.Id);
+                    if (links.Count > 0)
+                    {
+                        var nowUtc = _clock.GetUtcNow().UtcDateTime;
+                        foreach (var link in links)
+                        {
+                            if (link.NextRun is not { } next || next > nowUtc) continue;
+                            if (await catalog.GetScheduleByIdAsync(link.ScheduleId) is { IsEnabled: true })
+                                return true;
+                        }
+
+                        return false;
+                    }
+                }
+
+                return current.NextRun is null || current.NextRun <= DateTime.Now;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Job {JobName} was not started: whether its occurrence is still due could not be read.", job.Name);
+                return false;
+            }
+        }
+
+        private async Task<bool> ClaimOccurrenceAsync(JobDefinition job, long fenceToken)
+        {
+            try
+            {
+                var nextRun = await AdvanceScheduleLinksAsync(job, _clock.GetUtcNow().UtcDateTime) ?? CalculateNextRun(job);
+                if (await _store.TryUpdateJobLastRunFencedAsync(job.Id, DateTime.Now, nextRun, fenceToken))
+                    return true;
+                _logger.LogWarning(
+                    "Job {JobName} was not started: another instance took its execution lease before the run was recorded.",
+                    job.Name);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Job {JobName} was not started: its run could not be recorded first, so it stays due.", job.Name);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// SA03: meters a tenant attempt whose process died before its own metering ran. The event
+        /// uses the attempt's own identity (<c>history-{id}</c>), so it can never be charged to a later
+        /// run, and if the attempt's real event reached the ledger before the loss, the ledger's unique
+        /// key keeps that one. Nothing about the lost attempt is known, so nothing is invented: the
+        /// status is <see cref="TenantMeteringStatus.Ambiguous"/> and every measure, including the
+        /// concurrency unit and duration, is zero.
+        /// </summary>
+        internal async Task MeterInterruptedRunsAsync(IReadOnlyList<InterruptedJobRun>? runs)
+        {
+            if (_meteringDelivery is null || runs is null) return;
+            foreach (var run in runs)
+            {
+                if (string.IsNullOrWhiteSpace(run.TenantId)) continue;
+                // Delivery never throws; an outage keeps the event in the outbox.
+                await _meteringDelivery.DeliverAsync(run.TenantId, InterruptedAttemptEvent(run, DateTimeOffset.UtcNow));
+            }
+        }
+
+        internal static TenantMeteringEvent InterruptedAttemptEvent(InterruptedJobRun run, DateTimeOffset recordedAtUtc) => new()
+        {
+            SourceEventId = $"history-{run.HistoryId.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
+            Source = TenantMeteringSource.Scheduler,
+            WorkloadClass = run.JobType switch
+            {
+                JobTargetKind.Report => TenantWorkloadClass.Report,
+                null => TenantWorkloadClass.Other,
+                _ => TenantWorkloadClass.Script
+            },
+            ConnectorClass = TenantConnectorClass.None,
+            Status = TenantMeteringStatus.Ambiguous,
+            RecordedAtUtc = recordedAtUtc
+        };
+
+        /// <summary>
+        /// The run id of an attempt that has no history row. It is canonical for the metering ledger
+        /// (<c>^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$</c>) and unique per attempt.
+        /// </summary>
+        internal static string FallbackAttemptRunId(JobId jobId, int attempt)
+        {
+            // This runs on the attempt path before its try, so it must not throw for any job id.
+            var id = jobId.Value ?? string.Empty;
+            var segment = new StringBuilder("job-", 4 + Math.Min(id.Length, 64) + 1);
+            foreach (var c in id.AsSpan(0, Math.Min(id.Length, 64)))
+                segment.Append(char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or ':' or '-' ? c : '-');
+            if (id.Length > 0) segment.Append('-');
+            return $"{segment}a{attempt.ToString(System.Globalization.CultureInfo.InvariantCulture)}-{Guid.NewGuid():N}";
+        }
+
+        private async Task DrainMeteringOutboxAsync(TenantMeteringDelivery delivery, CancellationToken cancellationToken)
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await delivery.DrainOnceAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    // The outbox file itself failed. Metering never stops scheduling; the next pass retries.
+                    _logger.LogError(ex, "The metering outbox drain pass failed.");
+                }
+
+                try
+                {
+                    await Task.Delay(delivery.PollInterval, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+        }
+
         private static long ToMilliseconds(double seconds)
         {
             if (!double.IsFinite(seconds) || seconds <= 0) return 0;
@@ -1369,16 +1654,18 @@ namespace ETL_SQL.Orchestrator.Scheduling
                 }
             }
 
+            // The completion comes last: a caller that sees a finished run reads its details at once (#493).
+            await Persist("column metrics", () => _store.SaveJobColumnMetricsAsync(historyId, result.DataQualityColumnMetrics ?? []));
+            await Persist("target write metrics", () => _store.SaveJobTargetWriteMetricsAsync(historyId, result.TargetWriteMetrics ?? []));
+            await Persist("quality failures", () => _store.SaveJobDataQualityFailuresAsync(historyId, result.DataQualityRuleFailures ?? []));
+            await Persist("statement metrics", () => _store.SaveJobStatementMetricsAsync(historyId, result.StatementMetrics ?? []));
+            await Persist("resume metadata", () => PersistResumeMetadataAsync(historyId, sessionId));
             await Persist("completion history", () => _store.LogJobEndAsync(historyId, status,
                 SecretRedactor.Redact(result.ErrorMessage), rowsProcessed: result.RowsProcessed,
                 peakMemoryBytes: result.PeakMemoryBytes, cpuTimeSeconds: result.CpuTimeSeconds,
                 scriptHashAtRunTime: currentHash, hashMatched: hashMatched,
                 rowsQuarantined: result.RowsQuarantined, rowsWarned: result.RowsWarned,
-                dataQualityFailures: result.DataQualityFailures));
-            await Persist("column metrics", () => _store.SaveJobColumnMetricsAsync(historyId, result.DataQualityColumnMetrics ?? []));
-            await Persist("quality failures", () => _store.SaveJobDataQualityFailuresAsync(historyId, result.DataQualityRuleFailures ?? []));
-            await Persist("statement metrics", () => _store.SaveJobStatementMetricsAsync(historyId, result.StatementMetrics ?? []));
-            await Persist("resume metadata", () => PersistResumeMetadataAsync(historyId, sessionId));
+                dataQualityFailures: result.DataQualityFailures, rowsValidated: result.RowsValidated));
         }
 
         private async Task PersistResumeMetadataAsync(long historyId, string? sessionId)
@@ -1656,7 +1943,7 @@ namespace ETL_SQL.Orchestrator.Scheduling
             }
         }
 
-        private static int? ReadJobTimeoutSeconds(string? options)
+        internal static int? ReadJobTimeoutSeconds(string? options)
         {
             if (string.IsNullOrWhiteSpace(options)) return null;
             try

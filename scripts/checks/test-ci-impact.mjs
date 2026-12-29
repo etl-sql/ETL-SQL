@@ -47,6 +47,21 @@ assert.equal(selectLanes([], { lanes: ['build-vscode'] }).nativePackages, true);
 assert.throws(() => validateManifest({ ...manifest, rules: manifest.rules.map((rule, index) => index ? rule : { ...rule, nativePackages: undefined }) }), /Invalid CI impact rule/);
 assert.throws(() => validateManifest({ ...manifest, rules: manifest.rules.map(rule => rule.lanes === '*' ? { ...rule, nativePackages: false } : rule) }), /Invalid CI impact rule/);
 assert.deepEqual(selectLanes(['TODO.md']).lanes, ['source-preflight']);
+const dockerfiles = [
+  'src/ETL-SQL.Portal/Dockerfile',
+  'src/ETL-SQL.Orchestrator.Service/Dockerfile',
+  'src/ETL-SQL.App/Dockerfile.sandbox',
+  'tools/lean-worker-experiment/Dockerfile',
+];
+for (const file of dockerfiles) {
+  const result = selectLanes([file]);
+  assert.deepEqual(result.lanes, ['source-preflight', 'docker-images'], file);
+  assert.equal(result.nativePackages, false, file);
+  assert.deepEqual(result.testProjects, [], file);
+}
+for (const file of ['scripts/typecheck/package.json', 'scripts/sync-assets.js', 'scripts/lib/asset-manifest.mjs']) {
+  assert.ok(selectLanes([file]).lanes.includes('docker-images'), file);
+}
 assert.deepEqual(selectLanes(['src/etl-sql-vscode/src/extension.ts']).lanes, ['source-preflight', 'build-vscode']);
 const mixedLanes = ['source-preflight', 'build-vscode', 'portal-browser-journey', 'studio-performance-budgets'];
 assert.deepEqual(selectLanes(['src/etl-sql-vscode/src/extension.ts', 'tests/ETL-SQL.Portal.BrowserTests/Journey.cs', 'TODO.md']).lanes, mixedLanes);
@@ -168,6 +183,7 @@ for (const selection of [selectLanes(msiOnlyPaths), selectLanes(['src/etl-sql-vs
 }
 
 const buildJob = ciSource.split(/^  build-verification:\r?\n/m)[1].split(/^  [\w-]+:\r?\n/m)[0];
+const engineCoverageJob = ciSource.split(/^  engine-coverage:\r?\n/m)[1].split(/^  [\w-]+:\r?\n/m)[0];
 const portalRegressionJob = ciSource.split(/^  portal-regression:\r?\n/m)[1].split(/^  [\w-]+:\r?\n/m)[0];
 const jobIf = jobBlock => jobBlock.match(/^    if: (.+)$/m)[1].replaceAll('needs.source-preflight', 'needs.source');
 const stepIf = (jobBlock, stepName) => {
@@ -177,15 +193,14 @@ const stepIf = (jobBlock, stepName) => {
   assert.ok(match, `Missing condition on workflow step: ${stepName}`);
   return match[1].replaceAll('needs.source-preflight', 'needs.source');
 };
-// Engine Coverage shards the engine lane on every push, so its regression step is for pull requests
-// only. Release work is pushed directly, so the Portal and Language Server steps run on pushes too.
-// Portal regression is its own three-worker job, so its condition is the job's.
+// Portal regression and Engine Coverage are jobs with their own workers, so their condition is the
+// job's. A push always runs every engine shard; a pull request only when the engine is selected.
 const regressionSteps = [
-  [stepIf(buildJob, 'Run engine regression tests (Pull Requests)'), 'engine', ['pull_request']],
+  [jobIf(engineCoverageJob), 'engine', ['pull_request', 'push', 'workflow_dispatch'], ['push', 'workflow_dispatch']],
   [stepIf(buildJob, 'Run language server tests'), 'language-server', ['pull_request', 'push', 'workflow_dispatch']],
   [jobIf(portalRegressionJob), 'portal', ['pull_request', 'push', 'workflow_dispatch']],
 ];
-for (const [expression, project, events] of regressionSteps) {
+for (const [expression, project, events, always = []] of regressionSteps) {
   for (const event of ['pull_request', 'push', 'workflow_dispatch']) {
     for (const selectedProjects of ['', '[]', '["language-server"]', '["portal"]', '["engine"]', '["engine","portal","language-server"]']) {
       const actual = runInNewContext(expression, {
@@ -195,7 +210,7 @@ for (const [expression, project, events] of regressionSteps) {
         contains: (items, value) => items.includes(value),
       }, { timeout: 1000 });
       const expectedProjects = selectedProjects ? JSON.parse(selectedProjects) : [project];
-      assert.equal(actual, events.includes(event) && expectedProjects.includes(project), `${project}/${event}/${selectedProjects}`);
+      assert.equal(actual, always.includes(event) || events.includes(event) && expectedProjects.includes(project), `${project}/${event}/${selectedProjects}`);
     }
   }
 }

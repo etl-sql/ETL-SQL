@@ -1,0 +1,17 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/main.tsx",
+    "singleFileWebview.ts"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx}",
+    "*.ts"
+  ],
+  "ignore": [
+    "dist/**"
+  ],
+  "ignoreDependencies": [
+    "tailwindcss"
+  ]
+}

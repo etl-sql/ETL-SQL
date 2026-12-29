@@ -5,10 +5,14 @@ using System.IO.Compression;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
+using Microsoft.Extensions.Configuration;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -16,10 +20,12 @@ namespace ETL_SQL.Engine.Handlers;
 /// </summary>
 public class FileOperationStatementHandler(
     ILogger logger,
-    IConnectorRegistry? connectorRegistry = null) : IStatementHandler
+    IConnectorRegistry? connectorRegistry = null,
+    IConfiguration? configuration = null) : IStatementHandler
 {
     private readonly ILogger _logger = logger;
     private readonly IConnectorRegistry? _connectorRegistry = connectorRegistry;
+    private readonly IConfiguration? _configuration = configuration;
     public Type SupportedStatementType => typeof(FileOperationStatement);
 
     private static readonly HashSet<string> KnownFileConnectorTypes = new(StringComparer.OrdinalIgnoreCase)
@@ -37,7 +43,7 @@ public class FileOperationStatementHandler(
         bool IsDirectory,
         string ResolvedPath);
 
-    public FileOperationStatementHandler(ILogger logger) : this(logger, null) { }
+    public FileOperationStatementHandler(ILogger logger) : this(logger, null, null) { }
 
     /// <summary>Executes the file operation, resolving paths and performing the requested action.</summary>
     public async Task Execute(Statement statement, IExecutionContext context)
@@ -52,8 +58,8 @@ public class FileOperationStatementHandler(
                 throw new ExecutionException($"Connection '{stmt.ConnectionName}' not found or does not support remote file operations.");
             }
 
-            string remoteSource = (await context.EvaluateValue(stmt.Source, new Row()))?.ToString() ?? "";
-            string? remoteDest = stmt.Destination != null ? (await context.EvaluateValue(stmt.Destination, new Row()))?.ToString() : null;
+            string remoteSource = (await context.EvaluateOperand(stmt.Source, new Row()))?.ToString() ?? "";
+            string? remoteDest = stmt.Destination != null ? (await context.EvaluateOperand(stmt.Destination, new Row()))?.ToString() : null;
             remoteDest = await ApplyDestinationNamingOptionsAsync(stmt, context, remoteSource, remoteDest, remote: true);
             // Security Hardening: Count this as a file operation for runaway protection
             context.IncrementOperationCount(OperationType.FileSystem, remoteSource, 1);
@@ -67,7 +73,7 @@ public class FileOperationStatementHandler(
             bool remoteOverwrite = true; // OVERWRITE defaults to ON, as it does for local files.
             if (stmt.Overwrite != null)
             {
-                var ovrVal = await context.EvaluateValue(stmt.Overwrite, new Row());
+                var ovrVal = await context.EvaluateOperand(stmt.Overwrite, new Row());
                 if (ovrVal != null)
                 {
                     if (ovrVal is bool b) remoteOverwrite = b;
@@ -85,7 +91,7 @@ public class FileOperationStatementHandler(
                 switch (stmt.Type)
                 {
                     case FileOpType.Delete:
-                        await remoteFs.DeleteFileAsync(remoteSource);
+                        await MutationGuard.DeleteFileAsync(remoteFs, remoteSource);
                         context.Log($"Remote file deleted: {stmt.ConnectionName}:{remoteSource}", ConsoleColor.Green);
                         break;
                     case FileOpType.Move:
@@ -104,7 +110,7 @@ public class FileOperationStatementHandler(
                             }
                         }
 
-                        await remoteFs.RenameFileAsync(remoteSource, finalDest, remoteOverwrite);
+                        await MutationGuard.RenameFileAsync(remoteFs, remoteSource, finalDest, remoteOverwrite);
                         context.Log($"Remote file {(stmt.Type == FileOpType.Move ? "moved" : "renamed")}: {stmt.ConnectionName}:{remoteSource} -> {finalDest}", ConsoleColor.Green);
                         break;
                     case FileOpType.Copy:
@@ -132,7 +138,7 @@ public class FileOperationStatementHandler(
         bool overwrite = true;
         if (stmt.Overwrite != null)
         {
-            var ovrVal = await context.EvaluateValue(stmt.Overwrite, new Row());
+            var ovrVal = await context.EvaluateOperand(stmt.Overwrite, new Row());
             if (ovrVal != null)
             {
                 if (ovrVal is bool b) overwrite = b;
@@ -151,8 +157,8 @@ public class FileOperationStatementHandler(
             return;
         }
 
-        string? formatOpt = stmt.Format != null ? (await context.EvaluateValue(stmt.Format, new Row()))?.ToString() : null;
-        string? patternOpt = stmt.Pattern != null ? (await context.EvaluateValue(stmt.Pattern, new Row()))?.ToString() : null;
+        string? formatOpt = stmt.Format != null ? (await context.EvaluateOperand(stmt.Format, new Row()))?.ToString() : null;
+        string? patternOpt = stmt.Pattern != null ? (await context.EvaluateOperand(stmt.Pattern, new Row()))?.ToString() : null;
         ArchiveFormat? archiveFormat = null;
         bool decompressGzipToFile = false;
 
@@ -238,6 +244,13 @@ public class FileOperationStatementHandler(
                 validateFileType: destinationAccess != FileSystemAccessKind.Extract).CanonicalPath;
         }
 
+        // Before the preview, so WHAT_IF fails where the run would.
+        if (stmt.Type == FileOpType.Compress && archiveFormat == ArchiveFormat.Zip && overwrite && dest != null
+            && (stmt.Destination == null || destIsDirectory))
+        {
+            SafeArchiveService.RequireSameContent(context, pathAuthorizer, dest, source);
+        }
+
         if (deleteSourceAfter)
         {
             // Refuse before anything runs: deleting a source that is also the output would destroy
@@ -270,6 +283,8 @@ public class FileOperationStatementHandler(
             }
         }
 
+        // What a register entry names: the statement, never a path.
+        var operation = $"{stmt.Type.ToString().ToUpperInvariant()} FILE";
         try
         {
             switch (stmt.Type)
@@ -280,7 +295,7 @@ public class FileOperationStatementHandler(
                     context.SecurityService.ValidateWriteAccess(deleteSource.CanonicalPath);
                     context.SecurityService.ValidateFileType(deleteSource.CanonicalPath);
 
-                    if (pathAuthorizer.DeleteValidatedFile(context, deleteSource, stmt.IfExists))
+                    if (MutationGuard.LocalFile(operation, () => pathAuthorizer.DeleteValidatedFile(context, deleteSource, stmt.IfExists)))
                     {
                         source = deleteSource.CanonicalPath;
                         context.Log($"File deleted: {source}", ConsoleColor.Green);
@@ -306,12 +321,13 @@ public class FileOperationStatementHandler(
                         if (!overwrite && File.Exists(copyDest.CanonicalPath))
                             throw new ExecutionException($"Destination file already exists and OVERWRITE is OFF: {copyDest.CanonicalPath}");
 
-                        await using (var sourceStream = pathAuthorizer.OpenValidatedRead(context, copySource))
-                        await using (var destStream = pathAuthorizer.OpenValidatedWrite(context, copyDest,
-                            truncate: true, failIfExists: !overwrite))
+                        await MutationGuard.LocalFileAsync(operation, async () =>
                         {
+                            await using var sourceStream = pathAuthorizer.OpenValidatedRead(context, copySource);
+                            await using var destStream = pathAuthorizer.OpenValidatedWrite(context, copyDest,
+                                truncate: true, failIfExists: !overwrite);
                             await sourceStream.CopyToAsync(destStream);
-                        }
+                        });
                         dest = copyDest.CanonicalPath;
                     }
                     break;
@@ -324,7 +340,7 @@ public class FileOperationStatementHandler(
                         context.SecurityService.ValidateWriteAccess(moveDest.CanonicalPath);
                         context.SecurityService.ValidateFileType(moveDest.CanonicalPath);
 
-                        pathAuthorizer.MoveValidatedFile(context, moveSource, moveDest, overwrite);
+                        MutationGuard.LocalFile(operation, () => pathAuthorizer.MoveValidatedFile(context, moveSource, moveDest, overwrite));
                         source = moveSource.CanonicalPath;
                         dest = moveDest.CanonicalPath;
 
@@ -349,7 +365,7 @@ public class FileOperationStatementHandler(
                         context.SecurityService.ValidateWriteAccess(renameDest.CanonicalPath);
                         context.SecurityService.ValidateFileType(renameDest.CanonicalPath);
 
-                        pathAuthorizer.MoveValidatedFile(context, renameSource, renameDest, overwrite);
+                        MutationGuard.LocalFile(operation, () => pathAuthorizer.MoveValidatedFile(context, renameSource, renameDest, overwrite));
                         dest = renameDest.CanonicalPath;
 
                         if (sourceOperand.IsConnection && sourceOperand.ConnectionName != null && sourceOperand.DataSource != null)
@@ -371,6 +387,14 @@ public class FileOperationStatementHandler(
                         context.SecurityService.ValidateWriteAccess(compressDest.CanonicalPath);
                         context.SecurityService.ValidateFileType(compressDest.CanonicalPath);
 
+                        // Before the old archive goes.
+                        if (!Directory.Exists(source) && !File.Exists(source))
+                        {
+                            throw new ExecutionException($"Source for COMPRESS FILE does not exist: {source}");
+                        }
+                        if (Directory.Exists(source))
+                            SafeArchiveService.AuthorizeDirectory(context, pathAuthorizer, source, compressFormat);
+
                         if (File.Exists(compressDest.CanonicalPath))
                         {
                             if (!overwrite)
@@ -379,28 +403,26 @@ public class FileOperationStatementHandler(
                             var deleteDest = pathAuthorizer.Authorize(context, compressDest.CanonicalPath, FileSystemAccessKind.Delete);
                             context.SecurityService.ValidateWriteAccess(deleteDest.CanonicalPath);
                             context.SecurityService.ValidateFileType(deleteDest.CanonicalPath);
-                            pathAuthorizer.DeleteValidatedFile(context, deleteDest);
+                            MutationGuard.LocalFile(operation, () => pathAuthorizer.DeleteValidatedFile(context, deleteDest));
                         }
 
-                        if (!Directory.Exists(source) && !File.Exists(source))
+                        await MutationGuard.LocalFileAsync(operation, async () =>
                         {
-                            throw new ExecutionException($"Source for COMPRESS FILE does not exist: {source}");
-                        }
+                            var compressParent = Path.GetDirectoryName(compressDest.CanonicalPath);
+                            if (!string.IsNullOrEmpty(compressParent))
+                                Directory.CreateDirectory(compressParent);
 
-                        var compressParent = Path.GetDirectoryName(compressDest.CanonicalPath);
-                        if (!string.IsNullOrEmpty(compressParent))
-                            Directory.CreateDirectory(compressParent);
-
-                        await using var destStream = pathAuthorizer.OpenValidatedWrite(context, compressDest,
-                            truncate: true, failIfExists: true);
-                        if (Directory.Exists(source))
-                        {
-                            await SafeArchiveService.CompressDirectoryAsync(source, destStream, compressFormat, context.CancellationToken);
-                        }
-                        else
-                        {
-                            await SafeArchiveService.CompressFileAsync(source, destStream, compressFormat, context.CancellationToken);
-                        }
+                            await using var destStream = pathAuthorizer.OpenValidatedWrite(context, compressDest,
+                                truncate: true, failIfExists: true);
+                            if (Directory.Exists(source))
+                            {
+                                await SafeArchiveService.CompressDirectoryAsync(source, destStream, compressFormat, context.CancellationToken);
+                            }
+                            else
+                            {
+                                await SafeArchiveService.CompressFileAsync(source, destStream, compressFormat, context.CancellationToken);
+                            }
+                        });
                     }
                     break;
                 case FileOpType.Decompress:
@@ -413,7 +435,7 @@ public class FileOperationStatementHandler(
 
                         if (File.Exists(source))
                         {
-                            SafeArchiveService.ExtractArchive(
+                            MutationGuard.LocalFile(operation, () => SafeArchiveService.ExtractArchive(
                                 source,
                                 dest,
                                 decompressFormat,
@@ -421,7 +443,7 @@ public class FileOperationStatementHandler(
                                 context,
                                 pathAuthorizer,
                                 patternOpt,
-                                decompressGzipToFile);
+                                decompressGzipToFile));
                             context.Log($"File decompressed: {source} -> {dest}", ConsoleColor.Green);
                         }
                         else
@@ -438,33 +460,35 @@ public class FileOperationStatementHandler(
                         context.SecurityService.ValidateFileType(dest);
                         var encryptParent = Path.GetDirectoryName(dest);
                         if (!string.IsNullOrEmpty(encryptParent))
-                            Directory.CreateDirectory(encryptParent);
+                            MutationGuard.LocalFile(operation, () => Directory.CreateDirectory(encryptParent));
 
                         if (stmt.PgpKey != null)
                         {
-                            string pgpKeyPath = context.ResolvePath((await context.EvaluateValue(stmt.PgpKey, new Row()))?.ToString() ?? "");
+                            string pgpKeyPath = context.ResolvePath((await context.EvaluateOperand(stmt.PgpKey, new Row()))?.ToString() ?? "");
                             pgpKeyPath = pathAuthorizer.Authorize(context, pgpKeyPath, FileSystemAccessKind.Read).CanonicalPath;
                             string? signingKeyPath = null, signingPassword = null;
                             if (stmt.SigningKey != null)
                             {
-                                signingKeyPath = context.ResolvePath((await context.EvaluateValue(stmt.SigningKey, new Row()))?.ToString() ?? "");
+                                signingKeyPath = context.ResolvePath((await context.EvaluateOperand(stmt.SigningKey, new Row()))?.ToString() ?? "");
                                 signingKeyPath = pathAuthorizer.Authorize(context, signingKeyPath, FileSystemAccessKind.Read).CanonicalPath;
                                 signingPassword = stmt.SigningPassword != null ? (await context.EvaluateValue(stmt.SigningPassword, new Row(), decryptSensitive: true))?.ToString() : null;
                             }
-                            await CryptoUtils.EncryptFileWithPgp(source, dest, pgpKeyPath, overwrite, signingKeyPath, signingPassword);
+                            var pgpProfile = await ResolvePgpProfileAsync(stmt, context, "ENCRYPT FILE");
+                            await MutationGuard.LocalFileAsync(operation, () => CryptoUtils.EncryptFileWithPgp(source, dest, pgpKeyPath, overwrite, signingKeyPath, signingPassword, pgpProfile));
                         }
                         else if (stmt.KeyFile != null)
                         {
-                            string keyFilePath = context.ResolvePath((await context.EvaluateValue(stmt.KeyFile, new Row()))?.ToString() ?? "");
-                            keyFilePath = pathAuthorizer.Authorize(context, keyFilePath, FileSystemAccessKind.Read).CanonicalPath;
-                            await CryptoUtils.EncryptFileWithSshAsync(source, dest, keyFilePath, overwrite);
+                            // The parser refuses this too; a statement can also be built without it.
+                            throw new ExecutionException(EncryptionOptions.KeyFileRetired, null, stmt.Line, stmt.Column);
                         }
                         else
                         {
                             var pwd = stmt.Password != null ? (await context.EvaluateValue(stmt.Password, new Row(), decryptSensitive: true))?.ToString() : null;
                             if (string.IsNullOrEmpty(pwd))
-                                throw new ExecutionException("ENCRYPT FILE requires a PASSWORD, KEYFILE or PGP_KEY clause. The script's master password is not used for files.", null, stmt.Line, stmt.Column);
-                            CryptoUtils.EncryptFile(source, dest, pwd, overwrite);
+                                throw new ExecutionException("ENCRYPT FILE requires a PASSWORD or PGP_KEY clause. The script's master password is not used for files.", null, stmt.Line, stmt.Column);
+                            // COMPAT_BREAK: 0.24. PASSWORD wrote a format that only ETL-SQL reads (#539).
+                            var pgpProfile = await ResolvePgpProfileAsync(stmt, context, "ENCRYPT FILE");
+                            MutationGuard.LocalFile(operation, () => CryptoUtils.EncryptFileWithPgpPassword(source, dest, pwd, overwrite, pgpProfile, cancellationToken: context.CancellationToken));
                         }
                     }
                     break;
@@ -476,34 +500,38 @@ public class FileOperationStatementHandler(
                         context.SecurityService.ValidateFileType(dest);
                         var decryptParent = Path.GetDirectoryName(dest);
                         if (!string.IsNullOrEmpty(decryptParent))
-                            Directory.CreateDirectory(decryptParent);
+                            MutationGuard.LocalFile(operation, () => Directory.CreateDirectory(decryptParent));
 
                         if (stmt.PgpKey != null)
                         {
-                            string pgpKeyPath = context.ResolvePath((await context.EvaluateValue(stmt.PgpKey, new Row()))?.ToString() ?? "");
+                            string pgpKeyPath = context.ResolvePath((await context.EvaluateOperand(stmt.PgpKey, new Row()))?.ToString() ?? "");
                             pgpKeyPath = pathAuthorizer.Authorize(context, pgpKeyPath, FileSystemAccessKind.Read).CanonicalPath;
                             var pwd = stmt.Password != null ? (await context.EvaluateValue(stmt.Password, new Row(), decryptSensitive: true))?.ToString() : null;
                             string? verifyKeyPath = null;
                             if (stmt.VerifyKey != null)
                             {
-                                verifyKeyPath = context.ResolvePath((await context.EvaluateValue(stmt.VerifyKey, new Row()))?.ToString() ?? "");
+                                verifyKeyPath = context.ResolvePath((await context.EvaluateOperand(stmt.VerifyKey, new Row()))?.ToString() ?? "");
                                 verifyKeyPath = pathAuthorizer.Authorize(context, verifyKeyPath, FileSystemAccessKind.Read).CanonicalPath;
                             }
-                            await CryptoUtils.DecryptFileWithPgp(source, dest, pgpKeyPath, pwd, overwrite, verifyKeyPath);
+                            var requireIntegrity = await RequiresIntegrityAsync(stmt, context);
+                            var decrypted = await MutationGuard.LocalFileAsync(operation, () => CryptoUtils.DecryptFileWithPgp(source, dest, pgpKeyPath, pwd, overwrite, verifyKeyPath, requireIntegrity));
+                            WarnWithoutIntegrity(decrypted, source);
                         }
                         else if (stmt.KeyFile != null)
                         {
-                            string keyFilePath = context.ResolvePath((await context.EvaluateValue(stmt.KeyFile, new Row()))?.ToString() ?? "");
+                            string keyFilePath = context.ResolvePath((await context.EvaluateOperand(stmt.KeyFile, new Row()))?.ToString() ?? "");
                             keyFilePath = pathAuthorizer.Authorize(context, keyFilePath, FileSystemAccessKind.Read).CanonicalPath;
                             var pwd = stmt.Password != null ? (await context.EvaluateValue(stmt.Password, new Row(), decryptSensitive: true))?.ToString() : null;
-                            await CryptoUtils.DecryptFileWithSshAsync(source, dest, keyFilePath, overwrite, pwd);
+                            await MutationGuard.LocalFileAsync(operation, () => CryptoUtils.DecryptFileWithSshAsync(source, dest, keyFilePath, overwrite, pwd, onWarning: _logger.Warning));
                         }
                         else
                         {
                             var pwd = stmt.Password != null ? (await context.EvaluateValue(stmt.Password, new Row(), decryptSensitive: true))?.ToString() : null;
                             if (string.IsNullOrEmpty(pwd))
                                 throw new ExecutionException("DECRYPT FILE requires a PASSWORD, KEYFILE or PGP_KEY clause. The script's master password is not used for files.", null, stmt.Line, stmt.Column);
-                            CryptoUtils.DecryptFile(source, dest, pwd, overwrite);
+                            var requireIntegrity = await RequiresIntegrityAsync(stmt, context);
+                            var decrypted = MutationGuard.LocalFile(operation, () => CryptoUtils.DecryptFileWithPassword(source, dest, pwd, overwrite, requireIntegrity, cancellationToken: context.CancellationToken));
+                            WarnWithoutIntegrity(decrypted, source);
                         }
                     }
                     break;
@@ -514,15 +542,16 @@ public class FileOperationStatementHandler(
                         context.SecurityService.ValidateFileType(dest);
                         var signParent = Path.GetDirectoryName(dest);
                         if (!string.IsNullOrEmpty(signParent))
-                            Directory.CreateDirectory(signParent);
+                            MutationGuard.LocalFile(operation, () => Directory.CreateDirectory(signParent));
 
                         if (stmt.PgpKey == null)
                             throw new ExecutionException("SIGN FILE requires a PGP_KEY clause.", null, stmt.Line, stmt.Column);
 
-                        string signKeyPath = context.ResolvePath((await context.EvaluateValue(stmt.PgpKey, new Row()))?.ToString() ?? "");
+                        string signKeyPath = context.ResolvePath((await context.EvaluateOperand(stmt.PgpKey, new Row()))?.ToString() ?? "");
                         signKeyPath = pathAuthorizer.Authorize(context, signKeyPath, FileSystemAccessKind.Read).CanonicalPath;
                         var signPwd = stmt.Password != null ? (await context.EvaluateValue(stmt.Password, new Row(), decryptSensitive: true))?.ToString() : null;
-                        await CryptoUtils.SignFileWithPgpAsync(source, dest, signKeyPath, signPwd, overwrite);
+                        var signProfile = await ResolvePgpProfileAsync(stmt, context, "SIGN FILE");
+                        await MutationGuard.LocalFileAsync(operation, () => CryptoUtils.SignFileWithPgpAsync(source, dest, signKeyPath, signPwd, overwrite, signProfile));
                         context.Log($"File signed: {source} -> {dest}", ConsoleColor.Green);
                     }
                     break;
@@ -532,7 +561,7 @@ public class FileOperationStatementHandler(
                         if (stmt.PgpKey == null)
                             throw new ExecutionException("VERIFY FILE SIGNATURE requires a PGP_KEY clause.", null, stmt.Line, stmt.Column);
 
-                        string verifyKeyPath = context.ResolvePath((await context.EvaluateValue(stmt.PgpKey, new Row()))?.ToString() ?? "");
+                        string verifyKeyPath = context.ResolvePath((await context.EvaluateOperand(stmt.PgpKey, new Row()))?.ToString() ?? "");
                         verifyKeyPath = pathAuthorizer.Authorize(context, verifyKeyPath, FileSystemAccessKind.Read).CanonicalPath;
                         await CryptoUtils.VerifyFileSignatureWithPgpAsync(source, dest, verifyKeyPath);
                         context.Log($"Signature verified: {source} ({dest})", ConsoleColor.Green);
@@ -546,7 +575,7 @@ public class FileOperationStatementHandler(
                 var deleteTarget = pathAuthorizer.Authorize(context, source, FileSystemAccessKind.Delete);
                 context.SecurityService.ValidateWriteAccess(deleteTarget.CanonicalPath);
                 context.SecurityService.ValidateFileType(deleteTarget.CanonicalPath);
-                pathAuthorizer.DeleteValidatedFile(context, deleteTarget);
+                MutationGuard.LocalFile(operation, () => pathAuthorizer.DeleteValidatedFile(context, deleteTarget));
                 context.Log($"Source deleted after {stmt.Type.ToString().ToUpperInvariant()} FILE: {deleteTarget.CanonicalPath}", ConsoleColor.Green);
             }
         }
@@ -559,6 +588,24 @@ public class FileOperationStatementHandler(
         await Task.CompletedTask;
     }
 
+    internal static readonly string[] DecryptSuffixes = [".pgp", ".gpg", ".enc"];
+
+    private async Task<bool> RequiresIntegrityAsync(FileOperationStatement stmt, IExecutionContext context)
+    {
+        // COMPAT_BREAK: 0.24. A PGP_KEY file without an integrity check opened (#539).
+        var statementRequires = stmt.PgpOptions?.TryGetValue("PGP_REQUIRE_INTEGRITY", out var require) == true
+            ? await EvaluateOnOffAsync(require!, "PGP_REQUIRE_INTEGRITY", context, whenNull: true)
+            : true;
+        return PgpCryptoPolicy.RequireIntegrity(OperationPolicyBoundary.Refresh(context, "DECRYPT FILE"), _configuration, statementRequires);
+    }
+
+    private void WarnWithoutIntegrity(PgpDecryptResult decrypted, string source)
+    {
+        if (!decrypted.IntegrityProtected)
+            _logger.Warning($"DECRYPT FILE: '{Path.GetFileName(source)}' has no integrity check (an old PGP format), so a change to it would not be detected. " +
+                "Ask the sender for a current PGP format.");
+    }
+
     private static string DeriveDefaultCryptoDestination(
         FileOperationStatement stmt,
         string source,
@@ -567,35 +614,53 @@ public class FileOperationStatementHandler(
     {
         if (stmt.Type == FileOpType.Encrypt)
         {
-            return stmt.PgpKey != null ? source + ".pgp" : source + ".enc";
+            // COMPAT_BREAK: 0.24. PASSWORD and KEYFILE files ended in .enc (#539).
+            return source + ".pgp";
         }
 
-        const string pgpSuffix = ".pgp";
-        const string encSuffix = ".enc";
-        string? derived = null;
-        if (source.EndsWith(pgpSuffix, StringComparison.OrdinalIgnoreCase))
-            derived = source[..^pgpSuffix.Length];
-        else if (source.EndsWith(encSuffix, StringComparison.OrdinalIgnoreCase))
-            derived = source[..^encSuffix.Length];
+        // .enc is what versions before 0.24 wrote; .gpg is the other common name for PGP.
+        var suffix = DecryptSuffixes.FirstOrDefault(end => source.EndsWith(end, StringComparison.OrdinalIgnoreCase));
+        var derived = suffix == null ? null : source[..^suffix.Length];
 
         if (string.IsNullOrEmpty(derived) || string.IsNullOrEmpty(Path.GetFileName(derived)))
         {
             var form = viaToDirectory ? "with TO DIRECTORY" : "without TO";
             throw new ExecutionException(
-                $"DECRYPT FILE {form} requires a '.pgp' or '.enc' file extension on '{sourceDisplay}', or specify TO '<destination>'.",
+                $"DECRYPT FILE {form} requires a '.pgp', '.gpg' or '.enc' file extension on '{sourceDisplay}', or specify TO '<destination>'.",
                 null, stmt.Line, stmt.Column);
         }
 
         return derived;
     }
 
-    private static async Task<bool> EvaluateOnOffAsync(Expression expression, string option, IExecutionContext context)
+    /// <summary>
+    /// Builds the PGP output profile from the statement's PGP_* options (TODO CR01). Legacy output needs
+    /// PGP_ALLOW_LEGACY, passes the organization floor, and is logged and recorded as a security event.
+    /// </summary>
+    private async Task<PgpProfile> ResolvePgpProfileAsync(FileOperationStatement stmt, IExecutionContext context, string operation)
     {
-        var value = await context.EvaluateValue(expression, new Row());
+        var options = stmt.PgpOptions;
+        if (options == null || options.Count == 0) return PgpProfile.Default;
+
+        async Task<string?> Text(string key) =>
+            options.TryGetValue(key, out var expr) ? (await context.EvaluateOperand(expr, new Row()))?.ToString() : null;
+        async Task<bool?> OnOff(string key) =>
+            options.TryGetValue(key, out var expr) ? await EvaluateOnOffAsync(expr, key, context) : null;
+
+        var profile = PgpProfile.FromOptions(
+            await Text("PGP_CIPHER"), await Text("PGP_HASH"), await Text("PGP_COMPRESSION"),
+            await OnOff("PGP_ARMOR"), await OnOff("PGP_ALLOW_LEGACY") ?? false);
+        PgpCryptoPolicy.AuthorizeOutput(profile, context, _configuration, _logger, operation);
+        return profile;
+    }
+
+    private static async Task<bool> EvaluateOnOffAsync(Expression expression, string option, IExecutionContext context, bool whenNull = false)
+    {
+        var value = await context.EvaluateOperand(expression, new Row());
         return value switch
         {
             bool b => b,
-            null => false,
+            null => whenNull,
             _ when string.Equals(value.ToString(), "ON", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(value.ToString(), "TRUE", StringComparison.OrdinalIgnoreCase) => true,
             _ when string.Equals(value.ToString(), "OFF", StringComparison.OrdinalIgnoreCase)
@@ -632,7 +697,7 @@ public class FileOperationStatementHandler(
         {
             try
             {
-                await sourceFs.CopyFileAsync(sourcePath, destPath, overwrite, cancellationToken);
+                await MutationGuard.CopyFileAsync(sourceFs, sourcePath, destPath, overwrite, cancellationToken);
                 return;
             }
             catch (NotSupportedException)
@@ -645,8 +710,8 @@ public class FileOperationStatementHandler(
         string tempFile = Path.Combine(tempRoot, $"copy_{Guid.NewGuid():N}.tmp");
         try
         {
-            await sourceFs.DownloadFileAsync(sourcePath, tempFile, overwrite: true);
-            await destFs.UploadFileAsync(tempFile, destPath, overwrite, cancellationToken);
+            await MutationGuard.DownloadFileAsync(sourceFs, sourcePath, tempFile, overwrite: true);
+            await MutationGuard.UploadFileAsync(destFs, tempFile, destPath, overwrite, cancellationToken);
         }
         finally
         {
@@ -703,12 +768,12 @@ public class FileOperationStatementHandler(
                     switch (stmt.Type)
                     {
                         case FileOpType.Delete:
-                            await remoteFs.DeleteFileAsync(sourceOperand.ResolvedPath);
+                            await MutationGuard.DeleteFileAsync(remoteFs, sourceOperand.ResolvedPath);
                             context.Log($"Remote file deleted: {sourceOperand.ConnectionName}:{sourceOperand.ResolvedPath}", ConsoleColor.Green);
                             break;
                         case FileOpType.Move:
                         case FileOpType.Rename:
-                            await remoteFs.RenameFileAsync(sourceOperand.ResolvedPath, destPath, overwrite);
+                            await MutationGuard.RenameFileAsync(remoteFs, sourceOperand.ResolvedPath, destPath, overwrite);
                             context.Log($"Remote file moved: {sourceOperand.ConnectionName}:{sourceOperand.ResolvedPath} -> {destPath}", ConsoleColor.Green);
                             if (sourceOperand.IsConnection && sourceOperand.ConnectionName != null && sourceOperand.DataSource != null)
                             {
@@ -734,7 +799,7 @@ public class FileOperationStatementHandler(
 
                     if (stmt.Type == FileOpType.Move)
                     {
-                        await sourceOperand.RemoteFs!.DeleteFileAsync(sourceOperand.ResolvedPath);
+                        await MutationGuard.DeleteFileAsync(sourceOperand.RemoteFs!, sourceOperand.ResolvedPath);
                         if (sourceOperand.IsConnection && sourceOperand.ConnectionName != null && sourceOperand.DataSource != null)
                         {
                             await UpdateConnectionPathInPlaceAsync(context, sourceOperand.ConnectionName, sourceOperand.DataSource, destPath);
@@ -750,7 +815,7 @@ public class FileOperationStatementHandler(
             {
                 if (stmt.Type == FileOpType.Delete)
                 {
-                    await sourceOperand.RemoteFs!.DeleteFileAsync(sourceOperand.ResolvedPath);
+                    await MutationGuard.DeleteFileAsync(sourceOperand.RemoteFs!, sourceOperand.ResolvedPath);
                     context.Log($"Remote file deleted: {sourceOperand.ConnectionName}:{sourceOperand.ResolvedPath}", ConsoleColor.Green);
                     return;
                 }
@@ -764,11 +829,11 @@ public class FileOperationStatementHandler(
                 context.SecurityService.ValidateWriteAccess(copyDest.CanonicalPath);
                 context.SecurityService.ValidateFileType(copyDest.CanonicalPath);
 
-                await sourceOperand.RemoteFs!.DownloadFileAsync(sourceOperand.ResolvedPath, copyDest.CanonicalPath, overwrite);
+                await MutationGuard.DownloadFileAsync(sourceOperand.RemoteFs!, sourceOperand.ResolvedPath, copyDest.CanonicalPath, overwrite);
 
                 if (stmt.Type == FileOpType.Move)
                 {
-                    await sourceOperand.RemoteFs!.DeleteFileAsync(sourceOperand.ResolvedPath);
+                    await MutationGuard.DeleteFileAsync(sourceOperand.RemoteFs!, sourceOperand.ResolvedPath);
                     if (sourceOperand.IsConnection && sourceOperand.ConnectionName != null && sourceOperand.DataSource != null)
                     {
                         await UpdateConnectionPathInPlaceAsync(context, sourceOperand.ConnectionName, sourceOperand.DataSource, copyDest.CanonicalPath);
@@ -791,11 +856,12 @@ public class FileOperationStatementHandler(
                 if (destOperand.IsDirectory)
                     remoteDest = CombineRemotePath(remoteDest, Path.GetFileName(copySource.CanonicalPath));
 
-                await destOperand.RemoteFs!.UploadFileAsync(copySource.CanonicalPath, remoteDest, overwrite, context.CancellationToken);
+                await MutationGuard.UploadFileAsync(destOperand.RemoteFs!, copySource.CanonicalPath, remoteDest, overwrite, context.CancellationToken);
 
                 if (stmt.Type == FileOpType.Move)
                 {
-                    pathAuthorizer.DeleteValidatedFile(context, pathAuthorizer.Authorize(context, copySource.CanonicalPath, FileSystemAccessKind.Delete));
+                    var deleteMoved = pathAuthorizer.Authorize(context, copySource.CanonicalPath, FileSystemAccessKind.Delete);
+                    MutationGuard.LocalFile("MOVE FILE", () => pathAuthorizer.DeleteValidatedFile(context, deleteMoved));
                     if (sourceOperand.IsConnection && sourceOperand.ConnectionName != null && sourceOperand.DataSource != null)
                     {
                         await UpdateConnectionPathInPlaceAsync(context, sourceOperand.ConnectionName, sourceOperand.DataSource, remoteDest);
@@ -828,7 +894,7 @@ public class FileOperationStatementHandler(
         }
         else
         {
-            var val = (await context.EvaluateValue(expr, new Row()))?.ToString() ?? "";
+            var val = (await context.EvaluateOperand(expr, new Row()))?.ToString() ?? "";
             if (!string.IsNullOrEmpty(val) && context.Connections.TryGetValue(val, out var foundDs2))
             {
                 connName = val;
@@ -851,7 +917,7 @@ public class FileOperationStatementHandler(
 
         if (ds == null)
         {
-            var rawVal = (await context.EvaluateValue(expr, new Row()))?.ToString() ?? "";
+            var rawVal = (await context.EvaluateOperand(expr, new Row()))?.ToString() ?? "";
             bool isLocalDir = !string.IsNullOrEmpty(rawVal) && Directory.Exists(context.ResolvePath(rawVal));
             return new ResolvedFileOperand(
                 RawValue: rawVal,
@@ -917,6 +983,7 @@ public class FileOperationStatementHandler(
         if (connector != null)
         {
             var newDs = connector.CreateDataSource(context, newPath, options);
+            ConnectionDeclarations.KeepLineageName(newDs, ConnectionDeclarations.LineageNameOf(existingDs));
             await existingDs.DisposeAsync();
             context.Connections[connectionName] = newDs;
             _logger.Debug("Updated connection '{ConnectionName}' path to '{NewPath}'", connectionName, newPath);
@@ -970,12 +1037,12 @@ public class FileOperationStatementHandler(
         if (stmt.DateSuffix == null)
             return finalDestination;
 
-        var format = (await context.EvaluateValue(stmt.DateSuffix, new Row()))?.ToString();
+        var format = (await context.EvaluateOperand(stmt.DateSuffix, new Row()))?.ToString();
         if (string.IsNullOrWhiteSpace(format))
             throw new ExecutionException("DATE_SUFFIX requires a non-empty date format.", null, stmt.Line, stmt.Column);
 
         var separator = stmt.SuffixSeparator != null
-            ? (await context.EvaluateValue(stmt.SuffixSeparator, new Row()))?.ToString() ?? string.Empty
+            ? (await context.EvaluateOperand(stmt.SuffixSeparator, new Row()))?.ToString() ?? string.Empty
             : "_";
 
         var suffix = DateTime.Now.ToString(format, CultureInfo.InvariantCulture);

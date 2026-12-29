@@ -140,6 +140,8 @@ public class EbnfConformanceTests
         {
             var sql = AddRequiredSemanticContext((rules["select_statement"].Node.Generate(rules, new Random(40_000 + index), 0) + ";").Trim());
             var errors = ParseErrors(sql);
+            // GROUP BY 1 with SELECT * is a semantic error, which a grammar cannot express.
+            if (errors is [var only] && only.StartsWith("GROUP BY positional reference cannot be used", StringComparison.Ordinal)) continue;
             Assert.True(errors.Count == 0,
                 $"select_statement derivation {index} generated rejected SQL.\nGenerated SQL:\n{sql}\n\nDiagnostics:\n{string.Join("\n", errors)}");
             var words = " " + Regex.Replace(sql, @"\s+", " ") + " ";
@@ -169,6 +171,8 @@ public class EbnfConformanceTests
             // A generated `OVER x` names a window, which must be defined (a semantic check).
             var sql = $"SELECT {expression} WINDOW x AS ( );";
             var errors = ParseErrors(sql);
+            // GROUP BY 1 with SELECT * in a subquery is a semantic error, which a grammar cannot express.
+            if (errors is [var only] && only.StartsWith("GROUP BY positional reference cannot be used", StringComparison.Ordinal)) continue;
             Assert.True(errors.Count == 0,
                 $"expression derivation {index} generated rejected SQL.\nSQL:\n{sql}\n\nDiagnostics:\n{string.Join("\n", errors)}");
             var words = " " + Regex.Replace(sql, @"\s+", " ") + " ";
@@ -516,10 +520,12 @@ internal sealed class EbnfRecognizer
             "identifier" or "additional_identifier" or "base_window_name" => IsWordToken(token),
             "variable_name" => token.Type == TokenType.VARIABLE,
             "dataset_name" => token.Value.StartsWith('&'),
-            "temp_table_name" => token.Value.StartsWith('#'),
+            "temp_table_name" or "additional_temp_table_name" => token.Value.StartsWith('#'),
             "number" or "number_literal" or "digit" => token.Type == TokenType.NUMBER,
+            "float_literal" => token.Type == TokenType.FLOAT_NUMBER,
             "string_literal" or "any_char_except_quote" => token.Type == TokenType.STRING_LITERAL,
             "letter" => IsWordToken(token),
+            "positional_parameter" => token.Type == TokenType.PARAMETER && token.Value.Length > 1,
             _ => false
         };
         if (lexical) return [position + 1];
@@ -530,6 +536,12 @@ internal sealed class EbnfRecognizer
     private HashSet<int> MatchLiteral(EbnfLiteral literal, int position)
     {
         if (position >= _tokens.Count) return [];
+        // A quoted terminal, "'AES256'", is a string token with that value; the lexer drops the quotes.
+        if (literal.Value.Length > 2 && literal.Value[0] == '\'' && literal.Value[^1] == '\'')
+            return _tokens[position].Type == TokenType.STRING_LITERAL
+                   && string.Equals(_tokens[position].Value, literal.Value[1..^1], StringComparison.OrdinalIgnoreCase)
+                ? [position + 1]
+                : [];
         return string.Equals(_tokens[position].Value, literal.Value, StringComparison.OrdinalIgnoreCase)
             ? [position + 1]
             : [];
@@ -581,6 +593,11 @@ public abstract class EbnfNode
                 if (reference.Name == "additional_identifier")
                 {
                     text = "y ";
+                    return true;
+                }
+                if (reference.Name == "additional_temp_table_name")
+                {
+                    text = "#y ";
                     return true;
                 }
                 if (reference.Name == "retention_literal")
@@ -640,9 +657,15 @@ public class EbnfRef : EbnfNode
         // optional semantic reference; dedicated parser tests cover valid inheritance chains.
         if (Name == "base_window_name") return "";
         if (Name == "variable_name") return "@x ";
+        // A variable may appear only once in a capture list, so each one gets its own name.
+        if (Name == "capture_variable_name") return $"@v{rnd.Next()} ";
         if (Name == "dataset_name") return "&x ";
         if (Name == "temp_table_name") return "#x ";
+        // Capture lists need distinct tables, so later entries use another name.
+        if (Name == "additional_temp_table_name") return "#y ";
         if (Name == "number" || Name == "number_literal") return "1 ";
+        if (Name == "positional_parameter") return "?1 ";
+        if (Name == "float_literal") return "1e0 ";
         if (Name == "string_literal") return "'x' ";
         if (Name == "retention_literal") return "'30 DAYS' ";
         if (Name == "ldap_literal") return "'LDAP' ";

@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Storage
@@ -13,7 +14,7 @@ namespace ETL_SQL.Engine.Storage
     /// A virtual data source that exposes lineage tracking data as a queryable table.
     /// Supports filtering by table and column.
     /// </summary>
-    public class LineageDataSource : IDataSource
+    public class LineageDataSource : IDataSource, IEngineLocalDataSource
     {
         private readonly ILineageTracker _tracker;
         private readonly string? _targetTable;
@@ -68,15 +69,7 @@ namespace ETL_SQL.Engine.Storage
             // silently lost the transformation on every renamed column, exactly the columns where a
             // transformation is most likely to exist. Merge instead: one row per hop, carrying
             // everything either observation established.
-            var deduped = entries
-                .GroupBy(e => (
-                    Target: e.TargetTable.ToLowerInvariant(),
-                    Column: e.TargetColumn?.ToLowerInvariant(),
-                    Operation: e.Operation.ToLowerInvariant(),
-                    Sources: string.Join("|", e.SourceTables).ToLowerInvariant(),
-                    SourceColumns: string.Join("|", e.SourceColumns).ToLowerInvariant()))
-                .Select(MergeObservations)
-                .ToList();
+            var deduped = MergeHops(entries).Select(e => e.Masked()).ToList();
 
             // Order origin-first so the result reads as a walkable chain rather than as the order
             // the entries happened to be recorded in.
@@ -134,15 +127,36 @@ namespace ETL_SQL.Engine.Storage
             await Task.CompletedTask;
         }
 
+        internal static IEnumerable<LineageEntry> MergeHops(IEnumerable<LineageEntry> entries) =>
+            entries.GroupBy(e => (
+                Target: e.TargetTable.ToLowerInvariant(),
+                Column: e.TargetColumn?.ToLowerInvariant(),
+                Operation: e.Operation.ToLowerInvariant(),
+                Sources: string.Join("|", e.SourceTables).ToLowerInvariant(),
+                SourceColumns: string.Join("|", e.SourceColumns).ToLowerInvariant()))
+                .SelectMany(Statements).Select(MergeObservations);
+
         /// <summary>
-        /// Folds every observation of one hop into a single entry, preferring whichever observation
-        /// actually established each field. The base is the entry with the most resolved physical
-        /// sources, so positional alignment between <c>SourceTables</c> and
-        /// <c>SourceTablesPhysical</c> is preserved rather than stitched together from two lists
-        /// that may be ordered differently.
+        /// Different transformations are different statements (#532). The engine records no transformation, so its
+        /// record belongs to the statement at its position, or else to the nearest one before it.
         /// </summary>
-        private static LineageEntry MergeObservations(IGrouping<object, LineageEntry> group) =>
-            MergeObservations((IEnumerable<LineageEntry>)group);
+        private static IEnumerable<IEnumerable<LineageEntry>> Statements(IEnumerable<LineageEntry> observations)
+        {
+            var all = observations.ToList();
+            static bool IsKnown(LineageEntry e) => e.TransformationKind != TransformationKind.Unknown || e.TransformationExpression != null;
+            var statements = all.Where(IsKnown).GroupBy(e => (e.TransformationKind, e.TransformationExpression))
+                .Select(g => g.ToList()).ToList();
+            if (statements.Count < 2) return [all];
+
+            var firstLines = statements.Select(s => s.Min(e => e.Line)).ToList();
+            foreach (var run in all.Where(e => !IsKnown(e)))
+            {
+                var nearest = Enumerable.Range(0, statements.Count)
+                    .OrderBy(i => firstLines[i] > run.Line).ThenBy(i => Math.Abs(firstLines[i] - run.Line)).First();
+                statements[nearest].Add(run);
+            }
+            return statements;
+        }
 
         internal static LineageEntry MergeObservations(IEnumerable<LineageEntry> observations)
         {

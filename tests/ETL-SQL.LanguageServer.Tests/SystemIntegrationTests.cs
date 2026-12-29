@@ -50,7 +50,7 @@ SET @normal = 'still-visible';
                 BindingFlags.NonPublic | BindingFlags.Instance);
             Assert.NotNull(method);
 
-            var variables = new List<object>();
+            var variables = Activator.CreateInstance(method!.GetParameters()[1].ParameterType)!;
             var sensitive = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var statement in script.Statements)
             {
@@ -84,7 +84,7 @@ SET @normal = 'still-visible';
             var languageService = new LanguageService(metadataManager, helpRegistry);
             var store = new DocumentStateStore();
             var handler = new TextDocumentHandler(loggerFactory, metadataManager, store);
-            var completionProvider = new CompletionProvider(loggerFactory.CreateLogger<CompletionProvider>(), store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
+            var completionProvider = new CompletionProvider(store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
             var hoverHandler = new HoverProvider(loggerFactory.CreateLogger<HoverProvider>(), store, functionRegistry, helpRegistry, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
 
             var uri = DocumentUri.From("untitled:Untitled-1");
@@ -191,7 +191,7 @@ SET @normal = 'still-visible';
             var languageService = new LanguageService(metadataManager, helpRegistry);
             var store = new DocumentStateStore();
             var handler = new TextDocumentHandler(loggerFactory, metadataManager, store);
-            var completionProvider = new CompletionProvider(loggerFactory.CreateLogger<CompletionProvider>(), store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
+            var completionProvider = new CompletionProvider(store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
 
             var uri = DocumentUri.From("untitled:Untitled-2");
 
@@ -266,7 +266,7 @@ SET @normal = 'still-visible';
 
             // Assert
             Assert.NotNull(hover);
-            var md = hover.Contents.MarkupContent;
+            var md = hover.Contents.MarkupContent!;
             Assert.Contains("Connections link ETL-SQL", md.Value);
 
             // 2. Hover over MSSQL (line 0, col 25)
@@ -280,7 +280,7 @@ SET @normal = 'still-visible';
 
             // Assert
             Assert.NotNull(hover);
-            md = hover.Contents.MarkupContent;
+            md = hover.Contents.MarkupContent!;
             Assert.Contains("# MSSQL", md.Value);
         }
 
@@ -311,16 +311,16 @@ SET @normal = 'still-visible';
 
             // Assert
             Assert.NotNull(container);
-            var list = container.Select(s => s.DocumentSymbol).ToList();
+            var list = container.Select(s => s.DocumentSymbol!).ToList();
             Assert.Equal(2, list.Count);
 
             var cp1 = list.FirstOrDefault(s => s.Name == "checkpoint1");
             Assert.NotNull(cp1);
-            Assert.Equal("Top-level Checkpoint", cp1.Detail);
+            Assert.Equal("Top-level Checkpoint", cp1!.Detail);
 
             var cp2 = list.FirstOrDefault(s => s.Name == "inner_label");
             Assert.NotNull(cp2);
-            Assert.Equal("Control Flow Target", cp2.Detail);
+            Assert.Equal("Control Flow Target", cp2!.Detail);
         }
 
         [Fact]
@@ -375,7 +375,7 @@ SET @normal = 'still-visible';
             }, CancellationToken.None);
 
             Assert.NotNull(hover);
-            var markdown = hover!.Contents.MarkupContent.Value;
+            var markdown = hover!.Contents.MarkupContent!.Value;
             Assert.Contains("Declaration `@shared`", markdown);
             Assert.Contains("untitled:Library", markdown);
         }
@@ -395,7 +395,7 @@ SET @normal = 'still-visible';
             var languageService = new LanguageService(metadataManager, helpRegistry);
             var store = new DocumentStateStore();
             var handler = new TextDocumentHandler(loggerFactory, metadataManager, store);
-            var completionProvider = new CompletionProvider(loggerFactory.CreateLogger<CompletionProvider>(), store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
+            var completionProvider = new CompletionProvider(store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
 
             var uri = DocumentUri.From("untitled:Untitled-5");
             var script = "DECLARE @val INT = 10;\r\nmy_label1:\r\nSET @val = 20;\r\nGOTO ";
@@ -431,7 +431,7 @@ SET @normal = 'still-visible';
             var languageService = new LanguageService(metadataManager, helpRegistry);
             var store = new DocumentStateStore();
             var handler = new TextDocumentHandler(loggerFactory, metadataManager, store);
-            var completionProvider = new CompletionProvider(loggerFactory.CreateLogger<CompletionProvider>(), store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
+            var completionProvider = new CompletionProvider(store, languageService, new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
 
             var uri = DocumentUri.From("untitled:Untitled-ConnImmediate");
 
@@ -476,7 +476,7 @@ SET @normal = 'still-visible';
             var metadata = new MetadataManager(ETL_SQL.Common.NullLogger.Instance, new ETL_SQL.Data.ConnectorRegistry());
             var help = new ETL_SQL.Core.Metadata.LanguageHelpRegistry();
             var store = new DocumentStateStore();
-            var provider = new CompletionProvider(loggerFactory.CreateLogger<CompletionProvider>(), store,
+            var provider = new CompletionProvider(store,
                 new LanguageService(metadata, help), new DatasetStore(loggerFactory.CreateLogger<DatasetStore>()));
             var uri = DocumentUri.From("untitled:advanced-chart-completion.rptsql");
             const string script = "CREATE VISUAL Native AS CUSTOM (SOURCE = #data, CHART (";
@@ -510,14 +510,14 @@ SET @normal = 'still-visible';
 
         private class MockConfiguration : Microsoft.Extensions.Configuration.IConfiguration
         {
-            public string this[string key]
+            public string? this[string key]
             {
                 get { return key == "Linting:AvoidSelectStar:Enabled" ? "true" : null; }
                 set { }
             }
-            public Microsoft.Extensions.Configuration.IConfigurationSection GetSection(string key) { return null; }
-            public System.Collections.Generic.IEnumerable<Microsoft.Extensions.Configuration.IConfigurationSection> GetChildren() { return null; }
-            public Microsoft.Extensions.Primitives.IChangeToken GetReloadToken() { return null; }
+            public Microsoft.Extensions.Configuration.IConfigurationSection GetSection(string key) { return null!; }
+            public System.Collections.Generic.IEnumerable<Microsoft.Extensions.Configuration.IConfigurationSection> GetChildren() { return null!; }
+            public Microsoft.Extensions.Primitives.IChangeToken GetReloadToken() { return null!; }
         }
 
         [Fact]

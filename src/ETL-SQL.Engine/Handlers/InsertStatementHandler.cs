@@ -7,6 +7,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Engines;
 using ETL_SQL.Engine.Services;
@@ -29,7 +30,6 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
     {
         var stmt = (InsertStatement)statement;
 
-
         string connName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;
         // Lineage target must be the fully-qualified table name ("hospital.dbo.Patient") so the
         // tracker can chain it to the final SELECT whose source column is recorded as
@@ -39,24 +39,29 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
         if (context.VarContext.TryGetView(connName, out _))
             throw new ExecutionException($"View {connName} is read-only and cannot be used as an INSERT target.");
 
-        if (stmt.TargetTable.ConnectionName == null && stmt.TargetTable.TableName.StartsWith("#") && !context.Connections.ContainsKey(connName))
-        {
-            context.Connections[connName] = new InMemoryDataSource();
-        }
+        InsertTarget.RequireCreated(context, stmt.TargetTable, "INSERT", stmt);
 
         _logger.Debug("Inserting into {ConnName}", connName);
 
+        var destination = await context.ResolveDataSourceAsync(stmt.TargetTable);
+        if (destination == null)
+            throw new ExecutionException($"Unknown connection: {connName} at Line {stmt.Line}");
+        _logger.Debug("Destination resolved as {DestinationType}", destination.GetType().Name);
+        await InsertTarget.RequireColumnsAsync(stmt.Columns, destination, $"INSERT INTO {connName}", stmt, context);
         if (stmt.SelectQuery != null && stmt.SelectQuery is SelectStatement select)
         {
             var aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (select.FromTable != null) aliases[select.FromTable.Alias ?? select.FromTable.TableName] = select.FromTable.TableName;
             foreach (var j in select.Joins) aliases[j.Table.Alias ?? j.Table.TableName] = j.Table.TableName;
 
-            var targetCols = stmt.Columns;
+            // The values go by position, so a tag belongs to the column that receives the value, whatever its name.
+            var targetCols = stmt.Columns
+                ?? (HasColumnOrder(destination) ? (await destination.GetColumnsAsync(context.CancellationToken)).ToList() : null);
+            var firstStar = select.Columns.FindIndex(column => StarSources.IsStar(column.Expression, out _));
             for (int i = 0; i < select.Columns.Count; i++)
             {
                 var sourceCol = select.Columns[i];
-                string? targetCol = (targetCols != null && i < targetCols.Count) ? targetCols[i] : (sourceCol.Alias ?? (sourceCol.Expression is IdentifierExpression id ? id.Name.Split('.').Last() : null));
+                string? targetCol = (targetCols != null && i < targetCols.Count && (firstStar < 0 || i < firstStar)) ? targetCols[i] : (sourceCol.Alias ?? (sourceCol.Expression is IdentifierExpression id ? id.Name.Split('.').Last() : null));
 
                 var resolvedSources = sourceCol.Expression.GetSourceTables()
                     .Select(s => aliases.TryGetValue(s, out var real) ? real : s)
@@ -99,12 +104,9 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
         {
             context.LineageTracker.Record(lineageTarget, stmt.GetSourceTables(), "INSERT", line: stmt.Line, column: stmt.Column);
         }
-
-        var destination = await context.ResolveDataSourceAsync(stmt.TargetTable);
-        if (destination == null)
-            throw new ExecutionException($"Unknown connection: {connName} at Line {stmt.Line}");
-        _logger.Debug("Destination resolved as {DestinationType}", destination.GetType().Name);
         await GuardDataQualityEvidenceInsertAsync(stmt, connName, destination, context);
+        // GitHub #188, amendment 11 §5: refused before the destination is written, WHAT_IF included.
+        SqliteExecutionProfile.EnsureInsertAllowed(stmt, destination, context);
         if (stmt.Output != null) await OutputClauseHelper.ValidateNamesAsync(stmt.Output, context, await destination.GetColumnsAsync(context.CancellationToken));
 
         if (destination is AppendOnlyColumnDataSource && stmt.IsReplace && !context.IsWhatIf)
@@ -115,23 +117,50 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             memSource.ReplaceOnConflict = stmt.IsReplace;
         }
 
-        if (destination is IDatabaseSource sqlDest && sqlDest.SupportsSqlPushdown)
+        // GitHub #188, amendment 11: SQLite takes no native INSERT; the engine evaluates the rows and the
+        // connector writes them.
+        if (destination is IDatabaseSource sqlDest && sqlDest.SupportsSqlPushdown && !SqliteExecutionProfile.Applies(destination))
         {
-            if (stmt.SelectQuery != null && stmt.SelectQuery is SelectStatement sel && sel.FromTable != null && (sel.FromTable.ConnectionName ?? sel.FromTable.TableName).Equals(connName, StringComparison.OrdinalIgnoreCase))
+            if (stmt.SelectQuery is SelectStatement sel && sel.FromTable != null
+                && (sel.FromTable.ConnectionName ?? sel.FromTable.TableName).Equals(connName, StringComparison.OrdinalIgnoreCase)
+                && CanSend(sel, sqlDest.Dialect, context))
             {
                 _logger.Debug("Strategy: Remote SQL Pushdown (Insert from Select)");
-                var compiledSelect = context.CompileQuery(stmt.SelectQuery, sqlDest.Dialect);
-                var sql = $"INSERT INTO {context.GetSqlTableName(stmt.TargetTable, sqlDest.Dialect)}\n{compiledSelect.Sql}";
+                var compiledSelect = context.CompileQuery(stmt.SelectQuery!, sqlDest.Dialect);
+                // The column list the statement names, as the engine's own write path would use it.
+                var columnList = stmt.Columns is { Count: > 0 } ? $" ({string.Join(", ", stmt.Columns)})" : string.Empty;
+                var sql = $"INSERT INTO {context.GetSqlTableName(stmt.TargetTable, sqlDest.Dialect)}{columnList}\n{compiledSelect.Sql}";
                 if (context.IsWhatIf)
                 {
+                    WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, null, "dry-run row count unavailable for pushed-down INSERT ... SELECT", stmt);
                     _logger.WriteLine($"WHAT IF: Would execute remote SQL pushdown insert on {connName}:\n{compiledSelect.ToEscapedSql(sqlDest.Dialect)}", ConsoleColor.Yellow);
                 }
                 else
                 {
-                    await foreach (var batch in sqlDest.ExecuteRawSql(sql, compiledSelect.Parameters.Values))
+                    using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, sqlDest, stmt);
+                    long affectedTotal = 0;
+                    bool sawConfirmed = false;
+                    bool sawUnknown = false;
+                    await foreach (var batch in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(sql, compiledSelect.Parameters.Values)))
                     {
-                        if (batch.RowsAffected >= 0) context.Telemetry.RowsProcessed += batch.RowsAffected;
+                        if (batch.RowsAffected >= 0)
+                        {
+                            context.Telemetry.RowsProcessed += batch.RowsAffected;
+                            affectedTotal += batch.RowsAffected;
+                            sawConfirmed = true;
+                        }
+                        else
+                        {
+                            sawUnknown = true;
+                        }
                     }
+                    WriteOutcomeTracker.Complete(
+                        writeScope,
+                        affectedTotal,
+                        sqlDest,
+                        context,
+                        isConfirmed: sawConfirmed && !sawUnknown,
+                        unknownReason: "connector did not confirm the written row count");
                 }
             }
             else if (stmt.SelectQuery != null && stmt.SelectQuery is ExecutePushdownStatement pushdown)
@@ -182,14 +211,35 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
 
                 if (context.IsWhatIf)
                 {
+                    WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, stmt.Values.Count, statement: stmt);
                     _logger.WriteLine($"WHAT IF: Would insert {stmt.Values.Count} rows into {connName} using parameterized SQL.", ConsoleColor.Yellow);
                 }
                 else
                 {
-                    await foreach (var batch in sqlDest.ExecuteRawSql(sql, allParams.Count > 0 ? allParams : null))
+                    using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, sqlDest, stmt);
+                    long affectedTotal = 0;
+                    bool sawConfirmed = false;
+                    bool sawUnknown = false;
+                    await foreach (var batch in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(sql, allParams.Count > 0 ? allParams : null)))
                     {
-                        if (batch.RowsAffected >= 0) context.Telemetry.RowsProcessed += batch.RowsAffected;
+                        if (batch.RowsAffected >= 0)
+                        {
+                            context.Telemetry.RowsProcessed += batch.RowsAffected;
+                            affectedTotal += batch.RowsAffected;
+                            sawConfirmed = true;
+                        }
+                        else
+                        {
+                            sawUnknown = true;
+                        }
                     }
+                    WriteOutcomeTracker.Complete(
+                        writeScope,
+                        affectedTotal,
+                        sqlDest,
+                        context,
+                        isConfirmed: sawConfirmed && !sawUnknown,
+                        unknownReason: "connector did not confirm the written row count");
                 }
             }
             else
@@ -204,9 +254,74 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
     }
 
     /// <summary>Performs a row-by-row or batch-based insertion when pushdown is not possible.</summary>
+    /// <summary>Whether the database can run the query. The engine runs it otherwise, and writes the rows (#359).</summary>
+    private static bool CanSend(SelectStatement query, string dialect, IExecutionContext context)
+    {
+        if (PushdownEngine.LacksFunction(query, dialect)) return false;
+        try
+        {
+            context.CompileQuery(query, dialect);
+            return true;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static bool HasColumnOrder(IDataSource destination) =>
+        destination is IFileBackedDataSource || !destination.Writes.KeepsQueryColumns;
+
+    /// <summary>Gives rows for a temp table the columns that the statement leaves out, with their DEFAULT values (#356).</summary>
+    private static async IAsyncEnumerable<DataTable> AddOmittedColumns(
+        IAsyncEnumerable<DataTable> batches, IDataSource destination, IExecutionContext context)
+    {
+        var names = destination is AppendOnlyColumnDataSource or InMemoryDataSource
+            ? (await destination.GetColumnsAsync(context.CancellationToken)).ToList() : [];
+        await foreach (var batch in batches)
+        {
+            var given = batch.ColumnNames.ToList();
+            if (given.SequenceEqual(names, StringComparer.OrdinalIgnoreCase) || !given.All(name => names.Contains(name, StringComparer.OrdinalIgnoreCase)))
+            {
+                yield return batch;
+                continue;
+            }
+
+            var positions = names.Select(name => given.FindIndex(g => g.Equals(name, StringComparison.OrdinalIgnoreCase))).ToArray();
+            var complete = new DataTable();
+            complete.SetColumns(names);
+            var omitted = OmittedColumns.Of(destination, given);
+            foreach (var row in batch.Rows)
+            {
+                var values = new object?[names.Count];
+                for (int i = 0; i < values.Length; i++)
+                    values[i] = positions[i] >= 0 ? row[positions[i]] : null;
+                var added = new Row(complete.Schema, values);
+                if (omitted != null) await omitted.FillAsync(added, context);
+                complete.Rows.Add(added);
+            }
+            yield return complete;
+        }
+    }
+
     private async Task PerformBatchTransfer(InsertStatement stmt, IDataSource destination, IExecutionContext context)
     {
         string connName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;
+        // WHAT_IF shows the numbers, but does not use them up.
+        var numbered = context.IsWhatIf ? destination as InMemoryDataSource : null;
+        var lastIdentity = numbered?.LastIdentity;
+        try
+        {
+            await InsertRowsAsync(stmt, destination, connName, context);
+        }
+        finally
+        {
+            if (numbered != null) numbered.LastIdentity = lastIdentity;
+        }
+    }
+
+    private async Task InsertRowsAsync(InsertStatement stmt, IDataSource destination, string connName, IExecutionContext context)
+    {
         if (stmt.SelectQuery != null)
         {
             _logger.Debug("Strategy: Batch Transfer from SELECT/EXECUTE");
@@ -226,10 +341,15 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             var forClause = context.GetForClause(stmt.SelectQuery);
             if (forClause != null) batches = context.EvaluateForClause(batches, forClause);
 
-            var targetCols = stmt.Columns ?? (forClause == null ? (await destination.GetColumnsAsync(context.CancellationToken)).ToList() : stmt.Columns ?? new List<string>());
+            // A document store has no column order: without a column list it keeps the names of the query.
+            var hasColumnOrder = forClause == null && HasColumnOrder(destination);
+            var targetCols = stmt.Columns
+                ?? (hasColumnOrder ? (await destination.GetColumnsAsync(context.CancellationToken)).ToList() : new List<string>());
             if (targetCols.Count > 0)
             {
-                batches = context.AlignColumns(batches, targetCols);
+                batches = QueryMetadataHelper.AlignByPosition(context, batches, targetCols, $"INSERT INTO {stmt.TargetTable.TableName}", stmt,
+                    stmt.Columns == null ? (destination as InMemoryDataSource)?.IdentityColumn?.ColumnName : null);
+                if (stmt.Columns != null || destination is InMemoryDataSource { IdentityColumn: not null }) batches = AddOmittedColumns(batches, destination, context);
             }
 
             var boundBatches = context.InterceptProgress(batches);
@@ -248,6 +368,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             if (context.IsWhatIf)
             {
                 await foreach (var _ in CountBatches(boundBatches)) { }
+                WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, count, statement: stmt);
             }
             else
             {
@@ -257,7 +378,20 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                     context.SecurityService.ValidateWriteAccess(destination.Path);
                 }
 
-                await destination.WriteBatches(context.Buffer(CountBatches(boundBatches)), append: true);
+                using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, destination, stmt);
+                try
+                {
+                    if (SqliteExecutionProfile.Reads(stmt.SelectQuery, stmt.TargetTable, context))
+                        await DestinationReplacement.AppendFromItselfAsync(context, destination, CountBatches(boundBatches), context.CancellationToken);
+                    else
+                        await MutationGuard.WriteBatches(destination, context.Buffer(CountBatches(boundBatches)), append: true);
+                    WriteOutcomeTracker.Complete(writeScope, count, destination, context);
+                }
+                catch (Exception ex)
+                {
+                    writeScope.Fail(count, ex.Message);
+                    throw;
+                }
             }
 
             if (context.IsWhatIf)
@@ -287,53 +421,40 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             var batch = new DataTable();
             batch.SetColumns(destinationCols);
 
-            var schema = (destination as InMemoryDataSource)?.Schema;
-
+            var hasColumnOrder = stmt.Columns != null || HasColumnOrder(destination);
             foreach (var rowExprs in stmt.Values)
             {
                 var row = batch.NewRow();
+                var given = stmt.Columns ?? OmittedColumns.Receiving(destination, destinationCols, rowExprs.Count);
+                if (hasColumnOrder)
+                    OmittedColumns.RequireSameCount(rowExprs.Count, given.Count, $"INSERT INTO {stmt.TargetTable.TableName}", stmt.Columns != null, stmt);
 
-                // Map provided values to the correct row slots
-                for (int i = 0; i < rowExprs.Count; i++)
-                {
-                    string? colName = stmt.Columns != null ? stmt.Columns[i] : (i < destinationCols.Count ? destinationCols[i] : null);
-                    if (colName != null)
-                    {
-                        row[colName] = await context.EvaluateValue(rowExprs[i], new Row());
-                    }
-                }
+                for (int i = 0; i < rowExprs.Count && i < given.Count; i++)
+                    row[given[i]] = await context.EvaluateOperand(rowExprs[i], new Row());
 
-                // Apply defaults for missing columns
-                if (schema != null)
-                {
-                    foreach (var colDef in schema.Values)
-                    {
-                        bool isProvided = false;
-                        if (stmt.Columns != null)
-                            isProvided = stmt.Columns.Any(c => string.Equals(c, colDef.ColumnName, StringComparison.OrdinalIgnoreCase));
-                        else
-                        {
-                            int destIdx = destinationCols.FindIndex(c => string.Equals(c, colDef.ColumnName, StringComparison.OrdinalIgnoreCase));
-                            isProvided = destIdx >= 0 && destIdx < rowExprs.Count;
-                        }
-
-                        if (!isProvided && colDef.DefaultExpression != null)
-                        {
-                            row[colDef.ColumnName] = await context.EvaluateValue(colDef.DefaultExpression, new Row());
-                        }
-                    }
-                }
+                if (OmittedColumns.Of(destination, given) is { } omitted) await omitted.FillAsync(row, context);
 
                 await batch.AddRowAsync(row);
             }
 
             if (context.IsWhatIf)
             {
+                WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, stmt.Values.Count, statement: stmt);
                 _logger.WriteLine($"WHAT IF: Would insert {stmt.Values.Count} rows into {connName} via memory batch.", ConsoleColor.Yellow);
             }
             else
             {
-                await destination.WriteBatches(new[] { batch }.ToAsyncEnumerable(), append: true);
+                using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, destination, stmt);
+                try
+                {
+                    await MutationGuard.WriteBatches(destination, new[] { batch }.ToAsyncEnumerable(), append: true);
+                    WriteOutcomeTracker.Complete(writeScope, stmt.Values.Count, destination, context);
+                }
+                catch (Exception ex)
+                {
+                    writeScope.Fail(stmt.Values.Count, ex.Message);
+                    throw;
+                }
             }
             context.IncrementOperationCount(OperationType.EngineInternal, count: stmt.Values.Count);
             context.Telemetry.RowsProcessed += stmt.Values.Count;

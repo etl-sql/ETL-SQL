@@ -26,10 +26,14 @@ namespace ETL_SQL.Orchestrator.Execution
         public long RowsQuarantined { get; set; }
         /// <summary>Rows that failed a WARN rule but still reached the target during this run.</summary>
         public long RowsWarned { get; set; }
+        /// <summary>Rows checked by data-quality rules during this run; null when the run never reached the engine.</summary>
+        public long? RowsValidated { get; set; }
         /// <summary>Compact per-rule failure counts (<c>column:rule=count;…</c>); null when no rule failed.</summary>
         public string? DataQualityFailures { get; set; }
         /// <summary>Column-level run metrics collected for ASSERT JOB predicates.</summary>
         public List<DataQualityColumnMetric> DataQualityColumnMetrics { get; set; } = new();
+        /// <summary>Settled non-dry-run per-target write metrics for ASSERT JOB ROWS_WRITTEN/ROWS_QUARANTINED history.</summary>
+        public List<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric> TargetWriteMetrics { get; set; } = new();
         /// <summary>Structured counts-only rule failures; never contains sample values.</summary>
         public List<DataQualityRuleFailureMetric> DataQualityRuleFailures { get; set; } = new();
         public bool Success { get; set; }

@@ -64,6 +64,19 @@ public sealed class FileDeleteSourceTests : IDisposable
         Assert.True(Exists("orders.csv"));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(" WITH (DELETE_SOURCE = OFF)")]
+    public async Task UnlessAsked_EveryStatementKeepsItsSource(string options)
+    {
+        await RunAsync($"ENCRYPT FILE '{P("orders.csv")}' PASSWORD 'p'{options}; COMPRESS FILE '{P("orders.csv")}'{options};");
+        File.Delete(P("orders.csv"));
+        await RunAsync($"DECRYPT FILE '{P("orders.csv.pgp")}' PASSWORD 'p'{options}; DECOMPRESS FILE '{P("orders.zip")}'{options};");
+
+        Assert.True(Exists("orders.csv") && Exists("orders.csv.pgp") && Exists("orders.zip"));
+        Assert.True(File.Exists(Path.Combine(_dir, "orders", "orders.csv")));
+    }
+
     [Fact]
     public async Task Decrypt_DeleteSourceOn_RemovesTheEncryptedFile()
     {

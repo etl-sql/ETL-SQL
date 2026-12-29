@@ -10,6 +10,20 @@ release. Package licenses can change between versions, and some packages may
 have commercial, redistribution, export, trademark, or service-specific terms
 outside the package license.
 
+## SQL logic test data
+
+[SQLite sqllogictest](https://www.sqlite.org/sqllogictest) by D. Richard Hipp is public domain.
+Tests include retained files, local adaptations and a select1 excerpt.
+See the [source manifest](tests/slt_data/upstream/PROVENANCE.json) for mirror revision, paths and changes.
+
+The repository also has test files of two other projects. The installed products do not contain them.
+
+- `tests/slt_data/duckdb`: [DuckDB](https://github.com/duckdb/duckdb), Copyright 2018-2026 Stichting DuckDB Foundation,
+  [MIT License](tests/slt_data/upstream/DUCKDB-LICENSE.txt). [Files and changes](tests/slt_data/upstream/DUCKDB.json).
+- `tests/slt_data/datafusion`: [Apache DataFusion](https://github.com/apache/datafusion), Copyright 2019-2026 The Apache
+  Software Foundation, [Apache License 2.0](tests/slt_data/upstream/DATAFUSION-LICENSE.txt) with its
+  [notice](tests/slt_data/upstream/DATAFUSION-NOTICE.txt). [Files and changes](tests/slt_data/upstream/DATAFUSION.json).
+
 ## Prominent Runtime Credits
 
 These projects are visible parts of the ETL-SQL user experience and are good
@@ -83,6 +97,7 @@ projects. License values are taken from local package metadata when available.
 | Serilog and Serilog.* | Apache-2.0 | Structured logging. |
 | Snappier | BSD-3-Clause | Snappy compression support. |
 | Snowflake.Data | Apache-2.0 | Snowflake connector support. |
+| [nnnkkk7/snowflake-emulator](https://github.com/nnnkkk7/snowflake-emulator/releases/tag/v0.0.10) | MIT | Optional Docker binding tests only. The local image includes the upstream license. |
 | Spectre.Console | MIT | Terminal UI rendering. |
 | SSH.NET | MIT | SFTP/SSH connector support. |
 | Swashbuckle.AspNetCore | MIT | OpenAPI/Swagger support. |
@@ -109,13 +124,10 @@ their licenses from the committed npm lockfiles before publishing the extension.
 | :--- | :--- | :--- |
 | @tanstack/react-table | MIT | Table state/modeling for React UI. |
 | @tailwindcss/vite | MIT | Tailwind CSS Vite integration. |
-| @vscode/webview-ui-toolkit | MIT | VS Code webview UI components. |
 | clsx | MIT | Conditional class name utility. |
-| framer-motion | MIT | UI animation. |
 | lucide-react | ISC | Icon components. |
 | react | MIT | UI framework. |
 | react-dom | MIT | React DOM rendering. |
-| tailwind-merge | MIT | Tailwind class merge helper. |
 | tailwindcss | MIT | CSS utility framework. |
 
 npm package details can be reviewed at:
@@ -125,11 +137,12 @@ npm package details can be reviewed at:
 
 ETL-SQL also uses third-party development and test dependencies, including
 BenchmarkDotNet, coverlet.collector, ESLint, jsdom, Microsoft.Playwright, Moq,
-TypeScript, Vite, Vitest, xUnit, and VS Code test tooling. These should be
+ReportGenerator (Apache-2.0), Slopwatch (Apache-2.0), TypeScript, Vite, Vitest, xUnit,
+and VS Code test tooling. These should be
 included in a generated dependency report for source distributions and CI
 artifacts, but they are usually not shown in product UI acknowledgements.
 `@vscode/test-electron` 3.1.0 (MIT) resolves current macOS VS Code bundle executables
-from their bundle metadata; it requires the existing Node.js 22 build toolchain.
+from their bundle metadata; it requires the existing Node.js 26 build toolchain.
 
 The pinned browser lint toolchain in `scripts/lint/package.json` uses `@eslint/js`,
 `eslint`, and `globals`, each under MIT. The dependency inventory records their
@@ -151,7 +164,7 @@ The same build-only toolchain pins transitive `qs` to 6.16.1 (BSD-3-Clause), whi
 Copyright (c) 2014, Nathan LaFreniere and other contributors. Its complete BSD license remains
 in the installed package. The project is maintained at https://github.com/ljharb/qs.
 
-The extension and UI use Vitest 4.1.12 and Vite 8.3.5 (MIT). The extension's security overrides also use patched
+The extension and UI use Vitest 4.1.12 and Vite 8.3.8 (MIT). The extension's security overrides also use patched
 brace-expansion, Undici and js-yaml releases, all under MIT, and serialize-javascript 7.1.4
 (BSD-3-Clause). Vite's transitive Lightning CSS is MPL-2.0. The webview's single-file build uses
 the existing Vite plugin API in repository code; vite-plugin-singlefile and its micromatch/braces

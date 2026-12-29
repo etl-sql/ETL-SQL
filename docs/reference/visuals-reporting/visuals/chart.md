@@ -94,7 +94,7 @@ CREATE VISUAL name AS CUSTOM (
 - **SHAPE** — On `POINT` layers, accepts `CIRCLE`, `SQUARE`, `TRIANGLE`, `DIAMOND`, `CROSS`, or `STAR`. Bind a nominal/ordinal field containing those names, use `DATUM`/`VALUE` for one constant shape, or set the same vocabulary through a `SHAPE` condition. Values are case-insensitive. Unsupported runtime field values fall back to `CIRCLE`; invalid authored constants are rejected.
 - **Binding sources** — A bare field reads a source column; `DATUM(literal-or-parameter)` supplies a typed data-domain constant that may use a scale; `VALUE(literal-or-parameter)` supplies a visual-range value and cannot use a scale or positional channel. Expressions, functions, aggregates, column references inside wrappers, null positional constants, and secret parameters are rejected.
 - **STYLE** — Applies renderer-neutral literal style tokens to one layer. `POINT` layers accept `SYMBOL_STROKE_COLOR = '#RRGGBB'` and a non-negative `SYMBOL_STROKE_WIDTH = n`; a color without a width uses `1` pixel, while a width without a color draws no stroke. `LINE` layers accept `LINE_WIDTH = n` from `0.1` through `10` pixels. `LINE` and `AREA` layers also accept `INTERPOLATION = 'LINEAR'|'SMOOTH'|'STEP_BEFORE'|'STEP_AFTER'`, which selects how the layer connects its points, and `LINE_DASH = 'SOLID'|'DASHED'|'DOTTED'`, which sets its stroke pattern. Both are rejected on other marks. `THICKNESS` remains specific to `TICK` marks and measures a fraction of one em.
-- **CONDITIONS** — Applies presentation-only values per row. Predicates accept fields, report parameters, literals, comparisons, `AND`, `OR`, `NOT`, and `IS [NOT] NULL`. Cartesian and transposed Cartesian LINE, zero-baseline AREA and AREA ribbons support COLOR/OPACITY connections and SIZE/SHAPE/TEXT row decorations with quantitative unstacked positions, shared primary linear scales, IDENTITY, explicit GAP, CONNECT or ZERO and LINEAR, SMOOTH, STEP_BEFORE or STEP_AFTER interpolation. Multiple layers, nominal/ordinal COLOR series and facets are supported. AREA with Y requires explicit AREA_BASELINE = ZERO; ribbons use X/Y_START/Y_END and omit the baseline. Transposed forms accept optional ASPECT_RATIO. Other coordinate forms, placement, stacking and secondary axes remain unsupported for connected conditions.
+- **CONDITIONS** — Applies presentation-only values per row. Predicates accept fields, report parameters, literals, comparisons, `AND`, `OR`, `NOT`, and `IS [NOT] NULL`. Cartesian and transposed Cartesian LINE, zero-baseline AREA and AREA ribbons support COLOR/OPACITY connections and SIZE/SHAPE/TEXT row decorations with quantitative unstacked positions, shared primary linear scales, IDENTITY, explicit GAP, CONNECT or ZERO and LINEAR, SMOOTH, STEP_BEFORE or STEP_AFTER interpolation. Multiple layers, nominal/ordinal COLOR series and facets are supported. AREA with Y requires explicit AREA_BASELINE = ZERO; ribbons use X/Y_START/Y_END and omit the baseline. Transposed forms accept optional ASPECT_RATIO. A single Cartesian layer can also be [nudged](#nudge-a-conditioned-path). Other coordinate forms, placement, stacking and secondary axes remain unsupported for connected conditions.
 - **Connected row decorations** — SIZE is symbol radius in pixels, clamped to 2–30; numeric and null results are accepted. SHAPE uses the same six portable symbols as POINT. Null or unmatched SIZE/SHAPE uses symbol defaults. TEXT accepts a typed literal or report parameter and uses its display value. Supplied TEXT renders with DATA_LABELS off; null, empty or whitespace suppresses that row's annotation. Absent TEXT permits ordinary DATA_LABELS. SYMBOLS off hides symbols while preserving explicit annotations. SIZE does not change path width or text font. Scalar rows anchor at X/Y; ribbons anchor at X/Y_END in authored order. Final or isolated complete rows retain decorations. Missing X or a ribbon bound has none; scalar ZERO anchors null Y at zero and retains raw nulls in descriptions.
 
 ## Options
@@ -1137,8 +1137,8 @@ CREATE VISUAL Routes AS CUSTOM (SOURCE = #prepared, CHART (
 These compositions use guarded ChartSpec v6 and PlotPlan v9, or v7/v10 when any conditioned layer
 uses ZERO. Native/static SVG and terminal
 descriptions identify the layer, series, facet and raw endpoint rows, including transparent
-connections. Ribbon fallback retains both bounds. Other coordinates, placement, stacking and secondary
-axes remain unsupported.
+connections. Ribbon fallback retains both bounds. Other coordinates, placement (apart from the
+[single-layer nudges](#nudge-a-conditioned-path)), stacking and secondary axes remain unsupported.
 
 ### Decorate connected endpoints
 
@@ -1189,6 +1189,37 @@ CREATE VISUAL CurvedRoute AS CUSTOM (SOURCE = #prepared, CHART (
     STYLE (INTERPOLATION = 'SMOOTH'),
     CONDITIONS (COLOR WHEN Flag = 'red' THEN '#ff0000' ELSE '#0000ff',
       TEXT WHEN Flag = 'red' THEN 'Check this endpoint' ELSE NULL)))
+));
+```
+
+### Nudge a conditioned path
+
+`POSITION = NUDGE` moves a whole conditioned path with its symbols and captions. It applies to a
+single unstacked Cartesian layer with linear quantitative X/Y, `NULL_HANDLING = GAP` and
+`INTERPOLATION = 'LINEAR'`, with no COLOR series, facets or other layers.
+
+- **UNIT = EM** — LINE, zero-baseline AREA or ribbon. One em is 12 SVG units; positive X moves right
+  and positive Y moves up. Resizing keeps the same pixel offset.
+- **UNIT = BAND** — LINE only. X and Y are fractions of the fitted plot width and height, so the
+  offset is recomputed when the chart is resized.
+
+Reversed axes do not flip the offset. Raw values, domains, ticks, gaps and the source-owned
+connection styles stay unchanged. SVG descriptions name the nudge, and terminal output marks the
+retained display placement. Other units, JITTER, transposition, CONNECT or ZERO and non-linear
+interpolation are rejected. EM uses ChartSpec v14–v16 and PlotPlan v17–v19; BAND uses ChartSpec
+v17 and PlotPlan v20.
+
+```sql
+CREATE VISUAL ShiftedRoute AS CUSTOM (SOURCE = #prepared, CHART (
+  COORDINATE (TYPE = CARTESIAN),
+  SCALES (horizontal = LINEAR (CHANNEL = X), vertical = LINEAR (CHANNEL = Y)),
+  LAYERS (route = LINE (POSITION = NUDGE (X = 0.05, Y = -0.1, UNIT = BAND),
+    NULL_HANDLING = GAP,
+    ENCODINGS (X = Distance (TYPE = QUANTITATIVE, SCALE = horizontal),
+      Y = Estimate (TYPE = QUANTITATIVE, SCALE = vertical)),
+    STYLE (INTERPOLATION = 'LINEAR'),
+    CONDITIONS (COLOR WHEN Flag = 'first' THEN '#ff0000' ELSE '#0000ff',
+      TEXT WHEN Flag = 'first' THEN 'Shifted start' ELSE NULL)))
 ));
 ```
 

@@ -121,7 +121,8 @@ public class UseDatasetStatementHandler(ILogger logger) : IStatementHandler
         var connStmt = new CreateConnectionStatement(
             connAlias, "PARQUET",
             new LiteralExpression(parquetPath, TokenType.STRING_LITERAL),
-            encOptions);
+            encOptions)
+        { IsDatasetFile = true };
 
         var selectStmt = new SelectStatement(
             new List<SelectColumn> { new(new IdentifierExpression("*"), null, null) },

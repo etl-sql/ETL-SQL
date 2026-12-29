@@ -29,6 +29,19 @@ public class SyntaxException : ETLException
     }
 }
 
+/// <summary>
+/// Safe, sanitized classification for transient connector errors eligible for opt-in native-block
+/// retry (<c>OPTION (RETRY = n)</c>). Set at the connector boundary without exposing raw provider
+/// exceptions.
+/// </summary>
+public enum TransientFailureKind
+{
+    None = 0,
+    Deadlock,
+    SerializationFailure,
+    ConnectionLost
+}
+
 public class ExecutionException : ETLException
 {
     public string? StatementContext { get; }
@@ -37,6 +50,7 @@ public class ExecutionException : ETLException
     public int ErrorNumber { get; }
     public int Severity { get; }
     public int State { get; }
+    public TransientFailureKind TransientKind { get; init; } = TransientFailureKind.None;
 
     public ExecutionException(string message, string? statementContext = null, int line = 0, int column = 0, int errorNumber = 50000, int severity = 16, int state = 1) : base(message)
     {
@@ -87,5 +101,21 @@ public class ConnectionException : ExecutionException
 
 public class RowSkipException : ETLException
 {
-    public RowSkipException(string message) : base(message) { }
+    public RowSkipException(string message) : this(message, message) { }
+
+    /// <param name="message">The full message, which may quote the offending row's values.</param>
+    /// <param name="reason">The same rule without row values, safe to write to logs.</param>
+    public RowSkipException(string message, string reason) : base(message) => Reason = reason;
+
+    /// <summary>The violated rule and column, without row values.</summary>
+    public string Reason { get; }
 }
+
+/// <summary>#260: another session changed a table between a statement's read and its write. Nothing was changed.</summary>
+public sealed class DestinationChangedException(string table) : ExecutionException(
+    $"[DESTINATION_CHANGED] {table} was changed by another session while this statement was running, so writing its result would undo that change. "
+    + "No changes were made. Run the statement again.");
+
+/// <summary>#341: writing a whole table back would remove or change something that the statement does not name. Nothing was changed.</summary>
+public sealed class RewriteLosesDataException(string table, string loss, string instead) : ExecutionException(
+    $"[REWRITE_LOSES_DATA] UPDATE, DELETE and MERGE write all of {table} back, and that would lose data: {loss}. No changes were made. {instead}");

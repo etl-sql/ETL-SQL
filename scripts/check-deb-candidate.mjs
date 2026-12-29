@@ -39,7 +39,9 @@ export function verifyDeb(candidate, receipt, bytes, expected) {
 
 export function verifyLinuxPackages(candidate, receipt, packages, expected) {
   verifyDeb(candidate, receipt, packages.deb, expected);
-  for (const [name, key] of [['zip', 'linuxZipSha256'], ['vsix', 'linuxVsixSha256']]) {
+  if (!/^[a-f0-9]{64}$/i.test(candidate.linuxCliSha256 ?? '')) throw new Error('Invalid standalone CLI hash.');
+  if (receipt.linuxCliSha256 !== candidate.linuxCliSha256) throw new Error('Standalone CLI receipt mismatch.');
+  for (const [name, key] of [['cli', 'linuxCliSha256'], ['zip', 'linuxZipSha256'], ['vsix', 'linuxVsixSha256']]) {
     if (createHash('sha256').update(packages[name]).digest('hex') !== candidate[key].toLowerCase()) {
       throw new Error(`Published Linux ${name} bytes do not match candidate bytes.`);
     }
@@ -48,10 +50,10 @@ export function verifyLinuxPackages(candidate, receipt, packages, expected) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    if (process.argv.length !== 10) throw new Error('Usage: check-deb-candidate.mjs <candidate.json> <receipt.json> <sha> <version> <artifact-id> <package.deb> <package.zip> <package.vsix>');
-    const [, , candidate, receipt, sha, version, artifactId, file, zip, vsix] = process.argv;
+    if (process.argv.length !== 11) throw new Error('Usage: check-deb-candidate.mjs <candidate.json> <receipt.json> <sha> <version> <artifact-id> <package.deb> <package.zip> <package.vsix> <package.cli.zip>');
+    const [, , candidate, receipt, sha, version, artifactId, file, zip, vsix, cli] = process.argv;
     const json = name => JSON.parse(readFileSync(name, 'utf8').replace(/^\uFEFF/, ''));
-    verifyLinuxPackages(json(candidate), json(receipt), { deb: readFileSync(file), zip: readFileSync(zip), vsix: readFileSync(vsix) }, { sha, version, artifactId });
+    verifyLinuxPackages(json(candidate), json(receipt), { deb: readFileSync(file), zip: readFileSync(zip), vsix: readFileSync(vsix), cli: readFileSync(cli) }, { sha, version, artifactId });
     console.log('Linux candidate, DEB certification receipt and DEB/ZIP/VSIX bytes match.');
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

@@ -54,7 +54,8 @@ namespace ETL_SQL.Tests.Statements
                 Assert.NotNull(result);
                 Assert.Equal(3, result.Rows.Count);
                 Assert.Equal("Alice", result.Rows[0]["Name"]);
-                Assert.Equal(25, (int)decimal.Parse(result.Rows[1]["Age"].ToString()));
+                Assert.NotNull(result.Rows[1]["Age"]);
+                Assert.Equal(25, (int)decimal.Parse(result.Rows[1]["Age"]!.ToString()!));
             }
             finally
             {
@@ -87,7 +88,7 @@ namespace ETL_SQL.Tests.Statements
                 Assert.NotNull(result);
                 Assert.Equal(3, result.Rows.Count);
                 Assert.Equal("Alice", result.Rows[0]["Name"]);
-                Assert.Equal("2", result.Rows[1]["ID"].ToString());
+                Assert.Equal("2", result.Rows[1]["ID"]?.ToString());
             }
             finally
             {

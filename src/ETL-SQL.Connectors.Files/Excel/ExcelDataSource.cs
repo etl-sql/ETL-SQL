@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Data; // For DataSet
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Xml.Linq;
 using ETL_SQL.Common;
+using ETL_SQL.Connectors.Files;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
@@ -17,15 +20,19 @@ using MiniExcelLibs;
 
 namespace ETL_SQL.Connectors.Excel
 {
-    public class ExcelDataSource : IDataSource
+    public class ExcelDataSource : IDataSource, IFileBackedDataSource
     {
         private readonly string _filePath;
+        private readonly string _givenPath;
         private readonly string? _sheetName;
         private readonly int? _sheetIndex;
         private readonly int? _startRow;
         private readonly bool _hasHeader;
         private readonly bool _compress;
         private readonly EncryptionOptions _encryption;
+
+        /// <summary>The file to read: <see cref="_filePath"/>, or an encrypted file under an older name (#539).</summary>
+        private string ReadPath => _encryption.ReadPath(_filePath, _givenPath, _compress);
         private readonly string? _range;
         private readonly Dictionary<string, string>? _options;
         private readonly IEnumerable<ColumnDefinition>? _templateSchema;
@@ -34,7 +41,6 @@ namespace ETL_SQL.Connectors.Excel
         private readonly bool _mapByHeaderName;
         private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
-        private readonly bool _transactional = false;
         private readonly bool _overwriteWorkbook = false;
 
         public string Path => _filePath;
@@ -57,9 +63,10 @@ namespace ETL_SQL.Connectors.Excel
                 : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             derived["SHEET"] = tableName;
             derived.Remove("SHEET_INDEX");
-            return new ExcelDataSource(_context!, _filePath, derived, _templateSchema);
+            return new ExcelDataSource(_context!, _givenPath, derived, _templateSchema);
         }
         public string ConnectorType => "EXCEL";
+        public WriteContract Writes => WriteContract.StagedFile;
         public object? Snapshot() => null;
         public void Restore(object? snapshot) { }
 
@@ -90,20 +97,20 @@ namespace ETL_SQL.Connectors.Excel
                         throw new ExecutionException($"EXCEL option START_ROW must be a positive 1-based integer, not '{sr}'.");
                     _startRow = parsedStartRow;
                 }
-                if (options.TryGetValue("HEADER", out var h)) _hasHeader = h.ToUpperInvariant() == "ON";
+                _hasHeader = FileOptionValues.IsOn(options, "HEADER", _hasHeader);
                 if (options.TryGetValue("RANGE", out var r)) _range = r;
-                if (options.TryGetValue("COMPRESS", out var comp)) _compress = comp.ToUpperInvariant() == "ON";
-                if (options.TryGetValue("IGNORE_EXTRA_COLUMNS", out var iec)) _ignoreExtraColumns = iec.ToUpperInvariant() == "ON" || iec.ToUpperInvariant() == "TRUE";
-                if (options.TryGetValue("NULL_MISSING_COLUMNS", out var nmc)) _nullMissingColumns = nmc.ToUpperInvariant() == "ON" || nmc.ToUpperInvariant() == "TRUE";
-                if (options.TryGetValue("MAP_BY_HEADER_NAME", out var mbh)) _mapByHeaderName = mbh.ToUpperInvariant() == "ON" || mbh.ToUpperInvariant() == "TRUE";
-                if (options.TryGetValue("TRANSACTIONAL", out var tx)) _transactional = tx.ToUpperInvariant() == "ON" || tx.ToUpperInvariant() == "TRUE";
-                if (options.TryGetValue("OVERWRITE_WORKBOOK", out var ow)) _overwriteWorkbook = ow.ToUpperInvariant() == "ON" || ow.ToUpperInvariant() == "TRUE";
+                _compress = FileOptionValues.IsOn(options, "COMPRESS", _compress);
+                _ignoreExtraColumns = FileOptionValues.IsOn(options, "IGNORE_EXTRA_COLUMNS", _ignoreExtraColumns);
+                _nullMissingColumns = FileOptionValues.IsOn(options, "NULL_MISSING_COLUMNS", _nullMissingColumns);
+                _mapByHeaderName = FileOptionValues.IsOn(options, "MAP_BY_HEADER_NAME", _mapByHeaderName);
+                _overwriteWorkbook = FileOptionValues.IsOn(options, "OVERWRITE_WORKBOOK", _overwriteWorkbook);
             }
 
-            _encryption = new EncryptionOptions(options);
+            _encryption = new EncryptionOptions(options, context);
 
             var resolvedPath = context.ResolvePath(filePath.Trim('\'', '\"', ' ', '\t', '\r', '\n'));
-            _filePath = FileConnectorPathHelper.CoerceFilePathExtension(resolvedPath, _encryption.Enabled, _compress);
+            _givenPath = resolvedPath;
+            _filePath = _encryption.NameFor(resolvedPath, _compress);
 
             // Security Hardening: Defense in depth
             context.SecurityService.ValidatePath(_filePath);
@@ -125,10 +132,10 @@ namespace ETL_SQL.Connectors.Excel
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             if (batchSize <= 0) throw new ArgumentOutOfRangeException(nameof(batchSize));
-            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            if (!System.IO.File.Exists(_filePath)) yield break;
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureExists(ReadPath); // #181: missing or directory is an error, not zero rows
 
-            var baseStream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xlsx");
+            var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
             using var stream = await GetSeekableStreamAsync(baseStream, effectiveCancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
             using var reader = ExcelReaderFactory.CreateReader(stream);
@@ -176,11 +183,7 @@ namespace ETL_SQL.Connectors.Excel
             var sourceMapping = new List<int>();
             var sourceColumnCount = excelCols.Count;
 
-            bool strictSchema = false;
-            if (_options != null && _options.TryGetValue("STRICT_SCHEMA", out var ss))
-            {
-                strictSchema = ss.ToUpperInvariant() == "ON" || ss.ToUpperInvariant() == "TRUE";
-            }
+            bool strictSchema = FileOptionValues.IsOn(_options, "STRICT_SCHEMA", false);
 
             if (_templateSchema != null && (_mapByHeaderName || _ignoreExtraColumns || _nullMissingColumns || strictSchema))
             {
@@ -286,6 +289,7 @@ namespace ETL_SQL.Connectors.Excel
             var nullFilledMissingColumnCount = sourceMapping.Count(i => i < 0);
             var emitResilienceDiagnostics = ignoredExtraColumnCount > 0 || nullFilledMissingColumnCount > 0;
             var affectedRowCount = 0;
+            var yielded = false;
 
             for (int r = dataStartRow; r <= endRow; r++)
             {
@@ -313,12 +317,15 @@ namespace ETL_SQL.Connectors.Excel
                 if (etlBatch.Rows.Count >= batchSize)
                 {
                     yield return etlBatch;
+                    yielded = true;
                     etlBatch = new ETL_SQL.Data.DataTable();
                     etlBatch.SetColumns(actualHeaders);
                 }
             }
 
-            if (etlBatch.Rows.Count > 0)
+            // #181: a sheet with a header and no data rows is an empty table with known columns. Yield
+            // the header as an empty batch so the columns survive and unknown names fail.
+            if (etlBatch.Rows.Count > 0 || !yielded)
                 yield return etlBatch;
 
             if (emitResilienceDiagnostics)
@@ -395,6 +402,44 @@ namespace ETL_SQL.Connectors.Excel
             }
         }
 
+        private async Task<object> BuildSheetValueAsync(
+            List<Dictionary<string, object?>> existingRows,
+            List<string> existingColumns,
+            IAsyncEnumerable<ETL_SQL.Data.DataTable> batches,
+            CancellationToken cancellationToken)
+        {
+            // Peek the first row so a zero-row write with known columns can hand MiniExcel an empty
+            // DataTable, preserving the header row (#252). Non-empty writes still stream row-by-row.
+            var columns = existingColumns;
+            var enumerator = SheetRows(existingRows, columns, batches, cancellationToken).GetAsyncEnumerator(cancellationToken);
+            if (await enumerator.MoveNextAsync())
+            {
+                return PrependAndContinue(enumerator.Current, enumerator);
+            }
+
+            await enumerator.DisposeAsync();
+            if (_hasHeader && columns.Count > 0)
+            {
+                var empty = new System.Data.DataTable();
+                foreach (var col in columns)
+                    empty.Columns.Add(col, typeof(object));
+                return empty;
+            }
+            return Array.Empty<Dictionary<string, object?>>();
+        }
+
+        private static async IAsyncEnumerable<Dictionary<string, object?>> PrependAndContinue(
+            Dictionary<string, object?> first,
+            IAsyncEnumerator<Dictionary<string, object?>> rest)
+        {
+            await using (rest)
+            {
+                yield return first;
+                while (await rest.MoveNextAsync())
+                    yield return rest.Current;
+            }
+        }
+
         private async IAsyncEnumerable<Dictionary<string, object?>> SheetRows(
             List<Dictionary<string, object?>> existingRows,
             List<string> existingColumns,
@@ -418,7 +463,7 @@ namespace ETL_SQL.Connectors.Excel
             await foreach (var batch in batches.WithCancellation(cancellationToken))
             {
                 if (columns.Count == 0 && batch.ColumnNames.Count > 0)
-                    columns = batch.ColumnNames.ToList();
+                    columns.AddRange(batch.ColumnNames);
                 var inBatch = new HashSet<string>(batch.ColumnNames, StringComparer.OrdinalIgnoreCase);
 
                 foreach (var row in batch.Rows)
@@ -471,141 +516,488 @@ namespace ETL_SQL.Connectors.Excel
             var existingColumns = new List<string>();
             var book = new Dictionary<string, object>();
             bool targetInserted = false;
+            bool patchedExistingXlsx = false;
 
-            var existingInfo = new System.IO.FileInfo(_filePath);
-            if ((append || !_overwriteWorkbook) && existingInfo.Exists && existingInfo.Length > 0)
-            {
-                // Sheets in workbook order: (name, whether its rows were loaded). The target sheet's rows
-                // are loaded only for an append; other sheets only when they are preserved.
-                var sheets = new List<(string Name, bool Loaded)>();
-                int targetIndex = -1;
-                System.Data.DataSet result;
-                try
-                {
-                    effectiveCancellationToken.ThrowIfCancellationRequested();
-                    var baseStream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xlsx");
-                    using (var stream = GetSeekableStream(baseStream))
-                    using (var reader = ExcelReaderFactory.CreateReader(stream))
-                    {
-                        result = reader.AsDataSet(new ExcelDataSetConfiguration()
-                        {
-                            ConfigureDataTable = (_) => new ExcelDataTableConfiguration() { UseHeaderRow = false },
-                            FilterSheet = (sheetReader, index) =>
-                            {
-                                effectiveCancellationToken.ThrowIfCancellationRequested();
-                                bool load;
-                                if (targetIndex < 0 && IsTargetSheet(sheetReader.Name, index))
-                                {
-                                    targetIndex = index;
-                                    load = append;
-                                }
-                                else
-                                {
-                                    load = !_overwriteWorkbook;
-                                }
-                                sheets.Add((sheetReader.Name, load));
-                                return load;
-                            }
-                        });
-                    }
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    // Writing anyway would drop the rows being appended to, or every other worksheet.
-                    throw new ExecutionException(
-                        $"EXCEL could not read the existing workbook '{System.IO.Path.GetFileName(_filePath)}' to " +
-                        (append ? "append to it" : "preserve its other worksheets") +
-                        "; nothing was written. Fix or remove the file" +
-                        (append ? "." : ", or set OVERWRITE_WORKBOOK = ON to replace the whole workbook.") +
-                        $" ({ex.Message})", ex);
-                }
-
-                effectiveCancellationToken.ThrowIfCancellationRequested();
-                int loadedIndex = 0;
-                for (int i = 0; i < sheets.Count; i++)
-                {
-                    var (name, loaded) = sheets[i];
-                    System.Data.DataTable? table = loaded ? result.Tables[loadedIndex++] : null;
-                    if (i == targetIndex)
-                    {
-                        // Keep the existing sheet's own name (and position), so a write without SHEET does
-                        // not rename the first sheet and a case difference does not create a duplicate.
-                        sheetName = name;
-                        if (table != null)
-                        {
-                            ExtractSheetRows(table, existingColumns, existingRows, effectiveCancellationToken);
-                        }
-                        book[sheetName] = SheetRows(existingRows, existingColumns, batches, effectiveCancellationToken);
-                        targetInserted = true;
-                    }
-                    else if (table != null)
-                    {
-                        book[name] = BuildPreservedSheetTable(table, _hasHeader, effectiveCancellationToken);
-                    }
-                }
-            }
-
-            if (!targetInserted)
-            {
-                // New rows go to the workbook as they arrive. Only an append holds rows in memory, and
-                // only the sheet it has to rewrite.
-                book[sheetName] = SheetRows(existingRows, existingColumns, batches, effectiveCancellationToken);
-            }
-            string tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+            string tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
             string? publicationFile = null;
             string? zippedTemp = null;
             try
             {
-                using (var stream = new FileStream(tempFile, FileMode.Create, FileAccess.Write))
+                var existingInfo = new System.IO.FileInfo(ReadPath);
+                if ((append || !_overwriteWorkbook) && existingInfo.Exists && existingInfo.Length > 0)
                 {
-                    effectiveCancellationToken.ThrowIfCancellationRequested();
-                    await MiniExcel.SaveAsAsync(stream, book, printHeader: _hasHeader, excelType: ExcelType.XLSX);
-                    effectiveCancellationToken.ThrowIfCancellationRequested();
+                    if (!_overwriteWorkbook && await TryCopyExistingWorkbookToTempAsync(tempFile, effectiveCancellationToken))
+                    {
+                        if (append)
+                        {
+                            LoadTargetSheetForAppend(tempFile, existingColumns, existingRows, ref sheetName, effectiveCancellationToken);
+                        }
+
+                        var singleSheetBook = new Dictionary<string, object>
+                        {
+                            [sheetName] = await BuildSheetValueAsync(existingRows, existingColumns, batches, effectiveCancellationToken)
+                        };
+                        using var generatedStream = new MemoryStream();
+                        effectiveCancellationToken.ThrowIfCancellationRequested();
+                        await MiniExcel.SaveAsAsync(generatedStream, singleSheetBook, printHeader: _hasHeader, excelType: ExcelType.XLSX);
+                        effectiveCancellationToken.ThrowIfCancellationRequested();
+                        generatedStream.Position = 0;
+
+                        PatchSingleSheetInXlsxArchive(tempFile, generatedStream, sheetName, effectiveCancellationToken);
+                        patchedExistingXlsx = true;
+                    }
+                    else
+                    {
+                        // Legacy non-ZIP .xls fallback (or append with OVERWRITE_WORKBOOK = ON).
+                        var sheets = new List<(string Name, bool Loaded)>();
+                        int targetIndex = -1;
+                        System.Data.DataSet result;
+                        try
+                        {
+                            effectiveCancellationToken.ThrowIfCancellationRequested();
+                            var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
+                            using (var stream = GetSeekableStream(baseStream))
+                            using (var reader = ExcelReaderFactory.CreateReader(stream))
+                            {
+                                result = reader.AsDataSet(new ExcelDataSetConfiguration()
+                                {
+                                    ConfigureDataTable = (_) => new ExcelDataTableConfiguration() { UseHeaderRow = false },
+                                    FilterSheet = (sheetReader, index) =>
+                                    {
+                                        effectiveCancellationToken.ThrowIfCancellationRequested();
+                                        bool load;
+                                        if (targetIndex < 0 && IsTargetSheet(sheetReader.Name, index))
+                                        {
+                                            targetIndex = index;
+                                            load = append;
+                                        }
+                                        else
+                                        {
+                                            load = !_overwriteWorkbook;
+                                        }
+                                        sheets.Add((sheetReader.Name, load));
+                                        return load;
+                                    }
+                                });
+                            }
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            // Writing anyway would drop the rows being appended to, or every other worksheet.
+                            throw new ExecutionException(
+                                $"EXCEL could not read the existing workbook '{System.IO.Path.GetFileName(_filePath)}' to " +
+                                (append ? "append to it" : "preserve its other worksheets") +
+                                "; nothing was written. Fix or remove the file" +
+                                (append ? "." : ", or set OVERWRITE_WORKBOOK = ON to replace the whole workbook.") +
+                                $" ({ex.Message})", ex);
+                        }
+
+                        effectiveCancellationToken.ThrowIfCancellationRequested();
+                        int loadedIndex = 0;
+                        for (int i = 0; i < sheets.Count; i++)
+                        {
+                            var (name, loaded) = sheets[i];
+                            System.Data.DataTable? table = loaded ? result.Tables[loadedIndex++] : null;
+                            if (i == targetIndex)
+                            {
+                                // Keep the existing sheet's own name (and position), so a write without SHEET does
+                                // not rename the first sheet and a case difference does not create a duplicate.
+                                sheetName = name;
+                                if (table != null)
+                                {
+                                    ExtractSheetRows(table, existingColumns, existingRows, effectiveCancellationToken);
+                                }
+                                book[sheetName] = await BuildSheetValueAsync(existingRows, existingColumns, batches, effectiveCancellationToken);
+                                targetInserted = true;
+                            }
+                            else if (table != null)
+                            {
+                                book[name] = BuildPreservedSheetTable(table, _hasHeader, effectiveCancellationToken);
+                            }
+                        }
+                    }
+                }
+
+                if (!patchedExistingXlsx)
+                {
+                    if (!targetInserted)
+                    {
+                        // New rows go to the workbook as they arrive. Only an append holds rows in memory, and
+                        // only the sheet it has to rewrite.
+                        book[sheetName] = await BuildSheetValueAsync(existingRows, existingColumns, batches, effectiveCancellationToken);
+                    }
+
+                    using (var stream = new FileStream(tempFile, FileMode.Create, FileAccess.Write))
+                    {
+                        effectiveCancellationToken.ThrowIfCancellationRequested();
+                        await MiniExcel.SaveAsAsync(stream, book, printHeader: _hasHeader, excelType: ExcelType.XLSX);
+                        effectiveCancellationToken.ThrowIfCancellationRequested();
+                    }
                 }
 
                 string fileToEncrypt = tempFile;
                 if (_compress)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
-                    zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
-                    using (var zip = System.IO.Compression.ZipFile.Open(zippedTemp, System.IO.Compression.ZipArchiveMode.Create))
-                    {
-                        string entryName = System.IO.Path.GetFileName(_filePath);
-                        if (entryName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                            entryName = entryName.Substring(0, entryName.Length - 4);
-                        else if (entryName.EndsWith(".pgp", StringComparison.OrdinalIgnoreCase))
-                            entryName = entryName.Substring(0, entryName.Length - 4);
-
-                        zip.CreateEntryFromFile(tempFile, entryName);
-                    }
+                    zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
+                    FileConnectorPathHelper.WriteZip(zippedTemp, tempFile, _filePath, _givenPath, ".xlsx", _encryption);
                     fileToEncrypt = zippedTemp;
                 }
 
                 if (_encryption.Enabled)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
-                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
-                    await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken);
+                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
+                    await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken, _filePath);
                     fileToEncrypt = publicationFile;
                 }
 
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToEncrypt, _filePath, _transactional);
+                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToEncrypt, _filePath);
 
                 if (zippedTemp != null && System.IO.File.Exists(zippedTemp))
                 {
-                    try { System.IO.File.Delete(zippedTemp); } catch { /* best effort */ }
+                    TempFileHelper.SafeDelete(zippedTemp, _logger);
                 }
             }
             finally
             {
                 TempFileHelper.SafeDelete(publicationFile, _logger);
                 TempFileHelper.SafeDelete(zippedTemp, _logger);
-                if (System.IO.File.Exists(tempFile))
+                TempFileHelper.SafeDelete(tempFile, _logger);
+            }
+        }
+
+        private async Task<bool> TryCopyExistingWorkbookToTempAsync(string tempFile, CancellationToken ct)
+        {
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                using var sourceStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
+                using (var dest = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
-                    try { System.IO.File.Delete(tempFile); } catch { /* best effort */ }
+                    await sourceStream.CopyToAsync(dest, ct);
+                }
+
+                // Verify it is an OpenXML .xlsx package with workbook.xml and workbook.xml.rels.
+                using var checkStream = new FileStream(tempFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var archive = new ZipArchive(checkStream, ZipArchiveMode.Read);
+                return archive.GetEntry("xl/workbook.xml") != null
+                    && archive.GetEntry("xl/_rels/workbook.xml.rels") != null
+                    && archive.GetEntry("[Content_Types].xml") != null;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void LoadTargetSheetForAppend(
+            string workbookPath,
+            List<string> existingColumns,
+            List<Dictionary<string, object?>> existingRows,
+            ref string sheetName,
+            CancellationToken ct)
+        {
+            int targetIndex = -1;
+            string? matchedName = null;
+            System.Data.DataSet result;
+            try
+            {
+                using var stream = new FileStream(workbookPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var reader = ExcelReaderFactory.CreateReader(stream);
+                result = reader.AsDataSet(new ExcelDataSetConfiguration
+                {
+                    ConfigureDataTable = (_) => new ExcelDataTableConfiguration { UseHeaderRow = false },
+                    FilterSheet = (sheetReader, index) =>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (targetIndex < 0 && IsTargetSheet(sheetReader.Name, index))
+                        {
+                            targetIndex = index;
+                            matchedName = sheetReader.Name;
+                            return true;
+                        }
+                        return false;
+                    }
+                });
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new ExecutionException(
+                    $"EXCEL could not read the existing workbook '{System.IO.Path.GetFileName(_filePath)}' to append to it; nothing was written. Fix or remove the file. ({ex.Message})",
+                    ex);
+            }
+
+            if (matchedName != null)
+            {
+                sheetName = matchedName;
+                if (result.Tables.Count > 0)
+                {
+                    ExtractSheetRows(result.Tables[0], existingColumns, existingRows, ct);
                 }
             }
+        }
+
+        private void PatchSingleSheetInXlsxArchive(
+            string targetWorkbookPath,
+            MemoryStream generatedSingleSheetXlsx,
+            string sheetName,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            XDocument generatedSheetDoc;
+            XDocument generatedStyles;
+            using (var genArchive = new ZipArchive(generatedSingleSheetXlsx, ZipArchiveMode.Read, leaveOpen: true))
+            {
+                var genSheetEntry = genArchive.GetEntry("xl/worksheets/sheet1.xml")
+                    ?? genArchive.Entries.FirstOrDefault(e =>
+                        e.FullName.StartsWith("xl/worksheets/", StringComparison.OrdinalIgnoreCase)
+                        && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+                    ?? throw new ExecutionException("EXCEL writer could not locate generated worksheet XML.");
+                using var genSheetStream = genSheetEntry.Open();
+                generatedSheetDoc = XDocument.Load(genSheetStream, LoadOptions.PreserveWhitespace);
+                using var styleStream = genArchive.GetEntry("xl/styles.xml")!.Open();
+                generatedStyles = XDocument.Load(styleStream);
+            }
+
+            XNamespace ssNs = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            XNamespace relDocNs = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+            XNamespace pkgRelNs = "http://schemas.openxmlformats.org/package/2006/relationships";
+            XNamespace ctNs = "http://schemas.openxmlformats.org/package/2006/content-types";
+
+            using var archiveStream = new FileStream(targetWorkbookPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            using var archive = new ZipArchive(archiveStream, ZipArchiveMode.Update);
+
+            var workbookEntry = archive.GetEntry("xl/workbook.xml")
+                ?? throw new ExecutionException("EXCEL workbook is missing xl/workbook.xml.");
+            var relsEntry = archive.GetEntry("xl/_rels/workbook.xml.rels")
+                ?? throw new ExecutionException("EXCEL workbook is missing xl/_rels/workbook.xml.rels.");
+            var contentTypesEntry = archive.GetEntry("[Content_Types].xml")
+                ?? throw new ExecutionException("EXCEL workbook is missing [Content_Types].xml.");
+
+            XDocument workbookDoc;
+            using (var s = workbookEntry.Open()) workbookDoc = XDocument.Load(s);
+            XDocument relsDoc;
+            using (var s = relsEntry.Open()) relsDoc = XDocument.Load(s);
+            XDocument contentTypesDoc;
+            using (var s = contentTypesEntry.Open()) contentTypesDoc = XDocument.Load(s);
+
+            var sheetsEl = workbookDoc.Root?.Element(ssNs + "sheets")
+                ?? throw new ExecutionException("EXCEL workbook.xml is missing <sheets>.");
+            var sheetElements = sheetsEl.Elements(ssNs + "sheet").ToList();
+            var relationships = relsDoc.Root?.Elements(pkgRelNs + "Relationship").ToList() ?? new List<XElement>();
+
+            int matchedIndex = -1;
+            for (int i = 0; i < sheetElements.Count; i++)
+            {
+                var name = sheetElements[i].Attribute("name")?.Value ?? string.Empty;
+                if (IsTargetSheet(name, i))
+                {
+                    matchedIndex = i;
+                    break;
+                }
+            }
+
+            bool workbookModified = false;
+            bool relsModified = false;
+            bool contentTypesModified = false;
+
+            // The generated drawing element refers to a part in the temporary package.
+            // ETL-SQL writes cell values, so there is no drawing to import.
+            generatedSheetDoc.Descendants(ssNs + "drawing").Remove();
+            const string stylesRelationship = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
+            var stylesRel = relationships.FirstOrDefault(r => (string?)r.Attribute("Type") == stylesRelationship);
+            var stylesPath = stylesRel is null
+                ? "xl/styles.xml"
+                : NormalizeWorkbookPartPath((string?)stylesRel.Attribute("Target")
+                    ?? throw new ExecutionException("EXCEL styles relationship is missing Target."));
+            var date1904 = (string?)workbookDoc.Root?.Element(ssNs + "workbookPr")?.Attribute("date1904") is "1" or "true";
+            CopyWorksheetNumberFormats(archive, stylesPath, generatedSheetDoc, generatedStyles, ssNs, date1904);
+            if (stylesRel is null)
+            {
+                var styleRelationship = new XElement(pkgRelNs + "Relationship",
+                    new XAttribute("Id", NextWorkbookRelationshipId(relationships)),
+                    new XAttribute("Type", stylesRelationship),
+                    new XAttribute("Target", "styles.xml"));
+                relsDoc.Root!.Add(styleRelationship);
+                relationships.Add(styleRelationship);
+                relsModified = true;
+                if (!contentTypesDoc.Root!.Elements(ctNs + "Override")
+                    .Any(el => (string?)el.Attribute("PartName") == "/xl/styles.xml"))
+                {
+                    contentTypesDoc.Root.Add(new XElement(ctNs + "Override",
+                        new XAttribute("PartName", "/xl/styles.xml"),
+                        new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml")));
+                    contentTypesModified = true;
+                }
+            }
+
+            if (matchedIndex >= 0)
+            {
+                var sheetEl = sheetElements[matchedIndex];
+                var relId = sheetEl.Attribute(relDocNs + "id")?.Value
+                    ?? throw new ExecutionException("EXCEL target worksheet is missing its relationship id.");
+                var relEl = relationships.FirstOrDefault(r => string.Equals(r.Attribute("Id")?.Value, relId, StringComparison.Ordinal))
+                    ?? throw new ExecutionException($"EXCEL workbook relationship '{relId}' was not found.");
+                var target = relEl.Attribute("Target")?.Value
+                    ?? throw new ExecutionException($"EXCEL workbook relationship '{relId}' is missing Target.");
+
+                var entryPath = NormalizeWorkbookPartPath(target);
+                ReplaceZipEntryWithXml(archive, entryPath, generatedSheetDoc);
+            }
+            else
+            {
+                uint maxSheetId = 0;
+                foreach (var el in sheetElements)
+                {
+                    if (uint.TryParse(el.Attribute("sheetId")?.Value, out var sid) && sid > maxSheetId)
+                        maxSheetId = sid;
+                }
+
+                var newRelId = NextWorkbookRelationshipId(relationships);
+
+                var existingEntries = new HashSet<string>(archive.Entries.Select(e => e.FullName), StringComparer.OrdinalIgnoreCase);
+                int nextSheetNum = sheetElements.Count + 1;
+                string newSheetRelTarget;
+                string newSheetEntryPath;
+                do
+                {
+                    newSheetRelTarget = $"worksheets/sheet{nextSheetNum}.xml";
+                    newSheetEntryPath = $"xl/{newSheetRelTarget}";
+                    nextSheetNum++;
+                } while (existingEntries.Contains(newSheetEntryPath));
+
+                ReplaceZipEntryWithXml(archive, newSheetEntryPath, generatedSheetDoc);
+
+                sheetsEl.Add(new XElement(ssNs + "sheet",
+                    new XAttribute("name", sheetName),
+                    new XAttribute("sheetId", (maxSheetId + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                    new XAttribute(relDocNs + "id", newRelId)));
+                workbookModified = true;
+
+                relsDoc.Root!.Add(new XElement(pkgRelNs + "Relationship",
+                    new XAttribute("Id", newRelId),
+                    new XAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"),
+                    new XAttribute("Target", newSheetRelTarget)));
+                relsModified = true;
+
+                string partName = "/" + newSheetEntryPath;
+                bool hasOverride = contentTypesDoc.Root!.Elements(ctNs + "Override")
+                    .Any(o => string.Equals(o.Attribute("PartName")?.Value, partName, StringComparison.OrdinalIgnoreCase));
+                if (!hasOverride)
+                {
+                    contentTypesDoc.Root.Add(new XElement(ctNs + "Override",
+                        new XAttribute("PartName", partName),
+                        new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml")));
+                    contentTypesModified = true;
+                }
+            }
+
+            // Drop stale calculation chain so Excel recalculates formulas cleanly on open.
+            var calcChainEntry = archive.GetEntry("xl/calcChain.xml");
+            if (calcChainEntry != null)
+            {
+                calcChainEntry.Delete();
+                var calcRels = relsDoc.Root!.Elements(pkgRelNs + "Relationship")
+                    .Where(r => (r.Attribute("Target")?.Value ?? string.Empty).EndsWith("calcChain.xml", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                foreach (var r in calcRels) { r.Remove(); relsModified = true; }
+
+                var calcOverrides = contentTypesDoc.Root!.Elements(ctNs + "Override")
+                    .Where(o => string.Equals(o.Attribute("PartName")?.Value, "/xl/calcChain.xml", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                foreach (var o in calcOverrides) { o.Remove(); contentTypesModified = true; }
+            }
+
+            if (workbookModified) ReplaceZipEntryWithXml(archive, "xl/workbook.xml", workbookDoc);
+            if (relsModified) ReplaceZipEntryWithXml(archive, "xl/_rels/workbook.xml.rels", relsDoc);
+            if (contentTypesModified) ReplaceZipEntryWithXml(archive, "[Content_Types].xml", contentTypesDoc);
+        }
+
+        private static string NextWorkbookRelationshipId(List<XElement> relationships)
+        {
+            var used = relationships.Select(r => (string?)r.Attribute("Id")).ToHashSet(StringComparer.Ordinal);
+            var next = relationships.Count + 1;
+            while (used.Contains($"rId{next}")) next++;
+            return $"rId{next}";
+        }
+
+        private static void CopyWorksheetNumberFormats(
+            ZipArchive archive, string stylesPath, XDocument sheet, XDocument generatedStyles, XNamespace ssNs, bool date1904)
+        {
+            var sourceFormats = generatedStyles.Root!.Element(ssNs + "cellXfs")!.Elements(ssNs + "xf")
+                .Select(el => (int?)el.Attribute("numFmtId") ?? 0).ToArray();
+            var originalEntry = archive.GetEntry(stylesPath);
+            XDocument targetStyles;
+            if (originalEntry is null)
+            {
+                targetStyles = generatedStyles;
+            }
+            else
+            {
+                using var stream = originalEntry.Open();
+                targetStyles = XDocument.Load(stream);
+            }
+
+            var sameStyles = XNode.DeepEquals(targetStyles, generatedStyles);
+            var targetFormats = targetStyles.Root!.Element(ssNs + "cellXfs")
+                ?? throw new ExecutionException("EXCEL workbook styles are missing cell formats.");
+            var formats = targetFormats.Elements(ssNs + "xf").Select(el => (int?)el.Attribute("numFmtId") ?? 0).ToList();
+            var oldFormatCount = formats.Count;
+            foreach (var cell in sheet.Descendants(ssNs + "c"))
+            {
+                var style = cell.Attribute("s");
+                if (style is null) continue;
+                var id = (int)style;
+                var numberFormat = sourceFormats[id];
+                if (!sameStyles)
+                {
+                    var targetId = formats.IndexOf(numberFormat);
+                    if (targetId < 0)
+                    {
+                        targetId = formats.Count;
+                        targetFormats.Add(new XElement(ssNs + "xf", new XAttribute("numFmtId", numberFormat),
+                            new XAttribute("fontId", 0), new XAttribute("fillId", 0), new XAttribute("borderId", 0),
+                            new XAttribute("xfId", 0), new XAttribute("applyNumberFormat", 1)));
+                        formats.Add(numberFormat);
+                    }
+                    style.SetValue(targetId);
+                }
+
+                // MiniExcel emits dates using the 1900 workbook's built-in date format (14).
+                if (date1904 && numberFormat == 14 && cell.Element(ssNs + "v") is { } dateValue)
+                {
+                    var serial = decimal.Parse(dateValue.Value, NumberStyles.Float, CultureInfo.InvariantCulture);
+                    dateValue.SetValue(serial - 1462m);
+                }
+            }
+
+            if (formats.Count != oldFormatCount)
+                targetFormats.SetAttributeValue("count", formats.Count);
+            if (originalEntry is null || formats.Count != oldFormatCount)
+                ReplaceZipEntryWithXml(archive, stylesPath, targetStyles);
+        }
+
+        private static string NormalizeWorkbookPartPath(string target)
+        {
+            var normalized = target.Replace('\\', '/').TrimStart('/');
+            if (normalized.StartsWith("xl/", StringComparison.OrdinalIgnoreCase))
+                return normalized;
+            return "xl/" + normalized;
+        }
+
+        private static void ReplaceZipEntryWithXml(ZipArchive archive, string entryPath, XDocument doc)
+        {
+            archive.GetEntry(entryPath)?.Delete();
+            var entry = archive.CreateEntry(entryPath, CompressionLevel.Optimal);
+            using var entryStream = entry.Open();
+            doc.Save(entryStream);
         }
 
         private bool IsTargetSheet(string name, int index)
@@ -726,23 +1118,6 @@ namespace ETL_SQL.Connectors.Excel
                 ? "'" + s
                 : s;
 
-        // Resolves the sheet this connector targets. When a sheet name is configured, try the raw
-        // name first, then the sanitized form the writer would have produced (Excel forbids the
-        // sanitized chars in real sheet names, so this only helps round-tripping our own output).
-        // Deliberately no first-sheet fallback for a named lookup: that would mask typos on read and
-        // merge an unrelated sheet on append. A null/empty name means "the first sheet".
-        private System.Data.DataTable? ResolveSheet(System.Data.DataSet result)
-        {
-            if (_sheetIndex.HasValue)
-            {
-                int idx = _sheetIndex.Value - 1;
-                return idx >= 0 && idx < result.Tables.Count ? result.Tables[idx] : null;
-            }
-            if (!string.IsNullOrEmpty(_sheetName))
-                return result.Tables[_sheetName] ?? result.Tables[SanitizeSheetName(_sheetName)];
-            return result.Tables.Count > 0 ? result.Tables[0] : null;
-        }
-
         private static string SanitizeSheetName(string? name)
         {
             var s = string.IsNullOrWhiteSpace(name) ? "Sheet" : name!;
@@ -759,11 +1134,11 @@ namespace ETL_SQL.Connectors.Excel
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
-            if (!System.IO.File.Exists(_filePath)) return Enumerable.Empty<string>();
+            if (!System.IO.File.Exists(ReadPath)) return Enumerable.Empty<string>();
 
             try
             {
-                var baseStream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xlsx");
+                var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
                 await using var stream = await GetSeekableStreamAsync(baseStream, effectiveCancellationToken);
                 effectiveCancellationToken.ThrowIfCancellationRequested();
                 using var reader = ExcelReaderFactory.CreateReader(stream);
@@ -821,7 +1196,7 @@ namespace ETL_SQL.Connectors.Excel
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
-            if (!System.IO.File.Exists(_filePath))
+            if (!System.IO.File.Exists(ReadPath))
             {
                 if (throwOnError)
                     throw new ExecutionException($"EXCEL workbook not found: {System.IO.Path.GetFileName(_filePath)}");
@@ -830,7 +1205,7 @@ namespace ETL_SQL.Connectors.Excel
 
             try
             {
-                var baseStream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xlsx");
+                var baseStream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
                 await using var stream = await GetSeekableStreamAsync(baseStream, effectiveCancellationToken);
                 effectiveCancellationToken.ThrowIfCancellationRequested();
                 using var reader = ExcelReaderFactory.CreateReader(stream);
@@ -878,21 +1253,23 @@ namespace ETL_SQL.Connectors.Excel
             options["SHEET"] = sheet;
             options.Remove("SHEET_INDEX");
             options.Remove("RANGE");
-            return await new ExcelDataSource(_context, _filePath, options, _templateSchema).GetColumnsAsync(cancellationToken);
+            return await new ExcelDataSource(_context, _givenPath, options, _templateSchema).GetColumnsAsync(cancellationToken);
         }
+
+        void IFileBackedDataSource.EnsureReadable()
+        {
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureOpenable(ReadPath);
+        }
+
+
+        Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
+            FileSourceAcquisition.EmptyFileReadSchemaAsync(this, ReadPath, cancellationToken);
 
         public async ValueTask DisposeAsync() => await Task.CompletedTask;
 
         private CancellationToken EffectiveCancellationToken(CancellationToken cancellationToken) =>
             cancellationToken.CanBeCanceled ? cancellationToken : (_context?.CancellationToken ?? CancellationToken.None);
-
-        private void DeleteTempFiles(IEnumerable<string> tempFiles)
-        {
-            foreach (var tempFile in tempFiles.Reverse())
-            {
-                TempFileHelper.SafeDelete(tempFile, _logger);
-            }
-        }
 
         private class ExcelRange
         {
@@ -996,6 +1373,7 @@ namespace ETL_SQL.Connectors.Excel
         private sealed class ExcelSheetsMetadataDataSource(ExcelDataSource parent) : IDataSource
         {
             public string ConnectorType => "EXCEL";
+            public WriteContract Writes => WriteContract.ReadOnly;
             public string Path => parent.Path;
             public Dictionary<string, string>? Options => parent.Options;
             public IDataSource WithTable(string tableName) => parent.WithTable(tableName);

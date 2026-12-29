@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
 
@@ -16,7 +17,7 @@ namespace ETL_SQL.Connectors.Odbc
     /// Universal data source implementation for ODBC providers.
     /// Provides standard SQL pushdown and transactional support across legacy drivers.
     /// </summary>
-    public class OdbcDataSource : IDatabaseSource, ITransactionalDataSource
+    public class OdbcDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -31,6 +32,8 @@ namespace ETL_SQL.Connectors.Odbc
         {
             public OdbcConnection? Connection;
             public OdbcTransaction? Transaction;
+            /// <summary>#260: a replacement failed part way, and ODBC has no portable savepoint to undo only that.</summary>
+            public bool MustRollBack;
         }
 
         public OdbcDataSource(IExecutionContext context, string connectionString, string? tableName = null, Dictionary<string, string>? options = null)
@@ -58,6 +61,7 @@ namespace ETL_SQL.Connectors.Odbc
         public string Dialect => "ODBC";
         public bool SupportsSqlPushdown => true;
         public string ConnectorType => "ODBC";
+        public WriteContract Writes => OdbcConnector.Contract;
         public Dictionary<string, string>? Options => _options;
 
         // COMPAT_BREAK: 0.21.0 — table views share live state and do not own transaction disposal.
@@ -91,7 +95,8 @@ namespace ETL_SQL.Connectors.Odbc
             ConnectorExceptionWrapper.WrapAsync(
                 ReadBatchesCore(batchSize, cancellationToken),
                 "ODBC",
-                ShouldWrapProviderException);
+                ShouldWrapProviderException,
+                cancellationToken: EffectiveCancellationToken(cancellationToken));
 
         private async IAsyncEnumerable<DataTable> ReadBatchesCore(
             int batchSize,
@@ -104,43 +109,7 @@ namespace ETL_SQL.Connectors.Odbc
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             try
             {
-                using var cmd = CreateCommand($"SELECT * FROM {OdbcSyntax.QuoteIdentifier(_tableName)}", conn);
-                if (_transactionState.Transaction != null) cmd.Transaction = _transactionState.Transaction;
-                using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
-
-                var columns = new List<string>();
-                for (int i = 0; i < reader.FieldCount; i++)
-                {
-                    columns.Add(reader.GetName(i));
-                }
-
-                var currentBatch = new DataTable();
-                currentBatch.SetColumns(columns);
-
-                var noRows = true;
-                while (await reader.ReadAsync(effectiveCancellationToken))
-                {
-                    noRows = false;
-                    var row = currentBatch.NewRow();
-                    for (int i = 0; i < reader.FieldCount; i++)
-                    {
-                        row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
-                    }
-                    await currentBatch.AddRowAsync(row);
-
-                    if (currentBatch.Rows.Count >= batchSize)
-                    {
-                        yield return currentBatch;
-                        currentBatch = new DataTable();
-                        currentBatch.SetColumns(columns);
-                    }
-                }
-
-                // An empty result still names its columns, so an outer join can name an empty side.
-                if (currentBatch.Rows.Count > 0 || noRows)
-                {
-                    yield return currentBatch;
-                }
+                await foreach (var batch in ReadRowsAsync(conn, null, "", batchSize, effectiveCancellationToken)) yield return batch;
             }
             finally
             {
@@ -148,25 +117,99 @@ namespace ETL_SQL.Connectors.Odbc
             }
         }
 
+        private async IAsyncEnumerable<DataTable> ReadRowsAsync(
+            OdbcConnection conn,
+            OdbcTransaction? transaction,
+            string suffix,
+            int batchSize,
+            [EnumeratorCancellation] CancellationToken effectiveCancellationToken)
+        {
+            using var cmd = CreateCommand($"SELECT * FROM {OdbcSyntax.QuoteIdentifier(_tableName!)}{suffix}", conn);
+            cmd.Transaction ??= transaction;
+            using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
+
+            var columns = new List<string>();
+            for (int i = 0; i < reader.FieldCount; i++)
+            {
+                columns.Add(reader.GetName(i));
+            }
+
+            var currentBatch = new DataTable();
+            currentBatch.SetColumns(columns);
+
+            var noRows = true;
+            while (await reader.ReadAsync(effectiveCancellationToken))
+            {
+                noRows = false;
+                var row = currentBatch.NewRow();
+                for (int i = 0; i < reader.FieldCount; i++)
+                {
+                    row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                }
+                await currentBatch.AddRowAsync(row);
+
+                if (currentBatch.Rows.Count >= batchSize)
+                {
+                    yield return currentBatch;
+                    currentBatch = new DataTable();
+                    currentBatch.SetColumns(columns);
+                }
+            }
+
+            // An empty result still names its columns, so an outer join can name an empty side.
+            if (currentBatch.Rows.Count > 0 || noRows)
+            {
+                yield return currentBatch;
+            }
+        }
+
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, null, cancellationToken);
+
+        public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append: false, check, cancellationToken);
+
+        private async Task WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             if (_context != null && _context.IsWhatIf) return;
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for ODBC data source write.");
 
-            if (!append) await TruncateAsync(effectiveCancellationToken);
-
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             OdbcTransaction? localTx = null;
-            if (_transactionState.Transaction == null) localTx = conn.BeginTransaction();
-
-            OdbcCommand? insertCmd = null;
             try
             {
+                if (!append) await EnsureReplacementCanBeUndoneAsync(conn, effectiveCancellationToken);
+                if (_transactionState.Transaction == null) localTx = conn.BeginTransaction();
+            }
+            catch (Exception ex)
+            {
+                if (!isShared) conn.Dispose();
+                else if (ex is not ExecutionException) _transactionState.MustRollBack = true; // as below: the server may have ended it
+                if (!ShouldWrapProviderException(ex)) throw;
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
+            }
+
+            OdbcCommand? insertCmd = null;
+            var committing = false;
+            var deleting = false;
+            try
+            {
+                // #260: in the same transaction as the inserts, so a failure brings the previous rows back.
+                if (!append)
+                {
+                    long? checkedRows = check == null ? null : await CheckCurrentRowsAsync(check, conn, localTx, effectiveCancellationToken);
+                    deleting = true;
+                    using var clear = CreateCommand($"DELETE FROM {OdbcSyntax.QuoteIdentifier(_tableName)}", conn);
+                    clear.Transaction ??= localTx;
+                    var deleted = await clear.ExecuteNonQueryAsync(effectiveCancellationToken);
+                    // Row locks do not keep new rows out, and the DELETE would take those too.
+                    if (checkedRows is { } expected && deleted != expected) throw new DestinationChangedException(_tableName);
+                }
                 var isFirstBatch = true;
 
                 await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
@@ -178,8 +221,7 @@ namespace ETL_SQL.Connectors.Odbc
                         var cols = string.Join(", ", batch.ColumnNames.Select(OdbcSyntax.QuoteIdentifier));
                         var params_arr = string.Join(", ", batch.ColumnNames.Select(_ => "?"));
                         insertCmd = CreateCommand($"INSERT INTO {OdbcSyntax.QuoteIdentifier(_tableName)} ({cols}) VALUES ({params_arr})", conn);
-                        if (_transactionState.Transaction != null) insertCmd.Transaction = _transactionState.Transaction;
-                        else insertCmd.Transaction = localTx;
+                        insertCmd.Transaction ??= localTx;
 
                         foreach (var col in batch.ColumnNames)
                         {
@@ -198,17 +240,25 @@ namespace ETL_SQL.Connectors.Odbc
                         await insertCmd!.ExecuteNonQueryAsync(effectiveCancellationToken);
                     }
                 }
+                effectiveCancellationToken.ThrowIfCancellationRequested();
+                committing = true;
                 localTx?.Commit();
             }
-            catch (Exception ex) when (ShouldWrapProviderException(ex))
+            catch (Exception ex) when (committing && localTx != null && !append && ShouldWrapProviderException(ex) && !IsServerRefusal(ex))
             {
-                localTx?.Rollback();
-                throw ConnectorExceptionWrapper.Wrap("ODBC", ex);
+                // No transient kind: a retry could replace the table a second time.
+                throw new ExecutionException(
+                    "ODBC connector error: the connection was lost while the table replacement was being committed, so its outcome is unknown. "
+                    + "The table holds either the previous rows or the whole new result. Check it before you run the statement again.");
             }
-            catch
+            catch (Exception ex)
             {
-                localTx?.Rollback();
-                throw;
+                if (localTx != null) Undo(localTx);
+                // Before the DELETE, only a refusal by ETL-SQL itself leaves the transaction intact. After a provider error,
+                // such as a deadlock while locking, the server may have ended it, and later statements would be saved.
+                else if (!append && (deleting || ex is not ExecutionException)) _transactionState.MustRollBack = true;
+                if (!ShouldWrapProviderException(ex)) throw;
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
             }
             finally
             {
@@ -225,23 +275,35 @@ namespace ETL_SQL.Connectors.Odbc
             string sql,
             IEnumerable<object?>? parameters,
             CancellationToken cancellationToken) =>
+            ExecuteRawSql(sql, parameters, new RawSqlExecutionOptions(), cancellationToken);
+
+        public IAsyncEnumerable<DataTable> ExecuteRawSql(
+            string sql,
+            IEnumerable<object?>? parameters,
+            RawSqlExecutionOptions options,
+            CancellationToken cancellationToken = default) =>
             ConnectorExceptionWrapper.WrapAsync(
-                ExecuteRawSqlCore(sql, parameters, cancellationToken),
+                ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "ODBC",
-                ShouldWrapProviderException);
+                ShouldWrapProviderException,
+                cancellationToken: EffectiveCancellationToken(cancellationToken));
 
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string sql,
             IEnumerable<object?>? parameters = null,
+            int? timeoutSeconds = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             try
             {
-                var (commandText, ordered) = BindPositionally(sql, parameters?.ToList());
+                var values = parameters?.ToList() ?? [];
+                var (commandText, ordered) = values.Count == 0
+                    ? (sql, values)
+                    : BindPositionally(sql, values, ScannerDialect(ProductName(conn)));
                 using var cmd = CreateCommand(commandText, conn);
-                if (_transactionState.Transaction != null) cmd.Transaction = _transactionState.Transaction;
+                if (timeoutSeconds.HasValue) cmd.CommandTimeout = timeoutSeconds.Value;
 
                 for (int paramCount = 0; paramCount < ordered.Count; paramCount++)
                 {
@@ -261,6 +323,7 @@ namespace ETL_SQL.Connectors.Odbc
 
                     var currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                     currentBatch.SetColumns(columns);
+                    bool emitted = false;
 
                     while (await reader.ReadAsync(effectiveCancellationToken))
                     {
@@ -273,24 +336,31 @@ namespace ETL_SQL.Connectors.Odbc
 
                         if (currentBatch.Rows.Count >= 10000)
                         {
+                            emitted = true;
                             yield return currentBatch;
                             currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                             currentBatch.SetColumns(columns);
                         }
                     }
 
-                    if (currentBatch.Rows.Count > 0 || (reader.FieldCount > 0 && resultSetIndex == 0))
+                    // Every rowset that has columns is its own result set, an empty one included, so
+                    // a block's INTO takes the last SELECT even when it matched nothing. The index
+                    // moves on once per rowset, not per yielded batch: a rowset of exactly 10,000
+                    // rows used to leave the index unchanged and merge with the next one.
+                    if (currentBatch.Rows.Count > 0 || (reader.FieldCount > 0 && !emitted))
                     {
                         currentBatch.RowsAffected = reader.RecordsAffected;
+                        emitted = true;
                         yield return currentBatch;
-                        resultSetIndex++;
                     }
-                    else if (resultSetIndex == 0 && reader.RecordsAffected >= 0)
+                    else if (resultSetIndex == 0 && !emitted && reader.RecordsAffected >= 0)
                     {
+                        // DML statement with no results - yield a summary batch
                         currentBatch.RowsAffected = reader.RecordsAffected;
+                        emitted = true;
                         yield return currentBatch;
-                        resultSetIndex++;
                     }
+                    if (emitted) resultSetIndex++;
                 } while (await reader.NextResultAsync(effectiveCancellationToken));
             }
             finally
@@ -324,7 +394,7 @@ namespace ETL_SQL.Connectors.Odbc
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("ODBC", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
             }
             finally
             {
@@ -355,7 +425,7 @@ namespace ETL_SQL.Connectors.Odbc
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("ODBC", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
             }
             finally
             {
@@ -384,7 +454,7 @@ namespace ETL_SQL.Connectors.Odbc
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("ODBC", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
             }
             finally
             {
@@ -412,11 +482,19 @@ namespace ETL_SQL.Connectors.Odbc
             }
         }
 
+        /// <summary>The open provider transaction, shared with clones.</summary>
+        object? ITransactionalDataSource.ActiveTransaction => _transactionState.Transaction;
+
         public Task CommitAsync()
         {
             if (_transactionState.Transaction == null) return Task.CompletedTask;
             try
             {
+                if (_transactionState.MustRollBack)
+                {
+                    Undo(_transactionState.Transaction);
+                    throw MustRollBackError();
+                }
                 _transactionState.Transaction.Commit();
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
@@ -429,6 +507,7 @@ namespace ETL_SQL.Connectors.Odbc
                 _transactionState.Connection?.Dispose();
                 _transactionState.Transaction = null;
                 _transactionState.Connection = null;
+                _transactionState.MustRollBack = false;
             }
             return Task.CompletedTask;
         }
@@ -450,13 +529,18 @@ namespace ETL_SQL.Connectors.Odbc
                 _transactionState.Connection?.Dispose();
                 _transactionState.Transaction = null;
                 _transactionState.Connection = null;
+                _transactionState.MustRollBack = false;
             }
             return Task.CompletedTask;
         }
 
         private async Task<(OdbcConnection, bool isShared)> GetConnectionAsync(CancellationToken cancellationToken = default)
         {
-            if (_transactionState.Connection != null) return (_transactionState.Connection, true);
+            if (_transactionState.Connection != null)
+            {
+                if (_transactionState.MustRollBack) throw MustRollBackError();
+                return (_transactionState.Connection, true);
+            }
             if (string.IsNullOrWhiteSpace(_connectionString))
                 throw new ExecutionException("Connection string is missing for ODBC data source.");
 
@@ -476,9 +560,126 @@ namespace ETL_SQL.Connectors.Odbc
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
                 conn.Dispose();
-                throw ConnectorExceptionWrapper.Wrap("ODBC", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, EffectiveCancellationToken(cancellationToken));
             }
         }
+
+        /// <summary>
+        /// #260: a driver can open a transaction although the table takes no part in it, such as a MySQL table that uses
+        /// MyISAM. The DELETE would then stay when an insert fails. So the replacement is refused, before any change,
+        /// unless this database and this table are known to undo it.
+        /// </summary>
+        private async Task EnsureReplacementCanBeUndoneAsync(OdbcConnection conn, CancellationToken cancellationToken)
+        {
+            var product = ProductName(conn);
+            var reason = GetTransactionSupport(product) switch
+            {
+                TransactionSupport.EveryTable => null,
+                TransactionSupport.DependsOnMySqlEngine => await IsInnoDbTableAsync(conn, cancellationToken)
+                    ? null : "it is not an InnoDB table",
+                TransactionSupport.DependsOnPostgresKind => await IsOrdinaryPostgresTableAsync(conn, cancellationToken)
+                    ? null : "it is not an ordinary table, or has partitions that may not be",
+                _ => $"ETL-SQL does not know whether every table of '{product}' takes part in transactions"
+            };
+            if (reason != null)
+                throw new ExecutionException(
+                    $"ODBC [ODBC_REPLACE_UNSAFE]: the table cannot be replaced all or nothing, because {reason}. No changes were made. "
+                    + "If a failure may leave the table empty, use TRUNCATE TABLE and then INSERT INTO.");
+        }
+
+        /// <summary>#260: locks the table, hands its rows to the check, and returns how many there are.</summary>
+        private async Task<long> CheckCurrentRowsAsync(
+            CurrentRowsCheck check, OdbcConnection conn, OdbcTransaction? transaction, CancellationToken cancellationToken)
+        {
+            var product = ProductName(conn);
+            var table = OdbcSyntax.QuoteIdentifier(_tableName!);
+            // MySQL has no table lock that leaves the transaction open; there the read locks the rows and sees the latest ones.
+            var (sees, takeLock, suffix) = product.ToUpperInvariant() switch
+            {
+                "MICROSOFT SQL SERVER" => ("SELECT CASE WHEN transaction_isolation_level = 5 THEN 0 ELSE 1 END FROM sys.dm_exec_sessions WHERE session_id = @@SPID",
+                    $"SELECT TOP (1) 1 FROM {table} WITH (TABLOCKX, HOLDLOCK)", ""),
+                "POSTGRESQL" => ("SELECT CASE WHEN current_setting('transaction_isolation') IN ('read committed', 'read uncommitted') THEN 1 ELSE 0 END",
+                    $"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE", ""),
+                "ORACLE" => (null, $"LOCK TABLE {table} IN EXCLUSIVE MODE", ""),
+                _ => ((string?)null, (string?)null, " FOR UPDATE")
+            };
+            if (sees != null)
+            {
+                using var level = CreateCommand(sees, conn);
+                level.Transaction ??= transaction;
+                if (Convert.ToInt32(await level.ExecuteScalarAsync(cancellationToken)) == 0)
+                    throw new ExecutionException("ODBC connector error: this statement rewrites the table and must see its latest rows, which the transaction's isolation level prevents. No changes were made. Use READ COMMITTED.");
+            }
+            if (takeLock != null)
+            {
+                using var command = CreateCommand(takeLock, conn);
+                command.Transaction ??= transaction;
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            long rows = 0;
+            async IAsyncEnumerable<DataTable> Counted()
+            {
+                await foreach (var batch in ReadRowsAsync(conn, transaction, suffix, 10000, cancellationToken))
+                {
+                    rows += batch.Rows.Count;
+                    yield return batch;
+                }
+            }
+            await check(Counted(), cancellationToken);
+            return rows;
+        }
+
+        internal enum TransactionSupport { Unknown, EveryTable, DependsOnMySqlEngine, DependsOnPostgresKind }
+
+        internal static TransactionSupport GetTransactionSupport(string product) => product.Trim().ToUpperInvariant() switch
+        {
+            "MICROSOFT SQL SERVER" or "ORACLE" => TransactionSupport.EveryTable,
+            "MYSQL" or "MARIADB" => TransactionSupport.DependsOnMySqlEngine,
+            "POSTGRESQL" => TransactionSupport.DependsOnPostgresKind,
+            _ => TransactionSupport.Unknown
+        };
+
+        /// <summary>SHOW CREATE TABLE names the table that DELETE would use, also when a temporary table hides a permanent one.</summary>
+        private async Task<bool> IsInnoDbTableAsync(OdbcConnection conn, CancellationToken cancellationToken)
+        {
+            using var command = CreateCommand($"SHOW CREATE TABLE {OdbcSyntax.QuoteIdentifier(_tableName!)}", conn);
+            using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            // The table options follow the last line of the definition. A comment cannot contain a real line break.
+            return await reader.ReadAsync(cancellationToken)
+                && System.Text.RegularExpressions.Regex.IsMatch(reader.GetString(1), @"\n\) ENGINE=InnoDB\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        }
+
+        private async Task<bool> IsOrdinaryPostgresTableAsync(OdbcConnection conn, CancellationToken cancellationToken)
+        {
+            // An ordinary table or a partitioned one, with no foreign table (or further level) below it.
+            using var command = CreateCommand(
+                "SELECT COUNT(*) FROM pg_class c WHERE c.relname = ? AND pg_table_is_visible(c.oid) AND c.relkind IN ('r', 'p') AND NOT EXISTS "
+                + "(SELECT 1 FROM pg_inherits i JOIN pg_class k ON k.oid = i.inhrelid WHERE i.inhparent = c.oid AND k.relkind <> 'r')", conn);
+            command.Parameters.Add(new OdbcParameter("name", OdbcSyntax.QuoteIdentifier(_tableName!)[1..^1].Replace("\"\"", "\"")));
+            return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) == 1;
+        }
+
+        private static ExecutionException MustRollBackError() => new(
+            "ODBC: a table replacement failed inside this transaction, and nothing in the transaction can be saved. Use ROLLBACK before you continue.");
+
+        /// <summary>A failed undo means the connection is gone, and the server undoes the work itself. The first failure stays the reported one.</summary>
+        private void Undo(OdbcTransaction transaction)
+        {
+            try
+            {
+                transaction.Rollback();
+            }
+            catch (Exception ex) when (ShouldWrapProviderException(ex))
+            {
+                _logger.Warning("ODBC could not undo a failed write; the server discards it when the connection closes: {Message}", ex.Message);
+            }
+        }
+
+        /// <summary>Classes 23 (constraint) and 40 (rolled back): the server answered the commit and saved nothing.</summary>
+        private static bool IsServerRefusal(Exception ex) =>
+            ex is OdbcException { Errors: { Count: > 0 } errors }
+            && errors[0].SQLState is { Length: 5 } state && (state.StartsWith("23", StringComparison.Ordinal) || state is "40001" or "40002");
 
         public async Task TruncateAsync()
             => await TruncateAsync(CancellationToken.None);
@@ -511,62 +712,46 @@ namespace ETL_SQL.Connectors.Odbc
             var cmd = conn.CreateCommand();
             cmd.CommandText = sql;
             cmd.CommandTimeout = _commandTimeout;
+            // ODBC refuses a command that does not name its connection's open transaction.
+            if (ReferenceEquals(conn, _transactionState.Connection)) cmd.Transaction = _transactionState.Transaction;
             return cmd;
         }
 
         /// <summary>
-        /// ODBC binds parameters by position to <c>?</c> markers. The query compiler emits named
-        /// <c>@p0..@pN</c> markers, which an ODBC driver passes through as text. Each <c>@pN</c>
-        /// outside a quoted literal becomes <c>?</c>, and the values are reordered to match the
-        /// order the markers appear in. SQL written with <c>?</c> keeps its values as given.
+        /// ODBC binds parameters by position to <c>?</c> markers. Each ETL-SQL marker (<c>?</c>, <c>?1</c> and
+        /// the query compiler's <c>@p0</c>) becomes <c>?</c>, and the values are given in the order the markers
+        /// appear in. A marker in a string, a quoted name or a comment is text, and a value that no marker uses
+        /// is left out (#494).
         /// </summary>
-        internal static (string Sql, List<object?> Parameters) BindPositionally(string sql, List<object?>? parameters)
+        internal static (string Sql, List<object?> Parameters) BindPositionally(
+            string sql, List<object?>? parameters, SqlParameterDialect dialect = UnknownDatabase)
         {
-            parameters ??= [];
-            if (parameters.Count == 0 || !sql.Contains("@p", StringComparison.Ordinal)) return (sql, parameters);
+            if (parameters is null or { Count: 0 }) return (sql, []);
 
-            var sb = new System.Text.StringBuilder(sql.Length);
             var ordered = new List<object?>();
-            for (int i = 0; i < sql.Length; i++)
+            var text = ParameterUtility.ProcessParameters(sql, index =>
             {
-                char c = sql[i];
-                if (c is '\'' or '"' or '[')
-                {
-                    char close = c == '[' ? ']' : c;
-                    int end = i + 1;
-                    while (end < sql.Length)
-                    {
-                        if (sql[end] == close)
-                        {
-                            if (close != ']' && end + 1 < sql.Length && sql[end + 1] == close) { end += 2; continue; }
-                            break;
-                        }
-                        end++;
-                    }
-                    int stop = Math.Min(end, sql.Length - 1);
-                    sb.Append(sql, i, stop - i + 1);
-                    i = stop;
-                    continue;
-                }
-                if (c == '@' && i + 2 < sql.Length && sql[i + 1] == 'p' && char.IsAsciiDigit(sql[i + 2])
-                    && (i == 0 || !(char.IsLetterOrDigit(sql[i - 1]) || sql[i - 1] == '_')))
-                {
-                    int j = i + 2;
-                    while (j < sql.Length && char.IsAsciiDigit(sql[j])) j++;
-                    if (j == sql.Length || !(char.IsLetterOrDigit(sql[j]) || sql[j] == '_'))
-                    {
-                        int index = int.Parse(sql.AsSpan(i + 2, j - i - 2), System.Globalization.CultureInfo.InvariantCulture);
-                        if (index >= parameters.Count)
-                            throw new ExecutionException($"ODBC query references parameter @p{index}, but only {parameters.Count} were supplied.");
-                        ordered.Add(parameters[index]);
-                        sb.Append('?');
-                        i = j - 1;
-                        continue;
-                    }
-                }
-                sb.Append(c);
-            }
-            return ordered.Count == 0 ? (sql, parameters) : (sb.ToString(), ordered);
+                ordered.Add(parameters[index]);
+                return "?";
+            }, dialect, parameters.Count);
+            return (text, ordered);
+        }
+
+        // For a database that is not known: standard quoting, and names in [brackets] or backticks.
+        private const SqlParameterDialect UnknownDatabase = SqlParameterDialect.Sqlite;
+
+        /// <summary>The quoting and comment rules of the database that the driver names.</summary>
+        internal static SqlParameterDialect ScannerDialect(string product) => product.Trim().ToUpperInvariant() switch
+        {
+            "MICROSOFT SQL SERVER" => SqlParameterDialect.SqlServer,
+            "GOOGLE BIGQUERY" => SqlParameterDialect.BigQuery,
+            var name => ParameterUtility.DialectOf(name) is var known and not SqlParameterDialect.Generic ? known : UnknownDatabase
+        };
+
+        private static string ProductName(OdbcConnection conn)
+        {
+            using var information = conn.GetSchema("DataSourceInformation");
+            return information.Rows.Count > 0 ? $"{information.Rows[0]["DataSourceProductName"]}".Trim() : "";
         }
 
         /// <summary>Keeps base tables from a GetSchema("Tables") result; drivers also list views and system tables there.</summary>

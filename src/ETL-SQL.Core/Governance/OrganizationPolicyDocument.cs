@@ -32,6 +32,7 @@ public sealed record OrganizationPolicyDocument
     public ProcessPolicySection Process { get; init; } = new();
     public RemoteExecutionPolicySection RemoteExecution { get; init; } = new();
     public MutationGuardrailPolicySection MutationGuardrails { get; init; } = new();
+    public CryptographyPolicySection Cryptography { get; init; } = new();
     public SecurityEventPolicySection SecurityEvents { get; init; } = new();
     public MetadataGovernancePolicySection Metadata { get; init; } = new();
     public SaasOnboardingAuthorizationPolicySection SaasOnboarding { get; init; } = new();
@@ -45,7 +46,7 @@ public sealed record OrganizationPolicyDocument
         if (Connectors.AllowedTypes.Count > 0)
             values["Connectors:AllowedTypes"] = Connectors.AllowedTypes;
         if (Filesystem.ApprovedRoots.Count > 0)
-            values["Security:ApprovedSafeZones"] = Filesystem.ApprovedRoots;
+            values["Security:EnterpriseApprovedRoots"] = Filesystem.ApprovedRoots;
         if (Filesystem.AllowedWriteExtensions.Count > 0)
             values["Security:AllowedWriteExtensions"] = Filesystem.AllowedWriteExtensions;
         if (Network.AllowedSchemes.Count > 0)
@@ -68,6 +69,10 @@ public sealed record OrganizationPolicyDocument
             values["Security:MaxSmtpEmailsPerScript"] = Execution.MaxSmtpEmailsPerScript.Value;
         if (Execution.MaxStringResultSize.HasValue)
             values["Security:MaxStringResultSize"] = Execution.MaxStringResultSize.Value;
+        if (Execution.MaxNativeBlockTimeoutSeconds.HasValue)
+            values["Engine:MaxNativeBlockTimeoutSeconds"] = Execution.MaxNativeBlockTimeoutSeconds.Value;
+        if (Execution.MaxNativeBlockRetries.HasValue)
+            values["Engine:MaxNativeBlockRetries"] = Execution.MaxNativeBlockRetries.Value;
         if (Process.AllowedDockerImages.Count > 0)
             values["Security:AllowedDockerImages"] = Process.AllowedDockerImages;
         values["Security:AllowedExecutionModes"] = Execution.AllowedModes.Select(value => value.ToString()).ToArray();
@@ -77,6 +82,8 @@ public sealed record OrganizationPolicyDocument
         values["Security:RequireWhatIfForDestructiveStatements"] = MutationGuardrails.RequireWhatIfForDestructiveStatements;
         values["Security:RequireTransactionForMutations"] = MutationGuardrails.RequireTransactionForMutations;
         values["Security:RequireSpillEncryption"] = MutationGuardrails.RequireSpillEncryption;
+        values["Security:ForbidLegacyCrypto"] = Cryptography.ForbidLegacyAlgorithms;
+        values["Security:RequirePgpIntegrity"] = Cryptography.RequirePgpIntegrity;
         values["Audit:RemoteDeliveryRequired"] = MutationGuardrails.RequireRemoteAuditForMutations;
         if (!string.IsNullOrWhiteSpace(SecurityEvents.CollectorEndpoint))
             values["SecurityEvents:CollectorEndpoint"] = SecurityEvents.CollectorEndpoint;
@@ -285,6 +292,20 @@ public sealed record ExecutionPolicySection
     /// force without imposing an additional organization ceiling.
     /// </summary>
     public long? MaxStringResultSize { get; init; }
+
+    /// <summary>
+    /// Maximum per-block timeout in seconds permitted for <c>OPTION (TIMEOUT_SECONDS)</c> on native
+    /// execution blocks. Null leaves the local <c>Engine:MaxNativeBlockTimeoutSeconds</c> limit in
+    /// force. When set, the lower of local and policy wins.
+    /// </summary>
+    public int? MaxNativeBlockTimeoutSeconds { get; init; }
+
+    /// <summary>
+    /// Maximum opt-in retry count permitted for <c>OPTION (RETRY)</c> on native execution blocks.
+    /// Null leaves the local <c>Engine:MaxNativeBlockRetries</c> limit in force. When set, the lower
+    /// of local and policy wins.
+    /// </summary>
+    public int? MaxNativeBlockRetries { get; init; }
 }
 
 public sealed record ProcessPolicySection
@@ -309,6 +330,19 @@ public sealed record MutationGuardrailPolicySection
     public bool RequireTransactionForMutations { get; init; } = true;
     public bool RequireRemoteAuditForMutations { get; init; }
     public bool RequireSpillEncryption { get; init; }
+}
+
+/// <summary>
+/// Floors for the cryptography a script may produce (TODO CR01). Reading old data is never refused
+/// here except by <see cref="RequirePgpIntegrity"/>, which an organization opts into.
+/// </summary>
+public sealed record CryptographyPolicySection
+{
+    /// <summary>Refuses legacy output a script opted into, such as <c>PGP_CIPHER = 'TRIPLEDES'</c> or <c>PGP_HASH = 'SHA1'</c>.</summary>
+    public bool ForbidLegacyAlgorithms { get; init; }
+
+    /// <summary>Refuses to decrypt PGP files that carry no integrity (MDC) packet.</summary>
+    public bool RequirePgpIntegrity { get; init; }
 }
 
 public sealed record SecurityEventPolicySection
@@ -689,6 +723,10 @@ public static class OrganizationPolicySchema
             errors.Add("Execution max SMTP emails per script must be zero or greater.");
         if (execution.MaxStringResultSize.HasValue && execution.MaxStringResultSize.Value < 0)
             errors.Add("Execution max string result size must be zero or greater.");
+        if (execution.MaxNativeBlockTimeoutSeconds.HasValue && execution.MaxNativeBlockTimeoutSeconds.Value < 1)
+            errors.Add("Execution max native block timeout seconds must be at least 1.");
+        if (execution.MaxNativeBlockRetries.HasValue && execution.MaxNativeBlockRetries.Value < 0)
+            errors.Add("Execution max native block retries must be zero or greater.");
     }
 
     private static void ValidateRemoteExecution(RemoteExecutionPolicySection remote, List<string> errors)

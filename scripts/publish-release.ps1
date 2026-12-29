@@ -5,6 +5,7 @@ param(
     [ValidateSet('win-x64', 'linux-x64', 'osx-x64', 'osx-arm64')]
     [string[]]$Platforms = @("win-x64", "linux-x64", "osx-x64", "osx-arm64"),
     [switch]$SkipVsix,
+    [switch]$IncludeStandaloneCli,
     [string]$CertificationEvidenceRoot,
     [psobject]$OutputTransaction,
     [string]$WindowsPayloadDirectory,
@@ -88,10 +89,21 @@ function Assert-ReleaseBinaries {
         "ETL-SQL-LSP$suffix",
         "ETL-SQL-Report$suffix",
         "ETL-SQL-Player$suffix",
+        "ETL-SQL-Editor$suffix",
         "ETL-SQL-Portal$suffix",
         "ETL-SQL-Service$suffix"
     )
 
+    $required += @($required | ForEach-Object {
+        $stem = [IO.Path]::GetFileNameWithoutExtension($_)
+        "$stem.dll", "$stem.deps.json", "$stem.runtimeconfig.json"
+    })
+    $required += 'ETL-SQL.Engine.dll'
+    $required += switch ($Platform) {
+        'win-x64' { 'coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll' }
+        'linux-x64' { 'libcoreclr.so', 'libhostfxr.so', 'libhostpolicy.so' }
+        default { 'libcoreclr.dylib', 'libhostfxr.dylib', 'libhostpolicy.dylib' }
+    }
     $missing = @()
     foreach ($file in $required) {
         $binary = Get-Item -LiteralPath (Join-Path $BinFolder $file) -Force -ErrorAction SilentlyContinue
@@ -169,7 +181,6 @@ $Projects = @(
 . (Join-Path $PSScriptRoot 'ReleaseOutput.Helpers.ps1')
 . (Join-Path $PSScriptRoot 'ReleasePublish.Helpers.ps1')
 $readyToRun = Get-ReleasePublishReadyToRun
-$readyToRunProperty = $readyToRun.ToString().ToLowerInvariant()
 $ownsTransaction = $null -eq $OutputTransaction
 if ($ownsTransaction) { $transaction = New-ReleaseOutputTransaction -RepoRoot $RepoRoot }
 else {
@@ -201,15 +212,7 @@ try {
             Assert-NativeCommandSucceeded 'Copy verified Windows payload'
         } else {
             $projectPaths = @($Projects | ForEach-Object { Join-Path $PSScriptRoot (Join-PathSegments $_) })
-            Restore-ReleasePublishInputs -Projects $projectPaths -RuntimeIdentifier $Platform -ReadyToRun $readyToRun
-            foreach ($Proj in $Projects) {
-                $ProjPath = Join-Path $PSScriptRoot (Join-PathSegments $Proj)
-                $ProjName = [System.IO.Path]::GetFileNameWithoutExtension($ProjPath)
-
-                Write-Host "  Publishing $ProjName..." -ForegroundColor Gray
-                dotnet publish $ProjPath -c Release -r $Platform --self-contained true -p:PublishSingleFile=true "-p:PublishReadyToRun=$readyToRunProperty" -p:IncludeNativeLibrariesForSelfExtract=true -o $BinFolder --no-restore --nologo | Out-Null
-                Assert-NativeCommandSucceeded "dotnet publish $ProjName for $Platform"
-            }
+            Publish-ReleaseHosts -Projects $projectPaths -RuntimeIdentifier $Platform -ReadyToRun $readyToRun -BinFolder $BinFolder
         }
 
         Assert-ReleaseBinaries -Platform $Platform -BinFolder $BinFolder
@@ -226,8 +229,8 @@ try {
 
         # 4. Docs pointer + compliance files.
         # Full guides/reference live on GitHub and evolve between releases, so we ship a
-        # version-pinned pointer here instead of bundling drift-prone doc copies. License,
-        # notice, third-party notices, and the changelog travel with the binaries.
+        # version-pinned pointer and a short offline reference generated from the same pages.
+        # License, notice, third-party notices, and the changelog travel with the binaries.
         $DocsUrl = "https://github.com/etl-sql/ETL-SQL/tree/v$Version/docs"
         @(
             "ETL-SQL v$Version - Documentation",
@@ -239,8 +242,13 @@ try {
             "  Repository:      https://github.com/etl-sql/ETL-SQL",
             "  Issues:          https://github.com/etl-sql/ETL-SQL/issues",
             "",
+            "Without a network connection, start with QUICK-REFERENCE.md in this folder.",
+            "The full language reference is built in: run a script containing HELP;",
+            "",
             "This release bundles LICENSE, NOTICE, third-party notices, and the changelog (below)."
         ) | Set-Content -LiteralPath (Join-Path $DocFolder "DOCS.txt") -Encoding utf8
+        & node (Join-Path $PSScriptRoot 'build-offline-reference.mjs') $Version (Join-Path $DocFolder 'QUICK-REFERENCE.md')
+        Assert-NativeCommandSucceeded 'offline quick reference'
         Copy-Item -LiteralPath (Join-Path $RepoRoot "CHANGELOG.md") -Destination (Join-Path $DocFolder "CHANGELOG.txt") # Rename to txt for portability
         Copy-Item -LiteralPath (Join-Path $RepoRoot "LICENSE.md") -Destination (Join-Path $DocFolder "LICENSE.md")
         Copy-Item -LiteralPath (Join-Path $RepoRoot "NOTICE.md") -Destination (Join-Path $DocFolder "NOTICE.md")
@@ -282,7 +290,8 @@ try {
 
         if (-not $SkipVsix) {
             Write-Host "  Packaging VSIX bundle..." -ForegroundColor Gray
-            $VsixPath = & (Join-Path $PSScriptRoot "publish-vsix.ps1") -Platform $Platform -BinSourceDir $BinFolder -OutputDir (Join-Path $ReleaseRoot 'vsix')
+            # The four extension tools share one runtime, so they are built here instead of taken from the ZIP (#298).
+            $VsixPath = & (Join-Path $PSScriptRoot "publish-vsix.ps1") -Platform $Platform -SharedRuntime -OutputDir (Join-Path $ReleaseRoot 'vsix')
             Assert-NativeCommandSucceeded -Description 'VSIX packaging'
             # Fail loudly instead of silently shipping a release with no extension. publish-vsix.ps1
             # exits non-zero on failure; that leaves $VsixPath empty/invalid here.
@@ -293,7 +302,13 @@ try {
             }
             # Publish the VSIX as a standalone GitHub release asset (discoverable for VS Code users)
             # rather than burying it inside the platform ZIP.
-            $VsixDest = Join-Path $ReleaseRoot ([System.IO.Path]::GetFileName($VsixPath))
+            $assetName = [System.IO.Path]::GetFileName($VsixPath)
+            # Open VSX refuses packages over 256 MB.
+            if (-not $assetName.EndsWith('-shared.vsix') -or $vsixFile.Length -ge 256000000) {
+                throw 'Invalid shared VSIX name or size.'
+            }
+            $assetName = $assetName.Replace('-shared.vsix', '.vsix')
+            $VsixDest = Join-Path $ReleaseRoot $assetName
             Move-Item -LiteralPath $VsixPath -Destination $VsixDest -Force
             Write-Host "  VSIX asset: $VsixDest" -ForegroundColor Green
         }
@@ -303,6 +318,10 @@ try {
         $ZipFileName = "ETL-SQL-v$Version-$Platform.zip"
         $ZipDest = Join-Path $ReleaseRoot $ZipFileName
         New-VerifiedArchive -SourceDirectory $PlatformFolder -DestinationPath $ZipDest
+
+        if ($IncludeStandaloneCli) {
+            Publish-StandaloneCli -RepoRoot $RepoRoot -RuntimeIdentifier $Platform -Version $Version -ReleaseRoot $ReleaseRoot -ReadyToRun $readyToRun
+        }
 
         Write-Host "  Platform $Platform complete. Archive: $ZipFileName" -ForegroundColor Green
         if ($WindowsPayloadDirectory) {

@@ -1,3 +1,4 @@
+using ETL_SQL.App.Admin;
 using ETL_SQL.App.Portability;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
@@ -70,7 +71,7 @@ public sealed class TenantPortabilityAdminServiceTests : IDisposable
         await TenantBundleWriter.WriteAsync(_root, Request());
 
         var (code, output) = await RunAsync("admin-tenant-validate",
-            new CliContext { TenantBundleRoot = _root });
+            new CliContext { TenantBundleRoot = _root, TenantAllowUnsigned = true });
 
         Assert.Equal((int)TenantPortabilityExitCode.Ok, code);
         Assert.Contains("Bundle valid.", output, StringComparison.Ordinal);
@@ -86,10 +87,38 @@ public sealed class TenantPortabilityAdminServiceTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_root, "artifacts", "daily_load.etlsql"), "DROP TABLE x;");
 
         var (code, output) = await RunAsync("admin-tenant-validate",
-            new CliContext { TenantBundleRoot = _root });
+            new CliContext { TenantBundleRoot = _root, TenantAllowUnsigned = true });
 
         Assert.Equal((int)TenantPortabilityExitCode.BundleInvalid, code);
         Assert.Contains("do not import it", output, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Signature checking is the default (TODO CR05); --allow-unsigned is the logged way out.</summary>
+    [Theory]
+    [InlineData("admin-tenant-validate")]
+    [InlineData("admin-tenant-preflight")]
+    [Trait("CompatBreak", "0.24.0")]
+    public async Task AnUnsignedBundleIsRefusedByDefault(string command)
+    {
+        await TenantBundleWriter.WriteAsync(_root, Request());
+
+        var (code, output) = await RunAsync(command, new CliContext { TenantBundleRoot = _root, TenantBindings = ["SECRET:sales=SECRET:sales"] });
+
+        Assert.Equal((int)TenantPortabilityExitCode.SignatureUnverified, code);
+        Assert.Contains("--allow-unsigned", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("CompatBreak", "0.24.0")]
+    public async Task AllowUnsignedValidatesAndSaysSo()
+    {
+        await TenantBundleWriter.WriteAsync(_root, Request());
+
+        var (code, output) = await RunAsync("admin-tenant-validate",
+            new CliContext { TenantBundleRoot = _root, TenantAllowUnsigned = true });
+
+        Assert.Equal((int)TenantPortabilityExitCode.Ok, code);
+        Assert.Contains("--allow-unsigned", output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -98,7 +127,7 @@ public sealed class TenantPortabilityAdminServiceTests : IDisposable
         await TenantBundleWriter.WriteAsync(_root, Request());
 
         var (code, output) = await RunAsync("admin-tenant-preflight",
-            new CliContext { TenantBundleRoot = _root });
+            new CliContext { TenantBundleRoot = _root, TenantAllowUnsigned = true });
 
         Assert.Equal((int)TenantPortabilityExitCode.BindingsRequired, code);
         Assert.Contains("SECRET:sales", output, StringComparison.Ordinal);
@@ -112,7 +141,7 @@ public sealed class TenantPortabilityAdminServiceTests : IDisposable
         await TenantBundleWriter.WriteAsync(_root, Request());
 
         var (code, output) = await RunAsync("admin-tenant-preflight",
-            new CliContext { TenantBundleRoot = _root, TenantBindings = ["SECRET:sales"] });
+            new CliContext { TenantBundleRoot = _root, TenantAllowUnsigned = true, TenantBindings = ["SECRET:sales"] });
 
         Assert.Equal((int)TenantPortabilityExitCode.Ok, code);
         Assert.Contains("Preflight clean", output, StringComparison.Ordinal);
@@ -124,7 +153,7 @@ public sealed class TenantPortabilityAdminServiceTests : IDisposable
         await TenantBundleWriter.WriteAsync(_root, Request());
 
         var (code, output) = await RunAsync("admin-tenant-preflight",
-            new CliContext { TenantBundleRoot = _root, TenantBindings = ["SECRET:sales=SECRET:prod-sales"] });
+            new CliContext { TenantBundleRoot = _root, TenantAllowUnsigned = true, TenantBindings = ["SECRET:sales=SECRET:prod-sales"] });
 
         Assert.Equal((int)TenantPortabilityExitCode.Ok, code);
         Assert.Contains("Preflight clean", output, StringComparison.Ordinal);
@@ -161,4 +190,69 @@ public sealed class TenantPortabilityAdminServiceTests : IDisposable
 
         Assert.Equal((int)TenantPortabilityExitCode.NotFound, code);
     }
+
+    [Fact]
+    public void TheTokensTenantIsReadFromItsTenantClaim()
+    {
+        Assert.Equal("tenant-alpha", TenantPortabilityAdminService.ReadTokenTenant(Jwt("""{"tenant_id":"tenant-alpha"}""")));
+        Assert.Null(TenantPortabilityAdminService.ReadTokenTenant(Jwt("""{"sub":"1"}""")));
+        Assert.Null(TenantPortabilityAdminService.ReadTokenTenant("not-a-jwt"));
+        Assert.Null(TenantPortabilityAdminService.ReadTokenTenant("a.%%%.c"));
+    }
+
+    [Theory]
+    [InlineData("tenant-alpha", "tenant-alpha", true)]
+    [InlineData("tenant-alpha", " tenant-alpha ", true)]
+    [InlineData(null, null, true)]
+    [InlineData(null, "tenant-alpha", true)]
+    [InlineData("tenant-alpha", "tenant-beta", false)]
+    [InlineData("tenant-alpha", null, false)]
+    public void TheTokensTenantMustBeTheImportTarget(string? tokenTenant, string? importTarget, bool accepted)
+    {
+        var refusal = Record.Exception(() =>
+            TenantPortabilityAdminService.RequireOneTargetTenant(tokenTenant, importTarget));
+
+        if (accepted) Assert.Null(refusal);
+        else
+        {
+            var error = Assert.IsType<AdminCliException>(refusal);
+            Assert.DoesNotContain("tenant-beta", error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task ASharedPromotionSignsInOnlyWithATokenIssuedByTheTargetTenant()
+    {
+        const string variable = "ETLSQL_PORTAL_IMPORT_TOKEN";
+        var original = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            async Task<AdminCliException> RefusedAsync(string? token)
+            {
+                Environment.SetEnvironmentVariable(variable, token);
+                return await Assert.ThrowsAsync<AdminCliException>(() =>
+                    TenantPortabilityAdminService.ResolveSharedPromotionPortalAsync(
+                        "https://portal.example.test", "tenant-alpha", new CapturingLogger(), CancellationToken.None));
+            }
+
+            Assert.Contains(variable, (await RefusedAsync(null)).Message, StringComparison.Ordinal);
+            Assert.Contains("does not name a tenant", (await RefusedAsync(Jwt("""{"sub":"1"}"""))).Message,
+                StringComparison.Ordinal);
+            Assert.Contains("different tenant", (await RefusedAsync(Jwt("""{"tenant_id":"tenant-beta"}"""))).Message,
+                StringComparison.Ordinal);
+
+            Environment.SetEnvironmentVariable(variable, Jwt("""{"tenant_id":"tenant-alpha"}"""));
+            var (_, aliases) = await TenantPortabilityAdminService.ResolveSharedPromotionPortalAsync(
+                "https://portal.example.test", "tenant-alpha", new CapturingLogger(), CancellationToken.None);
+            Assert.IsType<PortalTenantConnectionAliases>(aliases);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, original);
+        }
+    }
+
+    private static string Jwt(string payload) =>
+        "e30." + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(payload))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".sig";
 }

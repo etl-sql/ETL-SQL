@@ -6,6 +6,8 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Quality;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
@@ -23,12 +25,22 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (UpdateStatement)statement;
+        WatermarkManager.Refuse("UPDATE", [stmt.TargetTable, stmt.FromTable, .. (stmt.Joins ?? []).Select(join => join.Table)]);
 
         string connName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;
         _logger.Debug("Updating {ConnName}", connName);
         if (context.VarContext.TryGetView(connName, out _))
             throw new ExecutionException($"View {connName} is read-only and cannot be used as an UPDATE target.");
-        if (!context.Connections.TryGetValue(connName, out var connection)) throw new ExecutionException($"Unknown connection: {connName}");
+        context.Connections.TryGetValue(connName, out var connection);
+        // GitHub #188, amendment 11: no UPDATE runs on SQLite, natively or through the engine's
+        // whole-table rewrite. Refused before the target is resolved, WHAT_IF included.
+        if (connection != null && SqliteExecutionProfile.Applies(connection)) SqliteExecutionProfile.RefuseMutation(stmt, connName, context);
+        // COMPAT_BREAK: 0.24.0 — these clauses were ignored, so the update changed every row that WHERE allowed (#368).
+        if (stmt.FromTable != null || stmt.Joins is { Count: > 0 })
+            throw new ExecutionException(
+                "UPDATE does not support FROM or JOIN. Use MERGE to update a table from another one.", null, stmt.Line, stmt.Column);
+        // After the check above: in UPDATE t ... FROM #orders t, the target is an alias.
+        if (connection == null) throw new ExecutionException($"Unknown connection: {connName}");
         // COMPAT_BREAK: 0.20.0 — enlist the target before executing the first transactional mutation.
         connection = await context.ResolveReadSourceAsync(stmt.TargetTable);
         _logger.Debug("Connection resolved as {ConnectionType}", connection.GetType().Name);
@@ -41,6 +53,7 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
 
         if (connection is IDatabaseSource sqlConn && context.IsSqlPushdown(connName) && !touchesDataQualityColumns)
         {
+            OutputClauseHelper.RefuseInDatabase(stmt.Output, "UPDATE", stmt.TargetTable, stmt);
             _logger.Debug("Strategy: Remote SQL UPDATE");
             var allParams = new Dictionary<string, object?>();
             int paramIdx = 0;
@@ -77,7 +90,7 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
             }
             else
             {
-                await foreach (var batch in sqlConn.ExecuteRawSql(sql, allParams.Values, context.CancellationToken))
+                await foreach (var batch in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql(sql, allParams.Values, context.CancellationToken)))
                 {
                     if (batch.RowsAffected >= 0) context.Telemetry.RowsProcessed += batch.RowsAffected;
                 }
@@ -86,6 +99,7 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
         else
         {
             _logger.Debug("Strategy: Engine-side Batch UPDATE (Streaming)");
+            DestinationReplacement.EnsureAllowed(connection, WriteAction.UpdateAndDelete);
 
             // A row accepts any column name, so SET on a misspelt column added that column to the
             // updated rows and the statement succeeded.
@@ -104,15 +118,15 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
                 return;
             }
 
-            if (connection is AppendOnlyColumnDataSource columnar && stmt.Output == null && !touchesDataQualityColumns)
+            if (connection is AppendOnlyColumnDataSource columnar && stmt.Output == null && !touchesDataQualityColumns
+                && stmt.Assignments.All(a => ReadsOnlyItsRow(a.Value, context)))
             {
                 var nativeUpdated = await columnar.UpdateWhereAsync(
                     stmt.WhereClause,
                     context.CaseSensitiveComparison,
                     async row =>
                     {
-                        foreach (var assignment in stmt.Assignments)
-                            row[assignment.ColumnName] = await context.EvaluateValue(assignment.Value, row);
+                        Assign(row, stmt.Assignments, await ValuesOf(stmt.Assignments, row, context));
                         return row;
                     },
                     context.CancellationToken);
@@ -135,28 +149,29 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
 
             // 2. Read batches from source, transform, and stream to temp
             int updatedCount = 0;
+            var baseline = new RewriteBaseline();
             var batches = connection.ReadBatches(context.EffectiveBatchSize);
+            if (DestinationReplacement.ChecksRewrites(connection)) batches = baseline.Observe(batches, context.CancellationToken);
             var rowInfos = new List<(Row? Before, Row? After, string? Action)>();
 
             async IAsyncEnumerable<DataTable> ProcessBatches()
             {
                 await foreach (var batch in batches)
                 {
-                    foreach (var row in batch.Rows)
+                    // The rows of a temp table are read in place. A subquery on it must see them unchanged.
+                    var result = connection is InMemoryDataSource ? batch.Clone() : batch;
+                    foreach (var row in result.Rows)
                     {
                         if (stmt.WhereClause == null || await context.EvaluateCondition(stmt.WhereClause, row))
                         {
                             var before = stmt.Output != null ? row.Clone() : null;
                             if (dataQualityStatusAssignment != null)
                             {
-                                var nextStatus = await context.EvaluateValue(dataQualityStatusAssignment.Value, row);
+                                var nextStatus = await context.EvaluateOperand(dataQualityStatusAssignment.Value, row);
                                 ValidateDataQualityStatusTransition(row[DataQualityColumns.Status], nextStatus);
                             }
 
-                            foreach (var a in stmt.Assignments)
-                            {
-                                row[a.ColumnName] = await context.EvaluateValue(a.Value, row);
-                            }
+                            Assign(row, stmt.Assignments, await ValuesOf(stmt.Assignments, row, context));
 
                             if (stmt.Output != null)
                             {
@@ -166,7 +181,7 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
                             updatedCount++;
                         }
                     }
-                    yield return batch;
+                    yield return result;
                 }
             }
 
@@ -178,7 +193,8 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
             var materialized = new List<DataTable>();
             await foreach (var b in processed) materialized.Add(b);
 
-            await connection.WriteBatches(materialized.ToAsyncEnumerable());
+            await DestinationReplacement.RewriteAsync(
+                context, connName, connection, stmt.TargetTable, baseline, materialized.ToAsyncEnumerable());
 
             if (stmt.Output != null)
             {
@@ -190,6 +206,46 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
 
             if (context.IsVerbose) _logger.WriteLine($"Finished updating {updatedCount} rows in {connName}");
         }
+    }
+
+    /// <summary>The new values of a row. All are computed before any is assigned, so <c>SET a = b, b = a</c> swaps them.</summary>
+    private static async ValueTask<object?[]> ValuesOf(List<Assignment> assignments, Row row, IExecutionContext context)
+    {
+        var values = new object?[assignments.Count];
+        for (var i = 0; i < values.Length; i++) values[i] = await context.EvaluateOperand(assignments[i].Value, row);
+        return values;
+    }
+
+    /// <summary>
+    /// Whether a value needs nothing but the row it is for. A column-stored table is locked while it is updated, so a
+    /// subquery or a user function that reads the table would wait for it without end (#370).
+    /// </summary>
+    private static bool ReadsOnlyItsRow(Expression? value, IExecutionContext context)
+    {
+        bool Own(Expression? part) => ReadsOnlyItsRow(part, context);
+        return value switch
+        {
+            null or LiteralExpression or IdentifierExpression or VariableExpression or ParameterExpression => true,
+            UnaryExpression unary => Own(unary.Expression),
+            BinaryExpression binary => Own(binary.Left) && Own(binary.Right),
+            MemberAccessExpression member => Own(member.Expression),
+            ListExpression list => list.Items.All(Own),
+            IsNullExpression isNull => Own(isNull.Expression),
+            IsDistinctFromExpression distinct => Own(distinct.Left) && Own(distinct.Right),
+            InExpression { Subquery: null } inList => Own(inList.Left) && Own(inList.Right),
+            BetweenExpression between => Own(between.Left) && Own(between.Start) && Own(between.End),
+            LikeExpression like => Own(like.Left) && Own(like.Pattern) && Own(like.EscapeChar),
+            AtTimeZoneExpression zone => Own(zone.Left) && Own(zone.TimeZone),
+            CaseExpression choice => Own(choice.InputExpression) && Own(choice.ElseResult)
+                && choice.WhenClauses.All(when => Own(when.Condition) && Own(when.Result)),
+            FunctionCallExpression call => !context.TryGetFunction(call.FunctionName, out _) && call.Arguments.All(Own),
+            _ => false
+        };
+    }
+
+    private static void Assign(Row row, List<Assignment> assignments, object?[] values)
+    {
+        for (var i = 0; i < values.Length; i++) row[assignments[i].ColumnName] = values[i];
     }
 
     [GeneratedRegex("""'(?:''|[^'])*'|"(?:""|[^"])*"|\[(?:\]\]|[^\]])*\]|`(?:``|[^`])*`|(?<parameter>(?<![\w@])@p\d+\b)""", RegexOptions.CultureInvariant, 1000)]

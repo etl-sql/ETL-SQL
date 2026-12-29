@@ -28,7 +28,7 @@ public sealed class DualAxisMarksMapTrellisTests
             Name = stmt.Name,
             VisualType = stmt.VisualType.ToString().ToUpperInvariant(),
             Columns = columns,
-            Rows = rows,
+            Rows = rows.ConvertAll(r => r.ConvertAll(c => (string?)c)),
             Options = stmt.Options.ToDictionary(o => o.Key, o => o.Value, StringComparer.OrdinalIgnoreCase)
         };
         var spec = new NamedVisualChartLowerer().Lower(stmt, manifest);

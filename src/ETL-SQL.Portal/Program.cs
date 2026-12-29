@@ -65,10 +65,12 @@ if (!string.IsNullOrWhiteSpace(portalConfig.Dataset.AtRestKey))
         ETL_SQL.Core.Common.EncryptionOptions.PortalAtRestKeyEnvVar, portalConfig.Dataset.AtRestKey);
 
 // ── Engine services (centralized in Orchestrator extension) ─────────
+// Query values never reach a log, whatever their classification or the configured level.
+RequestQueryCapture.Register(builder.Services);
 builder.Services.AddSingleton<LoggerService>(services =>
 {
     var configuration = services.GetRequiredService<IConfiguration>();
-    var logger = new LoggerService();
+    var logger = new LoggerService { RequestQuery = () => RequestQueryCapture.Current };
     logger.InitializeAppLogger(configuration, "logs/portal");
     return logger;
 });
@@ -76,10 +78,13 @@ builder.Services.AddSingleton<ETL_SQL.Common.ILogger>(services => services.GetRe
 builder.Services.AddSingleton<ETL_SQL.Common.ILoggerService>(services => services.GetRequiredService<LoggerService>());
 builder.Logging.ClearProviders();
 builder.Services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider, ApplicationLoggerProvider>();
+builder.Services.AddRequestQueryLogProtection(() => RequestQueryCapture.Current);
 
 builder.Services.AddEtlSqlEngine(builder.Configuration,
     requireToolUseGrants: portalConfig.SharedTenancy.Enabled
         || !string.IsNullOrWhiteSpace(portalConfig.Orchestrator.IdentitySigningSecret));
+builder.Services.AddSingleton<ETL_SQL.Engine.Services.IPasswordPromptProvider>(
+    ETL_SQL.Engine.Services.NonInteractivePasswordPromptProvider.Instance);
 
 // Shared connection-diagnostic core behind the admin "Test connection" button. Stateless; depends
 // only on the IConnectorRegistry registered by AddEtlSqlEngine.
@@ -127,6 +132,7 @@ builder.Services.AddSingleton<ETL_SQL.Gateway.IGatewayAmbiguousOutcomeSink>(sp =
 builder.Services.AddSingleton<ETL_SQL.Core.Governance.IGatewayOperationRouter, ETL_SQL.Portal.Services.PortalGatewayOperationRouter>();
 builder.Services.AddSingleton<PortalModuleRegistry>();
 builder.Services.AddSingleton<StudioAuthorizationService>();
+builder.Services.AddSingleton<StudioRunIdempotencyCoordinator>();
 builder.Services.AddScoped<StudioCapabilityStore>();
 builder.Services.AddScoped<AccessSimulationService>();
 builder.Services.AddScoped<GovernanceService>();
@@ -292,6 +298,35 @@ builder.Services.AddSingleton<ETL_SQL.Core.Storage.ITenantArtifactStorageFactory
 builder.Services.AddSingleton<ETL_SQL.Core.Storage.IArtifactStorage,
     ETL_SQL.Portal.Services.PortalTenantArtifactStorage>();
 
+// SA37: Gateway operations and daily per-tenant storage totals reach the tenant metering ledger
+// through the SA30 delivery path: inline append, then a Portal-local outbox replayed by
+// PortalTenantMeteringService. These replace AddEtlSqlEngine's Orchestrator-host registrations: the
+// ledger is the Orchestrator database the Portal already locates, the outbox sits beside the
+// Portal database, and a Dedicated host's events must belong to its configured tenant.
+builder.Services.AddSingleton(_ =>
+{
+    var options = ETL_SQL.Orchestrator.Scheduling.MeteringOutboxOptions.FromConfiguration(builder.Configuration);
+    if (string.IsNullOrWhiteSpace(builder.Configuration["Orchestrator:MeteringOutbox:Path"]))
+        options.Path = Path.Combine(
+            Path.GetDirectoryName(Path.GetFullPath(portalConfig.DatabasePath))!, "portal-metering-outbox.db");
+    return options;
+});
+builder.Services.AddSingleton<ETL_SQL.Core.Multitenancy.ITenantMeteringLedger>(sp => sp
+    .GetRequiredService<ETL_SQL.Orchestrator.Storage.IOrchestratorStoreFactory>()
+    .CreateTenantMeteringLedger(sp.GetRequiredService<ETL_SQL.Portal.Services.OrchestratorDbLocator>().Resolve()));
+builder.Services.AddSingleton(sp => new ETL_SQL.Orchestrator.Scheduling.TenantMeteringDelivery(
+    sp.GetRequiredService<ETL_SQL.Core.Multitenancy.ITenantMeteringLedger>(),
+    portalConfig.SharedTenancy.Enabled ? null : portalConfig.TenantId,
+    sp.GetRequiredService<ILogger<ETL_SQL.Orchestrator.Scheduling.TenantMeteringDelivery>>(),
+    sp.GetRequiredService<ETL_SQL.Orchestrator.Scheduling.SqliteMeteringOutbox>(),
+    sp.GetRequiredService<ETL_SQL.Orchestrator.Scheduling.MeteringOutboxOptions>(),
+    sp.GetRequiredService<TimeProvider>(),
+    jitter: null));
+builder.Services.AddSingleton<ETL_SQL.Core.Multitenancy.ITenantMeteringSink>(sp =>
+    sp.GetRequiredService<ETL_SQL.Orchestrator.Scheduling.TenantMeteringDelivery>());
+builder.Services.AddSingleton<ETL_SQL.Core.Storage.TenantStorageUsageMeter>();
+builder.Services.AddHostedService<ETL_SQL.Portal.Services.PortalTenantMeteringService>();
+
 // ── EF Core (provider configurable: SQLite default, Postgres for HA) ────────────
 var dbPath = Path.GetFullPath(portalConfig.DatabasePath);
 // The fail-closed audit interceptor (P1.12) blocks audited mutations when required remote audit
@@ -356,12 +391,11 @@ builder.Services.AddAuthentication(opt =>
 {
     opt.TokenValidationParameters = new TokenValidationParameters
     {
-        // COMPAT_BREAK: 0.14 — tokens minted before iss/aud were stamped are rejected,
-        // forcing one re-login (user tokens) or re-mint (short-lived service tokens).
+        // Tokens without the issuer and audience (minted before v0.14) are rejected.
         ValidateIssuer = true,
         ValidIssuer = TokenService.TokenIssuer,
         ValidateAudience = true,
-        ValidAudience = TokenService.TokenAudience,
+        ValidAudiences = [TokenService.TokenAudience, TokenService.NativeTokenAudience],
         ValidateLifetime = true,
         ValidateIssuerSigningKey = true,
         IssuerSigningKeys = validationKeys,
@@ -384,6 +418,25 @@ builder.Services.AddAuthentication(opt =>
                 return;
             }
             var tenantId = tenantContext?.Tenant.Value ?? "portal-host";
+            var isNativeAudience = context.SecurityToken switch
+            {
+                System.IdentityModel.Tokens.Jwt.JwtSecurityToken jwtToken =>
+                    jwtToken.Audiences.Contains(TokenService.NativeTokenAudience, StringComparer.Ordinal),
+                Microsoft.IdentityModel.JsonWebTokens.JsonWebToken jsonJwt =>
+                    jsonJwt.Audiences.Contains(TokenService.NativeTokenAudience, StringComparer.Ordinal),
+                _ => context.Principal?.FindAll("aud").Any(c =>
+                    string.Equals(c.Value, TokenService.NativeTokenAudience, StringComparison.Ordinal)) == true
+            };
+            var isNativeIdentity = string.Equals(
+                context.Principal?.FindFirstValue(TokenService.IdentityTypeClaim),
+                TokenService.NativeClientIdentityType,
+                StringComparison.Ordinal);
+            if (isNativeAudience != isNativeIdentity)
+            {
+                context.Fail("Invalid native client token.");
+                return;
+            }
+
             if (context.Principal?.FindFirstValue(TokenService.IdentityTypeClaim) == TokenService.ServiceIdentityType)
             {
                 var accountId = context.Principal.FindFirstValue(TokenService.ServiceAccountIdClaim);
@@ -417,6 +470,30 @@ builder.Services.AddAuthentication(opt =>
                 return;
             }
 
+            var issuedStamp = context.Principal?.FindFirstValue(TokenService.SecurityStampClaim);
+            if (isNativeAudience)
+            {
+                var sessionId = context.Principal?.FindFirstValue(TokenService.NativeSessionIdClaim);
+                var clientId = context.Principal?.FindFirstValue(TokenService.NativeClientIdClaim);
+                if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrEmpty(issuedStamp)
+                    || !NativeClientRegistry.TryGet(clientId, out _))
+                {
+                    context.Fail("Invalid native client session.");
+                    return;
+                }
+
+                // Native sign-out must apply across Portal instances sharing the same store.
+                var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+                var active = await services.GetRequiredService<PortalDbContext>().NativeClientSessions.AnyAsync(session =>
+                    session.TenantId == tenantId && session.Id == sessionId && session.UserId == userId
+                    && session.ClientId == clientId && session.RevokedAt == null && session.ExpiresAt > now
+                    && session.User.TenantId == tenantId && session.User.IsActive && !session.User.MustChangePassword
+                    && session.User.SecurityStamp == issuedStamp, context.HttpContext.RequestAborted);
+                if (!active)
+                    context.Fail("Native client session is expired or revoked.");
+                return;
+            }
+
             var user = await services
                 .GetRequiredService<ETL_SQL.Portal.Services.UserSecurityStateCache>()
                 .GetAsync(tenantId, userId, services.GetRequiredService<PortalDbContext>());
@@ -426,10 +503,13 @@ builder.Services.AddAuthentication(opt =>
                 return;
             }
 
-            var issuedStamp = context.Principal?.FindFirstValue(TokenService.SecurityStampClaim);
             if (string.IsNullOrEmpty(issuedStamp)
                 || !string.Equals(issuedStamp, user.SecurityStamp, StringComparison.Ordinal))
+            {
                 context.Fail("Security context has changed.");
+                return;
+            }
+
         },
         OnChallenge = async context =>
         {
@@ -547,6 +627,8 @@ builder.Services.AddSingleton(sp =>
     PortalPiiProtector.Create(sp.GetRequiredService<IDataProtectionProvider>()));
 builder.Services.AddScoped<ETL_SQL.Portal.Services.TokenService>();
 builder.Services.AddSingleton<ETL_SQL.Portal.Services.UserSecurityStateCache>();
+builder.Services.AddScoped<ETL_SQL.Portal.Services.NativeClientAuthService>();
+builder.Services.AddScoped<PortalPasswordAuthenticationService>();
 builder.Services.AddSingleton<ETL_SQL.Portal.Services.PortalNodeIdentity>();
 builder.Services.AddScoped<ETL_SQL.Portal.Services.SecuritySessionService>();
 builder.Services.AddScoped<ETL_SQL.Portal.Services.AuditService>();
@@ -708,6 +790,14 @@ if (!string.IsNullOrEmpty(portalConfig.Orchestrator.ApiUrl))
     })
         .AddHttpMessageHandler<ETL_SQL.Portal.Services.OrchestratorJobChannelIdentityHandler>()
         .ConfigurePrimaryHttpMessageHandler(_ => ETL_SQL.Core.Governance.PolicyBoundHttp.CreateHandler());
+    builder.Services.AddHttpClient<ETL_SQL.Core.Execution.Effects.IRemoteAdmissionChannel, ETL_SQL.Orchestrator.Channels.HttpRemoteAdmissionChannel>(client =>
+    {
+        client.BaseAddress = new Uri(portalConfig.Orchestrator.ApiUrl);
+        if (!string.IsNullOrWhiteSpace(portalConfig.Orchestrator.ApiKey))
+            client.DefaultRequestHeaders.Add("X-Orchestrator-Key", portalConfig.Orchestrator.ApiKey);
+    })
+        .AddHttpMessageHandler<ETL_SQL.Portal.Services.OrchestratorJobChannelIdentityHandler>()
+        .ConfigurePrimaryHttpMessageHandler(_ => ETL_SQL.Core.Governance.PolicyBoundHttp.CreateHandler());
 }
 else
 {
@@ -715,6 +805,7 @@ else
     builder.Services.AddTransient<IScriptExecutor, ETL_SQL.Orchestrator.Execution.ScriptExecutorAdapter>();
     builder.Services.AddSingleton<IJobChannel, InProcessJobChannel>();
 }
+builder.Services.AddSingleton<ETL_SQL.Portal.Services.PortalRemoteAdmissionBridge>();
 
 // Clock abstraction for background maintenance loops; the hosted-service test lane overrides it.
 builder.Services.AddSingleton(TimeProvider.System);
@@ -807,6 +898,15 @@ AddPortalModuleHostedService<ETL_SQL.Portal.Services.DatasetAtRestKeyValidationS
     builder.Services,
     "Reporting",
     modules => modules.IsEnabled("Reporting"));
+AddPortalModuleHostedService<ETL_SQL.Portal.Services.DatasetAtRestRotationRecoveryHostedService>(
+    builder.Services,
+    "Reporting",
+    modules => modules.IsEnabled("Reporting"));
+
+AddPortalModuleHostedService<ETL_SQL.Portal.Services.DatasetFileMaintenanceService>(
+    builder.Services,
+    "Reporting",
+    modules => modules.IsEnabled("Reporting"));
 
 // Phase 5 — subscriptions (backed by Orchestrator jobs)
 
@@ -836,6 +936,7 @@ builder.Services.AddScoped<ETL_SQL.Portal.Services.ISharedTenantLifecycleOrchest
 
 // ── App pipeline ──────────────────────────────────────────────────────────────
 var app = builder.Build();
+ETL_SQL.Core.Common.PrivateWorkFolders.RemoveAbandoned(log: message => app.Logger.LogInformation("{Message}", message));
 await app.Services.GetRequiredService<ETL_SQL.Portal.Services.OrchestratorSettingsService>()
     .InitializeAsync(app.Lifetime.ApplicationStopping);
 await app.Services.GetRequiredService<ETL_SQL.Portal.Services.PortalBrandingSettingsService>()
@@ -879,7 +980,8 @@ using (var scope = app.Services.CreateScope())
             {
                 // Forward-only, automatic on startup/upgrade. Log the applied set so an operator can
                 // confirm exactly which schema migrations ran during an upgrade.
-                var pending = (await db.Database.GetPendingMigrationsAsync()).ToList();
+                var pending = (await PortalCatalogOpening.ReadAsync(
+                    () => db.Database.GetPendingMigrationsAsync(), migrationLogger)).ToList();
                 PortalDatabaseMigrationLock.ReportProgress("MigrationCheck", pending.Count);
                 if (pending.Count == 0)
                 {
@@ -924,6 +1026,11 @@ using (var scope = app.Services.CreateScope())
                 await SeedFirstRunAsync(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<PortalConfig>());
             },
             ownerNodeId: scope.ServiceProvider.GetRequiredService<PortalNodeIdentity>().NodeId);
+    }
+    catch (PortalCatalogUnreadableException unreadable)
+    {
+        migrationLogger.LogCritical(unreadable, "The portal will not start. {Message}", unreadable.Message);
+        throw;
     }
     catch (Exception migrationEx)
     {
@@ -1095,6 +1202,7 @@ app.UseAuthentication();
 app.UseMiddleware<ETL_SQL.Portal.Middleware.TenantContextMiddleware>();
 app.UseMiddleware<ETL_SQL.Portal.Middleware.SharedTenantLifecycleMiddleware>();
 app.UseMiddleware<ETL_SQL.Portal.Middleware.ServiceAccountScopeMiddleware>();
+app.UseMiddleware<ETL_SQL.Portal.Middleware.NativeClientScopeMiddleware>();
 app.Use(async (context, next) =>
 {
     if (context.User.Identity?.IsAuthenticated == true

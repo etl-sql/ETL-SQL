@@ -63,7 +63,7 @@ CREATE PAGE <name> AS DASHBOARD | PAGINATED (
 
 - **`STRUCTURE = '<grid>'`** — Alternative responsive grid template used on mobile viewports.
 - **`MAP ('<slot>' = <visual>, ...)`** — Slot mapping for mobile layouts.
-- **`BREAKPOINT = <px>`** — Viewport width threshold in pixels below which the mobile layout activates (default `768`).
+- **`BREAKPOINT = <px>`** — Viewport width threshold in pixels at or below which the mobile layout activates (default `768`). Without an active mobile layout, a page has one column at 768px and below.
 
 ## Page Options and Styling
 

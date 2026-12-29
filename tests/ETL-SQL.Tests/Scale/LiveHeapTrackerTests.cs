@@ -21,14 +21,21 @@ public sealed class LiveHeapTrackerTests
         using var tracker = new LiveHeapTracker();
 
         var retained = new byte[48 * 1024 * 1024];
-        for (var i = 0; i < 8; i++) GC.KeepAlive(new byte[32 * 1024 * 1024]);
+        AllocateGarbage();
         GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
         var live = tracker.Snapshot();
 
         Assert.NotNull(live);
         // The retained array survives; the 256 MB of garbage does not.
-        Assert.InRange(live!.Value, retained.Length, before + retained.Length + 64L * 1024 * 1024);
+        Assert.InRange(live!.Value, retained.Length, before + retained.Length + 24L * 1024 * 1024);
         GC.KeepAlive(retained);
+    }
+
+    // Small arrays: a collection during the loop rightly counts the one or two that are in use at that moment.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void AllocateGarbage()
+    {
+        for (var i = 0; i < 256; i++) GC.KeepAlive(new byte[1024 * 1024]);
     }
 
     [Fact]

@@ -264,7 +264,7 @@ SELECT variable_name, value, is_sensitive FROM eng.variables WHERE variable_name
             Assert.NotNull(eval.LastResult);
             var rows = eval.LastResult!.Rows.ToDictionary(r => r["variable_name"]?.ToString() ?? "");
             Assert.Equal("42", rows["@plain"]["value"]?.ToString());
-            Assert.Equal("*******", rows["@secret"]["value"]);
+            Assert.Equal("********", rows["@secret"]["value"]);
             Assert.Equal(true, rows["@secret"]["is_sensitive"]);
         }
 

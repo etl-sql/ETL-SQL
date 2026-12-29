@@ -75,7 +75,7 @@ public sealed class ColumnBatchPartitioningTests
         });
         using var batch = new ColumnBatch(schema, new IColumnBuffer[]
         {
-            Utf8ColumnBuffer.FromStrings(new string?[] { "A", " A ", "1", "1.0", null, "a" })
+            Utf8ColumnBuffer.FromStrings(new string?[] { "A", "A  ", "1", "1.0", null, "a" })
         }, 6);
         using var routing = ColumnBatchPartitionKernels.HashPartitionNormalizedUtf8(
             batch, "Key", 7, hashSalt: 3);
@@ -103,7 +103,7 @@ public sealed class ColumnBatchPartitioningTests
         });
         using var batch = new ColumnBatch(schema, new IColumnBuffer[]
         {
-            Utf8ColumnBuffer.FromStrings(new string?[] { "A", " A ", "1", "1.0", null }),
+            Utf8ColumnBuffer.FromStrings(new string?[] { "A", "A  ", "1", "1.0", null }),
             new ColumnBuffer<int>(new[] { 5, 5, 7, 7, 5 }, 5)
         }, 5);
         using var routing = ColumnBatchPartitionKernels.HashPartitionNormalized(
@@ -120,6 +120,42 @@ public sealed class ColumnBatchPartitioningTests
         Assert.Equal(
             (new CompoundKey(4, new object?[] { null, 5 }).GetHashCode() & 0x7fffffff) % 11,
             partitionByRow[4]);
+    }
+
+    [Fact]
+    public void CaseInsensitiveNormalizedRoutingRoutesVariantCaseStringsTogether()
+    {
+        var schema = new ColumnBatchSchema(new[]
+        {
+            new ColumnBatchField("TextKey", typeof(string), "VARCHAR(20)")
+        });
+        using var batch = new ColumnBatch(schema, new IColumnBuffer[]
+        {
+            Utf8ColumnBuffer.FromStrings(new string?[] { "Alice", "alice", "ALICE", "Bob", "bob" })
+        }, 5);
+
+        using var singleRouting = ColumnBatchPartitionKernels.HashPartitionNormalizedUtf8(
+            batch, "TextKey", 13, hashSalt: 2, caseSensitive: false);
+        using var compositeRouting = ColumnBatchPartitionKernels.HashPartitionNormalized(
+            batch, new[] { "TextKey" }, 13, hashSalt: 2, caseSensitive: false);
+
+        static Dictionary<int, int> Map(NativePartitionRouting routing)
+        {
+            var result = new Dictionary<int, int>();
+            for (var p = 0; p < routing.PartitionCount; p++)
+                foreach (var row in routing.GetPartition(p).Span) result[row] = p;
+            return result;
+        }
+
+        var singleMap = Map(singleRouting);
+        Assert.Equal(singleMap[0], singleMap[1]);
+        Assert.Equal(singleMap[0], singleMap[2]);
+        Assert.Equal(singleMap[3], singleMap[4]);
+
+        var compositeMap = Map(compositeRouting);
+        Assert.Equal(compositeMap[0], compositeMap[1]);
+        Assert.Equal(compositeMap[0], compositeMap[2]);
+        Assert.Equal(compositeMap[3], compositeMap[4]);
     }
 
     private static ColumnBatch CreateBatch()

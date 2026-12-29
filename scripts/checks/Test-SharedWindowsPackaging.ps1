@@ -7,9 +7,11 @@ $global:SharedWindowsFixtureHosts = & $global:SharedWindowsFixtureNodeExecutable
 $global:SharedWindowsFixturePublishes = 0
 $global:SharedWindowsFixtureRestores = 0
 $global:SharedWindowsFixtureFailRestore = 0
+$global:SharedWindowsFixtureVulnerablePack = 0
 $global:SharedWindowsFixtureExpectedReadyToRun = 'true'
 $global:SharedWindowsFixtureFailPublish = 0
 $global:SharedWindowsFixtureDrift = $false
+$global:SharedWindowsFixtureFailHeat = $false
 $global:SharedWindowsFixtureWixCalls = [Collections.Generic.List[object]]::new()
 $priorVersion = $env:ETL_SQL_VERSION
 $priorCandidate = $env:CANDIDATE_SHA
@@ -36,17 +38,23 @@ function dotnet {
         $global:SharedWindowsFixtureRestores++
         if ($global:SharedWindowsFixturePublishes -ne 0) { throw 'Restore occurred after publishing started.' }
         $normalized = ($args -join ' ').Replace('-p: ', '-p:').Split(' ')
-        foreach ($option in @('-p:Configuration=Release', '-p:SelfContained=true', '-p:PublishSingleFile=true', "-p:PublishReadyToRun=$global:SharedWindowsFixtureExpectedReadyToRun", '-p:IncludeNativeLibrariesForSelfExtract=true')) {
+        foreach ($option in @('-p:Configuration=Release', '-p:SelfContained=true', '-p:SharedVsix=true', '-p:PublishSingleFile=false', "-p:PublishReadyToRun=$global:SharedWindowsFixtureExpectedReadyToRun", '-p:IncludeNativeLibrariesForSelfExtract=false')) {
             if ($normalized -notcontains $option) { throw "Restore omitted publish input $option" }
         }
         if ($args[[Array]::IndexOf($args, '-r') + 1] -cne 'win-x64') { throw 'Restore used the wrong RID.' }
+        # Record the runtime packs a self-contained restore selects, as restore does in obj/project.assets.json.
+        $runtime = if ($global:SharedWindowsFixtureRestores -eq $global:SharedWindowsFixtureVulnerablePack) { '10.0.15' } else { '10.0.16' }
+        $obj = Join-Path (Split-Path -Parent $args[1]) 'obj'
+        $null = [IO.Directory]::CreateDirectory($obj)
+        @{ project = @{ frameworks = @{ 'net10.0' = @{ frameworkReferences = @{ 'Microsoft.NETCore.App' = @{} }; downloadDependencies = @(@{ name = 'Microsoft.NETCore.App.Runtime.win-x64'; version = "[$runtime, $runtime]" }) } } } } |
+            ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $obj 'project.assets.json')
         if ($global:SharedWindowsFixtureRestores -eq $global:SharedWindowsFixtureFailRestore) { $global:LASTEXITCODE = 19 }
         return
     }
     if ($args[0] -ne 'publish') { throw 'Unexpected .NET fixture call.' }
-    if ($global:SharedWindowsFixtureRestores -ne 8 -or $args -notcontains '--no-restore') { throw 'Publish did not use all restored inputs.' }
+    if ($global:SharedWindowsFixtureRestores -ne $(if ($global:SharedWindowsFixtureFailHeat) { 6 } else { 8 }) -or $args -notcontains '--no-restore') { throw 'Publish did not use all restored inputs.' }
     $global:SharedWindowsFixturePublishes++
-    foreach ($argument in @('-p:PublishSingleFile=true', "-p:PublishReadyToRun=$global:SharedWindowsFixtureExpectedReadyToRun", '-p:IncludeNativeLibrariesForSelfExtract=true')) {
+    foreach ($argument in @('-p:SharedVsix=true', '-p:PublishSingleFile=false', "-p:PublishReadyToRun=$global:SharedWindowsFixtureExpectedReadyToRun", '-p:IncludeNativeLibrariesForSelfExtract=false')) {
         if (($args -join ' ').Replace('-p: ', '-p:').Split(' ') -notcontains $argument) { throw ('Windows producer options changed: ' + ($args | ConvertTo-Json -Compress)) }
     }
     if ($global:SharedWindowsFixturePublishes -eq $global:SharedWindowsFixtureFailPublish) { $global:LASTEXITCODE = 7; return }
@@ -55,6 +63,20 @@ function dotnet {
     if (@($specification).Count -ne 1) { throw 'Unknown Windows host.' }
     $output = $args[[Array]::IndexOf($args, '-o') + 1]
     [IO.File]::WriteAllText((Join-Path $output $specification.executable), "synthetic $project")
+    if ($project -in 'ETL-SQL.Portal', 'ETL-SQL.ReportPlayer') {
+        [IO.File]::WriteAllText((Join-Path $output 'web.config'), $project)
+    }
+    if ($project -eq 'ETL-SQL.App') {
+        foreach ($name in 'ETL-SQL-TUI', 'ETL-SQL-Editor') {
+            foreach ($suffix in '.dll', '.runtimeconfig.json', '.deps.json') {
+                [IO.File]::WriteAllText((Join-Path $output "$name$suffix"), 'synthetic runtime')
+            }
+        }
+    }
+    $stem = [IO.Path]::GetFileNameWithoutExtension($specification.executable)
+    foreach ($shared in 'coreclr.dll','hostfxr.dll','hostpolicy.dll','ETL-SQL.Engine.dll',"$stem.dll","$stem.deps.json","$stem.runtimeconfig.json") {
+        [IO.File]::WriteAllText((Join-Path $output $shared), 'synthetic runtime')
+    }
     $null = [IO.Directory]::CreateDirectory((Join-Path $output 'wwwroot'))
     [IO.File]::WriteAllText((Join-Path $output 'wwwroot/app.js'), 'synthetic public asset')
     [IO.File]::WriteAllText((Join-Path $output '.public-license'), 'synthetic public attribution')
@@ -76,6 +98,8 @@ function node {
     if ($args[0] -like '*generate-sbom.js') {
         $output = $args[[Array]::IndexOf($args, '--output-dir') + 1]
         [IO.File]::WriteAllText((Join-Path $output 'sbom.json'), '{"metadata":{"component":{"version":"0.22.0"}}}')
+    } elseif ($args[0] -like '*build-offline-reference.mjs') {
+        [IO.File]::WriteAllText($args[2], "# ETL-SQL v$($args[1]) Quick Reference")
     } elseif ($args[0] -notlike '*sync-assets.js') { throw 'Unexpected Node fixture call.' }
     $global:LASTEXITCODE = 0
 }
@@ -87,15 +111,32 @@ function Get-Command {
 function Invoke-FakeWix {
     param($Tool)
     $global:SharedWindowsFixtureWixCalls.Add(@{ tool = $Tool; arguments = @($args) })
+    if ($Tool -eq 'heat' -and $args -contains 'SharedRuntime') {
+        $global:SharedWindowsFixtureStage = Split-Path -Parent $args[1]
+        foreach ($stem in 'ETL-SQL-TUI', 'ETL-SQL-Editor') {
+            if (!(Test-Path -LiteralPath (Join-Path $args[1] "$stem.dll"))) { throw "Missing CLI dependency $stem" }
+            foreach ($suffix in '.runtimeconfig.json', '.deps.json') {
+                if (Test-Path -LiteralPath (Join-Path $args[1] "$stem$suffix")) { throw "Unused launcher file $stem$suffix" }
+            }
+        }
+        if ($global:SharedWindowsFixtureFailHeat) { throw 'Injected runtime harvest failure' }
+        Set-Content -LiteralPath 'runtime.wxs' -Value '<Wix><File Id="filSqlite" Source="$(var.RuntimeSource)\e_sqlite3.dll" /></Wix>'
+    }
+    if ($Tool -eq 'light') {
+        'warning LGHT1076 : ICE60: The file filSqlite should have a language specified in the Language column.'
+        'warning LGHT1076 : ICE60: The file filOther should have a language specified in the Language column.'
+        'warning LGHT1076 : ICE30: The file filSqlite has another problem.'
+    }
     if ($Tool -eq 'light') { [IO.File]::WriteAllText((Join-Path $fixture 'src/ETL-SQL.Installer/ETL-SQL-v0.22.0.msi'), 'synthetic MSI') }
     $global:LASTEXITCODE = 0
 }
 try {
     . (Join-Path $repo 'scripts/ReleasePublish.Helpers.ps1')
     $null = [IO.Directory]::CreateDirectory($fixture)
-    foreach ($relative in @('Publish-WindowsPayload.ps1', 'Build-WindowsNativePackages.ps1', 'windows-payload.mjs', 'ReleaseOutput.Helpers.ps1', 'ReleasePublish.Helpers.ps1', 'ReleaseEvidence.Helpers.ps1', 'DeploymentCertification.Contracts.ps1', 'DeploymentTestEvidence.Helpers.ps1', 'publish-release.ps1', 'lib/package-runtime-state.patterns')) {
+    foreach ($relative in @('Publish-WindowsPayload.ps1', 'Build-WindowsNativePackages.ps1', 'windows-payload.mjs', 'ReleaseOutput.Helpers.ps1', 'ReleasePublish.Helpers.ps1', 'runtime-pack-policy.json', 'ReleaseEvidence.Helpers.ps1', 'DeploymentCertification.Contracts.ps1', 'DeploymentTestEvidence.Helpers.ps1', 'publish-release.ps1', 'lib/package-runtime-state.patterns', 'lib/node-toolchain.mjs')) {
         Write-Fixture "scripts/$relative" (Get-Content -LiteralPath (Join-Path $repo "scripts/$relative") -Raw)
     }
+    Write-Fixture '.node-version' (Get-Content -LiteralPath (Join-Path $repo '.node-version') -Raw)
     # Only the three external WiX tools are simulated. The authored argument/validation flow runs.
     foreach ($helper in Get-ChildItem -LiteralPath (Join-Path $repo 'scripts') -Filter 'DeploymentCertification*.ps1') {
         Write-Fixture "scripts/$($helper.Name)" (Get-Content -LiteralPath $helper.FullName -Raw)
@@ -116,11 +157,11 @@ try {
         '08_Reporting/sales_report.rptsql', '08_Reporting/slicer_test.rptsql', '99_Experimental/verify_env.etlsql'
     foreach ($sample in $samples) { Write-Fixture "samples/$sample" 'synthetic packaging bytes' }
     Write-Fixture 'scripts/publish-vsix.ps1' @'
-param($Platform, $BinSourceDir, $OutputDir)
-$global:VsixInputHash = (Get-FileHash -LiteralPath (Join-Path $BinSourceDir 'ETL-SQL.exe')).Hash
+param($Platform, $BinSourceDir, $OutputDir, [switch]$SharedRuntime)
+if (-not $SharedRuntime -or $BinSourceDir) { throw 'Release VSIX must build its shared tools from source.' }
 $null = [IO.Directory]::CreateDirectory($OutputDir)
-$output = Join-Path $OutputDir 'etl-sql-vscode-0.22.0-win32-x64.vsix'
-[IO.File]::WriteAllText($output, 'synthetic VSIX transport')
+$output = Join-Path $OutputDir 'etl-sql-vscode-0.22.0-win32-x64-shared.vsix'
+[IO.File]::WriteAllText($output, 'shared')
 $global:LASTEXITCODE = 0
 return $output
 '@
@@ -129,13 +170,22 @@ return $output
     & (Join-Path $fixture 'scripts/Publish-WindowsPayload.ps1') -OutputDirectory $payload
     if ($LASTEXITCODE -ne 0 -or $global:SharedWindowsFixturePublishes -ne 8) { throw 'Shared producer did not publish exactly eight hosts.' }
     $hash = (Get-FileHash -LiteralPath (Join-Path $payload 'windows-payload.json')).Hash.ToLowerInvariant()
+    foreach ($project in 'ETL-SQL.Portal', 'ETL-SQL.ReportPlayer') {
+        if ([IO.File]::ReadAllText((Join-Path $payload "bin/$project.web.config")) -cne $project) { throw 'Host configuration changed.' }
+    }
+    if (Test-Path -LiteralPath (Join-Path $payload 'bin/web.config')) { throw 'A host owns the shared IIS configuration.' }
     $original = (Get-FileHash -LiteralPath (Join-Path $payload 'bin/ETL-SQL.exe')).Hash
-    & (Join-Path $fixture 'scripts/build-msi.ps1') -WindowsPayloadDirectory $payload -WindowsPayloadHash $hash
-    if ($LASTEXITCODE -ne 0 -or $global:SharedWindowsFixturePublishes -ne 8 -or $global:SharedWindowsFixtureWixCalls.Count -ne 3) { throw 'MSI packaging republished or skipped WiX.' }
+    $linkOutput = & (Join-Path $fixture 'scripts/build-msi.ps1') -WindowsPayloadDirectory $payload -WindowsPayloadHash $hash
+    if (($linkOutput -match 'ICE60: The file filSqlite') -or !($linkOutput -match 'ICE60: The file filOther') -or
+        !($linkOutput -match 'ICE30: The file filSqlite')) { throw 'Unexpected WiX diagnostic filtering.' }
+    if ($LASTEXITCODE -ne 0 -or $global:SharedWindowsFixturePublishes -ne 8 -or $global:SharedWindowsFixtureWixCalls.Count -ne 4) { throw 'MSI packaging republished or skipped WiX.' }
+    if (Test-Path -LiteralPath $global:SharedWindowsFixtureStage) { throw 'Successful MSI build retained staging.' }
     $candle = $global:SharedWindowsFixtureWixCalls | Where-Object tool -eq 'candle'
     if ($candle.arguments -notcontains "-dPublishDir=$(Join-Path $payload 'bin')") { throw 'WiX did not consume the shared payload.' }
     & (Join-Path $fixture 'scripts/publish-release.ps1') -Platforms win-x64 -WindowsPayloadDirectory $payload -WindowsPayloadHash $hash
-    if ($LASTEXITCODE -ne 0 -or $global:SharedWindowsFixturePublishes -ne 8 -or $global:VsixInputHash -cne $original) { throw 'Native packaging republished or changed VSIX inputs.' }
+    if ($LASTEXITCODE -ne 0 -or $global:SharedWindowsFixturePublishes -ne 8) { throw 'Native packaging republished the Windows payload.' }
+    $asset = Join-Path $fixture 'release/etl-sql-vscode-0.22.0-win32-x64.vsix'
+    if ([IO.File]::ReadAllText($asset) -cne 'shared') { throw 'Shared VSIX was not promoted under the release asset name.' }
     $archive = Join-Path $fixture 'release/ETL-SQL-v0.22.0-win-x64.zip'
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
@@ -143,14 +193,24 @@ return $output
         $stream = $entry.Open()
         try { $archiveHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) } finally { $stream.Dispose() }
         if ($archiveHash -cne $original -or $null -eq $zip.GetEntry('bin/.public-license')) { throw 'ZIP did not preserve payload bytes/attribution.' }
+        if ($null -eq $zip.GetEntry('docs/QUICK-REFERENCE.md')) { throw 'ZIP has no offline quick reference.' }
     } finally { $zip.Dispose() }
     $acceptedHash = (Get-FileHash -LiteralPath $archive).Hash
+    # Keep the standalone build separate from the eight original shared publishes.
+    Add-Content -LiteralPath (Join-Path $fixture 'scripts/ReleasePublish.Helpers.ps1') -Value @'
+
+function Publish-StandaloneCli {
+    param($RepoRoot, $RuntimeIdentifier, $Version, $ReleaseRoot, $ReadyToRun)
+    if ($RuntimeIdentifier -cne 'win-x64' -or $Version -cne '0.22.0' -or !$ReadyToRun) { throw 'Wrong standalone build inputs.' }
+    [IO.File]::WriteAllText((Join-Path $ReleaseRoot "ETL-SQL-CLI-v$Version-$RuntimeIdentifier.zip"), 'standalone fixture')
+}
+'@
     Write-Fixture 'scripts/Invoke-CertificationProcess.ps1' @'
 param($ScriptPath, [string[]]$ScriptArguments, $EvidenceDirectory, $TimeoutSeconds)
-if ($TimeoutSeconds -ne 780) { throw 'Unexpected packaging budget.' }
-if ($ScriptArguments.Count -ne 6 -or $ScriptArguments[0] -cne '-Platforms' -or
-    $ScriptArguments[2] -cne '-WindowsPayloadDirectory' -or $ScriptArguments[4] -cne '-WindowsPayloadHash') { throw 'Unexpected consumer arguments.' }
-& $ScriptPath -Platforms $ScriptArguments[1] -WindowsPayloadDirectory $ScriptArguments[3] -WindowsPayloadHash $ScriptArguments[5]
+if ($TimeoutSeconds -ne 1800) { throw 'Unexpected packaging budget.' }
+if ($ScriptArguments.Count -ne 7 -or $ScriptArguments[0] -cne '-Platforms' -or
+    $ScriptArguments[2] -cne '-IncludeStandaloneCli' -or $ScriptArguments[3] -cne '-WindowsPayloadDirectory' -or $ScriptArguments[5] -cne '-WindowsPayloadHash') { throw 'Unexpected consumer arguments.' }
+& $ScriptPath -IncludeStandaloneCli -Platforms $ScriptArguments[1] -WindowsPayloadDirectory $ScriptArguments[4] -WindowsPayloadHash $ScriptArguments[6]
 '@
     Write-Fixture 'artifacts/native-packages/win-x64/certification.json' '{"schemaVersion":1,"status":"Incomplete"}'
     $global:SharedWindowsFixturePayload = $payload
@@ -158,6 +218,9 @@ if ($ScriptArguments.Count -ne 6 -or $ScriptArguments[0] -cne '-Platforms' -or
     $global:SharedWindowsFixtureFailSelection = $false
     $env:CANDIDATE_SHA = 'a' * 40
     & (Join-Path $fixture 'scripts/Build-WindowsNativePackages.ps1')
+    $cliName = 'ETL-SQL-CLI-v0.22.0-win-x64.zip'
+    $cliDigest = (Get-FileHash -LiteralPath (Join-Path $fixture "release/$cliName")).Hash
+    if ((Get-Content (Join-Path $fixture 'release/sha256sums.txt')) -notcontains "$cliDigest  $cliName") { throw 'Standalone CLI checksum missing.' }
     $summary = Get-Content (Join-Path $fixture 'artifacts/native-packages/win-x64/certification.json') -Raw | ConvertFrom-Json
     if ($summary.windowsPayload.manifestSha256 -cne $hash -or $summary.windowsPayload.artifactId -ne 123 -or
         $summary.windowsPayload.PSObject.Properties.Name -contains 'payloadDirectory' -or $global:SharedWindowsFixturePublishes -ne 8) { throw 'Windows consumer lost original payload identity or republished.' }
@@ -173,7 +236,7 @@ if ($ScriptArguments.Count -ne 6 -or $ScriptArguments[0] -cne '-Platforms' -or
     if (-not $rejected -or (Get-FileHash -LiteralPath $archive).Hash -cne $acceptedHash -or $global:SharedWindowsFixturePublishes -ne 8) { throw 'Changed payload rebuilt or replaced accepted output.' }
     $rejected = $false
     try { & (Join-Path $fixture 'scripts/build-msi.ps1') -WindowsPayloadDirectory $payload -WindowsPayloadHash $hash } catch { $rejected = $true }
-    if (-not $rejected -or $global:SharedWindowsFixtureWixCalls.Count -ne 3 -or $global:SharedWindowsFixturePublishes -ne 8) { throw 'MSI accepted a changed payload.' }
+    if (-not $rejected -or $global:SharedWindowsFixtureWixCalls.Count -ne 4 -or $global:SharedWindowsFixturePublishes -ne 8) { throw 'MSI accepted a changed payload.' }
     if ($global:SharedWindowsFixtureRestores -ne 8) { throw 'A verified payload consumer restored dependencies again.' }
     foreach ($event in @('workflow_dispatch', 'push', 'schedule')) {
         $env:GITHUB_EVENT_NAME = $event
@@ -195,7 +258,7 @@ if ($ScriptArguments.Count -ne 6 -or $ScriptArguments[0] -cne '-Platforms' -or
     $env:GITHUB_EVENT_NAME = 'workflow_dispatch'
     $rejected = $false
     try { & (Join-Path $fixture 'scripts/build-msi.ps1') -WindowsPayloadDirectory $prPayload -WindowsPayloadHash $prHash } catch { $rejected = $true }
-    if (-not $rejected -or $global:SharedWindowsFixtureWixCalls.Count -ne 3) { throw 'Release MSI packaging accepted unoptimized PR inputs.' }
+    if (-not $rejected -or $global:SharedWindowsFixtureWixCalls.Count -ne 4) { throw 'Release MSI packaging accepted unoptimized PR inputs.' }
     $global:SharedWindowsFixtureExpectedReadyToRun = 'true'
     foreach ($failedRestore in @(1, 8)) {
         $global:SharedWindowsFixturePublishes = 0; $global:SharedWindowsFixtureRestores = 0
@@ -206,12 +269,33 @@ if ($ScriptArguments.Count -ne 6 -or $ScriptArguments[0] -cne '-Platforms' -or
         if (-not $rejected -or $global:SharedWindowsFixturePublishes -ne 0 -or $global:SharedWindowsFixtureRestores -ne $failedRestore -or (Test-Path -LiteralPath $restoreFailurePayload)) { throw 'Restore failure started publishing or created accepted input.' }
     }
     $global:SharedWindowsFixtureRestores = 0; $global:SharedWindowsFixtureFailRestore = 0
+    $global:SharedWindowsFixturePublishes = 0; $global:SharedWindowsFixtureVulnerablePack = 8
+    $rejected = $false
+    $vulnerablePayload = Join-Path $fixture 'artifacts/vulnerable-runtime/bundle'
+    try { & (Join-Path $fixture 'scripts/Publish-WindowsPayload.ps1') -OutputDirectory $vulnerablePayload } catch { $rejected = $_.Exception.Message -like '*Runtime pack check failed*Microsoft.NETCore.App.Runtime.win-x64 10.0.15 is below the patched minimum 10.0.16*' }
+    if (-not $rejected -or $global:SharedWindowsFixturePublishes -ne 0 -or $global:SharedWindowsFixtureRestores -ne 8 -or (Test-Path -LiteralPath $vulnerablePayload)) { throw 'A vulnerable runtime pack started publishing or created accepted input.' }
+    $global:SharedWindowsFixtureRestores = 0; $global:SharedWindowsFixtureVulnerablePack = 0
     $global:SharedWindowsFixturePublishes = 0; $global:SharedWindowsFixtureFailPublish = 3
     $rejected = $false
     $failedPayload = Join-Path $fixture 'artifacts/failed/bundle'
     try { & (Join-Path $fixture 'scripts/Publish-WindowsPayload.ps1') -OutputDirectory $failedPayload } catch { $rejected = $true }
     if (-not $rejected -or (Test-Path -LiteralPath (Join-Path $failedPayload 'windows-payload.json'))) { throw 'Failed producer created accepted input.' }
-    Write-Host 'Public Windows packaging: eight publishes feed MSI, ZIP and VSIX unchanged; consumers never republish, reject changed input and preserve accepted output.'
+    $global:SharedWindowsFixtureFailHeat = $true
+    $global:SharedWindowsFixtureStage = $null
+    $global:SharedWindowsFixturePublishes = 0
+    $global:SharedWindowsFixtureRestores = 0
+    $global:SharedWindowsFixtureFailPublish = 0
+    $global:SharedWindowsFixtureExpectedReadyToRun = 'true'
+    $env:GITHUB_ACTIONS = 'false'
+    $rejected = $false
+    try { & (Join-Path $fixture 'scripts/build-msi.ps1') } catch {
+        if ($_.Exception.Message -ne 'Injected runtime harvest failure') { throw }
+        $rejected = $true
+    }
+    if (!$rejected -or !$global:SharedWindowsFixtureStage -or (Test-Path -LiteralPath $global:SharedWindowsFixtureStage)) {
+        throw 'Failed standalone build retained staging.'
+    }
+    Write-Host 'Public Windows packaging: eight publishes feed MSI and ZIP unchanged; consumers never republish, reject changed input and preserve accepted output.'
 } finally {
     $env:ETL_SQL_VERSION = $priorVersion
     $env:CANDIDATE_SHA = $priorCandidate

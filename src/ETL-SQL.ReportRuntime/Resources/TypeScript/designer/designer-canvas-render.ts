@@ -283,7 +283,16 @@ export function createDesignerCanvasRenderer(context: DesignerCanvasRendererCont
         if (type === 'TABLE' || type === 'MATRIX') {
             const mappings = visual.mappings || {};
             const sampleHeaders = Object.values(mappings).filter(Boolean);
-            const headers = sampleHeaders.length ? sampleHeaders : (type === 'MATRIX' ? ['Row', 'Col', 'Value'] : ['Region', 'Quarter', 'Revenue']);
+            // Rows are labelled with the columns they were sampled with: a visual's own sample
+            // carries its own, and a dataset sample carries the package's. A TABLE without MAPPINGS
+            // otherwise showed its real rows under the placeholder headings below (ST60). The
+            // placeholders remain for a card with no rows at all.
+            const sampledColumns = byVisual
+                ? snapshotPackage.columnsByVisual?.[byVisual]
+                : rows.length ? snapshotPackage.columns : undefined;
+            const headers = sampledColumns?.length
+                ? sampledColumns
+                : sampleHeaders.length ? sampleHeaders : (type === 'MATRIX' ? ['Row', 'Col', 'Value'] : ['Region', 'Quarter', 'Revenue']);
             let html = `<table style="width:100%;height:100%;font-size:11px;border-collapse:collapse;color:var(--portal-text,#172033);">
                 <thead><tr style="background:var(--portal-surface-subtle,#f8fafc);border-bottom:1px solid var(--portal-border,#d9e0ea);">
                     ${headers.map(h => `<th style="padding:3px 5px;text-align:left;font-weight:600;">${esc(h)}</th>`).join('')}

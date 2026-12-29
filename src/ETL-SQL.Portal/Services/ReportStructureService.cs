@@ -1,5 +1,6 @@
 using ETL_SQL.Analysis.Lineage;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Portal.Data;
@@ -204,16 +205,16 @@ public sealed class ReportStructureService(
                         var sources = e.SourceTables
                             .Select((t, k) => new { table = t, column = k < e.SourceColumns.Count ? e.SourceColumns[k] : null })
                             .ToList();
-                        var tags = e.Metadata
+                        var tags = SecretRedactor.RedactValues(e.Metadata)
                             .Where(kv => !kv.Key.Equals("d", StringComparison.OrdinalIgnoreCase))
                             .ToDictionary(kv => kv.Key, kv => kv.Value);
                         return (object)new
                         {
                             sources,
-                            transform = e.TransformationExpression,
+                            transform = SecretRedactor.Redact(e.TransformationExpression),
                             functions = e.FunctionsApplied,
                             kind = e.TransformationKind == TransformationKind.Unknown ? null : e.TransformationKind.ToString(),
-                            description = e.DerivedFromDescriptions ?? e.Description,
+                            description = SecretRedactor.Redact(e.DerivedFromDescriptions ?? e.Description),
                             tags = tags.Count > 0 ? tags : null,
                         };
                     }, StringComparer.OrdinalIgnoreCase);
@@ -336,11 +337,11 @@ public sealed class ReportStructureService(
             lineage[col] = new
             {
                 sources,
-                transform = p?.TransformationExpression ?? h?.TransformationExpression,
+                transform = SecretRedactor.Redact(p?.TransformationExpression ?? h?.TransformationExpression),
                 functions = (object?)p?.FunctionsApplied ?? h?.FunctionsApplied,
                 kind = (p != null && p.TransformationKind != TransformationKind.Unknown) ? p.TransformationKind.ToString() : h?.TransformationKind,
-                description,
-                tags = tags.Count > 0 ? tags : null,
+                description = SecretRedactor.Redact(description),
+                tags = tags.Count > 0 ? SecretRedactor.RedactValues(tags) : null,
             };
         }
 

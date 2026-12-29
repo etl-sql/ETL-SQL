@@ -1,6 +1,9 @@
 ﻿CREATE CONNECTION myDb AS MSSQL('Server=Demo;');
 
-SELECT SUM(Val) AS TotalVal
-INTO myDb
-FROM myDb
-HAVING TotalVal > 100;
+SELECT Region, SUM(Total) AS TotalSales
+INTO #big_regions
+FROM myDb.Sales
+GROUP BY Region
+HAVING SUM(Total) > 100;
+
+SELECT * FROM #big_regions;

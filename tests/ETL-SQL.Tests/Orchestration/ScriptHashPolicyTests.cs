@@ -29,6 +29,9 @@ namespace ETL_SQL.Tests.Orchestration
         {
             var mockExecutor = new Mock<IScriptExecutor>();
             var mockStore = new Mock<IJobHistoryStore>();
+            // The job is still due when the scheduler re-reads it under the lease (RG10).
+            mockStore.Setup(s => s.GetJobByIdAsync(It.IsAny<JobId>()))
+                .ReturnsAsync((JobId id) => new JobDefinition("due", "SELECT 1;", 1, "HOUR", null, null, null, true));
             var mockConfig = new Mock<IConfiguration>();
             var mockSessions = new Mock<ISessionStateManager>();
 

@@ -12,6 +12,1880 @@ Version numbers follow [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.24.0] — 2026-12-29
+
+### Breaking Changes
+
+- A protected value can no longer be selected into a table or file, bound as a native SQL parameter, or shown by assigning it to an ordinary variable first. Use it to authenticate a connection or as an encryption key. To store or show a value, don't declare it protected.
+- `eng.variables` shows `********` (eight characters) for a masked value. It used to show seven.
+- A run that ends with `PROTECTION_CONFLICT` used to continue. Declare the caller's variable `SECRET` to run it.
+- `--resume` no longer accepts an edited script or a session saved before v0.24.0. Start a new run.
+- A child script's protected variable no longer masks a caller's own variable that only shares its name.
+- `gen-script` now enforces the published specification shape. It rejects mixed single- and multi-dataset fields, empty `datasets`, a missing column `nullable`, explicit JSON nulls, invalid enums or empty rules, and templates with syntax errors before it writes any file. See `BREAKING_CHANGES.md` (`SDD2` in the specification schema, `PipelineGenerator`, and `spec-driven-development.md`).
+- Browser report manifests no longer carry `nativeSvg` for a chart that also has a `renderPlan`. Portal, ReportPlayer, Studio and VS Code paint those charts from the plan; PDF export and designer snapshots still use the server SVG (`BrowserDeliveryProjection.cs`, `studio-data.ts`, `pages/studio.ts`, `ReportTab.tsx`, `ManifestBuilder.cs`, and `BrowserDeliveryCompatBreakTests`).
+
+### Added
+
+- Added per-target write-outcome metrics `ROWS_WRITTEN(<target>)` and `ROWS_QUARANTINED(<target>)` to `ASSERT JOB` with fully qualified target references, pure target identity resolution (`#stg` distinct from `stg`, distinct connections preserved), and fail-closed evaluation (`observed zero`, `unevaluated:unobserved`, `unevaluated:pending`, `unevaluated:unknown`) (#166).
+- Added per-source commit/rollback outcome transitions in `TransactionManager`, counting in-engine `MERGE` inserts only, attributing persisted quarantine rows to the intended destination while keeping rejected vs. persisted distinct, excluding replay runs and `WHAT IF` dry runs from `HISTORICAL` baselines, and deferring acknowledgment-only streaming sinks from initial `ROWS_WRITTEN`.
+- Added read-only per-target write outcome summaries to CLI `--quality-summary` and `--output-json` (`targetWrites`), plus a lint warning (`AssertJobWriteMetricInTransaction`) when write metrics are placed inside an open `BEGIN TRANSACTION` block.
+- **Release archives include an offline quick reference (#195).** `docs/QUICK-REFERENCE.md` in each ZIP holds the quickstart, the command list and how to use the built-in `HELP`, for machines without network access. It is generated from the documentation of the same release.
+- Assign a single native result row to declared variables by position. Use `INTO #summary (@wm, @cnt)` to retain the table or `INTO _ (@wm, @cnt)` to keep only the values.
+- Capture several rowsets from a native SQL block, remote dynamic query or database procedure into ordered temporary tables. Use `_` to skip a rowset. If a query or staged write fails, existing capture tables keep their contents.
+- Oracle connections have the option `DBMS_OUTPUT = TRUE`. It logs what native statements and procedures write with `DBMS_OUTPUT`, also when the statement fails afterwards. (#218)
+- MySQL warnings from native statements, procedures and pushed-down queries appear in the output of the run and in the job history, with the values masked. (#218)
+- `LINEAGE_NAME` on a connection. Lineage shows this name instead of the server and database, in reports, OpenLineage exports, the history and the Portal. Scripts that use different aliases for one database connect if they use the same name. There is a warning if the name shows the server or looks like a connection string, and an encrypted or protected value is an error. (#266)
+- SFTP connections can require post-quantum key exchange with `REQUIRE_PQ_KEX = ON`. (#289)
+- The editor, the Portal and the check before a run now warn about what `UPDATE`, `DELETE`, `MERGE`, `SELECT INTO` and `TRANSFORM` will do to their destination. The warning says if the connection cannot do it, if all rows are rewritten, or if a failed run can lose the old rows. (#343)
+- Reading a SQLite column that holds a value of another kind than it declares gives the notice `SQLITE_TYPE_MISMATCH`, such as text or a fraction in an `INTEGER` column. It names the columns, the kinds of value and how many there are, but not the values. The values themselves are not changed. (#350)
+- `EXCLUDE`, `REPLACE` and `RENAME` also work for the star of one table: `SELECT o.*, c.* EXCLUDE (id) …`. (#353)
+- `IDENTITY` generates numbers in temp tables, with an optional start and step: `IDENTITY(100, 5)`. Before, the column stayed `NULL` without an error. The column is now `NOT NULL`. (#357)
+- `GROUPING(column)` returns 1 in the rows where `ROLLUP`, `CUBE` or `GROUPING SETS` left the column out, and 0 in the others. (#360)
+- The editor points out a `GROUP BY` name that is a column and also the alias of another expression. (#396)
+- `CEIL`, `LN`, `POW`, `QUOTIENT`, `TRUNCATE(number, decimals)`, `HOUR`, `MINUTE`, `SECOND`, `DATETRUNC`, `RANDOM`, `RANDOM_INT`, `RANDOM_DECIMAL`, `LISTAGG` and `MEDIAN`. Each had a reference page, but the engine did not have it. The pages of `PARSE` and `TRY_PARSE` are gone, because these functions never existed; use `CAST` and `TRY_CAST`. A database that does not have one of these functions is not sent the query; the engine runs it. (#403)
+- `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE`, `LAG` and `LEAD` accept `IGNORE NULLS` and `RESPECT NULLS` before `OVER`. `LAST_VALUE(x) IGNORE NULLS` fills a gap with the last known value. (#410)
+- `EXCEPT ALL` and `INTERSECT ALL` keep duplicates, and `UNION`, `EXCEPT` and `INTERSECT` accept `DISTINCT`. (#410)
+- `FETCH FIRST n ROWS WITH TIES` also returns the rows that are equal to the last one. `FETCH FIRST ROW ONLY` takes one row. (#410)
+- Comparisons accept `ANY`, `SOME` and `ALL` with a subquery, as in `price > ALL (SELECT ...)`. (#410)
+- Joins accept `USING (column, ...)` and `NATURAL`. The shared column is in the result once. (#410)
+- `FROM` accepts a comma after a join, such as `FROM a JOIN b ON a.id = b.id, c`. (#468)
+- Select files from nested directories with `SUBFOLDERS = ON` on a named `DIRECTORY` connection. The default is `OFF` (#474).
+- Added a first-session usability scorecard and deployment checks for contributors.
+- Academy 002 shows how to quarantine an invalid order and verify a corrected import. The onboarding guide links familiar tools to first exercises and expected results (#487, #488).
+- File connections encrypt with a PGP key (`PGP_KEY`), sign files (`SIGNING_KEY`) and check who signed them (`VERIFY_KEY`). The PGP options of `ENCRYPT FILE` work there too, and with `PASSWORD`. (#539)
+- `etl-sql skill` prints the ETL-SQL skill for coding agents, and `etl-sql skill --install <dir>`
+  installs it as `<dir>/etl-sql/SKILL.md`. The skill tells an agent when to reach for ETL-SQL, the
+  patterns that run as written (MOCKDB quality gates, CSV to SQLite with lineage, `WHAT_IF` dry
+  runs), and the safety rules to follow. An installed copy that differs is replaced only with
+  `--force`. The repository root also carries an `llms.txt` index of the docs and cookbooks.
+- **Discoverability by Design**: Added as the ninth ETL-SQL product philosophy pillar in `GOALS.md`, aligned `README.md`, and implemented a shared Markdown-first help and declaration resolution layer (`AuthoritativeHelpResolver`, `ScriptDeclarationIndex`) across `HELP`, Language Server hover, TUI contextual help, and Studio Desktop/Portal hover.
+- **Prefix discovery in `HELP`**: `HELP <prefix>` and category-scoped `HELP <category> <prefix>` now fall back to case-insensitive prefix matching when no exact match exists — displaying a unique match directly or printing a grouped, sorted, deduplicated candidate list (capped at 30 with total count) with exact `HELP` commands.
+- **Embedded `SET` command reference pages**: All `docs/reference/set-commands/set-*.md` pages are now embedded in `ETL-SQL.Core` so `HELP SET <option>` and `HELP <option>` (such as `HELP BATCHSIZE` and `HELP SET DATEFORMAT`) resolve directly from authoritative Markdown.
+- **FLATFILE `BOM` option (#165).** `BOM = 'OFF'` writes a `UTF8`, `UTF16` or `UTF32` file without
+  a byte order mark. Readers that do not expect one, such as Python's `csv` module opened with
+  `encoding='utf-8'`, no longer see the first header as `﻿id`. The default stays `ON`, so existing
+  output is unchanged. Appending never adds a second mark, compressed and transactional writes
+  follow the option, and reading still recognizes and skips a byte order mark.
+- **`TRUE`/`FALSE` in `EXPECT` rules (#167).** `EXPECT = FALSE`, `EXPECT = TRUE` and `TRUE`/`FALSE`
+  entries in `EXPECT IN (…)` and `NOT IN (…)` no longer fail at parse time. Before, they needed
+  `EXPECT EXPR col = FALSE`. A boolean entry keeps exactly the rows the matching `EXPR` predicate
+  keeps: a boolean or text such as `'false'` or `'OFF'` matches, subject to `SET CASE_SENSITIVE`, and
+  `0` or `1` does not. `NULL` still skips the rule. Ordering a boolean (`>= TRUE`) and a signed boolean stay
+  refused. Stored rule text (`ColumnRuleParser`) accepts the same forms.
+- **BAND nudge on a conditioned LINE.** `POSITION = NUDGE (X = ..., Y = ..., UNIT = BAND)` now works
+  on a single unstacked Cartesian conditioned LINE with linear axes, `GAP` and `LINEAR`. X and Y are
+  fractions of the fitted plot width and height. The path, its symbols and its captions move
+  together, and the offset is recomputed when the chart is resized. Raw values, domains and
+  source-owned connection styles are unchanged. AREA and ribbon BAND nudges are still rejected
+  (ChartSpec v17 and PlotPlan v20 in `ChartContractVersions.cs`, `PlotPlan.cs`,
+  `PlotPlanSvgRenderer.cs`, `PlotPlanTerminalRenderer.cs`, `ConnectedDecorationTests`, and
+  `ConnectedMarkSvgTests`).
+- **Named parameters for native blocks and `EXEC ... AT`.** `EXECUTE conn WITH (name = expr, ...) BEGIN ... END` and `EXEC (@sql) AT conn WITH (name = expr, ...)` now accept named parameter lists and bind `?name` markers case-insensitively across statements. Duplicate names, mixed positional/named lists, and `@name = expr` are parse errors; unknown `?name`, unused `WITH` entries, and positional markers (`?n`, `@pN`) in a named block fail before any SQL is sent. On PostgreSQL, a bare `?` in a named block passes through as the `jsonb`/`hstore` operator; on all other connections it is rejected. `WHAT IF` and execution logs show parameter names only, never values.
+- **Named-parameter tooling.** `PushdownValidationRule` now flags unknown `?name` markers and unused `WITH` entries in literal native blocks and `EXEC (...) AT` strings as lint errors. The language server triggers completion on `?` inside named `EXECUTE ... WITH (...) BEGIN ... END` blocks to suggest declared `?name` parameters.
+- Per-block `OPTION (TIMEOUT_SECONDS = n)` syntax on `EXECUTE ... BEGIN ... END` and
+  `EXEC (...) AT conn` (placed after `INTO` / `WITH` and before `BEGIN`), with canonical formatter
+  round-trip support (`Ast.cs`, `ExtensionParser.cs`, `AstSerializer.cs`).
+- Per-call `RawSqlExecutionOptions` default interface overload on `IDatabaseSource.ExecuteRawSql`,
+  applied to command timeouts on SQLite, SQL Server, PostgreSQL, MySQL, Oracle, ODBC, and Snowflake
+  and job result timeouts on BigQuery.
+- Governance ceiling `Engine:MaxNativeBlockTimeoutSeconds` (default `3600`), enforced before any
+  SQL is sent (`DefaultThresholds.cs`, `NativeBlockOptionResolver.cs`). Documented in
+  `docs/reference/statements/execution-blocks.md` and
+  `docs/administration/platform/config/engine-configuration.md`.
+- Opt-in `OPTION (RETRY = n)` on `EXECUTE ... BEGIN ... END` and `EXEC (...) AT conn` for
+  classified transient errors: SQL Server deadlock (`1205`), PostgreSQL serialization failure
+  (`SQLSTATE 40001`), and lost connections before the first row arrives (`NativeBlockOptionResolver.cs`,
+  `ConnectorExceptionWrapper.cs`, `SqlServerDataSource.cs`, `PostgresDataSource.cs`,
+  `MySqlDataSource.cs`).
+- Refuses `OPTION (RETRY > 0)` inside `BEGIN TRANSACTION` before any SQL is sent, refuses retry
+  once any row has been received, and enforces `Engine:MaxNativeBlockRetries` (default `3`).
+  Documented in `docs/reference/statements/execution-blocks.md`.
+- **`EXECUTE conn.schema.procedure` calls a database's stored procedure** on SQL Server,
+  PostgreSQL, MySQL and Oracle. It failed with "Procedure not found" because only ETL-SQL
+  procedures were looked up, although the reference showed the form. Named and positional
+  arguments are bound as parameters and matched to the procedure's declared parameters; an
+  `OUTPUT` argument's variable receives the final value; `INTO #t` loads the last rowset; and the
+  call joins an open ETL-SQL transaction. PostgreSQL runs a procedure with `CALL` and a function
+  with `SELECT * FROM`, so a set-returning function's rows can be loaded. Oracle reads no
+  `REF CURSOR` rows and commits on its own (`IStoredProcedureSource`, `StoredProcedureCall.cs`,
+  `ExecuteStatementHandler.cs`, `RemoteProcedureDispatchTests`, and `RemoteProcedureContractTests`
+  on all four databases).
+- **Tenant metering survives a ledger outage.** A scheduled attempt's counts-only metering event is
+  no longer lost when the ledger refuses it. The Orchestrator keeps it in a SQLite outbox on its own
+  node (`metering-outbox.db` beside its database) and replays it in order, first after 5 seconds
+  and then backing off to every 5 minutes. A replay is never counted twice.
+  - Events older than 7 days, or beyond 100,000 waiting, are dropped and counted.
+  - `Orchestrator:MeteringOutbox` changes these limits.
+  - New `etlsql.orchestrator.metering.*` metrics report failed appends, outbox traffic, drops and the
+    backlog.
+  - None of this can fail, retry or change a job.
+- `etl-sql admin promotion import` can promote an Enterprise deployment into one tenant of a
+  Shared SaaS deployment. Pass `--tenant`, the Portal bootstrap with `--portal-bootstrap`, and a
+  tenant administrator's access token in `ETLSQL_PORTAL_IMPORT_TOKEN`; the token's tenant must
+  match `--tenant`. Both halves are checked before anything is written, including with the new
+  `--dry-run`: a collision with the tenant's own objects, a Portal object the tenant already holds,
+  or a binding to a `SHARED:` connection the tenant does not own refuses the import. Imported jobs
+  arrive disabled.
+- `etl-sql admin tenant backup` and `etl-sql admin tenant restore` back up and restore one tenant
+  of a Shared deployment.
+  - **Backup** writes a split-custody pair: an encrypted data archive and a separate keys archive.
+    It holds only that tenant's rows and files and no host key.
+  - **Restore** puts the backup into the same tenant's empty partition on a Shared store where the
+    tenant is already provisioned and its users exist. Restored jobs arrive disabled and unleased,
+    and queued Portal executions are cancelled. `--dry-run` runs every check and changes nothing.
+  - **Restore writes nothing and refuses when:**
+    - a half is altered, or the halves come from different backups;
+    - the backup is of another tenant, or the partition is not empty;
+    - the target is at a different Portal schema;
+    - a row's id is already used in the target;
+    - a row refers to a missing user or to another tenant's row.
+  - The tenant metering ledger stays with the host that ran the work. It is not backed up or
+    restored, and deleting a Shared tenant keeps it.
+  - This is not whole-platform disaster recovery.
+- `etl-sql admin tenant import --tenant <id>` names the tenant the bundle's Orchestrator objects
+  land in. Every job, schedule, notification, run and lineage row is placed in that tenant,
+  whatever tenant it was exported from. Omit `--tenant` on a single-tenant (Solo, Team or
+  Enterprise) target to import into that deployment's own scope.
+- **Tenant import verifies and imports large content (SA34).** When a tenant bundle carries chunked
+  content, import reads every chunk from the export's companion object store and checks each
+  chunk's hashes, order and location, then the whole item's length and hash, before anything is
+  written. A tampered, missing, reordered or misplaced chunk refuses the bundle with nothing
+  applied. Verified content is written to the target's artifact storage before the Portal and
+  Orchestrator halves. `admin tenant import` refuses a bundle with chunked content for now, because
+  it has no option to name the companion store.
+- `admin tenant import` can sign in to the target Portal with a tenant administrator's access
+  token in `ETLSQL_PORTAL_IMPORT_TOKEN`. A Shared Portal refuses password sign-in, so this is how
+  the Portal half of an import reaches a Shared tenant. The token's tenant must match `--tenant`;
+  import refuses a mismatch before anything is read or written. Supplying both the token and
+  `ETLSQL_PORTAL_IMPORT_USERNAME` is refused.
+- **Gateway and storage usage are metered (SA37).** The Portal now records one usage event per
+  Gateway operation and, once per UTC day, each tenant's total bytes stored across scripts,
+  snapshots, datasets and maps. Both go through the same delivery path as scheduled jobs: written
+  to the tenant metering ledger directly, or kept in a Portal-local outbox
+  (`portal-metering-outbox.db`) during a ledger outage and replayed, so an outage delays usage
+  evidence instead of losing it. Storage is billed by how much a tenant keeps, not per read or
+  write. A metering pass that fails, for example while the Portal database is unreachable, is
+  logged and retried on the next pass and never stops the Portal.
+- Native charts are painted in the browser at the exact size of their tile, so resizing no longer letterboxes them or calls `/layout`. The painter covers BAR, HBAR, LINE, AREA, SCATTER, COMBO, PIE, DONUT, TREEMAP, WATERFALL, BOXPLOT, HEATMAP, FUNNEL and GAUGE in Portal, ReportPlayer, Studio Preview and VS Code. Authored `AXIS_FONT_SIZE`, `AXIS_TITLE_FONT_SIZE`, `AXIS_FONT_COLOR` and `DATA_LABELS` `FONT_SIZE` apply in the painter as in server SVG, SCATTER and BUBBLE scale point radii by SIZE and draw a size legend, treemap tiles show their share, and PIE and DONUT honor `LEGEND_POSITION` and `LEGEND = OFF`, otherwise placing the legend right or below from the tile shape. Forms it does not draw (point annotations, reference bands, forecast confidence and anomaly overlays, breadcrumb treemaps, micro-chart gauges, SHAPE or OPACITY encodings, offsets, range channels, JITTER/NUDGE, confidence areas, horizontal WATERFALL/BOXPLOT, violin and notched boxplots, stacked, faceted and geographic charts) keep the server SVG. On the kitchen-sink fixture, unused tile space fell from up to 71.5% to 0.3% and gzipped chart payloads shrank by about 42% (`ChartRenderPlan.cs`, `rt-chart-painter.ts`, `rt-charts.ts`, `ChartRenderPlanBuilderTests`, and `ChartPainterPilotTests`).
+- Visual cards have a semantic header and body. `HEADER_POSITION = 'TOP' | 'LEFT' | 'BOTTOM' | 'NONE'`, `HEADER_BACKGROUND` and `HEADER_BORDER` style the header, and scoped `--visual-*` and `--etl-chart-*` CSS variables reach card chrome and chart marks, with static fallbacks for PDF and Markdown (`rt-visual.ts`, `rt-theme.ts`, `rt-chart-painter.ts`, and `report-runtime.css`).
+- `COLLAPSE_DIRECTION = 'AUTO' | 'HORIZONTAL' | 'VERTICAL'` folds a side-column card into a vertical spine and gives its width to the neighboring visuals. Left-header cards collapse horizontally by default (`rt-visual.ts`, `rt-layout.ts`, and `report-runtime.css`).
+- `CARD` and `KPI` visuals step down through Full, Compact and Micro layouts as their tile shrinks, with fluid type and no clipping (`report-runtime.css` and `FitPageSizingTests`).
+- `POSITION = NUDGE (..., UNIT = EM)` works on a single unstacked Cartesian conditioned LINE, zero-baseline AREA, or ribbon AREA with linear axes, `GAP` and `LINEAR`. The path, baseline or both bounds move together with their decorations, while raw values and domains stay unchanged (ChartSpec v14–v16 and PlotPlan v17–v19 in `ChartContractVersions.cs`, `ConnectedMarkResolver.cs`, `PlotPlanSvgRenderer.cs`, `PlotPlanTerminalRenderer.cs`, `ConnectedDecorationTests`, and `ConnectedMarkSvgTests`).
+- Portal paginated reports bind parameters through the guided designer: a filter column on `&filtered_<table>` in Step 2 and a data-source selector in Step 3, with no hand-written SQL (`R15` in `DesignerScriptPatcher.cs` and `StudioPaginatedJourneyTests`).
+- VS Code, the TUI and desktop Studio sign in to a hosted Portal through the browser and run scripts and jobs there (`ST55`–`ST59` in `hosted-client-sign-in-and-execution.md`, `NativeClientAuthTests`, `HostedClientTests`, `WorkstationHostedTests`, and `St59HostedJobsTreeTests`).
+- The Studio catalog pages through large libraries (2,500 documents verified) and refreshes after external create, rename, move and delete, recovering a document that changed while open (`ST45`–`ST46` in `StudioCatalogPagingTests` and `StudioCatalogScaleJourneyTests`).
+
+### Changed
+
+- The v0.24.0 migration guide covers every breaking change in the release, with backup and rollback steps. (#189)
+- **`run --json` now writes only JSON to standard output (#194).** Startup lines no longer come first, so a tool can parse every line. Warnings and errors from before the script starts go to standard error.
+- **The command line starts quietly (#194).** `--version` prints only the version, and the `[PROC_START]`, `[DI_READY]` and `[SCHEDULER_START]` lines appear only with `--verbose`.
+- **`doctor` reports `N/A` for features that are not set up (#194).** A clean workstation no longer gets warnings about the job history database, portal or Node.js, so `doctor --strict` can pass there.
+- **Breaking:** Replacing a PARQUET or XML file, for example with `SELECT … INTO`, keeps the old file until the new one is complete. A load that failed or was cancelled part way used to leave it empty or partly written. The new file now has the query's columns; PARQUET used to fit the rows to the old file's columns. A value that a PARQUET column's old type can't hold exactly is never rounded. (#260)
+- Replacing a PostgreSQL, SQL Server, MySQL (InnoDB), Oracle or ODBC table, or Neo4j nodes or relationships, keeps the previous rows until the new result is committed. A load that failed or was cancelled part way used to leave the table empty or partly filled. (#260)
+- **Breaking:** After an error that makes SQL Server end the transaction, later statements fail until `ROLLBACK`. They used to be saved outside the transaction. The same now applies after a MySQL deadlock. (#260)
+- **Breaking:** Replacing a MySQL table no longer restarts `AUTO_INCREMENT`, and it runs the table's delete triggers. Replacing an Oracle table runs them too. (#260)
+- **Breaking:** After a replacement fails inside an ODBC or Neo4j transaction, only `ROLLBACK` is possible. ODBC used to save an emptied or half-written table on `COMMIT`. (#260)
+- **Breaking:** An ODBC table is replaced only if it is known to support rollback: SQL Server, Oracle, PostgreSQL, and MySQL or MariaDB with InnoDB. Any other is refused before a change. Use `TRUNCATE TABLE` and then `INSERT INTO` there. (#260)
+- **Breaking:** Snowflake and BigQuery tables, and MySQL tables without transactions such as MyISAM, are no longer replaced. `SELECT … INTO`, `MERGE` and similar statements emptied the table first, so a failure could lose the old rows. They are refused before a change. Use `TRUNCATE TABLE` and then `INSERT INTO` if that is acceptable. (#260)
+- **Breaking:** Neo4j writes are no longer repeated automatically after a temporary error or a lost connection, which could write rows twice. The statement fails instead. (#260)
+- **Breaking:** Statements that rewrite a MongoDB collection, such as `MERGE`, keep the previous documents until the new collection is complete. A view is refused; it used to be dropped. A replacement always waits for the server to confirm its writes, even with `w=0` on the connection. (#260)
+- **Breaking:** Every file format now builds the new file in the target's own folder, whatever `TRANSACTIONAL` says, so a crash can't leave a partly copied file. The account needs permission to create files there. (#260)
+- **Breaking:** `MERGE`, `UPDATE` and `DELETE` that write a whole database table back no longer undo changes that another session made meanwhile. They fail with `DESTINATION_CHANGED` and change nothing. Applies to PostgreSQL, SQL Server, MySQL, Oracle, ODBC, Neo4j and MongoDB. (#260)
+- `OUTPUT … INTO` and statements that store a report, such as `EXPLAIN … INTO`, keep the target's previous contents until the new result is complete. (#260)
+- **Breaking:** With `SET NO_SAVE_CONNECTION = ON`, lineage shows the alias of a connection instead of its database, such as `dw.dbo.Orders` instead of `Sales.dbo.Orders`. Reports and the history also leave out a BigQuery project in a table name. (#266)
+- **Breaking:** SFTP connections no longer offer SHA-1 and CBC algorithms. For a server that supports nothing newer, set `LEGACY_ALGORITHMS = ON`. (#289)
+- The VS Code extension download is about 70% smaller: 139 to 164 MB depending on platform, down from 503 to 588 MB in v0.23.1. Its command line, language server, report builder and report player now share one bundled .NET runtime instead of each carrying a copy. No separate .NET installation is needed.
+- **Hardened and Dedicated sandbox profiles need `MaxMemoryBytes` of at least 268435456 (256 MB) (#306).** The Orchestrator refuses to start with a smaller value. Raise the value in any smaller profile before upgrading.
+- **Breaking:** `DELETE DIRECTORY` on a local path refuses a non-empty directory unless the statement says `WITH (RECURSIVE = ON)`. It used to delete everything and ignore `RECURSIVE = OFF`. (#310)
+- **Breaking:** `DELETE DIRECTORY_CONTENTS` refuses a directory that has subdirectories unless the statement says `WITH (RECURSIVE = ON)`. It used to delete them by default, and `RECURSIVE = OFF` could fail partway through. (#312)
+- Studio's **Delete folder** and **Empty folder** tasks write the plain forms, so they need an empty folder and a folder without subfolders. (#310, #312)
+- Portable and native packages now share one self-contained .NET runtime and engine. Keep the complete program folder together or download `ETL-SQL-CLI-v<version>-<rid>.zip` from the same release for a single-file CLI. Launch paths stay the same. Debian upgrades stop the managed services before unpacking the new runtime. Each generated IIS configuration carries its project name.
+- In a Windows x64 ReadyToRun trial, the compressed program folder fell from 1,147 MB to 202 MB and the extracted files from 2,651 MB to 507 MB. These figures cover the eight-program payload only. The standalone Windows x64 CLI trial ZIP was 142 MB. Final download sizes also depend on package format and accompanying files.
+- **Breaking:** `UPDATE`, `DELETE` and `MERGE` on Neo4j and MongoDB are refused with `REWRITE_LOSES_DATA` if they would lose other data. They used to remove relationships, labels and fields, and turn nested documents into text, without a message. (#341)
+- The lint rule `FullyMaterializingDml` is now `WriteBehavior`. It no longer warns when the database runs the statement itself. (#343)
+- **Breaking:** `BIT` values now equal the numbers 1 and 0, so `CAST(1 AS BIT) = 1` is true. This also applies to `IN`, `JOIN`, `GROUP BY` and `ORDER BY`. (#344)
+- **Breaking:** `FLOAT` values that `DECIMAL` can't hold, such as `1e-40`, are no longer treated as 0 when they are compared, sorted, grouped or joined. (#344)
+- **Breaking:** `CAST(... AS DATETIME2)` and `CAST(... AS SMALLDATETIME)` now convert the value. They used to return it unchanged. (#344)
+- A statement now stops with `SPILL_TYPE_NOT_SUPPORTED`, and names the column, if it has to store a value on disk that can't be stored without changing it. (#344)
+- **Breaking:** `DATETIMEOFFSET` values are now compared by their moment in time. Before, the offset was ignored: `10:00 -06:00` equaled `10:00 +01:00`, and did not equal `16:00 +00:00`. This applies to every comparison, and to `ORDER BY`, `GROUP BY`, `DISTINCT` and `JOIN`. A value without an offset is compared as if its offset were `+00:00`. (#345)
+- **Breaking:** `MIN` and `MAX` order values as `ORDER BY` does. Text used to follow the language of the machine, so `MAX` of `'Zebra'` and `'_x'` was `'Zebra'`, although `ORDER BY` puts `'_x'` last. (#350)
+- **Breaking:** if two columns of a query result have the same name, each column after the first gets a number: `SELECT a.status, b.status` returns `status` and `status_1`. (#351)
+- **Breaking:** `INTO` now stops with an error if two columns have the same name. Before, it stored the value of one of them. (#351)
+- **Breaking:** `INSERT ... SELECT`, `UNION ALL` and recursive CTEs match columns by position, as documented. Before, they matched by name first, so `INSERT INTO t (a, b) SELECT b, a …` stored the values in the wrong columns. If the names are the same but in another order, `INSERT` and `UNION ALL` give a warning. Use `UNION ALL BY NAME` to match by name. (#352)
+- **Breaking:** `INSERT ... SELECT`, `UNION` and `UNION ALL` stop with an error if the number of columns differs. Before, missing columns became `NULL` and extra columns were dropped. (#352)
+- **Breaking:** `SELECT ... INTO` an existing table stops with an error if the table does not have a column of the query. Before, the column was dropped. (#352)
+- **Breaking:** `SELECT *` over a join returns the columns of every table. Before, it returned only the columns of the first table. A name that two tables have is numbered, for example `id` and `id_1`. (#353)
+- **Breaking:** In a grouped query, a column that is not in `GROUP BY` and not inside an aggregate function is an error. Before, it was `NULL`. Other errors in a grouped select item, such as a division by zero or an unknown function, are reported too. (#360)
+- **Breaking:** An unknown function with `OVER` is an error. Before, it returned `NULL`. (#360)
+- **Breaking:** `ORDER BY`, `LIMIT`, `OFFSET` and `FETCH` after a `UNION`, `EXCEPT` or `INTERSECT` apply to the whole result. Before, they applied to the last `SELECT` only. Put that `SELECT` in parentheses to keep the old result. (#364)
+- **Breaking:** `HAVING` without `GROUP BY` makes one group of all rows. Before, the condition was ignored. Use `WHERE` to filter rows. (#365)
+- **Breaking:** `SUM`, `COUNT`, `MIN`, `MAX` and other aggregate functions with one argument report an error when they have more, also with `DISTINCT`. Before, the others were ignored. (#366)
+- **Breaking:** A `RANGE` window frame with an offset, such as `1 PRECEDING`, is an error when the `ORDER BY` key is not one number. Before, the frame was the whole partition. (#367)
+- **Breaking:** `UPDATE` with `FROM` or `JOIN` is an error. Before, these clauses were ignored, so the statement changed every row that `WHERE` allowed. Use `MERGE` to update a table from another one. (#368)
+- **Breaking:** `UPDATE t SET a = b, b = a` swaps the two values. Before, the second assignment read the new value of `a`. (#370)
+- **Breaking:** `MERGE` into a temp table checks its constraints and column types, and `UPDATE` can no longer store a duplicate key. Before, such rows were stored. (#373)
+- **Breaking:** With `SKIP_ERROR`, an `UPDATE` or `MERGE` that breaks a constraint is an error. Before, the changed row was deleted. (#373)
+- **Breaking:** An invalid regular expression is an error in every `REGEXP_` function. Before, `REGEXP_LIKE` returned false, so `DELETE ... WHERE NOT REGEXP_LIKE(name, '(')` deleted every row. (#374)
+- **Breaking:** `MERGE` fails when several source rows would update or delete the same target row, as SQL Server and PostgreSQL do. Before, the last source row won, so the result depended on the order of the rows. Keep one source row for each key, for example with `QUALIFY ROW_NUMBER() OVER (...) = 1`. (#377)
+- **Breaking:** `INTERSECT` runs before `UNION` and `EXCEPT`, as in SQL Server, PostgreSQL and Oracle. Before, all set operations ran from left to right, so a query that mixes them without parentheses can return other rows now, without an error. Put the first operations in parentheses to keep the old result. (#378)
+- **Breaking:** `CREATE TABLE` on a temp table, table variable or other table of the session that already exists is an error. Before, it replaced the table and its rows were lost. Use `DROP TABLE` first, or `CREATE OR REPLACE TABLE`. This also applies to code that runs more than once, such as a loop or a procedure. (#389)
+- In VS Code, a file keeps its tables between runs. A script with a plain `CREATE TABLE #name` now stops on the second run. Use `CREATE OR REPLACE TABLE`. (#389)
+- **Breaking:** `GROUP BY` and `HAVING` use a column of the table before a select item with the same alias, as PostgreSQL, SQL Server and DuckDB do. `SELECT a % 2 AS a, COUNT(*) FROM #t GROUP BY a` now has one group for each `a`. Before, it had one for each `a % 2`, and some queries gave another answer with column storage. To group by the select item, repeat its expression, or give it another alias. `ORDER BY` does not change. (#396)
+- **Breaking:** `CREATE TABLE` on a connection that is not a database, such as a file, is an error. Before, it did nothing and gave no message. Write rows with `SELECT ... INTO` or `INSERT INTO`. (#398)
+- **Breaking:** a CSV, JSON, Parquet or Avro connection gives an error for an SQL statement that it cannot run, such as `DROP TABLE`. Before, it left the statement out without a message. (#398)
+- **Breaking:** `CREATE FUNCTION` gives an error for the name of a built-in function. Before, the function was accepted, but the built-in one was called. (#405)
+- **Breaking:** The `REGEXP_*` functions match case. Before, they ignored case, but only when no flags were given. Use the flag `i`, or start the pattern with `(?i)`, to ignore case. (#408)
+- Spaces at the end of a text do not count when it is compared: `'ab  ' = 'ab'` is true, as in SQL Server and MySQL. Comparisons, joins, groups and unique keys all follow this rule now. They disagreed before, so a join could lose rows. (#463)
+- `CHAR(n)` and `NCHAR(n)` add spaces to a shorter value, so it always has `n` characters. (#463)
+- `RIGHT JOIN` and `FULL JOIN` are an error after a comma in `FROM`. They returned different rows than SQL Server and PostgreSQL. (#469)
+- **Breaking:** `DIRECTORY()`, `FILE_LIST()` and named `DIRECTORY` connections now return the same nine snake_case columns, including `relative_path` and `is_hidden`. This changes wildcard headers and expands function results from five columns and connector results from seven. Select columns explicitly for fixed exports and positional loads. Existing explicit column names remain available as aliases on the listing itself (#473).
+- **Breaking:** A column name without a table is an error if two joined tables have the column: `Ambiguous column name 'v'`. It used to mean the left table when the join ran in memory and the right table when it spilled to disk, so a query could change its answer when its tables grew. Name the table, as in `d.v`. (#475)
+- Added a terminal starter to the README and Quickstart and linked first-week tasks to worked examples and troubleshooting guides (#483, #486).
+- **Breaking:** `WITH` values for a MongoDB command or for a local `EXEC (@sql)` are an error. Before, they were ignored without a message. (#497)
+- **Breaking:** a Neo4j parameter marker without a value, such as `?3` with two values, is an error. Before, it was `NULL`. (#497)
+- The documentation of `EXECUTE` says what `WITH` values protect against, and what the author of the SQL text must do. (#498)
+- **Breaking:** native SQL on a CSV, JSON, Avro, Parquet or XML connection is an error if it has text after `SELECT * FROM FILE` or `SELECT * FROM ROOT`. Before, a `WHERE` was ignored, and every row came back. (#499)
+- **Breaking:** Files encrypted with a password are standard OpenPGP, which GnuPG, Kleopatra and other tools open. Before, only ETL-SQL could open them. (#539)
+- **Breaking:** A file connection to `sales.csv` writes `sales.zip` with `COMPRESS`, `sales.csv.pgp` with `ENCRYPT` and `sales.zip.pgp` with both. Encrypted files ended in `.enc` or `.zip` before, and compressed ones in `.csv.zip`. Files that only ETL-SQL opens (`ENCRYPT = MACHINE` or `PORTAL`) end in `.etlenc`. Old files are still found and read. (#539)
+- **Breaking:** `COMPRESS FILE 'sales.csv'` without a file name in `TO` writes `sales.zip` instead of `sales.csv.zip`. It fails when that ZIP holds another file, such as `sales.json`. (#539)
+- **Breaking:** `KEYFILE` encrypts no new files; use `PGP_KEY`. It still reads old ones. (#539)
+- **Breaking:** `TRANSFORM ... USING SCD2` keeps the column types of an existing target. It used to take those of the snapshot, so a narrower one shortened every stored value for good. A snapshot value that does not fit is now an error that names the column. (#567)
+- **Breaking:** SCD2 refuses an `EFFECTIVE_DATE` before the latest date in the history of a changed key. It used to write versions that end before they start or overlap. A time in `EFFECTIVE_DATE` is kept, or refused for `DATE` columns. It used to be dropped. (#568)
+- **Breaking:** SCD2 refuses a target with more than one current row for a key. Each load used to add a version for every one of them. (#569)
+- **Breaking:** `TRANSFORM` refuses a result column with the name of a source column. `BIN`, `OUTLIERS`, `NORMALIZE`, `ROLLING_AGGREGATE`, `SHARE_OF_TOTAL` and `PERIOD_COMPARISON` used to replace the source column's values, also with their default names. (#580)
+- **Breaking:** `DEDUPLICATE` refuses `REJECT_INTO` with the source table, which it used to replace. A `TRANSFORM` option that is given twice is an error; the last one used to win. (#574)
+- **Breaking:** A `TRANSFORM` that reads the database table it writes no longer undoes changes that another session made meanwhile. It fails with `DESTINATION_CHANGED` and changes nothing, as `MERGE` does. (#587)
+- **Catalog entries without an access list in scheduled jobs**: an Orchestrator job, in a worker process or inside the service, no longer resolves a local connection catalog entry that has no owner, principals, groups or tenant, unless `Governance:Connections:LegacyUnrestricted` admits it for that run: `Listed` with grants naming the entry and the job's tenant, or `SingleTenantOnly` on a host declared as one trusted domain (`Execution:TrustDomain=SingleTrusted` with a custodian, scope and expiry). The default is `Deny`: such a job fails with a message naming the entry. Give the entry an access list, or list it. Scripts you run yourself are unchanged. See [Governance](docs/administration/platform/governance.md).
+- `DATA_LABELS ... WITH (FONT_SIZE = n)` is clamped to `5..72` in server SVG, PDF and Markdown, as in
+  the browser, and accepts a `px` suffix. Label backgrounds and label collision boxes now use the
+  same size as the text; before, the text took the raw value while its background stopped growing
+  at 24 (`PlotPlanSvgRenderer.cs`, `visual.md`, and `bar.md`).
+- Replaced dataset files are kept for 60 minutes for running readers and online backups, then removed. `Portal:Dataset:SupersededFileRetentionMinutes` changes the period.
+- A dataset's version now changes on every refresh, so saving an edit that was opened before a refresh reports a conflict.
+- The designer's bundled CodeMirror editor is rebuilt on `@codemirror/view` 6.43.15,
+  `@codemirror/state` 6.7.6, `@codemirror/search` 6.7.2 and `@lezer/highlight` 1.2.5 (bundled with
+  esbuild 0.28.2). `THIRD-PARTY-INVENTORY.md` lists the new versions.
+- **Authoritative Markdown-first help**: `HELP FUNCTION <name>`, `HELP CONNECTION <name>`, LSP hover, TUI cursor help, and Studio hover now prefer embedded Markdown reference pages (enriched with runtime connector options where applicable) and fall back to runtime registry strings when no Markdown page exists.
+- **Studio variable declaration hover**: Desktop and Portal Studio hover endpoints now pass current-document script context to `LanguageHoverService` via `ScriptDeclarationIndex`, resolving `@variable` declarations within the active document without leaking across documents or sessions.
+- **Money Command catalog**: Repaired frontmatter and report-layout syntax in `snippets/page_layout.md` (`$page_layout`), `snippets/page_layout_custom.md` (`$page_layout_custom`), and `snippets/print_layout.md` (`$print_layout`), fixed nested placeholder delimiters in `snippets/gauge.md` and `snippets/kpi.md`, and replaced brittle hardcoded snippet-count assertions with structural catalog validation.
+- `HELP CONNECTION` and editor completion list the `Allow` SSL mode for PostgreSQL and `Disabled` for MySQL. Both already worked. (#164)
+- **Breaking: `EXEC (...) AT conn INTO #t` loads only the last result-producing rowset**, the
+  same rule as an `EXECUTE` block. It used to load every rowset under the first rowset's
+  columns. Every form of `INTO` from native SQL now warns when earlier rowsets are left out
+  (`ResultCapture.cs`, `ExecuteIntoLastRowsetCompatTests`; see `BREAKING_CHANGES.md`).
+- **Compatibility (#181):** a script that relied on a missing file reading as empty now fails. Guard
+  an optional source with `IF FILE_EXISTS('<path>') BEGIN … END`. A script that names a column an
+  empty source does not have now fails instead of getting an invented, empty column. `TRUNCATE TABLE` on
+  a corrupt PARQUET file fails instead of deleting it; use `DELETE FILE`. A script, catalog
+  entry or `ALTER CONNECTION` that passes an option its file connector ignored must drop it (the
+  `realworld_03_schema_quarantine` sample dropped `ERROR_POLICY`).
+- **Jobs run inside the service only on a declared trusted host**: with `Jobs:UseProcessSpawning=false` (the default), a job runs inside the Orchestrator, Portal or TUI process only when the host is declared one trusted domain (`Execution:TrustDomain=SingleTrusted` with a custodian, scope and expiry) and the declaration holds for the job's tenant when it starts. Otherwise the job fails without starting, with a message naming the reason. Set `Jobs:UseProcessSpawning=true` to run jobs in worker processes, or declare the host. A host serving more than one tenant needs process spawning. See [Governance](docs/administration/platform/governance.md).
+- **OpenLineage job name and script author metadata**: OpenLineage `job.name` now resolves from explicit job or script identity rather than defaulting to the local OS username. It is the run's job name, the script's `@job` or `@name`, the script file name without its folder, or `etl-sql-script`. Script author metadata is emitted only when explicitly declared via `@author`. Add `@author` or `@job` to the script header where you relied on the old defaults. See [Lineage](docs/architecture/lineage.md).
+- **Breaking: native SQL joins an open ETL-SQL transaction.** Inside `BEGIN TRANSACTION`, an
+  `EXECUTE conn BEGIN ... END` block and `EXEC (...) AT conn` join the transaction on their
+  connection, so `COMMIT` keeps and `ROLLBACK` undoes them, as for an ETL-SQL write. They used to
+  join only when an earlier ETL-SQL write had enlisted the connection. A native `COMMIT` or
+  `ROLLBACK` in such SQL is now an error while the transaction is open (`ROLLBACK TO` a savepoint
+  is allowed). Oracle connections do not take part and the script is warned
+  (`NativeTransaction.cs`, `IExecutionContext.EnlistInTransaction`,
+  `NativeBlockScanner.FindTransactionControl`, `SqliteExecuteTransactionTests`, and
+  `NativeTransactionContractTests` on PostgreSQL, SQL Server, MySQL and Oracle; see
+  `BREAKING_CHANGES.md`).
+- Building ETL-SQL from source now requires Node.js 26 and npm 11, replacing Node.js 22 and npm 10.
+  Browser asset preparation, VSIX packaging, release packaging and the environment preflight
+  check the new versions, and CI, release workflows and the Portal, Orchestrator and sandbox
+  container build stages use Node.js 26. Browser assets prepared with Node.js 26 are
+  byte-identical to those from Node.js 22. Release evidence recorded on Node.js 22 still verifies
+  (`scripts/lib/node-toolchain.mjs`, `browser-toolchain.cjs`, `vsix-toolchain.cjs`,
+  `CONTRIBUTING.md`).
+- **Direct `SECRET:` references in jobs without an owner**: an Orchestrator job that has no owner, run in a worker process or inside the service, can no longer name a secret directly in a connection (`PASSWORD=SECRET:name`); it fails with a message saying so. Reference a `SHARED:` catalog connection admitted for the job, or assign the job an owner and grant that owner a catalog connection. Scripts you run yourself are unchanged. See [Governance](docs/administration/platform/governance.md).
+- **Breaking: `ENCRYPTED` is the one protected variable type; `SECRET` and `SENSITIVE` are
+  aliases.** All three, and the `PASSWORD` modifier, now behave the same. A protected literal is
+  encrypted to `ENC:` with the script password when the script is saved or first run, as the
+  original `ENCRYPTED` design said; it used to stay plaintext. `DECLARE` and `SET` decrypt an
+  `ENC:` value when they assign it, so comparisons and string building see the real value instead
+  of ciphertext. Values are masked on display and cleared when the session ends
+  (`SecurityService.cs`, `DeclareStatementHandler.cs`, `SetVariableStatementHandler.cs`,
+  `ProtectedVariableContractTests`; see `BREAKING_CHANGES.md`).
+- **Report parameters in automatic metadata**: a report's parameter list (shown as *Export State / Active Filters* in PDF exports, and stored in built, offline and snapshot reports and the player's manifest) now holds only variables the report itself declares without `SECRET`, `ENCRYPTED`, `SENSITIVE` or `PASSWORD`. Runtime inputs the report does not declare, variables inherited from a calling script, interaction and system variables, and values copied from protected ones are left out. A declared protected input is still listed as a parameter, without its value. Values set while a hosted report is open follow the same rule. Selecting a variable in a query is unchanged.
+- Scheduled jobs retry automatically (`MAX_RETRIES`) only when an attempt failed before its script started. An attempt that started its script is no longer retried, because some of its writes or sends may already have happened; the failure is kept for an operator to check and rerun.
+- An Orchestrator instance records a scheduled run before the script starts. If the instance stops while the job runs, the run is marked `INTERRUPTED` and another instance does not run that occurrence again. An instance also checks that an occurrence is still due once it holds the job's lease, so one that another instance has already run is not run again.
+- Unattended Orchestrator runs (scheduled, triggered, notification, ad-hoc API and subscription runs) no longer retry inside a statement unless the failure proves the attempt took no effect. Native `EXECUTE` blocks ignore `OPTION (RETRY = n)`, webhooks resend only after `408` or `429`, and API writes resend only with `IDEMPOTENCY_KEY_COLUMN` or after `408` or `429`. Runs you start yourself are unchanged.
+- The error for an unsupported statement inside a `PORTAL` block no longer refers to a development file.
+- **Sandbox CPU and memory are measured by the host.** Tenant metering for a Docker sandbox no
+  longer takes CPU time and peak memory from the engine's own report inside the container. The
+  Orchestrator reads the running container's cgroup counters about once a second and meters those:
+  CPU used by every process in the container, and the container's peak memory including page cache
+  and scratch.
+  - **Fails closed.** If reads stop before a run ends, the unread time beyond a 5-second grace
+    period is charged at the profile's CPU and memory limits. The job's own outcome is unchanged.
+  - **Needs cgroup v2.** On a host or runtime without cgroup v2 counters inside the sandbox, every
+    run longer than 5 seconds is charged at its limits. Check with
+    `docker info --format '{{.CgroupVersion}}'`, which must print `2`.
+  - A run shorter than the grace period is charged only what was read, which may be nothing.
+  - New metrics: `etlsql.orchestrator.sandbox.counter_samples`, `unread_charged` and `unread_ms`.
+  - Job history shows the same host-measured values for sandboxed runs.
+- `admin tenant import` checks Orchestrator collisions only inside the target tenant, and refuses
+  a bundle carrying objects from more than one source tenant. Both checks now run before anything
+  is applied, dry runs included, so an Orchestrator conflict no longer leaves the Portal half
+  imported on its own. This replaces the temporary refusal to import into a store that already
+  holds another tenant.
+- Without `--tenant`, `admin tenant import` refuses a target store that already holds objects for
+  named tenants. Access grants carried in the bundle attach only to objects the import creates,
+  never to a matching object the target tenant already had.
+- **Tenant import keeps its own record of applied bundles (SA33).** The target now records, per
+  tenant, every bundle it applied and whether it was the final cutover delta. `admin tenant import`
+  checks each bundle against that record before changing anything: a delta must continue from the
+  last applied consistency point and come from the same source tenant, a replayed bundle is
+  refused, and nothing imports after the final cutover delta. Two imports of the same tenant can no
+  longer both run, and a failed import must be re-run before any other bundle. `--base-consistency-point` is now optional; when given, it must match the record.
+- **Metering outbox capacity is fair across tenants (SA36).** When the Orchestrator's node-local
+  metering outbox reaches `Orchestrator:MeteringOutbox:MaxPendingEvents`, it now drops the oldest
+  events of the tenant holding the most, instead of the oldest events of any tenant. A busy tenant
+  during a ledger outage can no longer push out a quiet tenant's pending usage evidence.
+  `outbox_dropped{reason=capacity}` now carries a `tenant` tag, and the warning names the tenant.
+- **Support bundles say which logs are missing.** A log file or directory the support bundle could
+  not copy (locked or unreadable) used to be left out silently. It is now listed in
+  `logs/SKIPPED.txt` with the error type (`SupportBundleBuilder.cs`).
+- **`doctor` explains failed write checks.** The base, temp and log directory checks report the
+  error type (for example, `UnauthorizedAccessException` or `IOException`) instead of "Denied" for
+  every failure (`EngineRunner.cs`).
+- **SKIP_ERROR reports the rows it drops.** A load into a temp table with `SKIP_ERROR` used to drop
+  rows that violate a NOT NULL, CHECK, UNIQUE, foreign-key or `INT(N,±)` constraint without a trace.
+  Each batch now logs one warning with the number of dropped rows and the first reason
+  (`DataSources.cs`). The warning names the rule and column, never the dropped row's values.
+- **An encrypted setting that cannot be decrypted stops startup.** A Portal or Orchestrator setting
+  stored as `ENC:...` that this machine's key cannot decrypt used to be passed on as the literal
+  ciphertext, so it failed later as a wrong password or connection string. Startup now fails with
+  the setting's name (never its value); encrypt it again on this machine or replace it
+  (`ConfigurationExtensions.cs`).
+- **HELP SNIPPETS lists user snippet files it could not load**, with the reason: unreadable, or no
+  snippet front matter (`SnippetLibrary.cs` and `HelpStatementHandler.cs`).
+- **Fewer silently swallowed errors in the engine core.** Editor completions log a failed
+  suggestion source at debug level, hosted sign-in and pipeline errors fall back to the HTTP status
+  only for unreadable or non-JSON bodies, and an unreadable formatter config falls back to the
+  defaults only for read and JSON errors. Unexpected exceptions in these paths now surface instead
+  of being hidden (`LanguageService.cs`, `HostedClientSessionService.cs`, `HostedPipelineClient.cs`,
+  `SqlFormatter.cs`, and `TypeConverter.cs`). Kept best-effort catches are listed with their reasons
+  in `.slopwatch/kept-findings.md`.
+- **The engine leaves a trace for skipped view lineage and failed cleanup.** A view whose definition
+  cannot be read or parsed is still left out of lineage expansion, but debug logging now names the
+  view and the error type. Failures disposing local sources and cached subquery results on reset
+  or teardown are logged at debug level too (`Evaluator.cs`). Kept best-effort catches are listed
+  in `.slopwatch/kept-findings.md`.
+- **The Portal logs a job whose quality rules it could not read.** The Data Quality "all rules"
+  view skips a job whose script cannot be read or analyzed. That job's rules used to disappear
+  without a trace; the Portal now logs a warning naming the job (`DataQualityController.cs`). Kept
+  best-effort catches are listed in `.slopwatch/kept-findings.md`.
+- **Report builds warn when a dataset's row count is unavailable.** If a dataset's rows could not be
+  read while building the report manifest, the manifest recorded 0 rows without comment. The run
+  output now shows a warning naming the dataset and the error type (`ManifestBuilder.cs`).
+- **SQLite runs with a minimal execution profile: ETL-SQL evaluates every query (#188).** ETL-SQL
+  compiled queries, `UPDATE` and `DELETE` on a SQLite connection into SQLite SQL whose result differed
+  from ETL-SQL's. `SUM(CAST(amount AS DECIMAL(18,4)))` over text-stored decimals returned a rounded
+  double, `WHERE amount > 100` on a text column compared text, `COUNT(DISTINCT ...)` counted SQLite's
+  distinct values, `BETWEEN @lo AND @hi` failed to bind, `UPDATE t SET [ v] = ...` changed column `v`,
+  `local_db.main.t` read a table named `"main.t"`, and `INSERT OR REPLACE` ran as a plain `INSERT`.
+  - **What changed:** SQLite stores and returns rows; ETL-SQL evaluates `SELECT`, `SELECT ... INTO`,
+    `INSERT ... SELECT` and `FOREACH` itself and writes the result with simple parameterized SQL.
+    `UPDATE`, `DELETE`, `INSERT OR REPLACE` and schema- or database-qualified names are refused before
+    anything is written, `SET WHAT_IF ON` included, with code `ETLSQL-SQLITE-PROFILE-<rule>` and a
+    `Rejected` `SqlPushdown` plan decision that holds no query text or values. A `SELECT ... INTO` a
+    SQLite table is refused whatever its query reads (ETL-SQL does not replace a SQLite table's rows),
+    a `SELECT ... INTO` any other persistent table or file from a query that reads SQLite is refused
+    before the destination is emptied, and so is an `INSERT ... SELECT` from one, except into a SQLite table outside a transaction
+    (written all-or-none in the connector's own transaction). A `TRANSFORM` into a SQLite table, or
+    into a persistent table or file from a source that reads SQLite, is refused before anything is
+    read or written: it emptied the target first (cascading `ON DELETE` actions) and a failure part
+    way left it empty or part written. `GENERATE`, `GENERATE CALENDAR` and `COMPARE DATASETS` into a
+    SQLite table are refused for the same reason before the table is touched, and `EXEC ... INTO` or
+    `EXECUTE ... INTO` a SQLite connection's table is refused before the native statement is sent.
+    A `FOREACH` over SQLite whose body may
+    change the iterated table is refused before its body runs; otherwise it streams, and cancellation
+    stops it at the next row.
+  - **Compatibility:** scripts that run `UPDATE` or `DELETE` on SQLite, write a persistent destination
+    from a SQLite query inside a transaction, `SELECT ... INTO`, `TRANSFORM`, `GENERATE`,
+    `GENERATE CALENDAR`, `COMPARE DATASETS` or `EXEC`/`EXECUTE ... INTO` into a SQLite table, or
+    qualify SQLite names now fail. Use `EXECUTE local_db BEGIN ... END` for SQLite's own semantics, or
+    compute (or `TRANSFORM`) into a temporary table and `INSERT` it, which appends.
+    Data-quality status updates, `REPLAY QUARANTINE` and Portal steward disposition on SQLite-hosted
+    quarantine tables are temporarily unavailable; temporary tables and datasets are unaffected.
+    `EXECUTE` blocks are unchanged. The connector reference has a before/after table.
+  - **Performance:** every SQLite query now transfers the rows it names to ETL-SQL. Not measured.
+- Scheduled sandbox metering records spill bytes without the statement cap and reports `Cancelled` or `Ambiguous` instead of `0` counters when a run is cancelled, killed, runs out of memory or times out. A run that fails before its container starts is no longer billed as a sandbox run (`SA02` in `EngineRunner.cs`, `ProcessJobExecutor.cs`, `DockerSandboxExecutionProvider.cs`, `SandboxScheduledJobExecutor.cs`, and `SchedulerService.cs`).
+- External aggregation and `CUBE`/`GROUPING SETS` route partitions with a deterministic hash, cutting allocation by 28–29% on the scale fixtures and making spill reads repeatable between runs. External joins pool their build buffers per operator (`ExternalAggregateEngine.cs` and `ExternalJoinEngine.cs`).
+- **Orchestrator job workers**: a spawned job now receives its variable values on standard input instead of its command line, does not inherit `ETL_SQL_MASTER_PASSWORD` or other service secrets from the Orchestrator's environment or read the Portal and Orchestrator secret settings from its configuration files, and keeps sessions for a tenant in that tenant's own folder (`Session:TenantRoot`, by default beside `Session:Root`). Warm runner processes are kept per tenant and each runs one job before it is replaced. A job whose script holds values sealed with a script password stops with a message naming the alternatives (publish as a bundle, or use `SECRET:`/`SHARED:` references); a tenant job does not resume a session saved before v0.24.0 in the shared folder. See [BREAKING_CHANGES.md](BREAKING_CHANGES.md).
+- **`SET SHOW_SECRETS ON` / `SET SHOW_PASSWORD ON` removed**: protected values can no longer be revealed in script output. `ON` is a syntax error raised before the script runs; protected values are always masked in `PRINT`, `SHOW VARIABLES`, `eng.variables` and the verbose log.
+- **Scheduled worker environment**: Orchestrator process workers, cold and warm, no longer inherit the service's configuration settings or connector credentials from its environment. Each worker receives only the engine settings an operator may supply through the environment, plus the session, tool-grant, memory and store settings the scheduler assigns to the run. Jobs that read a connector password or other service setting through `ENV()` must use a granted catalog connection instead. Queue-wait timing now travels with the run's inputs rather than an environment variable.
+- Messages about a problem inside a native or administration block are shorter: they give the line and column in the block.
+- Path checks treat a folder link and the folder it points to the same way, on Windows, Linux and macOS.
+
+### Deprecated
+
+- `EXPORT REPORT ... WITH (PDF_MODE = AUTO | HOSTED | BROWSER)`, `HOST` and `BROWSER_PATH`. They
+  still run and now log a deprecation warning; they will be removed, with the headless-browser
+  exporter, in a future release. Use the default `PDF_MODE = STATIC`, which needs no browser.
+- **`SET SHOW_SECRETS OFF` / `SET SHOW_PASSWORD OFF`**: accepted as a no-op with a warning in v0.24.x and rejected from v0.25.0. Remove the statement.
+
+### Fixed
+
+- MERGE lineage now resolves aliases to source tables, preserves qualified targets and inherits column tags. SELECT INTO avoids duplicate column records. OpenLineage retains distinct tag values and omits variable declarations from datasets.
+- Preserve the connection name when capturing and replaying quarantined rows. Missing local capture tables now explain how to specify a destination.
+- `--perf` now excludes session saves from Disk Spilled. `eng.profile` shows the configured SET option name instead of UNKNOWN for spill thresholds, batch size, and other limits (#178).
+- **`doctor` now checks the outbound host list that is enforced (#194).** It read `Security:AuthorizedHosts`, which has never restricted anything, instead of `Security:AllowedHosts`. The portal's production checklist named the same wrong setting. If you set `Security:AuthorizedHosts`, move its values to `Security:AllowedHosts`.
+- **`doctor --profile full` no longer abandons its asset check in a source checkout (#194).** It gave up after 15 seconds and could leave a lock file that blocked every later build.
+- Snowflake batch inserts now bind values in column order using positional markers numbered from one.
+- `@@RESULTSETS` returns a numeric rowset count in expressions and supports iteration in `FOREACH`. Empty rowsets count once. SQLite update counts remain available through `INTO` and are excluded from the rowset count.
+- Bind SQL Server native query timestamps as `datetime2(7)` so reusing a captured watermark preserves its fractional seconds.
+- A WHAT_IF preview can now use directly declared connections for SELECT INTO and other guarded destination checks. Preview connections stay out of the saved session and are discarded when preview ends (#242).
+- **`QUARANTINE_PERCENT` and `WARN_PERCENT` compare like with like against history (#250).** The current run was measured against its validated rows but past runs against every row processed, so a job that reads more than it validates could fail with identical data. Each run now records its validated rows and both sides use them. Runs recorded before this version did not store that count and are left out of these two baselines, so the predicates are skipped with a warning until enough new runs complete.
+- **`SET WHAT_IF ON` no longer sends `ASSERT JOB` notifications (#251).** A failing assertion with `ON FAILURE NOTIFY` delivered a real alert during a preview, and saved the alert state so the next real run could treat its own alert as a repeat. A preview now reports the notification it did not send and leaves that state alone. The assertion is still evaluated, and `ON FAILURE THROW` still fails the run.
+- `TRUNCATE TABLE` works on Snowflake and BigQuery. It always failed with "not supported". (#260)
+- With `TRANSACTIONAL=ON`, writing an encrypted file no longer puts its plain content beside the target while it is built. (#260)
+- Replacing an AVRO file with a result that has no batches now empties it. It used to keep the old rows. (#260)
+- `SELECT … INTO` and the other replacing statements now work on MongoDB, which used to refuse them, and a null `_id` is generated by the server. (#260)
+- Replacing an ODBC table inside `BEGIN TRANSACTION` no longer fails while reading its columns. (#260)
+- Temporary content of encrypted files is now kept in a private folder while a file is read or written. (#260)
+- Neo4j reads inside `BEGIN TRANSACTION` now see the transaction's own changes. (#260)
+- MySQL writes work without LOCAL INFILE. The connector checks bulk loading eligibility before clearing a destination.
+- Lineage keeps qualified SELECT INTO and BULK INSERT targets, resolves query locations when statements run, and retains captured source and target locations across session restore (#267).
+- Lineage no longer shows the address of a web service, such as a webhook URL that contains its key. It names the connection instead. `SET NO_SAVE_CONNECTION = ON` now also removes server names from lineage captured earlier or restored from a saved session (#267).
+- Markdown lineage reports and their console audit logs show captured physical names alongside logical targets and sources.
+- An OpenLineage export names the server and database of a connection that uses a connection string. It wrote `localhost/master` or `localhost/postgres`. The default ports are in it too. (#269)
+- Lineage keeps the file or database that each statement used, also if a script changes a connection later. In a loop over files, each file is a source. Only the first one was. One statement keeps up to 1,000 of them. (#269)
+- `SET NO_SAVE_CONNECTION = ON` leaves the server out of an OpenLineage export for all databases with a server name, also if the statement ran before the setting. The same goes for a Snowflake account and a BigQuery project, also in a table name such as `bq.project.dataset.table`. A column formula that contains a subquery or a name with more than two parts is left out. (#269)
+- An OpenLineage export shows only the server of a connection whose `HOST` is a web address. The whole address was in it, which can hold a password or a key. (#269)
+- **VS Code no longer leaves some saves unencrypted (#290).** A second save within five seconds of an encrypted one, and the first save of a new file, could stay in plaintext. Text typed while encryption was running is no longer lost.
+- **A sandboxed job that runs out of memory now fails promptly with its own error (#306).** Near the container's memory ceiling, the job could be killed without a result, or stall until its time limit under gVisor. The Orchestrator now limits the job's managed memory below the ceiling.
+- `SET ALLOW_RECURSIVE_LAYERS` now bounds directory traversal independently of recursive SQL queries. Increasing the local limit requires approved safe zones for the script and traversed path.
+- The older `SET ALLOW_RECURSIVE_GREATER_THAN_5_LAYERS ON` can no longer authorize deeper traversal of a remote directory.
+- Cancelling a run while a native SQL Server or ODBC block is working now reports the run as cancelled. Previously it was reported as a connector error (#314).
+- Keep parenthesized dynamic SQL after `EXECUTE connection INTO #temp` distinct from capture variables. Editor completion now follows nested function calls through the closing parenthesis.
+- The Portal starts again right after it was killed. If Windows still held the files of its SQLite database for a moment, the Portal stopped and advised restoring a backup, although nothing was damaged. It now waits up to 30 seconds. If the database still can't be read, the message says that nothing was changed and what to check. (#319)
+- Reading a spilled temporary table now preserves TINYINT, SMALLINT, INT and BIGINT widths for typed columns, including writes to Parquet. Older spill data without a specific width still reads as decimal (#320).
+- **`SELECT ... INTO #temp` refuses a protected value, as documented (#321).** It used to accept one, keep it masked, and then fail with an unclear error when the session was saved. It now fails with `PROTECTED_VALUE_TO_DESTINATION`, and a temp table that already existed keeps its rows.
+- **A CTE keeps a protected value instead of replacing it with `********` (#321).** Comparisons inside or after the CTE saw the asterisks, and a write stored them as data. The value now stays protected, so comparisons are right and a write is refused.
+- `EXPECT` rules now run for joins, `ORDER BY` and `GROUP BY` on `#temp` tables when session persistence is off. They were skipped without an error, so failing rows could load (#324).
+- **`SET WHAT_IF ON` no longer runs more statements for real (#329).** A preview cancelled the run named by `KILL JOB`, replayed quarantined rows, saved subscriptions, wrote or deleted theme, template and lineage export files, and registered, refreshed, exported or published datasets. Each statement now checks permissions and inputs, reports what it would do, and changes nothing outside the session.
+- **A run whose host sets no batch size now uses the configured default (#330).** Jobs run inside the Orchestrator service, sandboxed jobs and designer previews used a batch size of 0. With session persistence off, creating a `#temp` table then failed with an unclear `segmentRowCapacity` error.
+- **A temporary table dropped after a checkpoint no longer comes back on `--resume` (#332).** The session file also kept its column names. Each checkpoint now holds only the tables that exist.
+- The Orchestrator (when jobs run inside the service) and the Portal no longer keep every finished run in memory until they restart. A report preview in the Portal now closes the connections it opened.
+- A function called without a required argument, such as `UPPER()` or `SELECT LOWER`, now reports the function by name instead of an internal index error. Aggregates such as `STDEV()`, `STRING_AGG()` and `CORR(n)` say which input they need.
+- **Breaking:** Writing text that is too long for its Oracle column now fails. It used to be cut without an error. (#338)
+- `UPDATE`, `DELETE` and `MERGE` on a MongoDB collection keep its indexes, validation rules and other options. (#341)
+- `UPDATE`, `DELETE` and `MERGE` on Neo4j and MongoDB no longer combine rows that have the same `KEY_COLUMNS` value, or leave out a relationship because of `SKIP_MISSING_ENDPOINTS`. (#341)
+- A statement that needs more memory than it may use no longer changes values or their types when it stores data on disk. For example, 2.5 became 2 in a column that started with a whole number, `REAL` and `FLOAT` values became `DECIMAL`, and `DATETIME2` values lost their last digit. (#344)
+- `GROUP BY` on a `DATETIMEOFFSET` column now returns values with their offset. (#345)
+- `COUNT(DISTINCT …)`, `STRING_AGG` and other aggregates without `GROUP BY` no longer return one row per input row for a temp table that is stored by column. (#346)
+- `EXISTS (SELECT …)`, and a query that fails while it reads a temp table, no longer make the temp table unreadable for later statements. (#349)
+- `MIN` and `MAX` work on a column with numbers and text, where numbers come first, and on `VARBINARY`. They stopped with `Object must be of type String` or a similar error. (#350)
+- Two result columns with the same name no longer both show the value of the first one. `DISTINCT`, `UNION`, `EXCEPT` and `INTERSECT` no longer drop rows because of it. (#351)
+- A CTE column list now renames by position. `WITH q(b, a) AS (SELECT a, b …)` had no effect before. (#351)
+- `SELECT ... INTO` a Snowflake or BigQuery table checks the column names before it empties the table. A refused statement leaves the rows in place. (#352)
+- `c.*` returns the columns of table `c`. Before, it returned the columns and values of the first table in `FROM`. (#353)
+- `QUALIFY` with a window function that is not in the `SELECT` list returned no rows. It now filters correctly, also in a grouped query. (#354)
+- A query with `GROUP BY` and a window function, but no aggregate in the `SELECT` list, no longer skips the `GROUP BY` when it spills to disk. (#355)
+- `INSERT INTO #t (some columns) SELECT …` gives the other columns their `DEFAULT` value, as `VALUES` does. Before, they became `NULL`. A column list in another order than the table also works for temp tables stored by column. (#356)
+- `INSERT INTO csv_file (columns) SELECT …` writes each value under its own header. Before, the column list was ignored, so another order put values under the wrong headers. A name that the header does not have is now an error. (#358)
+- A query that runs in the source database keeps all its clauses. Before, `QUALIFY` was left out on every database, `TOP` on databases that use `LIMIT`, and `LIMIT` on SQL Server and Oracle, so too many rows came back without an error. `TOP` and `LIMIT` are now sent in the form the database has. The engine runs the query if a clause cannot be sent. (#359)
+- `FOREACH` that reads a database in pages keeps the `TOP`, `LIMIT` and `OFFSET` of its query. (#359)
+- `EXPECT` rules are checked in `INSERT ... SELECT` and `FOREACH` when the source is a database. Before, the query ran in the database and the rules were skipped. (#359)
+- An expression over a `GROUP BY` column, such as `SELECT UPPER(name) … GROUP BY name`, returns its value. Before, it returned `NULL`. (#360)
+- `TOTAL` and `LIST_AGG` work with `OVER`. Before, they returned `NULL`. (#360)
+- `GROUP BY` with the alias of a select item also works when the data is spilled to disk. (#360)
+- `ROLLUP`, `CUBE` and `GROUPING SETS` accept the position or the alias of a select item. Before, a position gave one group, and an alias together with its expression gave `NULL` keys. (#360)
+- Queries with thousands of `UNION`, `AND` or `OR` parts work. Before, about 100 `UNION` parts or 1,000 conditions ended the whole process. (#361)
+- A script that is nested too deeply stops with an error, and the process goes on. The limits are 100 nested blocks, 100 nested expressions, 500 arithmetic operators in a row and 100 `EXCEPT` or `INTERSECT` parts. (#361)
+- A subquery that uses a column of the outer query without a table prefix gives each row its own answer. Before, every row got the answer of the first row, so `DELETE FROM #t WHERE EXISTS (SELECT 1 FROM #u WHERE k = id)` could delete rows that did not match. `SELECT`, `UPDATE` and `MERGE` were affected too. (#362)
+- A subquery that reads a CTE defined inside another subquery, or a CTE with the same name in a later query, no longer gets the answer of the first one. (#362)
+- A subquery no longer gives the text values `'1'` and `'1.0'` the same answer. (#362)
+- `TOP` without `ORDER BY` returns the number of rows it names. Before, it returned every row of a `#temp` table, file or subquery. (#363)
+- A recursive CTE with `LIMIT` stops when it has enough rows. (#364)
+- A set operation inside a query for a database runs in the engine when the database could read its parts in another order. (#364)
+- `RANGE` and `GROUPS` frames without rows are empty. Before, they included the current row or the last group. (#367)
+- `RANGE` frames with `CURRENT ROW` follow their bounds for dates, text and several `ORDER BY` columns. Before, the frame was the whole partition. (#367)
+- `SELECT *` with `UNPIVOT` returns each kept column once. Before, it returned a second one named after the table. (#369)
+- `UPDATE` and `MERGE` read the rows as they were before the statement. Before, a subquery on the changed table could see rows that the statement had already changed, and an `UPDATE` of a table stored by column never ended. (#370)
+- Lists such as `(id, a)` and `[1, 2]` compare item by item. Before, any two lists were equal in `=`, `IN`, `CASE` and joins, so a condition on them matched every row, also in `UPDATE` and `DELETE`. `GROUP BY`, `DISTINCT`, `UNION`, `ORDER BY`, `MIN` and `MAX` work on lists too. (#371)
+- A list becomes JSON text, such as `[1,"a"]`, in `CAST`, `CONCAT`, results and files. Before, the text was the name of a .NET type, and XML files held the items without a separator. `CAST(... AS LIST)` reads the text back. (#372)
+- An `UPDATE`, `DELETE` or `MERGE` that fails leaves the temp table as it was. Before, an `UPDATE` that broke a constraint left the table empty. (#373)
+- `SUBSTR` with a negative start counts from the end of the text, as its reference page says. (#374)
+- `REPEAT` and `REPLICATE` return `NULL` when the count is `NULL`. Before, they returned an empty text. (#374)
+- `REGEXP_REPLACE` puts the matched group in place of `\1` to `\9`. Before, it wrote `\1` itself. (#374)
+- `TRANSLATE` uses the first position of a character that is in `find_chars` twice. (#374)
+- **Breaking:** `DECIMAL(p,s)` applies its precision and scale in `CAST`, in variables and in temp-table columns. `CAST('123.456' AS DECIMAL(5,2))` returns 123.46, and a number that is too large is an error. Before, the value was stored unchanged. (#375)
+- **Breaking:** `CAST`, `TRY_CAST` and `CONVERT` cut text and binary values to the length of the type, and apply the digit limit of `INT(n)`. Before, both were ignored. (#375)
+- **Breaking:** a temp table stored by column refuses text that is longer than its `VARCHAR(n)` column, and numbers with more digits than `INT(n)`, as a table stored by row does. (#375)
+- **Breaking:** an unknown type name is an error in `CAST`, `TRY_CAST`, `CONVERT`, `DECLARE` and temp tables. Before, the value was used unchanged, so a misspelt type had no effect. (#375)
+- **Breaking:** a function called with too many or too few arguments is an error that shows how to call it: `UPPER(str) takes 1 argument, and the call has 2.` Before, extra arguments were ignored, so `LTRIM('hello', 'he')` gave `hello`, and a missing argument often gave `NULL`. The editors show the same message as a warning. (#376)
+- The pattern functions such as `REGEXP_LIKE` use their optional arguments, such as the flags, in every host. (#376)
+- `MERGE` matches every source row against the target as it was before the statement. Before, an update of a key column could stop a later source row from matching. (#377)
+- **Breaking:** a function that returns a table, such as `UNNEST` or `STRING_SPLIT`, is an error where a value belongs. Before, the value was the text `ETL_SQL.Data.DataTable`, which could be stored in a table or a file. Use the function in `FROM` or `CROSS APPLY`. (#379)
+- **Breaking:** `INSERT ... VALUES` and `MERGE ... INSERT` into a temp table or file refuse a row with too many or too few values. Before, a surplus value was dropped and a missing one was stored as `NULL`, without an error. (#380)
+- `MERGE ... INSERT` and `BULK INSERT` into a temp table use the `DEFAULT` of the columns that they leave out. (#380)
+- `CREATE TABLE IF NOT EXISTS` keeps an existing temp table. Before, it emptied the table without an error. (#380)
+- `ALTER TABLE ... RENAME COLUMN` on a temp table keeps `NOT NULL` and the other rules of the column, and keys and `CHECK` rules use the new name. Before, no row could be added after the column of a `CHECK` or primary key was renamed. (#380)
+- **Breaking:** `ALTER TABLE ... DROP COLUMN` on a temp table refuses a column that another rule of the table uses. (#380)
+- A column with `DEFAULT 7 NOT NULL` gets the default 7 and refuses `NULL`. Before, it was read as `DEFAULT (7 IS NOT NULL)`, so the default was 1 and the column accepted `NULL`. (#380)
+- **Breaking:** `CREATE TABLE` on a database connection sends keys, `NOT NULL`, `UNIQUE`, `CHECK`, `REFERENCES`, `IDENTITY` and `IF NOT EXISTS`. Before, it dropped them without an error, so the database accepted rows that the script did not allow. A rule that the database does not support is now an error. (#381)
+- **Breaking:** a SQL Server write that includes an `IDENTITY` column stores the given numbers. Before, SQL Server replaced them with its own, without an error. Such a write now needs `ALTER` permission on the table; to let SQL Server create the numbers, leave the column out. (#382)
+- `INSERT INTO #t` with a query that reads `#t` works. Before, the statement never ended, or inserted rows twice. The query sees the rows from before the statement. (#383)
+- A temp table keeps its `PRIMARY KEY`, `UNIQUE`, `CHECK`, `DEFAULT` and foreign keys when a session is resumed. Before, only `NOT NULL` and the types came back, and a table with a `DEFAULT` made it impossible to resume the session. (#384)
+- `--resume` says that a saved session could not be read, instead of that there is none. (#384)
+- **Breaking:** `TO_DATE(text, format)` reads the text in the given format. Before, the format was ignored, so `TO_DATE('03-04-2024', 'DD-MM-YYYY')` gave 4 March. Text that doesn't have the format gives `NULL`, as the reference says. (#385)
+- **Breaking:** `TIMEFROMPARTS` uses its precision: `TIMEFROMPARTS(10, 20, 30, 5, 1)` is 10:20:30.5. Parts that are out of range are an error. (#385)
+- `RAND(seed)` gives the same number for the same seed. Before, the seed was ignored. (#385)
+- **Breaking:** an aggregate over a column of the outer query, in a subquery without `FROM`, is an error. Before, `SELECT (SELECT SUM(p)) FROM #t` gave one row for each row of `#t` instead of the sum. (#386)
+- `IN` with a list literal, such as `WHERE id IN ([1, 3])`, looks at the items of the list, as `IN (@list)` does. Before, it found no rows. (#387)
+- **Breaking:** text functions count an emoji as one character and don't cut it in half. `LEN('😀')` is 1, and `REVERSE('a😀')` is `😀a`. This also applies to positions, `VARCHAR(n)`, the `LENGTH` rule, `_` in `LIKE`, `.` and `[...]` in the `REGEXP` functions, `NGRAMS`, and `LEVENSHTEIN` and the other similarity functions. (#388)
+- `UNICODE('😀')` gives 128512, and `CHAR(128512)` gives the emoji. `CHAR` with a code that has no character is an error. (#388)
+- **Breaking:** `PATINDEX` returns the position of the match. Before, it returned 1 for every match. It also follows `SET CASE_SENSITIVE`. (#390)
+- **Breaking:** `%` and `_` in `LIKE` match line breaks, and a line break at the end of the text counts. (#390)
+- `LIKE` no longer gives up after one second and reports no match. `ESCAPE` with more than one character is an error. (#390)
+- **Breaking:** an unknown function is an error before the statement reads a row. Before, a query on an empty table succeeded, as did a `CASE` branch that no row reached. Statements that use a database connection are not checked in advance. (#391)
+- `GROUPING SETS ((a), (t.a))` returned only NULLs when `a` and `t.a` are the same column. (#392)
+- `GROUPING SETS`, `ROLLUP` and `CUBE` always give the total row for empty input. It was missing when the query had no aggregate, and when the query used the disk. (#392)
+- **Breaking:** `x = ANY([1, 2])` is an error that says to use `IN`. It was always false, because `ANY`, `SOME` and `EVERY` are aggregates that take a condition. (#393)
+- **Breaking:** text without a colon is not a `TIME`. `CAST('11' AS TIME)` gave 11 days and is now an error, and `TRY_CAST` gives NULL. (#394)
+- `CAST` of a `DATETIME` to `TIME` gives its time of day. (#394)
+- **Breaking:** `LIKE`, `CHARINDEX`, `INSTR` and `POSITION` follow `SET CASE_SENSITIVE ON`. Before, they always ignored case. `ILIKE` still always ignores case, and the default does not change. (#395)
+- **Breaking:** `INSERT INTO` a temp table that does not exist is an error that names the table. Before, it created the table, so a misspelt name took the rows without a message. Create the table with `CREATE TABLE` or `SELECT ... INTO`. With `WHAT_IF ON` it is a warning. (#397)
+- **Breaking:** text with only two numbers, such as `2026-05` or `1-2`, cannot be cast to a date or stored in a date column. `CAST` gives an error and `TRY_CAST` gives NULL. Before, the first was 1 May 2026 and the second a day of the current year. Add the missing part, for example `'2026-05' || '-01'`. (#399)
+- `LIKE ... ESCAPE NULL`, and `LPAD` and `RPAD` with a NULL pad text, give NULL. (#399)
+- `MERGE` into a temp table that does not exist names the table in the error. (#399)
+- Closing or reloading a VS Code window stops only the ETL-SQL processes that this window started. Before, it stopped every ETL-SQL process of the user, also a job in a terminal, an Orchestrator and the processes of other VS Code windows. (#400)
+- **Breaking:** `BULK INSERT` into a temp table that does not exist is an error that names the table. Before, it reported the rows as loaded, but every value was lost. Create the table first with `CREATE TABLE`. With `WHAT_IF ON` it is a warning. (#402)
+- A query with `GROUP BY` an expression without an alias and with `ORDER BY`, such as `SELECT YEAR(t), COUNT(*) ... GROUP BY YEAR(t) ORDER BY 1`, no longer fails with `Unknown column` when its groups are stored on disk. (#404)
+- `DATEPART` returned 0 for the documented date parts `WEEK`, `WEEKDAY`, `DAYOFYEAR` and `MILLISECOND`, and `DATENAME` returned the whole date for most parts. **Breaking:** an unknown date part, such as `DATEADD(DAYS, 1, d)`, is an error. Before, the result was 0 or an unchanged date. (#406)
+- `JSON_OBJECT`, `XMLATTRIBUTES` and `XMLFOREST` accept a single name and value, and `XMLELEMENT` accepts attributes. **Breaking:** a name without a value and a `NULL` name are errors. (#407)
+- **Breaking:** `REGEXP_INSTR` uses its option and flags arguments. Before, the option was read as the flags. `REGEXP_MATCHES` and `REGEXP_SPLIT_TO_TABLE` return no rows for `NULL` instead of an error. (#408)
+- **Breaking:** `JSON_MODIFY` with `NULL` removes the key, as its page says. `STRING_ESCAPE` escapes only quotes, backslashes and control characters, and no longer changes letters such as `é`. (#409)
+- `GROUPING(column)` works in `HAVING`, for example to keep only the totals of a `ROLLUP`. It also works in `ORDER BY` when it is not selected. Before, it was an unknown function. (#411)
+- `ORDER BY` in a grouped query accepts an aggregate or a group expression that is not selected, such as `SELECT region FROM #s GROUP BY region ORDER BY MAX(amount) DESC`, also with `ROLLUP`, `CUBE` and `GROUPING SETS`, and in `SELECT ... INTO`. Before, it was an unknown column. (#412)
+- Recorded the owning orchestrator process ID and start time in `child-pids.json` and serialized store updates across processes so concurrent orchestrators in the same folder do not overwrite each other's entries or kill each other's running jobs (#413).
+- Improved `ProcessJobExecutor` failure messages when a job process is terminated externally without returning a result (#413).
+- **Breaking:** `MATCH_RECOGNIZE` reads the quantifiers `{n}`, `{n,}`, `{n,m}` and `{,m}`; it read them as variables. A variable gives rows back when the rest of the pattern does not match. `FIRST`, `LAST` and aggregates in `MEASURES` use all rows of the match or of the variable, and `A.column` is the last row of `A`. `NEXT` and `AFTER MATCH SKIP TO NEXT ROW` work. Pattern symbols and skip options that are not supported are errors. (#414)
+- **Breaking:** `COMPARE DATASETS` reports a change of only upper or lower case. A key that is in one dataset more than once, and an existing diff table with other columns, are errors; rows or values were lost without notice. (#415)
+- **Breaking:** A character that is not part of the language is a syntax error. It was removed, so `SELECT a | b` returned `a` with the name `b`. For bit operations, use `BITOR`, `BITAND`, `BITXOR` and `BITNOT`. (#416)
+- **Breaking:** `DayOfWeek` from `GENERATE CALENDAR` is 7 for Sunday, as documented. It was 0. (#417)
+- **Breaking:** An `EXECUTE portal BEGIN ... END` block with a syntax error is an error, and none of it runs. The statement with the error was skipped without notice, and the others ran. The checks of a configuration promotion and of a tenant bundle report it too. (#418)
+- **Breaking:** `SELECT @a = x FROM t` sets the variable. It compared the values and returned the result, and the variable did not change. More than one row is an error. (#419)
+- **Breaking:** `SELECT x INTO @a` sets a variable that is declared with a type such as `INT`. The variable became a table and could not be used as a value. (#420)
+- **Breaking:** A call of a procedure or function with too many arguments, a missing argument or an unknown parameter name is an error. Extra arguments were ignored, and missing ones were `NULL`. (#421)
+- A query can join a view to another view that reads it. It failed with "Recursive view reference detected". (#422)
+- **Breaking:** A subquery that is used as one value is an error if it returns more than one row or column. The first one was used. (#423)
+- `ROLLBACK` restores a temporary table that is partly on disk. Rows on disk were lost after `TRUNCATE` or `DELETE`, and new rows on disk stayed after `INSERT`. (#424)
+- **Breaking:** `SET` converts the value to the declared type of the variable, as `DECLARE` does. `DECLARE @x INT; SET @x = 2.7` gave 2.7 and now gives 2, and text that is not a number is an error. (#425)
+- **Breaking:** The parameters and results of procedures and functions, and variables that get an `OUTPUT` value, are converted to their declared type. `EXEC p 2.7` gave an `INT` parameter the value 2.7, and `EXEC p 'abc'` gave it the text. Now the first gives 2 and the second is an error. (#426)
+- `SELECT ... FROM a MINUS SELECT ...` is a set operation when nothing is between the table name and `MINUS`. `MINUS` was taken as an alias, so the script ran two queries. (#427)
+- `TOP 0 WITH TIES` returns no rows. It failed with an index error. (#427)
+- An output column with the name of another source column, such as `UPPER(name) AS name`, has its own value next to a window function or `QUALIFY`. It had the value of the source column. (#428)
+- `ORDER BY` uses the output column when a source column has the same name, also for a sort on disk. (#428)
+- `ORDER BY` with a window function works when the select list has none. The rows were not sorted. (#428)
+- `CASE <window function> WHEN ...` calculates the window function. (#428)
+- `SORT_LIST(list, 'DESC')` sorts from high to low. The direction was ignored. A list with integers and decimals can be sorted. (#429)
+- `APPEND_TO_LIST` and `ADD_TO_LIST` with a `NULL` list return a list with one item. They returned `NULL`. (#429)
+- The list functions give an error for a value that is not a list. They returned it unchanged. (#429)
+- `ERROR_NUMBER`, `ERROR_LINE`, `ERROR_SEVERITY` and `ERROR_STATE` return `NULL` outside a `CATCH` block. They returned 0. (#429)
+- `[]` is an empty list in every expression. In a `SELECT` it was read as a column name. (#429)
+- An `INSERT` that fails adds no rows. A part of its rows stayed in the temp table, and a later `ROLLBACK` could fail. (#430)
+- `FOREIGN KEY` works on temp tables. A correct row was refused when the other table had a `PRIMARY KEY`, and a table that refers to itself made the `INSERT` hang. (#430)
+- `CHECK` accepts a row when its condition is unknown because of a `NULL`, as in standard SQL. (#430)
+- `CREATE UNIQUE INDEX` on several columns makes the combination unique. It made each column unique. `DROP INDEX` ends the rule. (#430)
+- `ALTER TABLE ... ADD` gives the `DEFAULT` to the rows that are already there. They got `NULL`. Types such as `DECIMAL(6, 2)` work there. (#430)
+- A second `AT TIME ZONE` converts the result of the first. It was ignored. (#431)
+- `AT TIME ZONE` gives an error for a value that is not a date and time. It returned the value unchanged. (#431)
+- `EXPECT` rules work with the JSON spill format. In a statement with a `UNIQUE` rule, every row passed. The default format was not affected. (#432)
+- `EXPECT EXPR` skips a row when its condition is unknown because of a `NULL`, as the other rules do. (#432)
+- An `ON FAILURE` clause that no column uses is an error. It was ignored. (#432)
+- `AT TIME ZONE` accepts all Windows time zone names on new Linux versions such as Ubuntu 26.04. `India Standard Time` and six others were unknown there. (#434)
+- `GENERATE CALENDAR` always writes English month and day names. They were in the language of the server. (#434)
+- `GENERATE` has all its documented generators: `SEQUENCE` without a start, `RANDOM(12)`, `RANDOM_DATE`, `CHOICE` and `VALUE` wrote their own text into every row. An unknown generator or a wrong argument is now an error. (#435)
+- `@@ROWCOUNT` after `BULK INSERT` no longer counts the rows that `MAXERRORS` skipped. (#436)
+- `XMLTABLE` accepts a `COLUMNS` list, as its reference page says. XML that is not well formed is an error instead of an empty table. (#439)
+- **Breaking:** `WAITFOR DELAY` and `WAITFOR TIME` refuse a value that is not `hh:mm:ss`. `'3'` waited 3 days, and NULL did not wait. (#441)
+- **Breaking:** `WAIT UNTIL` keeps waiting for a `DECIMAL` or `SMALLINT` 0 and for the text `'false'`. The script went on too early. (#441)
+- **Breaking:** `WHILE` runs for a number that is not 0, as `IF` does. The loop never ran. (#441)
+- **Breaking:** `EXPECT SCHEMA` checks `NOT NULL`, and `nullable` in a JSON specification. It fails if a row has NULL in that column. Both were ignored. (#442)
+- **Breaking:** `EXPECT SCHEMA` no longer accepts a `TIME` column as `UNIQUEIDENTIFIER`, or the other way round. (#442)
+- `WATERMARK` no longer skips rows without an error. This happened after a `ROLLBACK`, after an error that `CATCH` handled, with `INITIAL = @variable`, and when another output column had the name of the watermark column. (#443)
+- `WATERMARK` no longer loads the last rows again when a time has more than three decimals, or when the column has an alias. (#443)
+- **Breaking:** A query with `WATERMARK` that can skip or repeat rows is an error, such as one without the watermark column in the select list. See the rules on the reference page. (#443)
+- **Breaking:** `GENERATE_SERIES` no longer returns only a part of a long series. More than 1,000,000 values is an error, and so is a start, stop or step with a fraction, which was rounded before. (#444)
+- **Breaking:** `INSERT`, `BULK INSERT` and `MERGE` no longer lose the value of a column that the target does not have. An unknown column, or one that is named twice, is an error before anything is written. (#445)
+- **Breaking:** A line break inside a quoted CSV field stays in the field; it used to split the row in two. A quote that never closes is an error, and a quote inside a field, such as `5" pipe`, no longer hides the next delimiters. `ROW_DELIMITER` is also used for writing, and an `INSERT` into a file whose last line has no line break starts a new row. (#446)
+- **Breaking:** `BULK INSERT` gives an error for an option or value that it cannot use, such as `LASTROW` or a misspelled `MAPPING`. With `FIRSTROW = 3` or higher it uses the names in line 1, and it no longer loads one column twice when the skipped line has two equal values. (#447)
+- **Breaking:** A file connection gives an error for an option value that it does not know, such as a misspelled `DELIMITER`; it used to read or write the file with another setting. `COMPRESS = TRUE` now also works for `JSON`, `XML` and `EXCEL`, and `DELIMITER = '\t'` is a tab. A character that the `ENCODING` does not have, such as `€` in `ANSI`, is an error; it was written as `?`. (#448)
+- Rows that branches of `PARALLEL` insert at the same time get their own `IDENTITY` numbers; some rows used to get the same number. (#449)
+- **Breaking:** `FOR` and `PARALLEL FOR` give an error for a start, end or step that is NULL or has a fraction, and for a step of 0. A `PARALLEL FOR` without numbers does nothing; it used to stop with an internal error. `CONTINUE` ends one iteration of `PARALLEL FOR`. (#450)
+- **Breaking:** A sum over the branches of `PARALLEL`, such as `SET @t = @t + 1`, is an error; it used to lose the values of the other branches. (#451)
+- **Breaking:** `ASSERT TABLE` fails for texts such as `'007'` and `'7'`, for different binary values, and for times that differ in the fraction of a second. It used to pass. (#452)
+- **Breaking:** `1e3` is the `FLOAT` number 1000. It used to be the number 1 with the column name `e3`. (#453)
+- **Breaking:** `SELECT a 1`, `SELECT a @b` and `SELECT 0b101` are errors. They used to return the first value in a column with the name `1`, `@b` or `b101`, so a missing comma or operator was not found. (#454)
+- **Breaking:** Text such as `1,5` is not a number any more. It was read as 15. A comma can only separate groups of three digits, as in `1,234`. (#455)
+- **Breaking:** `CAST` of a number that is too large for `FLOAT` or `REAL` is an error. It gave infinity. (#456)
+- **Breaking:** `CAST('24:00:00' AS TIME)` is an error. It gave 24 days. `TIME(n)` cuts the fraction to `n` digits. (#457)
+- **Breaking:** A `VARBINARY(n)` column refuses a value of more than `n` bytes. It stored the longer value. (#458)
+- `ROUND`, `ABS`, `FLOOR`, `CEILING`, `MOD`, `TRUNCATE` and `SAFE_DIVIDE` give the right result for a `FLOAT` below 0.0001, and `=` finds it equal to the same number. They gave NULL, 0 or false. Math functions read text the same way on each computer. (#459)
+- The Avro connector writes numbers and dates in a text column the same way on each computer. A German format gave `1,5` for 1.5. (#460)
+- **Breaking:** `CAST` to `DATEONLY`, `TIMESPAN` or `BYTEA` converts the value, as with `DATE`, `TIME` and `VARBINARY`. It returned the value unchanged. (#461)
+- **Breaking:** `MONEY` rounds a value to 4 decimals, as the reference says. It kept all of the decimals. (#462)
+- `MERGE` accepts the name of a table that has no alias, as in `MERGE INTO #a USING #b ON #a.id = #b.id`. (#464)
+- `MERGE` refuses a target and a source with the same name. Before, two equal aliases made every row match, so it could change or delete the wrong rows. (#464)
+- `GROUP BY`, `DISTINCT`, `UNION` and `PARTITION BY` do not merge texts with different spaces at the start or with tabs. (#465)
+- `MERGE` matches every target row whose key is equal, such as `'AB'` and `'ab'`. It skipped some of them, and `WHEN NOT MATCHED BY SOURCE THEN DELETE` deleted those rows. (#466)
+- A division after a whole `FLOAT`, `MONEY` or `DECIMAL` result keeps the fraction. `SUM(money) / 7` was `2` and not `2.857` when the sum was `20`. (#467)
+- `AVG`, `MEDIAN`, `ROUND`, `FLOOR` and `CEILING` of a `DECIMAL`, and `SUM` of numbers stored as text, are `DECIMAL`, so `AVG(i) / 2` keeps the fraction. A whole result has a decimal place: `FLOOR(3.5)` is `3.0`. (#467)
+- A count or a position can be a whole `DECIMAL`. `ROUND(x, 2.0)` rounded to 0 places and `LPAD(s, 3.0)` returned `NULL`. (#467)
+- A condition that uses two tables runs after both are joined, also when the second table is in an `IN` list, a `LIKE` pattern, `IS DISTINCT FROM`, `AT TIME ZONE` or a subquery below `NOT` or `BETWEEN`. The query stopped with `Unknown column`. (#470)
+- `COALESCE`, `ISNULL`, `IFNULL`, `NVL`, `NVL2` and `DECODE` evaluate only the arguments they need, so `COALESCE(63, 1/0)` is 63 and not an error. (#471)
+- Error messages show numbers and dates as the script writes them. On a computer with German settings, `CAST(999.995 AS DECIMAL(5,2))` reported the value as `999,995`. (#472)
+- SQL that ETL-SQL writes back from a script keeps the decimal point on every computer, in `USING SAMPLE`, `MARGINS`, `CREATE ALERT`, `ASSERT JOB` and the `TOLERANCE` of `ASSERT TABLE`. With German settings it wrote `2,5` for `2.5`, which is not valid. (#472)
+- The sample database finds a table when its name has a schema, such as `demo.dbo.Employee`. It used the first table instead. (#472)
+- `ALTER TABLE ... RENAME COLUMN` on a temp table keeps the values of rows on disk. The column was `NULL` in those rows, without an error. This also happened to small tables in a script with section labels, because a label saves the tables to disk. (#477)
+- The values of a dropped column do not come back when a new column gets the same name. (#477)
+- **Breaking:** `ROLLBACK` undoes `ALTER TABLE ... ADD`, `DROP COLUMN` and `RENAME COLUMN` on a temp table. The changed columns stayed. (#477)
+- After `--resume`, a table that `ON FAILURE QUARANTINE TO` made has its rows. It was empty, without an error. (#478)
+- After `--resume`, a temp table still has its indexes, so a `CREATE UNIQUE INDEX` refuses duplicates as before. (#478)
+- After `--resume`, `SELECT COUNT(*)` of a temp table works. It failed with `physical row-count validation failed`. (#478)
+- After `--resume`, `TRUNCATE TABLE` starts the `IDENTITY` numbers again. (#478)
+- A `SELECT` that fails closes its source. If its first rows were already read, a source file stayed locked until the end of the run. (#479)
+- Runtime errors for unknown columns, including CSV projections, now point to the misspelled identifier in the script when its source location is available (#481).
+- The onboarding index now describes the current migration guide without pointing readers to an outdated release (#482).
+- CLI execution errors now say when the script location is unavailable instead of showing line and column zero (#490).
+- A scheduled run that shows as finished has its statements and its other details. For a moment after the end, the log of the run could be empty. (#493)
+- An apostrophe or a parameter marker in a comment does not disturb the parameters of a native SQL block on an ODBC connection. The values could go to the wrong markers. (#494)
+- ODBC connections read a native SQL block with the quoting rules of the database behind the driver, such as `'it\'s'` for MySQL and `$$ ... $$` for PostgreSQL. (#494)
+- A `WITH` value that no marker uses is not sent to an ODBC driver. (#494)
+- A semicolon in a comment, in a quoted name or in a string such as `q'[a;b]'` does not split a native SQL block for Oracle. The block failed, or a part of it ran as a statement. (#495)
+- A comment before a PL/SQL block, such as `-- load` before `BEGIN`, does not break the block, and a comment after the last statement is not sent as a statement. (#495)
+- A native Oracle block can use `WITH` values and a string such as `q'[it's]'` in one statement. The Oracle driver refused it. (#495)
+- `:p0` in a comment or a string of a native Oracle block does not count as a parameter. (#495)
+- A `?` in a native SQL block for SQL Server is not a parameter if it is in a comment that contains another comment. The same is true for Oracle strings such as `nq'[it's ?]'`. Before, the wrong value could be used, or the block failed. (#496)
+- A Cypher relationship without a direction, as in `(a)--(b)`, does not hide the named parameters after it. (#497)
+- `session clear` and `CLEAR SESSION` try again when another program has a file of the session open for a moment, such as a virus scanner. If the file stays in use, the error names it. The command used to stop with a stack trace. (#502)
+- A native `EXECUTE` block accepts procedural code with `END IF;`, `END LOOP;`, `END WHILE;`, `END REPEAT;` and `END FOR;`. The script did not parse before. (#515)
+- Corrected the FLATFILE reference to show the generated column names (`Col1`, `Col2`, …) for headerless delimited files without an explicit schema. (#516)
+- A CTE keeps the types of its columns. Every value became text before, so `i / 4` on an `INT` had a fraction and `WHERE b = 1` on a `BIT` lost rows. (#517)
+- In a grouped query, a window function inside an expression has its value, such as the change to the month before in `SUM(a) - LAG(SUM(a)) OVER (ORDER BY m)`. It was `NULL` before. Its window can use every `GROUP BY` key, and `QUALIFY` compares the value of the column that it names. (#518)
+- `PERCENTILE_CONT` and `PERCENTILE_DISC` without `WITHIN GROUP (ORDER BY ...)` are an error that shows the right form. They returned `NULL` before. (#519)
+- `HAVING` can use an expression of `GROUP BY` with an operator, such as `GROUP BY id % 2 HAVING id % 2 = 1`. It was an unknown column before. It also works with `ROLLUP`, `CUBE` and `GROUPING SETS`. (#520)
+- **Breaking:** `FILTER` on a function that is not an aggregate, such as `LAG` or `UPPER`, is an error. It was ignored before, so the result looked filtered and was not. (#523)
+- `RANK`, `DENSE_RANK`, `PERCENT_RANK` and `CUME_DIST` without `ORDER BY` are an error for every table. Large tables got values without meaning, and empty tables got no error. (#524)
+- Lineage includes functions in simple CASE inputs. Markdown exports combine duplicate observations and show transformation details. Inline column tags appear once in `eng.tags`.
+- UPDATE linting checks declared temp columns and points to the assignment when a column is missing.
+- `eng.lineage` and the Markdown export of lineage show a row for each statement that writes a column in a different way. Before, several statements became one row. (#532)
+- **Breaking:** A query that runs in a connected database keeps `DISTINCT`, `FILTER` and `WITHIN GROUP` of its aggregates. `COUNT(DISTINCT customer)` counted every row before, on SQL Server, PostgreSQL, MySQL, Oracle, Snowflake, BigQuery and ODBC. (#533)
+- **Breaking:** `OUTPUT` is refused when a connected database makes the `UPDATE`, `DELETE` or `MERGE` itself. Before, the change succeeded and the audit table stayed empty without a message. (#537)
+- A `MERGE` between two tables of one SQL Server connection accepts any table names and aliases. Before, only `T` and `S` worked. (#537)
+- A run that crashes while it reads or writes an encrypted file no longer leaves the decrypted copy in the temporary folder for good. The next start of ETL-SQL, the Portal or the Orchestrator removes it. (#539)
+- `COMPRESS FILE` and `COMPRESS DIRECTORY` keep the existing archive when the source doesn't exist. (#539)
+- A program that is killed while it creates the machine key no longer leaves an empty `machine.key` that stops every later start. The error for an incomplete key file now names the file. (#540)
+- SCD2 writes to the target's columns by their real names, so a PostgreSQL table that was created with unquoted names works with the default options. (#588)
+- A PostgreSQL `time` column keeps its seconds and fractions. Reading it used to drop them, so a `MERGE` or `TRANSFORM` also changed rows that it did not update. (#592)
+- `DATEPART`, `DATEDIFF`, `DATEADD`, `DATENAME` and `DATE_TRUNC` on a table of a database that lacks them now run in the engine. They failed because the date part was sent as a column name. On SQL Server, week numbers, weekdays and quarter names now always follow the reference. (#594)
+- `MOBILE_LAYOUT` works on screens up to 768px wide. Its order and columns were ignored there, and the page always had one column in the order of the desktop layout. (#596)
+- `invoke-release.sh` no longer reports a published package as missing by chance. The check could mistake a stopped pipe for a missing file. (#597)
+- **Breaking:** Scheduled jobs save and read `WATERMARK` and `SET_JOB_STATE` values again. Since v0.18.0 these values were lost, so an incremental job loaded all rows in each run. The first run after the upgrade loads all rows once more, and later runs load only new rows. (#605)
+- **Breaking:** A script that is called with `RUN SCRIPT` now uses the saved state of the script that was started. Before, it read its own `.etlstate` file but saved to the file of its caller, so it loaded all rows again. (#605)
+- The saved state is no longer lost if a script ends with `RETURN` or sets it in a `PARALLEL` block. (#605)
+- `EXPORT REPORT` no longer saves the state of the calling script too early. If that script failed later, the next run could skip rows. (#605)
+- In an interactive session, a script no longer saves state that an earlier, failed script set. (#605)
+- A pipeline that is run from the Portal can use its saved state only if the user has `MANAGE` on the pipeline's Orchestrator job, or if the script is the version that the job stores, such as the scheduled version. Otherwise a script that uses the state fails. (#605)
+- **Breaking:** A script that isn't an Orchestrator job fails if its `.etlstate` file can't be read or saved. Before, it only logged a warning, ended as a success and could load the same rows again in each run. (#605)
+- **False table-not-found lint warning on filesystem table functions**: `SchemaValidationRule` now recognizes `TableReference.FunctionCall` (such as `DIRECTORY('inbound')`, `FILE_LIST(...)`, and `REMOTE_FILE_LIST(...)`) and inline `VALUES` table references so valid queries, aliases, and joins no longer report `Table 'DIRECTORY' not found in connection 'eng'` while preserving legitimate missing-table diagnostics.
+- **Filesystem reference documentation accuracy**: Aligned `docs/reference/functions/file-path/file_list.md` and `directory.md` to the implemented 5-column schema (`NAME`, `PATH`, `EXTENSION`, `SIZE`, `LASTMODIFIED`), distinguishing it from the 7-column `DIRECTORY` connector schema, and clarified `DIRECTORY` connector absolute, script-relative, working-directory-relative, and nested `RUN SCRIPT` path resolution in `docs/reference/connectors/services/directory.md`.
+- Preserve all projected columns when a joined subquery returns no rows on the right side of an outer join.
+- Keep client timeouts when using the BigQuery emulator, which rejects the SDK's numeric server timeout field.
+- **Re-running `CREATE CONNECTION db AS SQLITE(DATABASE = ...)` in an interactive session keeps
+  its database.** The second run (a second F5 in VS Code or the TUI) and `CREATE OR ALTER
+  CONNECTION` rebuilt the connection from its `Path`, which the database connectors fill with a
+  label, so SQLite failed with "Format of the initialization string does not conform to
+  specification". They now start from the target the connection was declared with, and a
+  structured connection is rebuilt from its merged options, so changing `DATABASE` retargets it.
+  An option-only `CREATE OR ALTER` (`SQLITE(BUSY_TIMEOUT_MS = 50)`) keeps the existing target.
+  Option values in the re-run also expand `${NAME}` like a first run
+  (`ConnectionDeclarations.cs`, `CreateConnectionStatementHandler.cs`,
+  `ConnectionUpsertTests`, `ConnectionUpsertDatabaseTests`, and Codex's
+  `SqliteConnectionDeclarationTests`).
+- **`ALTER CONNECTION` keeps the connection string of BIGQUERY, MYSQL, ODBC, ORACLE, POSTGRES,
+  SNOWFLAKE and SQLITE connections.** It used the same label as the new connection string
+  (`AlterConnectionStatementHandler.cs`).
+- **Dataset refresh during key rotation**: a dataset refreshed while its at-rest key was being rotated could lose the refreshed data or become unreadable. Every dataset write now creates a new file, and one catalog update switches readers to the new file and its key version together. This also holds when a process stops part way, and when several Portal nodes share a catalog.
+- **Overlapping dataset writes**: a refresh, `CREATE OR ALTER DATASET` or `PUBLISH DATASET` that started before newer data was stored no longer replaces it, brings back a deleted dataset or undoes an edit. The statement reports that the dataset changed and can be run again. Two runs that define the same dataset identically keep the first result, and neither fails.
+- **Secure static `HELP` rendering**: Added `ILogger.WriteStaticDocumentation` and `SecretRedactor.RedactRuntimeSecrets` so static connector option descriptions (`PASSWORD:`, `PRIVATE_KEY_PASSPHRASE:`) are no longer redacted in `HELP` output while runtime secrets and ordinary log redaction remain fully enforced.
+- **`HELP BULK INSERT` mapping**: Preserved compound `Keywords` subtopics in `LanguageHelpRegistry` so both `HELP BULK INSERT` and `HELP BULK` resolve cleanly.
+- **`HELP DIRECTORY`**: Bare `HELP <name>` opens the exact top-level page again (statement, keyword, operation) before the function page, so `HELP DIRECTORY` is directory management and `HELP FUNCTION DIRECTORY` is the table-valued function. `HELP REPORT` opens the report index.
+- **Offered `HELP` commands**: Every candidate command now resolves to its topic. Hyphenated page names such as `SELECT-MODIFIERS` are offered quoted, and a group with no page of its own (`SEND`) offers its sub-topics.
+- **Money Command triggers and placeholders**: The loader rejects triggers that are not a single `$` token and placeholders that are empty, whitespace-only, nested or unbalanced, and `HELP SNIPPETS` says why a user file was skipped.
+- **Documented example**: `HELP CONNECTION PG` was replaced with `HELP CONNECTION SNOW`.
+- Docker workers can start with a read-only capability grant under the current path policy.
+- Corrected the documentation for relative file paths, script log locations, `--log`, `ASSERT JOB` row counts and UTF-8 byte order marks. (#164)
+- Corrected the documented defaults for profiling, spill encryption, spill compression and hash partitions, and the `eng.profile` column names. (#179)
+- The published grammar includes `DELETE DIRECTORY ... WITH (RECURSIVE = ...)` and `DECRYPT FILE ... TO DIRECTORY`, and lists only the options that each archive, encryption and native SQL statement accepts. (#190)
+- The `DELETE DIRECTORY`, `DELETE FILE` and `SYNC DIRECTORY` pages explain what is deleted, remote paths, `IF EXISTS` and `SET WHAT_IF`. (#191)
+- The bundled VS Code walkthrough pipeline and the Quickstart's scripts now run again when you
+  press **F5** a second time in the same file. The editor keeps one session per file, so the
+  second run used to stop with `Connection 'demo' already exists`. They now start with
+  `SET INTERACTIVE_MODE ON;`, as the Academy samples do.
+- **Cancelling a run stops a native `EXECUTE conn BEGIN ... END` block on every connector.** The
+  block handler called `ExecuteRawSql` without the run's cancellation token, and loaded `INTO`
+  without it, unlike `EXEC (...) AT`. The built-in database connectors already stopped, because
+  they fall back to the run's token when none is passed. A connector without that fallback ran
+  the block to the end. The handler now passes the token to both calls
+  (`ExecutePushdownStatementHandler.cs`, `NativeBlockCancellationTests`).
+- **A native block keeps the connection name inside strings and comments.** `EXECUTE ehr BEGIN ... END`
+  removes the ETL-SQL qualifier `ehr.` so `FROM ehr.dbo.T` reaches the database as `FROM dbo.T`, but
+  it also removed it from text: `'see ehr.notes'` arrived as `'see notes'`. It is now removed only
+  in SQL code. Strings, quoted identifiers, comments and the connection's own quoting (`[...]` on
+  SQL Server, `$$...$$` on PostgreSQL, backticks and `#` comments on MySQL, `q'[...]'` on Oracle)
+  reach the database as written (`ParameterUtility.StripQualifier`, `ParameterUtility.DialectOf`,
+  `ExecutePushdownStatementHandler.cs`, `NativeBlockQualifierTests`).
+- **Snowflake and BigQuery blocks accept the documented parameter markers.** `EXECUTE conn WITH (...)`
+  documents `?`, `?1` and `@p0` for every connection, but these two sent the SQL untranslated.
+  Snowflake bound its values as `"0"`, `"1"`, one off from its own one-based positions, and BigQuery
+  bound `@p0`, `@p1`, so a block written with `?` failed. Snowflake markers now become positional
+  `?` with one binding per marker, numbered from `"1"` (a reused `?1` binds its value again), and
+  BigQuery markers `@p0`, `@p1`. A marker inside a string, quoted identifier or comment is text, and
+  so is one in Snowflake's `$$` bodies and `//` comments, or in BigQuery's backtick identifiers,
+  `#` comments and triple-quoted strings. The reference notes that BigQuery types a `NULL` value
+  as `STRING` (`ParameterUtility.ProcessParameters` takes a marker format,
+  `SnowflakeDataSource.PrepareRawSql`, `BigQueryDataSource.PrepareRawSql`,
+  `WarehouseMarkerContractTests`, `ParameterUtilityTests`).
+- **A BigQuery retry no longer runs a query twice.** A transient error (HTTP 408, 429, 500, 503 or a
+  timeout) retried the whole query. When BigQuery had already accepted the job and only the
+  response was lost, the retry submitted a second job, so a `MERGE`, `UPDATE` or `INSERT` could
+  change the rows twice. Each query now gets one job ID before the first attempt. A retry that finds
+  the job already exists (409) reads that job instead of starting another one. Waiting for results
+  retries on its own, without resubmitting (`BigQueryDataSource.RunQueryAsync`,
+  `BigQueryJobRetryTests`).
+- **`EXECUTE conn INTO #t BEGIN ... END` captures the last result-producing rowset.** SQLite read
+  only the first rowset, so `SELECT 11; SELECT 22;` captured 11. Oracle loaded every statement's
+  rows under the first statement's columns. SQL Server and ODBC dropped an empty rowset after the
+  first, so `INTO` kept an earlier result instead of the empty one. Now the last statement that
+  returns columns wins, empty or not; statements without a rowset (`INSERT`, DDL) never replace
+  it; and a block whose statements return no rowset at all keeps its row-count result. A failure
+  later in the block still leaves `#t` as it was (`SqliteDataSource.cs`, `OracleDataSource.cs`,
+  `SqlServerDataSource.cs`, `OdbcDataSource.cs`, `ExecutePushdownStatementHandler.cs`,
+  `SqliteExecuteCaptureTests`, and `ExecuteCaptureContractTests` on PostgreSQL, SQL Server,
+  Oracle and MySQL).
+- **A SQL Server or ODBC rowset of exactly 10,000 rows no longer absorbs the next rowset.** Its
+  index advanced only when a final partial batch was sent, so the following rowset joined it.
+- **`EXEC (...) AT conn` counts rowsets, not 10,000-row batches.** `@@RESULTSETS` counted each
+  batch of a large rowset as a result set, and `LastResult` held only the final batch
+  (`ExecStatementHandler.cs`).
+- **`EXECUTE ... WITH` binds `?` and `?1`, `?2` on SQLite.** Only the compiler's `@p0` names
+  bound: `SELECT ? + ?` failed with "Must add values for the following parameters: , " and
+  `?2 - ?1` with "... ?1, ?2". Sequential, indexed, repeated, out-of-order and multi-digit
+  markers now bind natively (`SqliteDataSource.cs` and `SqliteExecuteParameterTests`).
+- **Parameter markers are no longer replaced inside native text.** With `WITH` values supplied,
+  PostgreSQL returned `SELECT '?'` as `'@p0'`, and every connector rewrote `?` inside string
+  literals, quoted identifiers, comments and PostgreSQL dollar-quoted bodies. The translator now
+  reads the SQL lexically per dialect and leaves PostgreSQL's `?|`, `?&`, `@?`, `?-` and `?#`
+  operators alone. `?0` and a marker past the last `WITH` value fail with an error that names the
+  marker (`ParameterUtility.cs`, `ParameterMarkerTranslationTests`, and
+  `ExecuteParameterContractTests` on PostgreSQL, SQL Server, Oracle and MySQL).
+- **Oracle numbers bare `?` across the statements of a block.** Each statement restarted at
+  `:p0`, so the second statement's `?` took the first value; and every value was bound to every
+  statement. Markers are translated over the whole block, and each statement binds only the
+  values it names (`OracleDataSource.cs`).
+- **ODBC binds `?1`, `?2` and repeated markers.** They reached the driver as text; they now bind
+  in position like the compiler's `@p0` names (`OdbcDataSource.BindPositionally`).
+- **`RUN SCRIPT`, the TUI editor, `REFRESH DATASET` and local `EXEC (...)` send an
+  `EXECUTE ... BEGIN ... END` body exactly as written.** They parsed without the script text, so
+  the body was rebuilt from ETL-SQL tokens: comments were dropped and `[what?]` lost its
+  brackets, so its `?` became a parameter (`RunScriptStatementHandler.cs`, `ConsoleEditor.cs`,
+  `RefreshDatasetStatementHandler.cs`, and `ExecStatementHandler.cs`).
+- **`EXECUTE 'child.etlsql'` sends a child's native blocks as written**, as `RUN SCRIPT` already
+  does: it parsed the child without its source, so a block was rebuilt from ETL-SQL tokens
+  (`ExecuteStatementHandler.cs`).
+- **`@pN` past the last `WITH` value, and an index too large to read, are errors that name the
+  marker,** like `?N`. A `?` after an escaped `]]` inside a bracketed identifier stays text. Found
+  by Codex's `ParameterUtilityTests` while merging (`ParameterUtility.cs`).
+- **Bare `THROW;` in `CATCH` re-raises the caught error (#163).** It raised `An explicit error was
+  thrown.` with number 50000, losing the caught message, number and state. Every statement clears
+  the last-error record used for `@@ERROR`, including the `THROW` itself, so the re-throw never saw
+  the error. `THROW;` now re-raises the error the enclosing `CATCH` block is handling, the same one
+  `ERROR_MESSAGE()` and `ERROR_NUMBER()` return, including from a nested `CATCH`. A `THROW;` outside
+  `CATCH` is unchanged. The zero-failure quarantine part of #163 is not included.
+- **A `#temp` quarantine target exists even when no row fails (#163).** `ON FAILURE QUARANTINE TO #q`
+  created `#q` only when it captured a row, so a later `SELECT … FROM #q`, as in the documented
+  `HANDLING = SCRIPT` examples, failed with `Unknown source '#q'` on clean data. The statement now
+  creates `#q` empty, with the columns a captured row would have given it. An existing `#temp` target
+  is left as it is and is never truncated or replaced. A dry run creates nothing. Durable targets are
+  unchanged: they are written only when a row is captured. A statement that reads no input rows
+  still creates `#q` when it reads one table or subquery without a join, grouping, aggregate or
+  window function, taking the source's columns. Otherwise its columns are unknown without a row,
+  and `#q` is not created. The data-quality rules reference lists which statements qualify.
+- **Parquet reads normalize connector-native values at the boundary (#176).** Parquet.Net 6
+  returned `ReadOnlyMemory<char>` and `ReadOnlyMemory<byte>` values from nullable columns, which
+  caused uncast Parquet strings to mis-group in `GROUP BY`, drop rows in `ExternalJoinEngine`,
+  serialize as JSON character arrays under `ExternalSortEngine`, and fail Arrow `#temp` spill and
+  session persistence. `ParquetDataSource` now disposes `RawColumnData`, normalizes supported
+  Parquet scalar types to engine-supported CLR values (`string`, `byte[]`, lossless integer/time
+  widening), reads decimals via `UseBigDecimal = true` with exact 96-bit / 28-scale conversion, and
+  rejects out-of-range decimals, `INTERVAL` columns, and nested/repeated columns with an explicit
+  `ExecutionException` (`ParquetDataSource.cs`, `ParquetBoundaryNormalizationTests`,
+  `docs/reference/connectors/files/parquet.md`).
+- **The spill settings reference no longer lists settings that do not exist (#177).** `SET SORT_SPILL_THRESHOLD`
+  and `SET SPILL_FORMAT` were documented but rejected by the parser, and `Engine.SortSpillThreshold` was
+  suggested in appsettings.json although nothing reads it.
+  - **What changed:** a sort writes a chunk to disk when the chunk reaches `EXTERNAL_SORT_CHUNK_SIZE` rows
+    (`Engine:ExternalSortChunkSize`) or the memory budget, and the pages now point there. The spill format is
+    the administrator setting `Security:SpillFormat` (`Arrow`, the default, or `Json`); scripts cannot change
+    it, and `AUTO` and `PARQUET` were never accepted values.
+  - **Compatibility:** documentation only; spill behaviour and settings are unchanged.
+- **`ERROR_LINE()` in `CATCH` reports the failing line (#180).** It returned `0` for an explicit
+  `THROW` and for runtime errors. The failing statement recorded its line, but each enclosing block
+  the error passed through overwrote that record with its own line, and a block's line is `0`. The
+  innermost failing statement's record is now kept, so `ERROR_LINE()` returns the line of the
+  statement that failed at any nesting depth, and a bare `THROW;` carries that line to an outer
+  `CATCH`. The other two #180 items (linter warnings on `INSERT INTO #t (cols)` and markup in
+  external-join logs) are not part of this change.
+- **No false column warnings on `INSERT INTO #temp (columns)` (#180).** The linter warned
+  `Column 'a' not found in target table '#t'` for every listed column of a temp table, even when
+  `CREATE TABLE #t` declared it, in `etl-sql` lint output and the `LINT` statement. Declared columns now
+  pass and an undeclared one still warns. A temp table whose columns the script does not declare (for
+  example one built by `SELECT … INTO`) is not checked, as columns read from it are not. The editor was
+  not affected.
+- **Engine spill messages no longer print raw markup (#180).** Messages such as
+  `HYPER-SCALE: Right side (N rows) exceeds threshold. Using ExternalJoinEngine.` appeared wrapped in
+  literal `[yellow]…[/]` tags in console output and logs. They are now plain text shown in the intended
+  color, for joins, window functions, PIVOT and fuzzy joins.
+- **A missing or unreadable source file is an error, not an empty table (#181).** FLATFILE, JSON,
+  PARQUET, XML and EXCEL read a missing file, or a directory given as the path, as zero rows and
+  succeeded. Explicit column lists then invented the schema, so `EXPECT SCHEMA` passed and `TRY/CATCH`
+  saw nothing. All six file connectors (AVRO included) now raise an ordinary, catchable error naming
+  the file: "File 'x.csv' was not found." or "'x' is a directory, not a file."
+- **An empty source keeps its columns, and names are checked as on a populated one (#181).** A file
+  with no rows is still a valid table, and where it has a schema the schema is kept, so `SELECT *` sees
+  it: a header-only CSV, a CSV with a template or an inline header, a zero-row Parquet file, an Avro
+  file with no records and an Excel sheet with only a header row. In a `SELECT` or `SELECT … INTO` that reads only files and
+  temporary tables (by connection name or as `<conn>.FILE`), a column name the source does not have
+  now fails whether or not the source has rows, and an output alias such as `zz AS zz` does not hide
+  it. `INSERT … SELECT`, `UNION`, CTEs and subqueries in `FROM` check names only when a row is read. A source with no schema has no columns, and any
+  named column fails: a zero-byte or header-less CSV with no rows, a `[]` JSON file and an XML file
+  with no rows.
+- **A failed source never empties the destination (#181).** `SELECT … INTO`, `INSERT`, `MERGE`,
+  `DELETE` and `UPDATE` that read a missing, directory or locked file fail before the destination is
+  touched. `SELECT … INTO` a FLATFILE or JSON destination now replaces the file through its staging
+  file without emptying it first, so a source that fails mid-read leaves the existing file as it was.
+  The replacement has the query's columns, whatever columns the old file had. A `SELECT … INTO #t`
+  that fails no longer leaves an empty `#t` behind for a later `EXPECT SCHEMA` to pass on.
+- **`UPDATE`, `DELETE` and `MERGE` against a missing file fail (#181).** They succeeded and left an
+  empty file behind (`MERGE` wrote blank lines and lost its rows). `INSERT` and `SELECT … INTO` still
+  create a missing destination.
+- **`TRUNCATE TABLE` leaves a valid empty file (#181).** On a FLATFILE it keeps the header. On a
+  PARQUET connection it leaves a Parquet file with the same schema and no rows, so a later read returns
+  the columns and a later `INSERT` appends to them. Both used to delete the file, which would now read
+  as missing. A PARQUET file whose schema cannot be read is not truncated: the statement fails and the
+  file is kept. `DELETE FILE` still removes the file, and reading it afterwards is an error until the
+  connection is pointed at another file.
+- **File connectors reject options they do not honor (#181).** A misspelt or invented option such as
+  `HEADDER` or `ALLOW_MISSING` was accepted and silently ignored. Every option the connection ends up
+  with is checked: options written in `CREATE CONNECTION` (also under WHAT_IF) or `ALTER CONNECTION`,
+  options `CREATE OR ALTER CONNECTION` carries over (including from a connection of another type) and
+  options a `SHARED:` catalog entry supplies. The error lists the supported options.
+- **`gen-script` keeps the spec's duplicate policy, destination file and header setting (#182).**
+  - **Duplicate policy:** `duplicate_policy: "first_wins"` or `"last_wins"` now generates `TRANSFORM … USING DEDUPLICATE` on the primary keys (`KEEP = 'FIRST'`/`'LAST'`, arrival order). It no longer generates `EXPECT … UNIQUE`, which wrote every duplicate under `warn` or dropped whole duplicate groups under `quarantine`. `allow` no longer adds `UNIQUE`. `reject` and no policy keep it. A dedup policy without a key column produces a warning comment instead of a silent substitution.
+  - **Destination file:** without a `naming_pattern`, a destination `path` is now the output file, with or without an extension, so `out/claims` and `out/data.v2` are both files. Before, every such path became a directory, and the file inside it got the default name `<pipeline_name>_output.<ext>`. With a `naming_pattern`, the path is still the directory, even when its name contains a dot.
+  - **Compatibility:** a spec with no `naming_pattern` whose `path` named a directory now writes a file of that name. A `path` that ends in `/` or `\` with no `naming_pattern` is now rejected, because it names a directory and no file. Add a `naming_pattern` to keep writing into a directory. No default file name is invented any more.
+  - **Header:** `has_header` now generates `HEADER = ON|OFF`, which `FLATFILE` honours. Before, it generated `HAS_HEADER`, which was ignored.
+- **`gen-script` output no longer trips ETL-SQL's own linter, and uses documented `FLATFILE` syntax (#183).**
+  - The output step lists the schema columns instead of `SELECT *`.
+  - `FORMAT = 'CSV'`/`'TSV'`/`'PIPE'` becomes `FORMAT = 'DELIMITED'` with a named `DELIMITER` (`COMMA`, `TAB`, `PIPE`). TSV output used to be written comma-separated, because `DELIMITER = '\t'` is two characters, not a tab.
+  - The commented extract template has no trailing comma, and it reads columns by `column_name` when the spec gives no `source_name`. Before, it read them as `raw_<column>`.
+- **The `UnusedConnection` lint rule counts a connection used inside another connection's options, such as `PATH = target_dir + '/file.csv'` (#183).** Before, it reported a false "never used" warning.
+- **PDF and Markdown exports show a CARD's mapped column (#184).** The PDF export printed the
+  source's first column for every card and ignored `MAPPINGS (VALUE = …)`, so a report with several
+  cards on one dataset showed the same number on each. The PDF and Markdown exports now share one
+  resolver that follows the browser view: the mapped `VALUE` column, with `LABEL`, `FORMAT`,
+  `PREFIX`, `SUFFIX`, `ABBREVIATE`, `DELTA`, `DELTA_LABEL`, `SHOW_GOAL` and `SHOW_PERCENT_OF_GOAL`.
+  `LABEL` is a caption column or the caption text itself, such as `LABEL = 'Total Orders'`.
+  When `VALUE`, `DELTA` or `GOAL` names a column the source does not have, the card shows
+  an error naming the column and listing the source's columns. Before, Markdown showed the first
+  column in its place. The other visuals still render and the export still succeeds, as for any
+  visual error, and the PDF export logs the error as a warning. The browser view and the terminal
+  renderer are unchanged; see the CARD reference.
+- **PDF and Markdown TABLE exports keep every decimal place (#185).** Both exports rounded every
+  non-integer cell to at most two places and dropped trailing zeros, so `19.9950` became `20` and
+  `10.50` became `10.5`. Numeric-looking text columns were rounded too, and a column's `FORMAT`
+  (`'N4'`, `'F4'`, `'G'`) was ignored. A column without `FORMAT` now shows the stored value, as the
+  CSV export does. A column with `FORMAT` is formatted with it (en-US, as in the browser). Reports
+  that relied on the two-place rounding to shorten long computed values can add `FORMAT 'N2'`.
+- **`EXPORT REPORT` exports `PAGINATED` pages with their data (#186).** The export built the report
+  the way the screen does, where a paginated page waits for the reader to click Run. Its visuals
+  were left without data. `FORMAT PDF` then failed on any `BAR`, `LINE` or `PIE` chart with "cannot
+  be rendered without a PlotPlan". Tables, cards and the `CSV` and `MARKDOWN` exports of those
+  pages came out empty instead of failing. Every page is now fetched before the file is
+  written.
+- **`init` scaffolds a starter script that runs (#196).** The generated `hello.etlsql` named its
+  connection `sample`, a reserved word, so it failed to parse. It now uses `demo`, runs, and returns
+  five rows from the built-in `MOCKDB` `Users` table. The next-steps text points at the shipped
+  getting-started guide instead of a `Docs/User_Manual.md` that does not exist.
+- **Connector reference pages no longer document a `COPY INTO` statement (#197).** Ten database connector
+  pages described `COPY INTO ... APPEND=FALSE` as ETL-SQL syntax, but ETL-SQL parses `COPY` only as
+  `COPY FILE` and `COPY DIRECTORY`, so following them failed at parse time.
+  - **What changed:** the write-path notes now describe the same connector behaviour under the statements
+    that exist. To reload a table, run `TRUNCATE TABLE` and then `INSERT INTO`. A database's own
+    `COPY INTO` (for example Snowflake's) is still documented where it runs inside `EXECUTE`.
+  - **Compatibility:** documentation only; no statement was added or removed.
+- **`CAST` and `TRY_CAST` enforce the integer types' ranges (#233).** `CAST(300 AS TINYINT)`,
+  `CAST(2147483648 AS INT)` and a `BIGINT` beyond the 64-bit range returned the value unchanged, and
+  `TRY_CAST` did not return `NULL` for them, although the data types reference gives each type's range.
+  - **What changed:** after the fraction is dropped toward zero (unchanged), a value outside the
+    target's range is a conversion failure. `CAST` raises an error naming the range, and `TRY_CAST`
+    returns `NULL`. A temporary-table column declared with an integer type converts the same way, so
+    inserting a value outside its range fails, and a `CASTABLE AS` data-quality rule agrees with `CAST`.
+  - **Compatibility:** scripts that cast or insert out-of-range values now fail (or get `NULL` from
+    `TRY_CAST`). In-range values, fractions, text, `NULL` and invalid input behave as before. The result is
+    still an exact number without its own integer type (#233 stays open for that).
+- **An integer `CAST` or `TRY_CAST` keeps the requested integer type (#233).** `CAST(5 AS INT)` was an
+  exact decimal with no integer type, so `SELECT CAST(x AS INT) … INTO` a Parquet file wrote a `Decimal`
+  column where the script asked for an integer.
+  - **What changed:** `TINYINT`, `SMALLINT`, `INT`/`INTEGER` and `BIGINT` results are 8-bit unsigned,
+    16-, 32- and 64-bit integers. This applies to `CAST`, `TRY_CAST` and a temporary-table column
+    declared with one of these types. A new Parquet file stores each integer column at that width (`INT`
+    as `INT32`, and so on) instead of `INT64` for every integer and `DECIMAL` for a cast result.
+    Appending to an existing file accepts 32-, 16- and 8-bit integer columns and range-checks each value.
+  - **Unchanged:** arithmetic, comparison, grouping, joins, `DISTINCT`/`UNION` and text output give the
+    same results. `CAST(2147483647 AS INT) + 1` is `2147483648`, and `CAST(7 AS INT) / CAST(2 AS INT)`
+    is `3`.
+  - **Compatibility:** a new Parquet file written from 32-bit integer data (an `INT` cast, or a 32-bit integer
+    column read from a source) now has an `INT32` column instead of `INT64`. A reader that requires
+    `INT64` must accept `INT32`, or the script can cast to `BIGINT`.
+- **`AVG` no longer drops the fraction for integer input (#233).** The AVG reference says it never applies
+  integer division, but the row engine truncated the average when every input was a CLR integer, for
+  example an integer column read from a database: `AVG` of `1` and `0` was `0` instead of `0.5`.
+  `AVG` and `AVG(DISTINCT …)` now return the exact average for every input type. A `DISTINCT` inside
+  `COUNT`, `SUM`, `AVG` and the other aggregates now counts an integer and a decimal of the same value
+  (`5` and `5.0`) once, as `GROUP BY`, `SELECT DISTINCT` and `UNION` already did.
+- **Every statement that overwrites a FLATFILE or JSON file keeps the old file until the new one is
+  complete (#234).** `GENERATE`, `GENERATE CALENDAR`, `COMPARE DATASETS … INTO`, `TRANSFORM` and
+  `EXEC`/`EXECUTE … INTO` (including remote blocks) now replace these files the way `SELECT INTO`
+  already did: the result is written to a staging file and published after the last row.
+  A failure or cancellation while the result is being produced or written leaves the previous file as it
+  was. These statements used to empty the file first and then write it batch by batch, so a `TRANSFORM`
+  cancelled part way, or a `COMPARE DATASETS` whose source failed after some diff rows were written, left
+  it empty or partly written. An empty result still replaces the file with one that has the result's
+  columns.
+- **`COMPARE DATASETS` checks its source and baseline files before touching the target (#234).** A
+  missing or unreadable file now fails with the file's own error before the target is emptied, for every
+  kind of target, including temp tables. It used to empty the target first and report the missing file as
+  a missing key column. (`TRANSFORM` already read its whole source before touching the target.)
+- **`SET WHAT_IF ON` no longer changes the destination of `SELECT INTO`, `GENERATE`, `GENERATE CALENDAR`
+  or `COMPARE DATASETS … INTO` (#234).** These statements emptied and wrote their destination (files
+  and temp tables) during a preview. They now run their checks, report the replacement they would make,
+  and leave the destination as it was; a temp table that did not exist is not created. A preview of a
+  later statement that reads such a temp table now sees it as it was before the preview.
+- **`SELECT … INTO` a database table inside `BEGIN TRANSACTION` commits instead of timing out (#234).**
+  On PostgreSQL and SQL Server the connector emptied the table on the transaction's connection, then read
+  the table's columns on a second connection. That read waited on the transaction's own lock until the
+  command timed out after 30 seconds, so the documented `BEGIN TRY` / `BEGIN TRANSACTION` / `ROLLBACK` in
+  `CATCH` pattern never committed, and a failing load reached `CATCH` with the timeout instead of its real
+  error. Reads of columns, tables and views now use the transaction's connection on PostgreSQL, SQL Server
+  and MySQL. On PostgreSQL a failed read no longer aborts the transaction.
+- **A PostgreSQL load that fails part way reports its own error (#234).** When the source failed during a
+  `COPY`, cleaning up the `COPY` raised "The COPY operation has already ended", and that replaced the
+  original error in `ERROR_MESSAGE()` and in the run's output.
+- **A join on `#temp` tables no longer fails when a `TIME` key meets a date or text key (#235).**
+  An unordered join such as `SELECT t.id, s.id FROM #t t JOIN #s s ON t.start_time = s.punched_at`,
+  where both tables use the default columnar `#temp` storage, stopped with "Native join key
+  physical types must match." It now runs as an ordinary join and returns the same rows as it does
+  with an `ORDER BY` or on row-stored tables. A `TIME` joined to a `TIME` still uses the faster
+  columnar path.
+- **A `TIME` join with text or dates gives the same rows in every join strategy (#235).** A `TIME`
+  value from zero up to 24 hours compares with time-of-day text such as `'10:30:00'` and with dates as
+  that time on a date. A hash join keyed it as a duration instead, so `JOIN … ON t.start_time = s.text`
+  found the rows in a small join and none once the join used a hash table or spilled to disk.
+  - **What changed:** each statement now reads its date once, when it starts. Filters, nested-loop,
+    hash, merge and spilled joins, and parallel workers all use that date, even when midnight passes
+    while the statement runs.
+  - **Compatibility:** nothing changes for a statement that does not run across midnight. A
+    statement that does now compares against its start date throughout. Two `TIME` values still
+    compare by duration alone, and negative or 24-hour-plus values still equal no date or text.
+    Only text with no date part takes the statement's date: ISO text such as
+    `'2026-02-05T12:00:00'` keeps its own date (#243).
+- **`TIME` values order by duration (#235).** `ORDER BY` on a `TIME` column put zero and positive
+  values under 24 hours before every negative value, and ordered negative or 24-hour-plus values as
+  text, so `-01:00:00.5` sorted before `-02:00:00`. In-memory sorts, Arrow and JSON spill gave the same
+  wrong order.
+  - **What changed:** two `TIME` values compare by their exact signed length, with no rounding or
+    clamping, even at the largest durations. `ORDER BY`, window ordering, `MIN`, `MAX`, `<`, `>`,
+    `BETWEEN`, `=`, `IN`, `DISTINCT`, `GROUP BY` and joins all use that order, also when a join or
+    `DISTINCT` spills to disk, where a `TIME` value used to come back as text.
+  - **Against dates and text:** a `TIME` value from zero up to 24 hours still compares with text such
+    as `'10:30:00'` and with dates as that time today. A negative `TIME` value comes before every date
+    and a 24-hour-plus value after every date, whatever today's date is, and neither is ever equal to
+    a date.
+  - **Text stays text:** text such as `'-02:00:00'` or `'1.02:00:00'` is not a time of day, so it
+    compares as text and is never equal to a `TIME` value. Write `CAST('-02:00:00' AS TIME)` to compare
+    it as a duration.
+  - **Compatibility:** results change only where `TIME` values are negative or at least 24 hours.
+    Time-of-day values sort and compare as before.
+- **`SELECT … INTO` an `EXCEL` or `AVRO` file replaces it.** It used to fail with "TRUNCATE is not supported", and so did `GENERATE`, `GENERATE CALENDAR`, `COMPARE DATASETS … INTO`, `TRANSFORM` and `EXEC … INTO` to these destinations. The new file is published only after the last row, so a source that fails part way, or a cancelled run, leaves the previous file unchanged. An `EXCEL` destination replaces only its own worksheet unless `OVERWRITE_WORKBOOK = ON`. (#254)
+- **Window functions on temp tables no longer return NULL (#255).** In a run without a persistent
+  session, a `SELECT` from a `#temp` table that computed a window function (`ROW_NUMBER`, `RANK`,
+  `SUM(...) OVER (...)` and others) returned NULL in that column for every row, with no error, unless the
+  statement also had an outer `ORDER BY`, a join, grouping or `DISTINCT`. The same applied to
+  `SELECT … INTO` from such a query, after a spill too. These statements now compute the window, as they
+  already did for tables in persistent sessions and for regular tables. `EXPLAIN` no longer lists the
+  columnar projection path for them.
+- **A join on a `VARBINARY` key works between two temporary tables (#256).** With both sides default
+  (columnar) temporary tables, `INNER`, `LEFT`, `LEFT SEMI` and `LEFT ANTI` joins whose only key was a
+  `VARBINARY` column, and `SELECT … INTO` from them, failed with "Physical join key type 'Byte[]' is not
+  supported". They now return the same rows as the row-store path: binary keys match by content, and a
+  `NULL` key matches nothing.
+- **A cancelled run rolls back its open transaction (#257).** Cancelling a run inside
+  `BEGIN TRANSACTION` used to leave the database transaction open: on PostgreSQL the session stayed
+  "idle in transaction" holding the destination's lock until the process exited, so in a REPL, Studio,
+  `serve` or worker session other readers blocked. The run now rolls back on every connection the
+  transaction used, restores temporary tables and variables, and resets `@@TRANCOUNT` to 0. A connection
+  that fails to roll back no longer stops the others; the failure is reported with its name.
+- **`EXEC` and `RUN SCRIPT` no longer end their caller's transaction (#257).** A script run with
+  `EXEC (...)` or `RUN SCRIPT` inside `BEGIN TRANSACTION` rolled back the caller's transaction when it
+  returned, so the caller's later `COMMIT` committed nothing. Cancelling the caller now also stops a
+  script it is running; before, cancellation did not reach statements inside `EXEC` or `RUN SCRIPT`.
+- **Rolling back after a cancelled run works (#257).** The REPL's rollback command and session reset
+  failed right away after a cancelled run instead of rolling back.
+- **A failed or cancelled `SELECT … INTO` a PostgreSQL table reports its cause (#258).** Outside a
+  transaction, when the source failed part way or the run was cancelled, the statement reported
+  `ObjectDisposedException` from cleaning up the `COPY`, not the source's error or the cancellation. The
+  cleanup failure is now logged and the real cause is reported. The table is still left empty or
+  partly written (see #234).
+- Snowflake `TIMESTAMP_TZ` values with part-hour offsets such as `+05:30` keep the full offset, and timestamps before 1970 with fractional seconds are read correctly. Both fixes come from the driver.
+- Request lines in the Portal and Orchestrator application logs had their fields in the wrong order, and
+  structured properties carried the wrong names.
+- **Completion offers every registered function.** The editor's completion list came from a fixed
+  list of function names, so 32 functions the engine registers, among them `IIF`, `DATEADD`,
+  `NOW`, `CONCAT_WS` and `SPLIT_PART`, were never suggested. Completion now also offers the names
+  the host's function registry holds, in the VS Code extension, Portal and desktop Studio.
+- **Unreadable VS Code formatting settings are reported.** When an `etlsql.format` setting could not
+  be converted (for example `indentSize: "abc"`), the language server dropped every client setting
+  without a word. It still formats with the fallback options, and now logs a warning that names the
+  problem.
+- `DROP JOB IF EXISTS` reports a delete that failed. It used to report success, because `IF EXISTS` hid every error and not only a missing job.
+- **MATRIX totals keep every digit.** A MATRIX cell, group or grand total of 1,234,567.50 showed as
+  `1.23457E+06` in the browser and the static PDF, and an average was rounded to six significant
+  digits. Totals are now added up in decimal and printed in full, the way TABLE grand totals are
+  (`MatrixPivotBuilder`, `MatrixPivotBuilderTests.Build_LargeTotals_KeepEveryDigit`,
+  `PaginatedPdfExportTests.AMatrixTotal_PrintsEveryDigit`).
+  A number outside decimal's range is totaled in double instead of being read as 0, and sorting
+  columns by total (`AXIS_SORT = DESC`) no longer fails on such values
+  (`MatrixPivotBuilderTests.Build_NumbersPastDecimalRange_AreTotaledNotDropped`).
+- **MATRIX row totals and subtotals print in the static PDF.** With `ROW_TOTAL = ON` the browser
+  adds a Total column, and with `SUBTOTALS = ON` a "<group> Total" row after each row group, but the
+  static PDF printed neither: the pivot carried only the two settings, and the browser computed the
+  numbers itself. The PDF now computes them the same way, with one Total column per value, and adds
+  the row total to the grand-total row (`MatrixPivotBuilder.CombineCells`, `PdfExporter.MatrixAsTable`,
+  `MatrixPdfTableTests`, `PaginatedPdfExportTests.AMatrixWithRowTotalsAndSubtotals_PrintsThem`).
+- **Native `EXECUTE` blocks accept the database's own quoting.** ETL-SQL lexed the body as
+  ETL-SQL before running anything, so PostgreSQL `E'it\'s'`, MySQL `'it\'s'` and a quote inside
+  Oracle `q'[it's]'` failed with "Unterminated string". The lexer now finds the block's `END`
+  the way the database quotes text (`$$`, `E''`, `q''`, backslash escapes, `#` comments, and
+  bracket, backtick and double-quoted identifiers) and passes the body as written
+  (`NativeBlockScanner.cs`, `Lexer.cs`, `NativeBlockQuotingTests`, `NativeQuotingContractTests`
+  on PostgreSQL, SQL Server, Oracle and MySQL).
+- **`BEGIN TRANSACTION` inside a native block no longer leaves the block open.** A `BEGIN` that
+  starts a transaction (`BEGIN TRANSACTION`, `BEGIN TRAN`, `BEGIN;`, `BEGIN WORK`,
+  `BEGIN IMMEDIATE`) counted as a nested block, so the script failed with "Mismatched BEGIN and
+  END blocks in native SQL pushdown" (`Parser.RawBlockDepthDelta`).
+- **`@@ROWCOUNT` after native SQL counts what the block did.** After `EXECUTE conn BEGIN ... END`
+  without `INTO`, and after any `EXEC (...) AT conn`, `@@ROWCOUNT` read 0 even when the block updated
+  rows. It now reads the rows loaded into the `INTO` target when there is one, and otherwise the rows
+  the database reports as changed. SQLite's row-count result now carries that count like the other
+  connectors (`ResultCapture.AffectedRows`, `ExecutePushdownStatementHandler.cs`,
+  `ExecStatementHandler.cs`, `NativeBlockRowCountTests`, `NativeRowCountContractTests`).
+- The editor and linter grammar now knows `OPTION (TIMEOUT_SECONDS = n, RETRY = n)` on native
+  blocks. `EXEC (...) AT conn OPTION (...)` was flagged as a syntax error, and the keyword was never
+  suggested. The EBNF grammar documents the clause too.
+- The `RETRY` docs now warn that a retry runs the whole block again, so statements that already
+  committed in autocommit mode run twice unless the block is wrapped in a database transaction.
+- BigQuery `OPTION (TIMEOUT_SECONDS)` (and connection `TIMEOUT_SECONDS`) now sets BigQuery's
+  server-side `jobTimeoutMs` on the submitted query job and cancels the job if waiting for results
+  times out or is cancelled, so a timed-out block does not keep running and billing.
+- **The ReportPlayer's PDF export no longer returns a blank page.** Its `/api/export/pdf` endpoints
+  tried a headless browser on the player's own page first whenever Chrome, Edge or Chromium was
+  installed. The browser printed the page before the report runtime drew it, so the PDF held only
+  the page footer, and the player returned it without a warning. The player now renders PDFs with
+  the static exporter, which draws the same native SVG charts from the manifest. The
+  `ReportPlayer:PdfExport:BrowserPath` setting is no longer read.
+- **Binary (`byte[]`) keys compare, hash, and order by byte content across engine operators.**
+  `CompoundKey`, `JoinKey`, and `AggregateEngine` `DISTINCT` aggregate states previously fell back
+  to .NET reference equality and reference hashing for `byte[]`, causing independently allocated
+  binary arrays with identical bytes to mis-group in `GROUP BY`, miss matches in in-memory and
+  external `JOIN`, fail deduplication in `SELECT DISTINCT` / `COUNT(DISTINCT)` / `UNION` /
+  `INTERSECT` / `EXCEPT`, and collapse in `CompoundKey.CompareTo`. `CompoundKey` and `JoinKey` now
+  share content-based binary hashing and `SequenceEqual` equality (with lexicographic comparison in
+  `CompoundKey`), and `AggregateEngine` `CountState` / `StringCollectionState` use a binary-aware
+  equality comparer without altering non-binary semantics (`CompoundKey.cs`, `JoinKey.cs`,
+  `AggregateEngine.cs`, `BinaryContentEqualityTests`).
+- **UUID/`Guid` logical type survives row-based Arrow spill and `ExternalSortEngine` sorting.**
+  `SpillStore`'s row-based Arrow writer previously fell through to `\x1Ejson:"..."` encoding for
+  `Guid` (as well as `DateTimeOffset` and `TimeSpan`), causing `ExternalSortEngine` Arrow spill
+  reads to fail with `FormatException` in `Guid.Parse`, and `DictionaryArray` read paths did not
+  restore `UUID` logical types back to `Guid`. Row-based Arrow string encoding now uses a shared
+  `EncodeRowArrowString` helper (`"D"` for `Guid`, `"O"` for `DateTimeOffset`, `"c"` for `TimeSpan`,
+  prefixed ISO for `DateOnly`), and `StringArray`, `DictionaryArray`, `ExtractValue`,
+  `ExtractSortKey`, `DecodeArrowString`, and `ConvertArray` restore `UUID` columns to `Guid` via
+  `ParseGuidString` (`SpillStore.cs`, `ExternalSortArrowLogicalTypeTests`).
+- With an Orchestrator store on PostgreSQL, lineage views without a tenant, tenant usage without a start date, column metrics without a table and the import of an unfinished run failed with error 42P08. They now work as on SQLite.
+- **A `RUN SCRIPT` child no longer clears the caller's `SECRET` variables.** End-of-run clearing ran
+  at the end of every `Evaluate` call, including the one a child script makes, and cleared every
+  scope. It also cleared a `SECRET` after each REPL cell. Clearing now happens once, when the
+  session is disposed (`Evaluator.cs`, `VariableScopeManager.cs`).
+- **`SET NO_SAVE_SENSITIVE ON` scrubs every protected declaration.** `SECRET` was scrubbed only
+  because `SECRET = '...'` also looked like a connection option, and a modifier before `=`
+  (`SENSITIVE REQUIRED = '...'`) stopped the scrub (`SecurityService.cs`).
+- **A protected `OUTPUT` from `RUN SCRIPT` stays protected in the caller**, through an explicit
+  `WITH (... OUTPUT)` mapping or an implicit OUTPUT. An existing caller variable is upgraded and keeps
+  its type; one the child creates takes the child's type (`RunScriptStatementHandler.cs`,
+  `VariableScopeManager.MarkProtected`).
+- **Breaking: a first run that cannot seal a protected literal stops** before its first statement
+  when no script password is available, instead of running with the plaintext still on disk.
+  `Engine:AllowPlaintextSecrets` and `NO_SAVE_SENSITIVE` still opt out (`Evaluator.cs`,
+  `SecurityService.ProtectedDeclarationsNeedSealing`).
+- **VS Code seals protected declarations on save**: every protected form (`ENCRYPTED`, `SECRET`,
+  `SENSITIVE`, `PASSWORD`, modifiers, lower case, double quotes) asks for the script password, and a
+  literal `USE PASSWORD` is used without asking. Sealed values, `SECRET:`/`SHARED:` references,
+  `${...}` templates, `<secret>` placeholders and comments do not ask. The engine and the extension
+  read the same case list (`tests/fixtures/protected-declaration-save-cases.json`, `savePolicy.ts`).
+- **Commented-out protected declarations are left alone** on save and first run (`SecurityService.cs`).
+- **`enc:` is recognized in any case** when deciding whether a value is sealed (`CryptoUtils.IsEncrypted`).
+- **`CredentialLeakRule` keeps warning after a protected variable is reassigned** by `SET`.
+- `NO_SAVE_SENSITIVE` no longer scrubs option-shaped text (`API_KEY = '...'`) or `Password=...`
+  inside dynamic-SQL string literals or comments, preventing broken SQL quoting on save
+  (`SecurityService.cs`).
+- Passwordless positional connection strings (such as `SQLITE('Data Source=customers.db;Mode=ReadOnly;')`,
+  integrated-security SQL Server strings, and passwordless PostgreSQL/ODBC strings) are no longer
+  rejected as plaintext credentials on unattended runs, and `SQLITE` now also supports the structured
+  `MODE` option (`ReadWriteCreate`, `ReadWrite`, `ReadOnly`, `Memory`) (#158).
+- `ETL-SQL encrypt` now writes the generated `Encrypted: ENC:<ciphertext>` token directly to stdout
+  instead of routing it through runtime log redaction (#160).
+- The `CredentialLeak` linter rule now matches short abbreviations (`pat`, `pwd`, `conn`, `auth`,
+  `cert`) on identifier segment boundaries so non-sensitive variables like `@map_path` or `@author`
+  do not trigger false warnings, and `ConnectionEncryption` now recognizes `SECRET:` and `SHARED:`
+  vault references alongside `ENC:` (#162).
+- Stage sample CSV inputs for validation, reuse the sample PGP key pair on repeat runs, and clear the conversion staging table between entities with different schemas.
+- Surface unexpected background retry failures when stopping the Orchestrator policy coordinator or Portal dataset recovery service.
+- **A `RELDATE` variable gives its date everywhere it is read.** `DECLARE @start RELDATE = 'M-1'`
+  resolved only when a query ran in the engine. A query pushed down to a database connection, or
+  compiled for SQL Server, PostgreSQL or Oracle, sent the text `'M-1'` instead: SQLite returned no
+  rows and typed databases failed with a date conversion error. `'${@start}'` printed `M-1`, and
+  a bare `@start` resolved as an identifier did too. Every value read now goes through one rule,
+  so `@start` and `RELDATE('M-1')` give the same date. The stored expression is unchanged for the
+  report parameters that save and restore it (`RelDateResolver.ResolveVariable`,
+  `Evaluator.Variables.cs`, `ExpressionEvaluator.cs`, `RelDateVariableResolutionTests`). The
+  `RELDATE` reference uses the variable directly in its example.
+- **An Oracle `EXECUTE` block runs a PL/SQL unit whole.** The block was split at every `;`, so an
+  anonymous `BEGIN ... END;` block or a `CREATE PROCEDURE` failed in pieces. A unit now runs up to
+  a line holding only `/`, or to the end of the block (`OracleDataSource.SplitOracleStatements`,
+  `OracleStatementSplitTests`).
+- **Interrupted tenant runs are metered.** A tenant run whose Orchestrator died before the run
+  finished was never metered. When its stale `RUNNING` history row is marked `INTERRUPTED`, it is
+  now recorded once as `Ambiguous`, under its own identity and with no usage, since nothing about the
+  lost run is known.
+  - If the run's own metering was recorded before it was lost, that record stands.
+  - A lost run is never charged to a later run of the same job.
+  - When several Orchestrators reconcile at once, each lost run is recorded by only one of them.
+- **Attempts without a history row are metered.** When the scheduler could not write a run's
+  history row, the run was not metered, and a sandboxed run used an id no other record shared. The
+  scheduler now gives each attempt one id, and the sandbox run and its metering event both use it.
+- A Shared tenant's upgrade or deletion fence now stops schedulers that claimed the tenant's jobs
+  before the fence from recording their runs. The fence disabled the jobs but left the schedulers'
+  lease tokens valid, so a run that finished during the drain, or a scheduler that resumed after
+  the upgrade completed, could still move the job's last and next run times. Present since v0.22.0.
+- `etl-sql-tenant-validator` and `etl-sql admin tenant import` no longer reject every bundle built
+  from a real Portal export as containing secret material. The Portal's list of what it never
+  exports mentions private keys, and the validator's check for PEM private keys matched that
+  wording. The check now matches only the uppercase PEM header, and the Portal note now says
+  "key material", so new bundles also validate with older validators.
+- `admin tenant import` no longer refuses every Portal export that carries a user password. The
+  export's header describes placeholders as `${...}`, and the unresolved-placeholder check matched
+  that prose.
+- The Portal dry run (`SET WHAT_IF ON`, and import planning) now accepts references to groups,
+  users, folders, reports and alerts that earlier statements in the same script would create.
+  Before, planning a bootstrap into an empty Portal failed at the first group membership.
+- **ODBC procedure discovery reports a failed connection.** Listing procedures on an ODBC connection
+  that could not open (bad DSN, missing driver, malformed string) returned an empty list, as if the
+  database had no procedures. It now raises the ODBC connector error, like the Postgres, Oracle and
+  SQL Server connectors (`OdbcConnector.cs`).
+- **Log retention no longer stops at a locked file.** When one old log could not be deleted (still
+  open by another process, or locked), the purge ended there and every later old log was kept, so
+  logs piled up past their retention. Each file is now handled on its own (`LoggerService.cs`).
+- **Connection catalog export no longer hides connections it cannot read.** The Orchestrator's
+  `GET /api/admin/connections` and `/api/admin/connections/export` listed an entry whose stored
+  definition could not be read (corrupt, or protected under another node's key) as an active
+  connection with no type or options, so an export used as a backup silently lost it. Such entries
+  now carry a `readError` field naming the failure, and the Orchestrator logs a warning with the
+  alias.
+- **PUBLISH BUNDLE names scripts it could not record lineage for.** A bundle script that cannot
+  be analyzed (for example, an unterminated string) still publishes, but its lineage used to be
+  skipped without a word. PUBLISH BUNDLE now prints a warning listing those files, and the
+  publish result carries them as `LineageSkipped`.
+- **Blocked script-hash runs leave a trace when bookkeeping fails.** If a job blocked by the `Block`
+  hash policy cannot record its BLOCKED run or advance its schedule, the Orchestrator now logs an
+  error instead of failing silently.
+- **TUI Publish no longer blames permissions for a portal it could not reach.** When the folder list
+  could not be fetched (network error, HTTP error or a non-JSON reply), Publish said "No folders
+  available. You need Manage permission on at least one folder." It now says the folders could not
+  be listed and why (`PortalClient.cs`).
+- **Reset Portal Connection says when the stored login is still on disk.** If the portal settings
+  file could not be deleted, the TUI still reported the reset as done. Publish also says when it
+  could not save the portal URL or token (`PortalConfig.cs`).
+- **The TUI explains more silent failures:**
+  - Opening an Output file in the file manager.
+  - Restoring the previous session.
+  - Expanding a sidebar connection, table or folder that cannot be listed.
+  - Drawing the lineage graph.
+
+  Live-analysis errors are logged at debug level. Kept best-effort catches are listed in
+  `.slopwatch/kept-findings.md`.
+- The Docker Orchestrator now starts from the root `docker-compose.yml` (the SQLite setup in the
+  installation guide) and from `deploy/docker/docker-compose.environment.yml` (the per-environment
+  Postgres template). The image listens on all interfaces, which requires a Portal identity-signing
+  secret that neither file set, so the container exited at startup. Both now pass
+  `ORCH_IDENTITY_SIGNING_SECRET` from the environment to the Orchestrator and the Portal, and
+  compose refuses to start without it; for the root file, put it in a `.env` file beside it. The per-environment template also declares `Standalone`
+  Portal topology instead of inferring HA from its Postgres database and then reporting unhealthy,
+  and its healthchecks no longer call `wget`, which the images do not contain.
+- **Large integers written to SQLite keep their exact value (#188).** An integer that ETL-SQL computed or
+  cast, such as `CAST(id AS BIGINT)`, was written to SQLite as text with a decimal point. A column with
+  `INTEGER` or `NUMERIC` affinity read that text through a double, so 9007199254740993 was stored as
+  9007199254740992 with no error, and the largest `BIGINT` was stored as a `REAL`.
+  - **What changed:** the SQLite connector binds each value by the declared type of the column it writes.
+    For an `INTEGER` or `NUMERIC` column, a value with an integer value is written as that exact 64-bit
+    integer, which is the storage class SQLite already gave it. A value outside the 64-bit range, or an
+    integer a `REAL` column cannot hold exactly, is refused, and nothing from that write is kept. Text and
+    untyped columns, fractional values, text values and integers read from SQLite are written as before.
+  - **Compatibility:** a write that used to store a rounded or `REAL` value in such a column now fails
+    with an error naming the column and the value. Every value a double holds exactly is stored as
+    before.
+  - **Performance:** each write reads the table's declared column types once. Not measured.
+- **A SQLite `EXECUTE` block or `EXEC (...) AT` binds a whole number as `INTEGER`.** ETL-SQL
+  numbers are decimals, which the provider bound as `TEXT` (`'3.0'`), so `LIMIT ?1` failed and
+  `id = ?1` compared an integer column with text. A fraction binds as before, and queries ETL-SQL
+  compiles keep their binding (`INativeParameterBinding`, `SqliteDataSource.cs`,
+  `SqliteExecuteParameterTests`).
+- **SQL Server bulk writes keep typed values for other databases and named temp tables (#176
+  follow-up).** The typed bulk write described only tables in the connection's database and bare
+  `#name` temp tables. So `OtherDb.dbo.Table`, `tempdb..#t`, `tempdb.dbo.#t` and `"#t"` still staged
+  text, and a scaled decimal such as `1.00` failed to load into an `INT` column. Overwriting
+  (`TRUNCATE`) `tempdb..#t`, `[#t]` or `"#t"` failed because the name was re-quoted part by part.
+  - **What changed:** SQL Server splits the destination name. A `#`/`##` object is described from
+    `tempdb`, and a same-instance three-part name from the named database. The `TRUNCATE` and read
+    statements keep bracketed, quoted and omitted name parts as written.
+  - **Unchanged:** a linked-server (four-part) destination, or one whose columns the login cannot see,
+    keeps text staging. The lookup needs no permission beyond the write itself.
+- **SQL Server bulk writes keep typed values (#176 follow-up).** `SqlServerDataSource.WriteBatches`
+  staged every value as text before `SqlBulkCopy`, so loads depended on how a value printed. After
+  the #176 exact Parquet decimal read, a JSON → Parquet → SQL Server load of integer ids failed with
+  `'1.000000000000000000' of type String … cannot be converted to type int`. The same happened for
+  any scale-preserving decimal source, such as a SQL Server `DECIMAL(38,18)` column.
+  - **What changed:** the writer now reads the destination column types once per write and passes a
+    value typed when its kind matches the column.
+  - **What now loads:** integral decimals of any scale into integer columns, exact decimals into
+    `DECIMAL`/`NUMERIC`/`MONEY`, full-precision `datetime2`/`datetimeoffset`/`time` values (including
+    `TimeOnly`), `byte[]`/`ReadOnlyMemory<byte>` into binary columns, `Guid` into `uniqueidentifier`,
+    and integers into `BIT`.
+  - **What is unchanged:** other combinations keep the previous text staging. Fractional values
+    bound for integer or `BIT` columns are still rejected rather than rounded, and text columns
+    receive the same text as before. Destinations SQL Server cannot describe from the current
+    database (another database, a linked server) also keep the previous behavior.
+
+  Changed: `SqlServerDataSource.cs` and `SqlServerBulkValueStaging.cs`; tests in
+  `SqlServerBulkWriteTypeFidelityTests`; docs in `docs/reference/connectors/databases/mssql.md`.
+- **A visual edit in split view no longer loses your place in the code (ST60).** Renaming a
+  visual on the canvas rewrote the whole editor text, which moved the cursor to the end of the
+  first changed line, dropped the selection and scrolled the code to the top. The change is now
+  applied as an edit, so the selection and scroll position stay where you left them.
+- **Renaming a visual no longer moves its closing parenthesis (ST60).** When the changed clause was
+  the last in its statement, the line break before `)` was removed with it, so
+  `TITLE = 'Price list'` followed by `);` on its own line became
+  `TITLE = 'Product prices');`. Only the value changes now.
+- **A syntax error in desktop Studio keeps the last valid canvas (ST60).** The parser recovers from
+  a broken statement by skipping it, and the desktop host sent that partial design to the canvas
+  without the error, so the visual being edited disappeared from it. Desktop now reports the error
+  with its line and column, as the Portal does, and the canvas keeps its last valid design until
+  the script parses again.
+- **Canvas tables show their real column names (ST60).** A table without `MAPPINGS` showed its
+  sample rows under the placeholder headings `Region`, `Quarter` and `Revenue`. It now labels them
+  with the columns they were sampled with.
+- **A page break after the last part of a paginated report no longer adds a blank page (ST61).**
+  Studio's "Start a new page after the detail table" sets a break after the detail table, which
+  usually ends the report, and the exported PDF then ended on a page holding only the header and
+  footer. A break now starts a new page only when something follows it.
+- **Portal exports of an untitled report no longer open with a piece of the script (ST61).** A
+  report with no title of its own is titled from its source's name. The Portal preview passed the
+  script text as that name, so a Portal PDF export opened with whatever followed the script's last
+  slash — in a paginated report, usually part of its `PRINT_LAYOUT` clause. It is now titled
+  `preview`, as in desktop Studio.
+- **A paginated report created from Studio Home in the Portal no longer asks which surface to
+  use (ST63).** The Home card already says it is a paginated report, but opening the new catalog
+  report dropped that choice, so Studio covered the editor with the "Choose an authoring surface"
+  dialog. The new report now opens straight into the paginated workflow, as it does on desktop.
+- **Renaming a pipeline task in Studio no longer re-indents its SQL (ST64).** Applying the task
+  editor to an `EXECUTE … BEGIN … END` task, even to change only its label, pushed every line of
+  the body four spaces further right, because the body the editor sent back already carried its
+  own indentation. An unchanged body is now left exactly as written, and an edited one keeps the
+  author's indentation.
+- **Moving or deleting a pipeline task keeps the lines around it intact (ST64).** In a script with
+  no blank line between tasks, Run first, a drag to reorder, or Delete joined the next line onto
+  the previous task's `END;`. When the next task waited on another with an `-- @after:` line, that
+  line ended up on the wrong line and no longer marked the dependency. A moved task also gained a
+  blank line the author never wrote. Tasks now move and delete as whole lines, and a blank line
+  goes with them only where the script already separates tasks that way.
+- **A MATRIX prints as a table of its groups and totals in static PDF export (ST65).** It was drawn
+  as a picture of its raw source rows, so a group summary in an exported paginated report showed
+  neither its group totals nor any text a reader could copy or search. It now prints as the same
+  pivot the preview shows: one row per group, one column per column group and value, and the totals
+  row when the matrix has one. A long matrix flows across pages with its headings repeated, like a
+  detail table.
+- Static SVG, PDF and PNG exports keep the `OUTSIDE` value label of the tallest bar, which the plot
+  clip used to cut off. A visual's heading also moves to the next page with its chart or table
+  instead of being left alone at the bottom of a page (`PlotPlanSvgRenderer.cs`, `PdfExporter.cs`,
+  `PdfExportTests`, and `PdfLayoutRegressionTests`).
+- `ALTER SUBSCRIPTION` keeps the job's owner, tenant and other settings.
+- Case-insensitive external joins no longer miss matches after recursive repartitioning (`ExternalJoinEngine.cs` and `ColumnBatchPartitioning.cs`).
+- `DISTINCT` and externally aggregated queries no longer return `NULL` columns before `WINDOW` or `ORDER BY` (`SelectExecutionEngine.cs`).
+- Spilled `TIME` values no longer come back as today's date or as text (`SpillStore` Arrow reader).
+- External window functions no longer merge partitions that differ only by case, decimal scale or binary value, and `AVG` over integer batches no longer truncates (`ExternalWindowEngine.cs`).
+- `PARALLEL` and `PARALLEL FOR` branches inherit the parent's evaluator options, master password, dataset context, date order and execution policy, including required spill encryption. Branches release their log subscriptions, buffers and spill stores when they finish (`Evaluator.Fork` and the `PARALLEL` handlers).
+- `TRANSFORM` honors `SET CASE_SENSITIVE OFF` in grouping, comparison, `SCD2`, `DEDUPLICATE`, `IMPUTE MODE` and `BY_GROUP`. `SPLIT` handles `null` elements inside JSON object arrays, and non-relational targets are no longer truncated (`TransformStatementHandler.cs`).
+- Writing one sheet of a multi-sheet `.xlsx` leaves the other sheets untouched, including their headers, formulas and styles (`ExcelDataSource.cs`).
+- `MONGODB` no longer converts `VARCHAR` text that looks like `{...}` or `[...]` into BSON documents or arrays, and it writes `decimal` values exactly (`MongodbDataSource.cs`).
+- Under `SET WHAT_IF ON`, `EXEC ... INTO` and remote `EXECUTE ... INTO` no longer load their destination tables (`ExecStatementHandler.cs`, `ExecuteRemoteBlockStatementHandler.cs`, and `StmtWhatIfTests`).
+- `SYNC DIRECTORY` compares paths case-sensitively on Linux, S3, Azure and SFTP, and cancels downloads with the run (`SyncDirectoryStatementHandler.cs`).
+- Dashboards no longer race on manifest reads, apply a stale `/layout` patch after a re-render, or leak screen-size listeners (`DashboardService.cs`, `rt-charts.ts`, and `rt-layout.ts`).
+- The job dependency graph includes jobs past the first 1,000 and loads them without one request per job (`JobDependencyGraphBuilder.cs`).
+- Paginated row-only group summaries (`ROW = Category, VALUE = Price`) total into one summary column, and detail rows and totals survive saving and reopening in Portal and desktop Studio (`R16` in `MatrixPivotBuilder.cs` and `StudioPaginatedJourneyTests`).
+- A Studio save no longer moves container children onto the page grid, breaks multi-row slots, or shrinks full-width rows to one column (`DesignerScriptGenerationService.cs`).
+- Cached dashboard manifests keep their chart plans, map geometry, row-detail keys and case-insensitive options (`DashboardService.CloneManifest`).
+- Browser PDF export (`PDF_MODE = BROWSER | HOSTED | AUTO`) fails with a sanitized error when the page does not load, returns HTTP 400 or above, or throws during export, instead of printing the error page. It also removes its temporary browser profile when the browser fails to start or exits early (`BrowserReportPdfExporter.cs` and `BrowserReportPdfExporterTests`).
+- Generated starter scripts keep date and fixed-width hints in the source layout comments, and the editor removes the temporary specification JSON after the compiler exits (`SDD1`, `SDD3` in `PipelineGenerator`, `generateScriptFromSpec.ts`, and `PipelineGeneratorTests`).
+- **Warm runner failures no longer re-run the script**: when a warm job runner failed after receiving a job's script, the Orchestrator ran the script again in a one-shot process, which could repeat writes and sends the first run had already made. The run now fails with a message saying its effects may be partial, and the scheduler does not retry it. The one-shot fallback still applies when the warm runner fails before it receives the script.
+
+### Security
+
+- **VS Code encrypts credentials before it writes a script (#290).** This applies to manual saves, Auto Save and new files once the master password is known. Before, every save wrote the plaintext first. The file is still written first, then encrypted, on the first save without a password and when encryption takes longer than VS Code allows (about a second), for example while the language server starts or with many new credentials. If a credential stays unencrypted, a message now says so.
+- **New VS Code command: `ETL-SQL: Insert Encrypted Value` (#290).** It asks for a credential in a password box and inserts only its encrypted form, which also keeps it out of VS Code's backups of unsaved text.
+- **Values deleted from an older session file are now cleared from it (#291).** Session files written before 0.24 could keep deleted variable values readable in their unused space. ETL-SQL now clears that space once, the first time it opens such a file. If the file is in use, the session still opens, a warning is logged, and the next open tries again.
+- Hardened the temporary storage of the Portal dataset preview. (#339)
+- A user name cannot end in a space, because a row filter such as `owner = @@CURRENT_USER` does not count that space. The Portal removes spaces around a name from single sign-on, and refuses them when an administrator creates a user. Reports with row-level security give no rows to an existing account with such a name, until it is renamed. (#463)
+- The engine no longer has a switch that turns off its file and network checks for the whole process. Clearing a session used it for a moment. (#502)
+- Extended protection for application files in managed installations.
+- `CONNECTION_PROPERTY` masks `PASSPHRASE`, and logs mask `SIGNING_PASSWORD`. (#539)
+- `MASK_PII` with `REDACT_EMAIL` keeps only the text after the last `@`. With two of them, part of the name stayed visible. (#586)
+- Error messages from a failed PostgreSQL load contain less detail. If the error reports a line and column, use them to find the row. (#593)
+- Bind temporary tenant storage for local process jobs to the signed run and staged script. Reject missing or mismatched grants and persistent resume for these jobs.
+- PGP output now uses AES-256 and SHA-512. `ENCRYPT FILE ... PGP_KEY`, `SIGN FILE`, and tenant
+  bundles used PgpCore's TripleDES and SHA-1 defaults. Keys from `CREATE PGP_KEY_PAIR` now ask
+  partners for AES-256 and SHA-512 and protect the private key with AES-256; they used to list only
+  TripleDES and SHA-1. Old files and signatures still open.
+- Partner specs: `PGP_CIPHER`, `PGP_HASH`, `PGP_COMPRESSION` and `PGP_ARMOR` on `ENCRYPT FILE` and
+  `SIGN FILE`. `PGP_CIPHER = 'RECIPIENT'` follows the partner key's own list. TripleDES and SHA-1
+  need `PGP_ALLOW_LEGACY = ON`, are logged with a security event, and are refused under the new
+  policy `Security:ForbidLegacyCrypto`.
+- **Breaking:** `DECRYPT FILE` refuses a PGP file with no integrity packet, because a change to it can't be
+  detected. `PGP_REQUIRE_INTEGRITY = OFF` reads it, unless the policy `Security:RequirePgpIntegrity` forbids it.
+- SMTP logins are only sent over TLS. A connection with `USERNAME` and `PASSWORD` used to send them in
+  clear text when the server offered no STARTTLS; now the send fails first. FTP with a `USER` and
+  `PASSWORD` needs `USE_SSL`. For an old server that can't do TLS, `ALLOW_PLAINTEXT_AUTH = ON` keeps
+  the old behavior, logs a warning each run, and is flagged by the linter.
+- An SFTP MD5 host-key pin or an FTP SHA-1 certificate pin still matches, with a warning to switch to
+  SHA-256.
+- `CREATE SSH_KEY_PAIR` and `CREATE PGP_KEY_PAIR` make 4096-bit RSA keys by default and refuse fewer
+  than 3072 bits. They won't replace an existing key unless `OVERWRITE = ON`, write the private key
+  owner-only on Linux and macOS, and warn when it has no passphrase.
+- `ENCRYPT FILE ... KEYFILE` refuses RSA keys under 2048 bits and warns under 3072. Old files still
+  decrypt, with a warning.
+- Enterprise policy-signing keys and Portal `private_key_jwt` workload keys under 2048 bits are
+  refused; 2048-bit keys log a warning.
+- An unknown Postgres or MySQL `SSL_MODE` now fails the connection and lists the valid modes. A typo
+  like `VerifyFul` used to fall back to the driver default, which doesn't check the server. Postgres
+  `Allow` and MySQL `Disabled` are now accepted, and `verify-full` style spellings work.
+- The new lint rule `ConnectionTransportSecurity` reports an unknown `SSL_MODE` as an error and notes
+  modes that don't check the server's certificate.
+- Tenant bundle `validate`, `preflight` and `import`, and `etl-sql-tenant-validator`, require a verified
+  operator signature by default. `--allow-unsigned` skips the check and logs a warning.
+  `--require-signature` still works and changes nothing.
+- The Portal reads the forwarded client-certificate header only from addresses listed in
+  `Portal:PolicyAuthority:TrustedProxies`. A header from anywhere else is ignored and audited.
+- Report snapshots and Portal secrets are now bound to their tenant and name or storage key.
+  Before, a ciphertext copied from one row or file into another still decrypted. New snapshots use
+  `ETLSNAP2`, and new secrets use `dp2:` and `ps2:`. Old `ETLSNAP1`, `dp:` and `km1:` values still read.
+- A snapshot protected with the machine key is re-encrypted under the configured key when it's read,
+  with a warning. `Portal:Dataset:RefuseMachineBoundSnapshots` refuses it instead.
+- A `KEYFILE`-encrypted file whose header gives a wrapped-key length other than the RSA key size
+  fails before memory is allocated.
+- **Breaking:** `COMPRESS`, `MOVE`, `RENAME` and `DELETE DIRECTORY`, and `COMPRESS FILE` with a folder, now check the contents of the folder too: protected places, paths that an administrator blocked and, if the statement changes the folder, the rules for writing. If one refuses something in it, they fail and change nothing. The built-in list of refused file types does not apply to the contents. For example, `MOVE`, `RENAME` and `DELETE DIRECTORY` refuse a folder that contains scripts, such as `.etlsql`, `.sql` or `.py` files.
+- `COPY DIRECTORY` and `DELETE DIRECTORY_CONTENTS` check the whole folder before the first change. Before, a refused file deep in the folder could leave half a copy, overwritten files or a partly emptied folder.
+- File types that an administrator blocked with `Security:AdditionalBlockedExtensions` are now also refused inside such a folder.
+- **HELP documentation trust boundary**: `ILogger.WriteStaticDocumentation` now takes a `TrustedDocumentation` value instead of a string. Trusted status is issued only for text that exactly matches an embedded resource (reference pages and built-in snippets), so user snippet metadata, runtime function and connector prose, runtime option listings, and any edit or combination of embedded text get full credential redaction on both `EngineLogger` and `LoggerService`. Ambiguous `HELP` candidate rows, the snippet list and snippet details no longer bypass redaction. Connector pages with runtime options print the embedded page and the options as separate parts. A runtime description that looks like a credential is now masked even when meant as a label.
+- Use dedicated data directories for local safe zones. Protected system and credential directories remain blocked within a zone. Enterprise filesystem roots restrict access without granting a local exception.
+- Hosted jobs require a restricted or defined path protection mode.
+- `Microsoft.AspNetCore.Identity.EntityFrameworkCore` and `Microsoft.Extensions.Identity.Core` move to
+  10.0.16 (Portal and Portal.Data), which fixes the ASP.NET Core denial-of-service advisories
+  GHSA-47j5-f64q-w7xc (CVE-2026-136581) and GHSA-fq9x-gv3c-8fxr (CVE-2026-133289). The same version
+  change covers both, so GHSA-fq9x needs no separate package update. The patched Identity packages
+  need EF Core and `Microsoft.Extensions.*` 10.0.16, so those packages move too. EF Core (`Design`,
+  `Sqlite`) moves in the Portal. `Microsoft.Extensions.*`, `System.Data.Odbc` and
+  `System.Security.Cryptography.ProtectedData` move from 10.0.9 to 10.0.16 in every host that
+  references them, including the CLI, TUI, language server, report tools and orchestrator service, not
+  only the Portal. `THIRD-PARTY-INVENTORY.md` lists the new versions.
+- `Microsoft.AspNetCore.Authentication.JwtBearer` and `Microsoft.AspNetCore.Mvc.Testing` stay on
+  10.0.9. Neither package is in these advisories. Their 10.0.16 line pulls `Microsoft.IdentityModel`
+  8.19 and `Microsoft.Bcl.Cryptography` 10.0.2, which GHSA-jhxf-6qff-p2jg flags, and restore then
+  fails with NU1903. They move later together with a `Microsoft.Bcl.Cryptography` pin of 10.0.16 or
+  later.
+- `Microsoft.Data.Sqlite.Core` now resolves to two versions. The Portal, Portal.Data, the Postgres
+  migrations and the engine, Portal and performance test projects use 10.0.16, because EF Core
+  Sqlite 10.0.16 requires it. The standalone CLI, TUI, language server, report tools, orchestrator
+  service and the engine libraries stay on 10.0.9. The bundled SQLite native library
+  (SQLitePCLRaw 3.0.3) is the same in both. Test results on 10.0.16 are not evidence for the
+  standalone CLI on 10.0.9.
+- Self-contained publishing stops before building any host if restore selects a .NET, ASP.NET Core
+  or Windows Desktop runtime pack older than 10.0.16, or none at all. Runtime packs 10.0.16 fix
+  GHSA-47j5-f64q-w7xc and GHSA-fq9x-gv3c-8fxr in ASP.NET Core and the .NET runtime advisory
+  GHSA-jhxf-6qff-p2jg (CVE-2026-128145). The check covers five self-contained routes: the native
+  package lanes (`publish-release.ps1`, `Publish-WindowsPayload.ps1`), the local MSI build without a
+  shared payload (`build-msi.ps1`), `Publish-TenantValidator.ps1`, and the VS Code extension build
+  (`package-vsix.mjs` build mode, run by `build-vsix.ps1` and `build-vsix.sh`). A regression test
+  classifies every self-contained publish script, so a new one must be gated or explain why it is
+  not.
+- Building ETL-SQL now needs .NET SDK 10.0.405 or later (`global.json`), which selects runtime packs
+  10.0.16. Older SDKs, such as 10.0.303 with runtime 10.0.11, are rejected.
+- The container images move to patched base images as well: .NET and ASP.NET Core runtime 10.0.16,
+  built with SDK 10.0.405. All four Dockerfiles pin these images by digest.
+- Update the Snowflake driver to 6.1.0 to fix GHSA-q57w-g8rw-8595 (CVE-2026-86600), which could send a cloud workload identity token to a host that isn't Snowflake. ETL-SQL's own sign-in options use a password or key pair, not the affected method.
+- Move the Portal's token libraries to 8.21 and pin `Microsoft.Bcl.Cryptography` to 10.0.16, because the new driver needs them.
+- `EXECUTE TOOL` with a Hardened isolation profile now refuses a configured container runtime that is not gVisor or Kata. `runc` or any other shared-kernel runtime used to pass as long as `Tools:Limits:HardenedContainerRuntime` was set. The sandbox provider and container tools now check one shared allowlist.
+- Web hosts no longer write request query values to any log. The Report Player, Portal, Orchestrator and
+  workstation editor keep the path and the parameter names and mask every value, at every log level. Report
+  parameters sent to the Player stay masked in its log when a later request re-runs the report.
+- Hosted tenant runs require matching storage authority. Workers no longer add the script directory to their safe zones.
+- Lineage masks recognized secrets in formulas, descriptions and tags in job history, saved sessions, both exports, the `eng` tables, `GET_TAG_VALUE` and the Portal. A tag with a name such as `password` is masked as a whole. Lineage that earlier versions stored is masked when it is read; the old text stays in the database file. A search for a tag compares the masked value and returns as many rows as asked for.
+- An empty Security.AllowedHosts list now denies all hosts. Omit the setting to keep the default. Use a named path protection mode and valid network ranges and destinations. Invalid entries stop configuration loading.
+- **Build tooling: patched `cross-spawn` and `glob`.** The VS Code extension, its UI and the browser
+  lint toolchain move to `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m, command injection on Windows when
+  spawning batch files) and `glob` 14.0.7 (GHSA-qxr8-q827-836c). Lockfiles only; no version ranges
+  changed.
+- **Build tooling: patched `minimatch`.** The VS Code extension, its UI and the VSIX packager move to
+  `minimatch` 11.0.10 (GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75: quadratic
+  pattern compile time, inexact `escape()` output and unbounded pattern-cache growth). Lockfiles only;
+  no version ranges changed.
+- Signed organization policy can now cap native-block `OPTION (TIMEOUT_SECONDS)` and `OPTION (RETRY)`
+  via `execution.maxNativeBlockTimeoutSeconds` (`Engine:MaxNativeBlockTimeoutSeconds`) and
+  `execution.maxNativeBlockRetries` (`Engine:MaxNativeBlockRetries`). The lower of local
+  configuration and signed policy wins, and blocks above the ceiling fail before any SQL is sent.
+- Update the `parse5` HTML parser used by the VS Code extension's test tooling and the VSIX packager to 8.1.1, fixing a high-severity denial-of-service advisory (GHSA-wp8c-jm64-5g84). It is a development dependency only and is not shipped in the extension.
+- **Deeply nested parentheses no longer crash the host.** A script that opened a few thousand `(`
+  around a query (or just a few thousand `(`) recursed until the stack overflowed, which ends the
+  process: such a script sent to Portal's script projection could take the whole Portal down. Query
+  nesting is now capped at 100 levels, like expression nesting, and deeper input is a syntax error
+  ("Query nesting exceeds the maximum supported depth of 100"). Found when the Portal test suite
+  crashed on its hostile-input test (`ScriptDagProjectionServiceTests`); affected since v0.22.0,
+  when WITH support in every query expression added the path (`Parser.ParseQueryTerm`,
+  `IsParenthesizedQueryAt`, `CoreExpressionParserTests`).
+- **Protection follows the value.** A value declared `SECRET`, `ENCRYPTED`, `SENSITIVE` or `PASSWORD` stays protected when it is assigned to another variable, used in an expression, interpolated, aggregated, passed to a script or procedure, or returned through `OUTPUT`. `PRINT`, `SELECT`, error messages and `eng.variables` show `********` for all of these.
+- **Protected values are refused where they would leave the engine.** Writing one to a file, table (temp tables included) or message fails with `PROTECTED_VALUE_TO_DESTINATION`. Passing one to native SQL, a stored procedure or an external program fails with `PROTECTED_VALUE_TO_NATIVE`. Running text built from one fails with `PROTECTED_VALUE_AS_CODE`. None of these messages contains the value.
+- **Child scripts are checked before the run starts.** If a script named with a literal path in `RUN SCRIPT` or `EXECUTE` declares a parameter protected, the input that feeds it is masked in the caller from the first statement. If such a script can't be read, every run input is masked. A script file that changes between that check and its turn to run is refused with `PREFLIGHT_PIN_MISMATCH`.
+- **A script chosen at run time can't protect a public value after the fact.** When it declares a parameter protected and the caller passes a value that isn't, the run ends with `PROTECTION_CONFLICT` before the script's first statement, and no `CATCH` runs. Declare the source protected in the caller before passing it to a dynamically selected script.
+- **Checkpoints no longer hold protected values in a form the machine account alone can read.** Without a key provider, protected values and inputs no script declares aren't saved, and `--resume` stops with `PROTECTED_VALUE_NOT_SAVED` until they are passed again with `--var`. Undeclared inputs used to be saved in plaintext. A checkpoint also drops the values of variables that no longer exist.
+- **Checkpoints no longer hold connection credentials without a key provider.** A resumed run makes such connections again by running their top-level `CREATE CONNECTION` and `ALTER CONNECTION` statements, and stops with `PROTECTED_VALUE_NOT_SAVED` if it can't or if their other settings changed. The last Docker connection string, with its password, used to be saved in plaintext; no Docker connection string is saved now.
+- **`--resume` continues only with unchanged scripts.** If the script or a child it names with a literal path has changed since the first attempt, the run stops with `PREFLIGHT_PIN_MISMATCH` before any output.
+- **Each script has its own password.** A child script no longer uses or replaces its caller's `USE PASSWORD`. Hand one over with a protected parameter and the new `USE PASSWORD @variable`.
+- **Connections open a protected value only for a credential.** Using one as a path, host, database or user name is refused; it used to appear in errors such as "file not found".
+- **A protected value can be a Portal user's password** in `CREATE USER` and `ALTER USER`. It is sent only in the password field, and an error from the Portal no longer repeats it.
+- **`ALTER USER ... SET PASSWORD` changes the password.** It reported success and changed nothing. It now also refuses an unresolved `SECRET:` reference or `${NAME}` placeholder, as `CREATE USER` does.
+- `EXPORT REPORT` and HTML visuals no longer show the value of an input that no script declares.
+- Statement text in logs and profiles masks values passed to `RUN SCRIPT`, and `EXEC` text that declares protection.
+- **Statement text in diagnostics masks protected values.** `eng.profile`, the CLI `--json` and
+  `--perf` output, the REPL and TUI performance views and clipboard, and the verbose log show
+  `'********'` for the value of a protected `DECLARE`, a `SET` to a protected variable, and `USE
+  PASSWORD`. They used to carry the literal, so a first run without a password leaked it
+  (`StatementDiagnosticFormatter.cs`, `ExecutionMetricsReporter.cs`, `Evaluator.cs`).
+
+- **Session checkpoints encrypt protected variable values when no key-material provider is
+  configured**, with the machine/user protection the connections table already used. They were
+  stored as plain JSON in `metadata.db` (`SqliteSessionMetadataStore.cs`,
+  `SqliteSessionMetadataStoreTests.CheckpointWithoutKeyProvider_ProtectsProtectedVariableValues`).
+- Unattended file-backed runs now fail closed for plaintext connection credentials under the same
+  rule as protected `DECLARE` literals, including Orchestrator temporary job files, read-only
+  sandbox files, CLI runs with redirected stdin, and report/dashboard hosts. `SECRET:`/`SHARED:`/
+  `ENC:` references, runtime values, `Engine:AllowPlaintextSecrets`, `NO_SAVE_SENSITIVE`,
+  `NO_SAVE_CONNECTION`, and per-connection `ENCRYPT=OFF` continue to work, and unsaved inline runs
+  never seal or prompt (`Evaluator.cs`, `SecurityService.cs`, `ProcessJobExecutor.cs`).
+- Server and report hosts (`Portal`, `ReportPlayer`, `Orchestrator.Service`, `WorkstationEditor`,
+  `DashboardService`, `ReportBuilder.CLI`) now register `NonInteractivePasswordPromptProvider` and
+  disable interactive console prompt fallback so requests never block waiting on stdin.
+- Unified connection credential detection across `SecurityService.NeedsEncryption`,
+  `SecurityService.EncryptConnectionCredentials` (all `SecretResolvableFields.CredentialKeys`
+  options, multiple credential options per connection, opaque positional tokens, and
+  `CREATE OR ALTER CONNECTION`), and VS Code `savePolicy.ts`, backed by the shared fixture
+  `tests/fixtures/connection-credential-save-cases.json`.
+- Comments (`--` and `/* */`) are never sealed, rewritten (`USE PASSWORD`), or scrubbed
+  (`NO_SAVE_SENSITIVE` / `NO_SAVE_CONNECTION`) on save or first run, bringing engine save/first-run
+  behavior into parity with VS Code (`SecurityService.cs`, `connection-credential-save-cases.json`).
+- Added the `CommentCredential` linter rule (`SEC-COMMENT-CREDENTIAL`) to warn when SQL comments
+  contain credential-shaped plaintext (without modifying the comment or echoing the value), while
+  allowing safe references (`ENC:`, `SECRET:`, `SHARED:`, `${...}`) and placeholders (`...`,
+  `<secret>`, `***`).
+- **The root `docker-compose.yml` no longer ships secrets.** It hard-coded the Orchestrator API
+  key, the Portal sign-in token secret, the dataset encryption key and the first admin's password,
+  so anyone who copied it to a server, as the installation guide describes, ran with keys published
+  in this repository; the known token secret let anyone forge a Portal sign-in. Compose now reads
+  `ORCH_API_KEY`, `PORTAL_JWT_SECRET`, `PORTAL_DATASET_KEY` and `PORTAL_ADMIN_PASSWORD` from the
+  environment or a `.env` file beside it and refuses to start without them, and the first admin
+  must change that password at first sign-in. The installation guide gives a `.env` recipe.
+  An existing deployment of this file that keeps its uploaded datasets must set
+  `PORTAL_DATASET_KEY` to the old key, `c29tZS1zZWN1cmUtYmFzZTY0LWF0LXJlc3Qta2V5LTMyLWJ5dGVzLSE=`,
+  and then rotate it; signed-in users will need to sign in again.
+- `etl-sql admin tenant import` no longer creates Portal users whose password is the text of a
+  `SECRET:name` reference. Import requires each user-password binding to be a `SECRET:` reference,
+  but it sent the reference itself as the password, so any reference that met the password policy
+  (for example `SECRET:etl-password-1`) became that user's real password. Import now resolves the
+  reference through the machine secret provider and refuses when it cannot. The Portal connector
+  also refuses an unresolved `SECRET:` reference as a `CREATE USER` password in any script.
+  **If you imported a tenant bundle with v0.22.0 through v0.23.1, reset the password of every user
+  the import created.**
+- **Sandboxed scheduled runs are metered by what actually ran, not by how they failed.** A run
+  that failed after its container started was recorded with no concurrency unit when the failure
+  surfaced as an exception, which would have let a tenant hold sandboxes that were never charged.
+  Only failures before tenant code starts (admission, workspace, prepare, isolation evidence) are
+  now free.
+- **A sandbox can no longer report its own success.** The run's JSON envelope shares stdout with
+  script output, so a script could print an envelope-shaped line and then be killed, leaving that
+  line last. An envelope that claims success on a non-zero exit, or names an exit code the process
+  did not return, is now ignored: the run is a failure without counters, and an out-of-memory kill
+  is reported as one.
+- **A Portal admin is a host administrator only on a Dedicated Orchestrator.** A federated
+  Orchestrator without `Orchestrator:TenantId` is Shared. There, every Portal assertion is scoped to
+  the tenant it carries, an admin's included: stopping the scheduler, managing host-wide secrets and
+  connections, and seeing other tenants' fleet node details and sandbox admissions are refused.
+  When one Portal owns the Orchestrator, set `Orchestrator:TenantId` to that Portal's tenant
+  (`Portal:TenantId`, default `portal-host`). Every Docker compose file now does. The Orchestrator
+  startup log names the host's tenancy on every start.
+- **Subscriptions have an owner and follow job permissions.** `CREATE SUBSCRIPTION` and `ALTER SUBSCRIPTION` check the author's permission before they change a job or a script file, and work only in the author's tenant. See `BREAKING_CHANGES.md`.
+- **Breaking:** `TRANSFORM` errors about a bad row name the table and the column, but no longer the value or the key.
+- A checkpoint can be resumed only by its own tenant and job, and a resumed run keeps the caller's identity for governed `EXECUTE TOOL` (`JobApiEndpoints.cs` and `SchedulerService.cs`).
+- Job history and data-quality status and failure endpoints return only the caller's tenant, even when job names collide (`JobApiEndpoints.cs`).
+- `PUBLISH BUNDLE`, `VALIDATE BUNDLE` and `EXPORT SCRIPT` enforce the file root, file-system policy and operation limits, and `PORTAL_HOST` passes connector policy (`OrchestratorDataSource.cs` and `OrchestratorConnector.cs`).
+- `SEND FILE` and `RECEIVE FILE` count against file-system operation limits, and `RECEIVE FILE ... WITH (VERIFY = ON)` downloads to a temporary `.part` file before replacing the target (`FileTransferStatementHandler.cs`).
+- TREEMAP, SUNBURST, SANKEY, MAP and MATRIX validate data- and option-driven colors and escape SVG attributes, and `BACKGROUND_IMAGE = 'url(...)'` validates the inner URL (`SpecializedNativeSvgRenderer.cs` and `rt-layout.ts`).
+- Updated Vite to 8.3.8 in the VS Code development tools and patched the affected semver versions in the extension, UI and VSIX packaging lockfiles.
+
+### Documentation
+
+- The `MERGE` reference shows how to log each action with the old and new values with `OUTPUT $action`. (#536)
+- SECURITY.md was checked claim by claim against the code. Fixes: the supported line is `0.24.x`;
+  legacy v1 `ENC:` values are rejected, not decrypted; machine keys come from a random owner-only key
+  file or `ETLSQL_MACHINE_KEY_FILE`, and `MACHINE:` values use AES-256-CBC with HMAC-SHA256; loopback
+  is denied once `AllowedHosts` is narrowed; the path and file-type lists match the code. New
+  sections cover connection transport and cryptography and quantum readiness. The claim ledger is in
+  `docs/architecture/decisions/security-md-claim-ledger.md`.
+- The session guide now separates editor sessions from command-line checkpoints. `--session`
+  saves state at section labels, and only `--resume` loads it, from the same script. The old
+  examples showed connections carrying from one script to the next, and passed a `--pass`
+  option that `run` does not accept. The guide also covers when to use `SET INTERACTIVE_MODE ON;`,
+  `CREATE OR ALTER CONNECTION` or `DROP CONNECTION`, and both stale-session cleanup rules
+  (24 hours and 7 days). The `run` CLI reference example is corrected.
+- The `EXECUTE` reference states the parameter-marker contract (`?`, `?1`, `?2`, `@p0`, what is
+  never a marker, errors, and PostgreSQL's `jsonb ?` operator), the `INTO` rule that the last
+  result-producing rowset wins for blocks and `EXEC (...) AT ... INTO` alike
+  (`execution-blocks.md`, `execute.md`, and `@@resultsets.md`).
+- Corrected the claim that a native `EXECUTE` block's output is not captured, and described how
+  blocks take part in an ETL-SQL `BEGIN TRANSACTION`, including MySQL and Oracle DDL that commits
+  implicitly (`execution-blocks.md`, `execute.md`, `sqlite.md`, `mysql.md`, and `oracle.md`).
+- `execution-blocks.md` documents remote stored-procedure calls: named, positional and `OUTPUT`
+  arguments, `INTO`, transactions, and what each connector supports.
+- `CREATE` and `ALTER` describe how an interactive re-run, `CREATE OR ALTER CONNECTION` and
+  `ALTER CONNECTION` rebuild a connection, and the SQLite page covers `EXECUTE` markers, how
+  numbers bind and relative `DATABASE` paths.
+- The `EXECUTE` page showed `EXECUTE MyDB 'TRUNCATE TABLE staging';`, which never ran ("Procedure
+  not found"); it now shows `EXEC ('...') AT MyDB` and a stored-procedure call, and the error for
+  that form names the forms that work (`execute.md`, `ExecuteStatementHandler.cs`).
+- **The spec drafting instructions now match the contract schema (#192).** This covers both the docs page and the copy bundled with the VS Code extension.
+  - Required fields are marked: `destination.path`, `connector_type` and `format`; column `type_family` and `nullable`; dataset `name`. Each evidence object needs at least one of `text`, `section` or `original_field_name`.
+  - `SQLITE` is listed as a connector, and destination `has_header` and `sheet_name` are listed.
+  - The `expect_rules` example now quotes the `MATCHES` pattern and uses single quotes in `IN (...)`.
+  - The Spec-Driven Development page links the drafting instructions in `docs/`. The old link pointed into `src/`.
+- **v0.24.0 reference corrections (#193).** `report-cli` documents `--strict` (exit code 3 when a visual
+  fails; the report is still written). The engine configuration table lists `Engine:BatchTargetBytes`
+  (default 4 MiB, minimum flush 64 KiB). The `MERGE` PostgreSQL example passes `USER` and a `SECRET:`
+  password. `gen-script` links the specification-driven vendor feed cookbook instead of an unnumbered
+  "recipe 25".
+- **JSON write behavior is documented (#198).** `json.md` states that `INSERT INTO <conn>.FILE`
+  appends to an existing file and `SELECT … INTO <conn>.FILE` replaces it, and that `TRANSACTIONAL=ON`
+  changes how the result is published, not whether it appends. `flatfile.md` gains the same section, so both file pages state the same rules.
+- **Which destinations survive a failed replacement (#234).** The transactional-writes reference now
+  states which destinations `SELECT INTO`, `GENERATE`, `GENERATE CALENDAR`, `COMPARE DATASETS … INTO`,
+  `TRANSFORM` and `EXEC … INTO` keep until the new result is complete. Database tables are still emptied
+  first. It gives what each holds after a missing
+  source, a failure part way and a cancellation, how to stage through a temp table instead, and, on a
+  transactional database, how an explicit transaction keeps the previous rows when the source fails.
+- README, GOALS, onboarding, samples, the editor walkthrough and Marketplace copy lead with familiar SQL, use scoped claims instead of unstable counts, and describe specification-driven development with AI assistance, best-effort PDF trimming and developer review. `TRADEMARK.md` and `NOTICE.md` add descriptive identities.
+- Security, spill encryption, `WHAT_IF`, PII identification and masking, and lineage and governance references now state exactly what each control covers.
+- Added the Academy cross-source join samples under `samples/11_Academy/`, with a staging cookbook recipe.
+- The Portal docs cover the native client endpoints, tenant backup surfaces and the shared hosted client used by VS Code, the TUI and desktop Studio.
+- Recorded the sandbox metering semantics and delivery retry policy decisions, the scale allocation-noise investigation, and the v0.23.0 and v0.23.1 release timeline reconciliation.
+
+### Internal
+
+- Retired the completed v0.24.0 security program's temporary work selection rules. Security reviews and release checks remain in effect.
+- Retired the v0.19 compatibility markers and test traits. All regression tests and migration notes remain available (#220).
+- Verify every group and value after physical spill in the allocation profile and scale certification. The scale checksum now reports the value sum, so the `TempTableSpill` checksum in the Smoke and Standard baselines changes from the row count to that sum. No other baseline value changes. The check also rejects numbers read back as text, and the allocation profile report records its result as an unmeasured replay (#228).
+- Compare SQL logic test integers exactly, add decimal formatting and allow explicit runtime column checks.
+- Check SQLite logic test imports and the suite inventory during CI and pre-release validation.
+- Compare SQL logic test results across memory, Arrow and JSON runs and record operator spill counts and sort passes.
+- Check adjacent large integers, decimal precision and selected runtime types in SQL logic tests. Preserve a window regression mutation for independent verification.
+- Add a workflow that checks a published release's VSIX files and, once the Product Owner approves, publishes them to Open VSX without a stored token. It then confirms that Open VSX serves the same files.
+- Build npm packages in which the CLI and TUI share one copy of the engine, small enough for npm. Test platform selection and global installation without lifecycle scripts or a public registry.
+- Add a workflow that tests the npm packages on Windows, Linux and both Mac types, and stages them on npm for a maintainer to approve.
+- Report a missing SQL Server ODBC driver as a skipped transaction integration test. Set `ETLSQL_ODBC_SQLSERVER_DRIVER` to run it with another installed driver.
+- Separated Windows VSIX upgrade qualification from the consumer check that runs without a package. The check rejects missing arguments, incompatible layouts and unsupported platforms (#298).
+- Release builds now make every VSIX with the shared .NET runtime. Packaging rejects conflicting dependencies and packages of 256 MB or more, validates launcher architecture and assembly versions, records file hashes, and precompiles the tools to shorten startup. The `-SharedVsix` switch on `publish-release.ps1` and the `shared_vsix` input of the native package workflow are gone.
+- The hardened sandbox checks now test the exact reason for each refusal, and a live test runs `EXECUTE TOOL` with the Hardened profile on gVisor (#307).
+- Unified `EXPORT DATASET` and `PUBLISH DATASET` private temporary staging folders onto `FileConnectorPathHelper.CreatePrivateWorkPath` and `TempFileHelper.SafeDelete`, removing the duplicate helper in `DatasetTransport` (#340).
+- Add 36 SQL logic test files from DuckDB and Apache DataFusion for window frames, `FILTER`, grouping sets and the `SEMI`, `ANTI`, `ASOF` and `FULL` joins. Each record that does not run has a reason. (#480)
+- Add optional phase timings for the Portal and Orchestrator Docker test fixtures (#491).
+- The Windows package job reads the job list again when GitHub is still updating it. (#529)
+- Built and froze the AB01–AB08 agent benchmark fixtures, tool-neutral task prompts, pinned Docker
+  Postgres seed (`postgres:16-alpine`), per-arm starter pipelines (Python, DuckDB, ETL-SQL),
+  stdlib-only Python 3 hidden checkers, and `selftest.py` harness under `tools/agent-benchmark/`.
+  Verified every checker passes its reference solution (including real Docker Postgres and
+  `ETL-SQL.exe` on AB02, AB07, and AB08) and fails a known-wrong solution.
+- `prepare_run.py` builds each run's workspace with only that arm's starter pipeline, so the Python
+  and DuckDB arms never see ETL-SQL files and no arm sees the checkers. The AB03 checker now fails a
+  full reload that ignores the high-water mark (batch 2 revises one already-loaded row without
+  advancing it); before, a reload ended with the same rows and passed.
+- Hosted workers, which have no bundle store, can read published bundles through their parent. The parent answers only for the run's own tenant. Workers started by the current release still refuse bundles.
+- **Test harness fixes for CI on v0.24.0.** The Docker integration lane failed 11 tests with
+  "the configured user limit (128) on the number of inotify instances has been reached". Each
+  service provider watches `appsettings.json`, and the suite builds hundreds it never disposes.
+  The test module now sets `DOTNET_USE_POLLING_FILE_WATCHER=1`, so watchers poll and hold no
+  inotify instance (`CoreTestSetup.cs`, `TestIsolationTests.TestProcess_WatchesFilesByPolling`).
+  `ParameterUtilityTests.LeavesSqlStringsIdentifiersAndCommentsAlone` failed on the Windows runners,
+  whose checkout gives the raw string CRLF endings; the test now normalizes them.
+- Reduce allocation during Parquet decimal conversion, scalar comparisons and type lookup.
+- Exercise session credential withholding, transaction rollback, integer boundaries and published columnar results in regression tests.
+- Remove an unused key provider field and worker test helper found by the C# analyzer.
+- Run engine coverage and spill checks in smaller test processes and stop the hosted jobs fixture before clearing its shared outbox.
+- Grant the in-process subscription test tenant read access to its fixture scripts.
+- Wait for the scheduler to release each job before testing the next tool approval state.
+- Bind sandbox storage to the verified script and assignment. Keep input read-only and checkpoints on temporary storage.
+- Allow slow PostgreSQL workers to complete the required rotations and budget for eight coverage processes per group.
+- Report a missing input expression for SUM, AVG, MIN and MAX instead of failing with an index error.
+- Retry failed GitHub metadata requests up to twice when locating the shared Windows payload.
+- Launch process tests from the CLI build so worker shutdown cannot truncate the test host coverage files.
+- Keep a catalog reader connected during dataset worker tests and stop both hosts before removing the shared outbox.
+- Isolate the missing-worker permission check and exclude the temporary report directory from card value assertions.
+- A script that belongs to no job can also run in its own worker, once, as its caller. Nothing uses this path yet.
+- Bind worker cancellation to the recorded dispatch attempt and an acknowledged cancellation request.
+- Reconcile uncertain reservation and result commits without repeating worker execution.
+- A job that runs in its own worker can include other scripts with `RUN SCRIPT`. The scripts are read once when the job starts, and the worker runs exactly those texts. It refuses any other script. These workers are not active yet.
+- Reconcile dormant cold launches with their reservation and persist correlated worker receipts before returning the outcome.
+- Count insufficient lease margins and gate saturation in dormant cold dispatch capacity checks.
+- Exercise gate saturation and recovery under SQLite and PostgreSQL transaction contention.
+- Check worker timing against configured store timeouts before reservation.
+- Test that direct worker exit alone leaves local producer retirement pending.
+- Hosted workers look up shared connections and secrets through their parent, and read no connection catalog or secret store of their own. The parent applies each entry's access list for the identity the run was admitted for, and checks again for every secret. Workers started by the current release still use the host's configured providers.
+- Added source-to-embedded-to-loaded verification of the built-in snippet catalog, and tests for the HELP trust boundary, HELP resolution compatibility, candidate validity, and table-valued function schema diagnostics.
+- Retain worker audit provenance and ingestion gaps across dormant dispatch recovery.
+- Require the original attempt directory name for spool recovery, retry and backlog accounting.
+- Bind dormant import retries to the recorded quarantine directory and preserve terminal audit gaps.
+- Compare approved filesystem roots as paths when checking for tighter worker policies.
+- Bind cold worker audit paths to the configured run directory when dispatch creates an attempt.
+- Reconcile cold worker audit directories against durable import records before cleanup and retry outstanding imports.
+- Remove private spool copies left by an interrupted import when the host starts.
+- Keep both folders when an orphaned audit folder has the same name as one already in quarantine.
+- An operator can settle a held run as "effects unknown" in the dispatch store. It claims no result and publishes nothing. Nothing uses this yet.
+- Reconcile uncertain policy fence writes for inactive worker dispatch.
+- Share final admission checks across dormant delivery paths while retaining the cold reservation state check.
+- Activating the dispatch store now compares each index's whole definition, and on PostgreSQL requires that the server enforces it. Nothing activates the store yet.
+- Close inactive dispatch attempts with too little lease time while preserving competing reservations.
+- Discover pending worker audits by node and record import results before allowing run directory cleanup.
+- Bind the captured policy generation and hash to an inactive worker reservation.
+- Coordinate policy snapshots and pending restrictions for inactive worker dispatch.
+- Preserve policy restrictions across pending dispatch transitions in the inactive execution path.
+- Bind a single inactive worker launch to a private copy of the admitted assignment.
+- The dispatch store can remove old, ordinary runs together with their history. Runs that were held or are still needed stay. Nothing uses this yet.
+- Keep cold worker audit recovery on the dispatch node that owns the run directory across restarts.
+- The documentation audit checks links and anchors in the repository's root Markdown files. (#222)
+- Added `scripts/checks/test-runtime-pack-gate.mjs`: refusal and control cases for the runtime-pack
+  check, restore-stage behavior across four platforms, mutation checks, and the publish-route guard.
+- `Publish-TenantValidator.ps1` uses forward-slash paths so it also resolves on Linux and macOS.
+- Work is tracked in GitHub Issues and the ETL-SQL GitHub Project. `TODO.md` is retired to a redirect with its reconciliation record, `ROADMAP.md` keeps product direction only, and the agent instructions, release checklist and release-gate test follow the new process.
+- Qualify the hardened sandbox runtime on a live gVisor host: the workload kernel differs from the host kernel; the worker-protocol v2 gate refuses the current worker image before any container is created; the time ceiling stops a job at its limit and a job over its memory ceiling never completes; a process ceiling below what the sandbox needs keeps the job from starting; the CPU ceiling is applied and metering takes one of its two documented forms; and `runc`, tag-only images and unregistered runtimes are refused. Set `ETLSQL_HARDENED_EVIDENCE_DIR` to record each check.
+- A run in a hosted worker needs an identity: the job's owner, or whoever submitted the revision. A job without an owner will be refused there instead of running with the rights of whoever starts it. `Execution:OwnerlessJobIdentity` names a limited service principal for hosts that have no owners. Jobs started by the current release are not affected.
+- The parent can now start a job in a hosted worker from its stored script, for one decided identity, and account for the worker afterwards. Nothing uses this path yet.
+- An operator with the right permission will be able to list held jobs, record how a held run ended, vouch that its worker is gone, and release the job. Nothing offers this yet.
+- **Reclaiming local disk space (HY03).** CONTRIBUTING.md lists the untracked output folders that
+  are safe to delete (`release-validation/`, `scratch/`, `logs/`, `release/`), gives a path-limited
+  `git clean -ndX` preview and removal, and explains why a bare `git clean -fdX` is unsafe: it
+  also deletes local agent files, editor settings, `node_modules/` and the prepared browser-asset
+  manifests.
+- **Certification results reduced to what is read (HY06).** `certification-results/` now keeps
+  only the files that CI, scripts, tests or the product read (scale baselines, spill budgets, the
+  Gate F report, scenario manifests, the columnar admission record and its capture, lean-worker
+  measurements), plus a README with one summary per evidence family. 178 raw run files are removed
+  (scale, spill, join, sort and columnar gate runs, spill allocation profiles, HA soak and fault
+  runs, production-canary and deployment-profile runs, and dated diagnostic records). They stay in
+  git history, and docs link to them at commit `73d98446c`. `.gitignore` now ignores everything
+  under the folder except an allowlist, so local runs cannot add raw output. The production-canary
+  journey templates used by `test-certification-source.mjs` moved to
+  `scripts/checks/fixtures/production-canary-journey-evidence/`.
+- **Scripts review (HY08).** Removed seven scripts nothing ran: `Compare-Benchmarks.ps1` and
+  `compare-benchmarks.sh`, the one-time reporting baseline generators
+  `Generate-ReportingCascadingSlicerBaselines.ps1` and `Generate-ReportingSemanticReadiness.ps1`,
+  `test-packaged-browser-runtime.mjs` (no release step runs it), and `test-sdk-build.ps1`/`.sh`
+  (the Native Packages workflow publishes the same single-file binaries for four platforms and
+  launches the CLI). `scripts/README.md` now documents every remaining contributor tool, including
+  five that had no entry.
+- **Dead-code reports and first removal batch (HY09).** Three reports now list unused code, each
+  with a baseline in `build/analyzers/` and a `--check` mode for the coming hygiene gate (HY10):
+  `scripts/Measure-DeadCode.mjs` (Roslyn IDE0051, IDE0052 and CA1812, loaded only when a build sets
+  `ReportDeadCode=true`), `scripts/Measure-InspectCode.mjs` (JetBrains InspectCode, for public
+  members and types nothing uses) and `scripts/Measure-Knip.mjs` (knip, pinned in `scripts/knip/`,
+  for the VS Code extension and its results webview). InspectCode is proprietary, so it is approved
+  for development use only: it is never committed or pinned, and the script installs it into a
+  per-user cache outside the repository when run. The first batch removes every unused
+  private method, constant and field the Roslyn report found in `src/` (IDE0051) plus the never-read
+  fields below (29 files, 621 lines), among them
+  `HtmlSanitizer`'s own allowlists and patterns, stale copies since validation moved to
+  `ConstrainedHtmlPolicy`; unused terminal and SVG renderer helpers; and stored copies of FTP
+  credentials, the SFTP timeout and the orchestrator API key that were never read (each value is
+  applied directly where it is received). Two tests that read removed members by reflection now
+  check the live code, and a test of session-state compression helpers unused since April is
+  removed.
+- **Second dead-code removal batch (HY09).** Removes every private field whose value was never read
+  in `src/`: unused loggers and injected services in connectors, engine helpers, language-server
+  providers, the Portal reports controller and TUI panels, and copies of values already held
+  elsewhere. Constructors lose a parameter only where every caller is in this repository. The
+  outbox-pending metrics gauge is created in a static constructor instead of an unread field; a new
+  test checks it still publishes. Unused helpers, fields and two test doubles are removed from the
+  test projects, among them a telemetry helper left from a test deleted in October. The dead-code
+  report now counts CA1812 for `src/` only: it cannot see types created by JSON deserialization or
+  dependency injection, which is how test projects create almost all of theirs. In the VS Code
+  extension, the unused results-webview components `BubbleGraph`, `ExecutionConsole` and
+  `VariablesTab` (superseded by the sidebar explorer) and the unused dependencies
+  `@vscode/webview-ui-toolkit`, `framer-motion` and `tailwind-merge` are removed, and symbols used
+  only in their own file are no longer exported. The knip baseline is now empty.
+- Added the repository hygiene gate (`scripts/check-repo-hygiene.mjs`,
+  `scripts/repo-hygiene-allowlist.json`, `scripts/checks/test-repo-hygiene.mjs`) to fail on
+  unreferenced top-level folders or scripts, committed run output (`TestResults/`, `*.trx`,
+  `release-validation/`, `scratch/`, unlisted `certification-results/`), tracked files over 5 MiB
+  without an allowlist entry, and dead-code/knip baseline growth.
+- Wired the hygiene gate, `Measure-Knip.mjs --check`, and `Measure-DeadCode.mjs --check` into
+  `scripts/release-preflight.mjs` and `.github/workflows/ci.yml`.
+- Added a Phase 0 release-checklist step in `docs/releases/release-checklist.md` to regenerate
+  `docs/architecture/roadmaps/repository-hygiene-ledger.md` (`node scripts/repo-inventory.mjs`) for
+  owner review before candidate freeze.
+- Removed unused `export` on `hasUnsealedConnectionCredential` in `savePolicy.ts` so
+  `Measure-Knip.mjs --check` reports 0 findings.
+- **Old compatibility markers retired (HY11).** The `COMPAT_BREAK` markers from v0.10 to v0.17
+  are gone. None guarded an old code path; each annotated today's stricter behavior. Their
+  regression tests stay as ordinary tests without the `CompatBreak` trait, and
+  `BREAKING_CHANGES.md` keeps the history.
+- Job statements share one set of rules. Hosted workers, which have no job store, can send them to their parent, which decides for the run's own user and tenant. Workers started by the current release still refuse them.
+- Check reservation and renewal budgets against the job lease in the dormant dispatch path. Live execution is unchanged.
+- Hosted workers, which have no lineage catalog, save and read lineage through their parent. The parent files it under the run's own tenant, job and script, and answers only for that tenant. Workers started by the current release still refuse lineage reads and do not save lineage.
+- Restrict Windows test installations, provide isolated storage for dedicated Orchestrator test hosts, and capture inactive service journals during DEB checks.
+- Hosted workers, which have no orchestration store, read job and run records and keep alert memory and quarantine records through their parent. The parent answers only for the run's own tenant, and a run changes only its own job's records. Workers started by the current release still refuse these.
+- Removed finished agent plans (`docs/superpowers/`), the October 2026 code-review snapshots
+  (`review/`), the TUI theme presets committed in `themes/`, and committed run output: a 16 MB
+  `.trx` test result, two stress-test result CSVs (64 MB), `manifest_dump.json` and
+  `tui-theme.json`. New ignore rules keep them out. The browser asset standard now carries the
+  module export and webview CSP rules from the removed browser-split spec.
+- `node scripts/repo-inventory.mjs` generates the repository hygiene ledger
+  (`docs/architecture/roadmaps/repository-hygiene-ledger.md`). It lists folders, docs subtrees,
+  large tracked files, certification results, sample sets, top-level scripts and `COMPAT_BREAK`
+  versions, each with its references, last change and a proposed action, and keeps the owner's
+  decisions across reruns. The repository hygiene strategy describes how the ledger is used.
+- Record the parent job-state revision with a cold reservation and check it before confirming delivery.
+- **Merge Gate is the required check (RG01, RG02).** A GitHub ruleset now requires `Merge Gate`,
+  up to date with the base, on `main` and every `release/**` branch, which had no required checks.
+  `main` no longer lists the per-job `Build & Test` and `Build VS Code Extension` checks that
+  Merge Gate covers. A proof PR with one failing test outside the smoke filters was caught by the
+  engine regression lane and blocked by the required Merge Gate.
+- **Docker image CI lane (RG05).** Added a `docker-images` lane to `scripts/ci-impact.json`, `.github/workflows/ci.yml`, and the merge gate (`scripts/verify-merge-gate.mjs`) so PRs touching any Dockerfile, `scripts/typecheck`, `scripts/sync-assets.js`, `scripts/lib/`, or `src/` build the `browser-assets` stage for all four Dockerfiles (Portal, Orchestrator, sandbox-worker, lean-worker). Added a `docker-images` job to `.github/workflows/nightly-tests.yml` that builds all four images in full.
+- **One stated Node.js version (RG06).** `.node-version` is now the only place the build's Node.js
+  major is stated. Every workflow and composite action reads it with `node-version-file`, and
+  `node-toolchain.mjs`, the release and environment checks read it directly; the browser and VSIX
+  toolchain guards take the major from their `engines` pins. `scripts/check-node-version.mjs`, run
+  in pre-push, fails when an `engines` pin, its lock file, a workflow or a Dockerfile `node:` stage
+  disagrees with `.node-version`.
+- **Base images pinned and kept current (RG07).** The Portal, Orchestrator service, sandbox worker
+  and lean-worker Dockerfiles pin every base image by digest. Dependabot refreshes those digests
+  weekly in one grouped PR and never bumps the Node.js or .NET major, which move through
+  `.node-version` and `global.json`. CI pre-pulls the same pinned references.
+- Added `DockerSandboxMeteringEvidenceTests`, a real-Docker (Standard tier) integration lane that
+  interleaves two tenant sandbox attempts, simulates lost ledger acknowledgements with outbox replay
+  across an Orchestrator restart, reconciles a stale running attempt, and verifies per-tenant
+  isolation and payload hygiene across ledger and outbox storage.
+- Decided which Shared SaaS lifecycle transitions are supported (SA06). There is one two-tenant
+  fixture each for in-place upgrade, promotion into Shared, portable import, tenant backup and
+  restore, and customer exit. Every other route stays `NotCertified`. The record adds a
+  tenant-scoped Orchestrator import prerequisite (SA32) and splits Shared backup and restore
+  into capture and restore tasks.
+- SA07 certifies the Shared in-place upgrade (`SharedInPlaceUpgradeTests`): two tenants on a
+  v0.23.1 Portal schema and a shared Orchestrator store upgrade through the lifecycle saga with
+  per-tenant continuity by stable ID, count and hash; a partial migration is recovered from the
+  fenced restore point in a separate store.
+- Certified Shared SaaS portable import (SA09). A tenant bundle exported from a Shared store that
+  also holds another tenant imports into a new tenant beside a bystander on a second Shared store.
+  Every job, schedule and notification arrives disabled, with its owner and access grants. A
+  tampered payload, a manifest edited after signing, a replayed delta and an out-of-order delta
+  are each refused before anything is written. Three gaps found here are tracked separately:
+  recording applied deltas, importing chunked content, and signing in to a Shared Portal for the
+  Portal half.
+- SA10a adds Shared tenant backup capture (`SharedTenantBackupService`). It captures one tenant's
+  rows and artifact files from a Shared Portal store, a Shared Orchestrator store and the shared
+  artifact roots. The output is a split-custody pair: an encrypted data archive and a separate keys
+  archive. Every backed-up inventory surface is captured, no other tenant's rows or files are
+  included, and no host key is captured. A mismatched or altered archive half is refused before
+  anything is decrypted. Restore and the `admin` commands follow in SA10b.
+- The Shared backup surface inventory now records the correct tenant partition for 13 Portal
+  tables that belong to a tenant through a parent row, not a tenant column. `admin_service_runs`
+  is recorded as host-global. A test checks every declared table and partition column against the
+  Portal model.
+- Certified the Shared SaaS customer exit (SA11). A tenant exported from a Shared store that also
+  holds another tenant verifies and decrypts with the standalone validator and the customer key
+  after the source is gone. Enterprise preflight lists every binding before anything changes, and
+  nothing of the other tenant appears in the bundle. Backward promotion to Team or Solo stays
+  refused.
+- Replaced 12 fixed test delays with explicit waits and readiness signals across scheduler,
+  Workstation, Gateway, LDAP, and Studio tests, and documented the remaining 136 kept entries by
+  kind in `.slopwatch/kept-findings.md` (Slopwatch baseline 717 → 705).
+- Removed empty catches that hid real failures in `StmtConnectionTests` and `SecurityTests`
+  (baseline 705 → 701) and documented the remaining 356 kept teardown/probe entries by kind in
+  `.slopwatch/kept-findings.md`.
+- Recalibrated `certification-results/baseline-smoke.json` and `baseline-standard.json` from
+  Performance Calibration run 46550368974 (`fd4742ede`, replica r4) after pinning
+  `DOTNET_GCDynamicAdaptationMode=0` and landing the external aggregate and cube allocation
+  reductions.
+- **The paginated detail-and-totals journeys read group totals from the exported PDF (ST62).** For
+  `All` and for one category, in desktop and Portal Studio, each group's total is now asserted in
+  the PDF text alongside the page numbering on every page, instead of only in the preview manifest.
+- Re-scored the Studio beginner acceptance assessment (ST03) after guided paginated parameters
+  (R15) and paginated rows and totals (R16). 50 journey tests passed. The verdict is still not
+  yet accepted. The remaining gaps are sized as ST60–ST64: report failure and repair, paginated
+  print layout, paginated delivery checks, starting every kind from Home, and the pipeline task
+  round trip.
+- Test projects build with nullable reference types enabled and no warning suppressions, and Oracle and language-server code no longer use `dynamic`. The Slopwatch baseline fell from 807 to 789 findings.
+- The scale certification script disables .NET dynamic GC adaptation so allocation measurements are stable.
+- Slopwatch 0.5.0 is pinned, and Build Verification fails on any finding not in the baseline.
+- CI uses `github/codeql-action` 4.39.5 and `actions/checkout` v7.0.1; the browser lint toolchain uses ESLint 10.15.0.
+- Removed `scripts/generate-readmes.js`, which nothing ran and whose output deleted hand-written index content; `audit-docs --strict` already enforces index membership.
+- Check the prepared worker deadlines against lease and commit budgets before reserving a dormant launch.
+- Detect loss of enrollment and changes to remote execution authority or secret providers in dormant worker policy comparisons.
+- Cover recovery after a lost worker result commit and verify late results preserve the existing hold.
+- Carry the canonical result digest from a completed worker launch for receipt reconciliation.
+- Preserve reported job-state changes when a worker returns a completed result.
+
+[Full v0.24.0 notes](docs/releases/v0.24.0.md).
+
 ## [0.23.1] — 2026-11-26
 
 ### Breaking Changes

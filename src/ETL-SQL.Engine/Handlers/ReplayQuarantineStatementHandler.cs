@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Core.Quality;
 using ETL_SQL.Data;
@@ -50,7 +51,7 @@ public class ReplayQuarantineStatementHandler(ILogger logger) : IStatementHandle
         var manifest = await provider.GetQuarantineReplayManifestAsync(
             CatalogStatementSupport.ActingTenant(context),
             context.JobName!,
-            stmt.QuarantineTable.TableName,
+            stmt.QuarantineTable.FullyQualifiedName,
             context.CancellationToken);
         if (manifest == null)
             throw new ExecutionException(
@@ -66,6 +67,12 @@ public class ReplayQuarantineStatementHandler(ILogger logger) : IStatementHandle
             throw new ExecutionException(
                 $"Quarantine target '{target}' is not replayable: no section label was recorded.",
                 null, stmt.Line, stmt.Column);
+
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would replay the released rows of quarantine target '{target}' through section '{manifest.SectionLabel}'.", ConsoleColor.Yellow);
+            return;
+        }
 
         var leaseOwner = BuildLeaseOwner(evaluator);
         var leaseAcquired = await provider.TryAcquireQuarantineReplayLeaseAsync(
@@ -156,6 +163,7 @@ public class ReplayQuarantineStatementHandler(ILogger logger) : IStatementHandle
 
         evaluator.ReplaySourceOverrides[sourceKey] = replaySource;
         evaluator.QuarantineReplayDepth++;
+        evaluator.TargetWriteOutcomes.IsReplayRun = true;
         evaluator.IsResuming = true;
         evaluator.ResumeLabel = manifest.SectionLabel;
 
@@ -262,7 +270,7 @@ public class ReplayQuarantineStatementHandler(ILogger logger) : IStatementHandle
 
                 if (pending.Rows.Count >= batchSize)
                 {
-                    await replaySource.WriteBatches(
+                    await MutationGuard.WriteBatches(replaySource,
                         SingleBatch(pending, context.CancellationToken), append: appended, context.CancellationToken);
                     appended = true;
                     pending = NewReplayBatch(manifest);
@@ -272,7 +280,7 @@ public class ReplayQuarantineStatementHandler(ILogger logger) : IStatementHandle
 
         if (pending.Rows.Count > 0 || !appended)
         {
-            await replaySource.WriteBatches(
+            await MutationGuard.WriteBatches(replaySource,
                 SingleBatch(pending, context.CancellationToken), append: appended, context.CancellationToken);
         }
 

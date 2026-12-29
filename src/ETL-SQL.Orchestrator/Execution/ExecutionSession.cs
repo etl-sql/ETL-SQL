@@ -41,8 +41,12 @@ namespace ETL_SQL.Orchestrator.Execution
         /// </summary>
         public Action<string>? OnTreeNodeAdded { get; set; }
 
-        public ExecutionSession(IServiceProvider serviceProvider, CliContext ctx, ILogger logger)
+        private readonly ETL_SQL.Core.Multitenancy.TenantStorageCapability? _workerStorage;
+
+        public ExecutionSession(IServiceProvider serviceProvider, CliContext ctx, ILogger logger,
+            ETL_SQL.Core.Multitenancy.TenantStorageCapability? workerStorage = null)
         {
+            _workerStorage = workerStorage;
             _serviceProvider = serviceProvider;
             _ctx = ctx;
             _logger = logger;
@@ -55,7 +59,9 @@ namespace ETL_SQL.Orchestrator.Execution
             long queueWaitMs = 0,
             ETL_SQL.Core.Governance.ExecutionIdentity? executionIdentity = null,
             IReadOnlyDictionary<string, string>? variableOverrides = null,
-            bool resume = false)
+            bool resume = false,
+            ETL_SQL.Core.Data.JobId jobId = default,
+            bool jobStateRefused = false)
         {
             var result = new ExecutionResult();
             var timer = Stopwatch.StartNew();
@@ -106,10 +112,12 @@ namespace ETL_SQL.Orchestrator.Execution
                 // connections survive across F5 runs in the IDE.
                 evaluator = ActivatorUtilities.CreateInstance<Evaluator>(
                     _serviceProvider,
+                    _serviceProvider.GetRequiredService<ETL_SQL.Services.SecurityService>().WithSessionZones(),
                     _persistentConnections,
                     _persistentVariables,
                     new ExecutionTree()
                 );
+                evaluator.IsOrchestratorWorker = _ctx.IsOrchestratorWorker;
 
                 // Variables the caller supplied — the CLI's --var, a host's answered INPUT prompts —
                 // are injected undeclared, so a DECLARE for the same name prefers this value to its
@@ -124,16 +132,43 @@ namespace ETL_SQL.Orchestrator.Execution
                         new ETL_SQL.Data.VariableMetadata { IsInput = true, IsDeclared = false });
                 }
 
-                evaluator.BatchSize = _ctx.BatchSize;
+                // Zero means the host did not choose one; the evaluator already has the configured default.
+                if (_ctx.BatchSize > 0) evaluator.BatchSize = _ctx.BatchSize;
                 evaluator.IsVerbose = _ctx.IsVerbose;
                 evaluator.SessionId = _ctx.SessionId;
                 evaluator.CheckpointKeyScope = string.IsNullOrWhiteSpace(_ctx.SaasTenantId)
                     ? null
                     : ETL_SQL.Core.Multitenancy.TenantId.FromTrustedSource(_ctx.SaasTenantId).Value;
-                var storageAuthority = _serviceProvider
+                var storageAuthority = _workerStorage is not null ? null : _serviceProvider
                     .GetService<ETL_SQL.Core.Multitenancy.ITenantStorageHostAuthorityProvider>()
                     ?.GetAuthority();
-                if (storageAuthority is not null)
+                if (evaluator.SecurityService.ProtectionMode == ETL_SQL.Services.PathProtectionMode.Unrestricted &&
+                    (_ctx.IsOrchestratorWorker || storageAuthority is not null || executionIdentity is not null ||
+                     ETL_SQL.Core.Governance.EnterprisePolicyRuntime.Current.IsEnrolled ||
+                     !ETL_SQL.Orchestrator.Governance.CredentialAdmission.InProcessExecutionEligibility.Evaluate(
+                         _serviceProvider.GetService<Microsoft.Extensions.Configuration.IConfiguration>(),
+                         executionIdentity, DateTimeOffset.UtcNow).IsEligible))
+                    throw new UnauthorizedAccessException("Security:PathProtectionMode is not eligible for this session.");
+
+                var tenant = _workerStorage?.Tenant.Tenant.Value ?? storageAuthority?.Tenant.Tenant.Value;
+                void RequireAuthority(string? requested)
+                {
+                    if (!string.IsNullOrWhiteSpace(requested) &&
+                        !string.Equals(tenant, ETL_SQL.Core.Multitenancy.TenantId.FromTrustedSource(requested).Value,
+                            StringComparison.OrdinalIgnoreCase))
+                        throw new UnauthorizedAccessException("Matching tenant storage authority is required.");
+                }
+                RequireAuthority(_ctx.SaasTenantId);
+                RequireAuthority(executionIdentity?.TenantId);
+                if (_workerStorage is not null)
+                {
+                    if (!_ctx.IsOrchestratorWorker || resume || string.IsNullOrWhiteSpace(executionIdentity?.TenantId))
+                        throw new UnauthorizedAccessException("Invalid worker storage context.");
+                    evaluator.StorageCapability = _workerStorage;
+                    evaluator.SessionRoot = _workerStorage.GetGrantRoot("checkpoint", ETL_SQL.Core.Multitenancy.TenantStorageAccess.All);
+                    evaluator.CheckpointKeyScope = tenant;
+                }
+                else if (storageAuthority is not null)
                 {
                     var storageRunId = string.IsNullOrWhiteSpace(_ctx.SessionId)
                         ? $"run-{Guid.NewGuid():N}"
@@ -142,14 +177,12 @@ namespace ETL_SQL.Orchestrator.Execution
                     evaluator.SessionRoot = storageAuthority.CheckpointRoot;
                     evaluator.CheckpointKeyScope = storageAuthority.Tenant.Tenant.Value;
                 }
-                else if (!string.IsNullOrWhiteSpace(_ctx.SaasTenantId))
-                {
-                    evaluator.SecurityService.ProtectionMode = ETL_SQL.Services.PathProtectionMode.Defined;
-                }
                 evaluator.JobName = jobName;
+                evaluator.JobId = jobId;
+                evaluator.JobStateRefused = jobStateRefused;
                 evaluator.ExecutionIdentity = executionIdentity;
                 evaluator.Telemetry.IsProfiling = true;
-                evaluator.Telemetry.QueueWaitMs = queueWaitMs > 0 ? queueWaitMs : (long.TryParse(Environment.GetEnvironmentVariable("ETLSQL_QUEUE_WAIT_MS"), out var eqw) ? eqw : 0);
+                evaluator.Telemetry.QueueWaitMs = queueWaitMs;
                 evaluator.RedirectOutput = true;
 
                 if (resume)
@@ -229,8 +262,12 @@ namespace ETL_SQL.Orchestrator.Execution
             var dataQuality = evaluator.DataQuality;
             result.RowsQuarantined = dataQuality.RowsQuarantined;
             result.RowsWarned = dataQuality.RowsWarned;
+            result.RowsValidated = dataQuality.RowsValidated;
             result.DataQualityColumnMetrics = dataQuality.ColumnMetrics.ToList();
             result.DataQualityRuleFailures = dataQuality.FailureMetrics.ToList();
+            // PO D-5: dry-run evaluations are never persisted to history.
+            if (!evaluator.IsWhatIf)
+                result.TargetWriteMetrics = evaluator.TargetWriteOutcomes.GetSettledHistoryMetrics().ToList();
             if (dataQuality.TotalFailures <= 0) return;
 
             result.DataQualityFailures = dataQuality.ToHistoryPayload();

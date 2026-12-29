@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
@@ -16,7 +17,7 @@ public class SetTemplatePathStatementHandler(ILogger logger) : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (SetTemplatePathStatement)statement;
-        var val = await context.EvaluateValue(stmt.PathExpression, new Row());
+        var val = await context.EvaluateOperand(stmt.PathExpression, new Row());
 
         if (val == null)
         {

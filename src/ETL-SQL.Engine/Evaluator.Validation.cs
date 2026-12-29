@@ -12,6 +12,9 @@ namespace ETL_SQL.Engine;
 
 public partial class Evaluator
 {
+    public bool IsForeignKeyTo(ForeignKeyReference reference, InMemoryDataSource table) =>
+        _constraintValidator.IsForeignKeyTo(reference, table);
+
     public Task<bool> ValidateCheckConstraint(Expression expression, Row row) =>
         _constraintValidator.ValidateCheckConstraint(expression, row);
 

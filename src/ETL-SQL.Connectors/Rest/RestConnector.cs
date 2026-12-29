@@ -12,6 +12,8 @@ namespace ETL_SQL.Connectors.Rest
     /// </summary>
     public class RestConnector : IConnector
     {
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.ReadOnly;
+
         public string Name => "API";
         public IReadOnlyList<string> Aliases => new[] { "REST", "HTTP" };
 

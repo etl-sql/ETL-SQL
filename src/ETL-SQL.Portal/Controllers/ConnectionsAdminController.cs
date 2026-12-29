@@ -235,7 +235,10 @@ public class ConnectionsAdminController(
         if (string.IsNullOrEmpty(helpText))
             return NotFound(new { error = $"Help documentation for connector type '{connectorType}' not found." });
 
-        return Ok(new ConnectionHelpDto(helpText));
+        var safeHelp = ETL_SQL.Core.Common.TrustedDocumentation.TryCreate(helpText) is not null
+            ? ETL_SQL.Core.Common.SecretRedactor.RedactRuntimeSecrets(helpText) ?? string.Empty
+            : ETL_SQL.Core.Common.SecretRedactor.Redact(helpText) ?? string.Empty;
+        return Ok(new ConnectionHelpDto(safeHelp));
     }
 
     /// <summary>What breaks if this entry is disabled or deleted: referencing scripts + recorded consumers.</summary>

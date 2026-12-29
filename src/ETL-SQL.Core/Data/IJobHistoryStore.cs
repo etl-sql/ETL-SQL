@@ -170,11 +170,19 @@ public record JobHistoryEntry(
     /// </summary>
     JobId JobId = default,
     /// <summary>Tenant binding copied from the job at run time; null is the unbound (Solo) scope.</summary>
-    string? TenantId = null
+    string? TenantId = null,
+    /// <summary>
+    /// Rows checked by data-quality rules during this run: the denominator of its quarantine and warn
+    /// percentages. Null when not recorded, which includes every run stored before this was kept.
+    /// </summary>
+    long? RowsValidated = null
 )
 {
     /// <summary>Safe API hint; the opaque session identifier itself is never serialized.</summary>
     public bool HasResumeSession => !string.IsNullOrWhiteSpace(SessionId);
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CanCancel { get; init; }
 }
 
 /// <summary>
@@ -226,6 +234,12 @@ public interface ITenantJobEvidenceStore
         TenantContext tenant, string jobName, int limit = 1000);
     Task<IReadOnlyList<JobDataQualityFailure>> GetDataQualityFailuresForRunAsync(
         TenantContext tenant, long entryId, int limit = 1000);
+    Task<IReadOnlyList<JobDataQualityFailure>> GetDataQualityFailuresAsync(
+        TenantContext tenant, int limit = 1000) =>
+        Task.FromResult<IReadOnlyList<JobDataQualityFailure>>(Array.Empty<JobDataQualityFailure>());
+    Task<IReadOnlyList<JobDataQualityStatus>> GetDataQualityStatusesAsync(
+        TenantContext tenant, int limit = 1000) =>
+        Task.FromResult<IReadOnlyList<JobDataQualityStatus>>(Array.Empty<JobDataQualityStatus>());
     Task<string?> GetJobStateAsync(TenantContext tenant, string jobName, string key);
     Task SetJobStateAsync(TenantContext tenant, string jobName, string key, string? value);
     Task<IReadOnlyList<JobStateEntry>> GetJobStatesAsync(
@@ -257,7 +271,12 @@ public sealed record JobDataQualityFailure(
     string Rule,
     string Action,
     long FailureCount,
-    string? Owner = null);
+    string? Owner = null,
+    [property: JsonIgnore] string? TenantId = null)
+{
+    [JsonIgnore]
+    public JobId JobId { get; init; }
+}
 
 /// <summary>
 /// Counts-only tenant usage attributed at the trusted scheduler boundary. This is billing/operations
@@ -289,7 +308,12 @@ public sealed record JobDataQualityStatus(
     int FailedRuleCount,
     DateTimeOffset? FreshestValueUtc,
     string FreshnessState,
-    string? ErrorSummary);
+    string? ErrorSummary,
+    [property: JsonIgnore] string? TenantId = null)
+{
+    [JsonIgnore]
+    public JobId JobId { get; init; }
+}
 
 /// <summary>Daily-aggregated job execution for one job, retained far longer than raw history.</summary>
 public sealed record JobHistoryDailySummary(
@@ -363,7 +387,7 @@ public interface IJobHistoryStore
     /// row is written with no job binding and carries <paramref name="label"/> for display.</para>
     /// </summary>
     Task<long> LogAdHocRunStartAsync(string label, string? tenantId = null);
-    Task LogJobEndAsync(long entryId, string status, string? errorMessage = null, long rowsProcessed = 0, long peakMemoryBytes = 0, double cpuTimeSeconds = 0, string? scriptHashAtRunTime = null, bool? hashMatched = null, long rowsQuarantined = 0, long rowsWarned = 0, string? dataQualityFailures = null);
+    Task LogJobEndAsync(long entryId, string status, string? errorMessage = null, long rowsProcessed = 0, long peakMemoryBytes = 0, double cpuTimeSeconds = 0, string? scriptHashAtRunTime = null, bool? hashMatched = null, long rowsQuarantined = 0, long rowsWarned = 0, string? dataQualityFailures = null, long? rowsValidated = null);
     /// <summary>Attaches opaque named-checkpoint resume metadata after an execution attempt.</summary>
     Task UpdateJobResumeMetadataAsync(long entryId, string? sessionId, string? checkpointLabel) => Task.CompletedTask;
     /// <summary>
@@ -372,6 +396,7 @@ public interface IJobHistoryStore
     /// </summary>
     Task<long> ImportJobHistoryAsync(JobHistoryEntry entry);
     Task SaveJobColumnMetricsAsync(long entryId, IEnumerable<DataQualityColumnMetric> metrics) => Task.CompletedTask;
+    Task SaveJobTargetWriteMetricsAsync(long entryId, IEnumerable<Core.Execution.Effects.TargetWriteRunMetric> metrics) => Task.CompletedTask;
 
     /// <summary>
     /// Persists the run's per-statement measurements — the flight recorder.
@@ -437,6 +462,9 @@ public interface IJobHistoryStore
         Task.FromResult<IReadOnlyList<JobDataQualityStatus>>(Array.Empty<JobDataQualityStatus>());
     Task<IReadOnlyList<ColumnRunMetrics>> GetRecentColumnMetricsAsync(JobId jobId, string? targetTable, string columnName, int limit = 100) =>
         Task.FromResult<IReadOnlyList<ColumnRunMetrics>>(Array.Empty<ColumnRunMetrics>());
+    Task<IReadOnlyList<Core.Execution.Effects.TargetWriteRunMetric>> GetRecentTargetWriteMetricsAsync(JobId jobId, string targetKey, int limit = 100) =>
+        Task.FromResult<IReadOnlyList<Core.Execution.Effects.TargetWriteRunMetric>>(
+            Array.Empty<Core.Execution.Effects.TargetWriteRunMetric>());
     Task<IEnumerable<JobHistoryEntry>> GetHistoryAsync(JobId jobId = default, int limit = 100);
 
     /// <summary>
@@ -468,9 +496,10 @@ public interface IJobHistoryStore
     /// <paramref name="maxRuntime"/> with no completion recorded — as INTERRUPTED, so a crash that
     /// prevented the completion write does not leave a row RUNNING forever (unprunable and invisible to
     /// failure reporting). Self-healing: if such a job is in fact still running, its eventual
-    /// completion write overwrites INTERRUPTED with the real terminal status. Returns rows updated.
+    /// completion write overwrites INTERRUPTED with the real terminal status. Returns the rows this
+    /// call marked, so exactly one caller meters each lost attempt even when several nodes reconcile.
     /// </summary>
-    Task<int> ReconcileStaleRunningAsync(TimeSpan maxRuntime);
+    Task<IReadOnlyList<InterruptedJobRun>> ReconcileStaleRunningAsync(TimeSpan maxRuntime);
 
     /// <summary>
     /// Recomputes the daily job-history roll-up for every day still present in the raw table
@@ -524,3 +553,10 @@ public interface IJobScheduleQueryStore
 {
     Task<IEnumerable<JobDefinition>> GetDueJobsAsync(DateTime now);
 }
+
+/// <summary>
+/// A run whose RUNNING history row was marked INTERRUPTED because no completion was ever written:
+/// its process died or lost the run. <paramref name="TenantId"/> is empty for an unbound job, and
+/// <paramref name="JobType"/> is null when the job has since been dropped.
+/// </summary>
+public sealed record InterruptedJobRun(long HistoryId, string TenantId, JobTargetKind? JobType);

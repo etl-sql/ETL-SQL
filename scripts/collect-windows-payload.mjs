@@ -6,12 +6,16 @@ import { fileURLToPath } from 'node:url';
 import { extractSubmittedArchive } from './lib/submitted-evidence.mjs';
 import { verifyWindowsPayload } from './windows-payload.mjs';
 
+// GitHub answers with a total that does not match the rows while a workflow adds jobs (#529).
+class ChangingInventoryError extends Error {}
+
 function complete(pages, key) {
     if (!Array.isArray(pages) || !pages.length || pages.some(page => !Array.isArray(page[key]))) throw new Error('Incomplete Windows producer inventory.');
     const rows = pages.flatMap(page => page[key]);
-    if (rows.length > 10000 || pages.some(page => page.total_count !== rows.length) ||
-        rows.some(row => !Number.isSafeInteger(row.id) || row.id < 1) || new Set(rows.map(row => row.id)).size !== rows.length) {
-        throw new Error('Incomplete or duplicate Windows producer inventory.');
+    const message = 'Incomplete or duplicate Windows producer inventory.';
+    if (rows.length > 10000 || rows.some(row => !Number.isSafeInteger(row.id) || row.id < 1)) throw new Error(message);
+    if (pages.some(page => page.total_count !== rows.length) || new Set(rows.map(row => row.id)).size !== rows.length) {
+        throw new ChangingInventoryError(message);
     }
     return rows;
 }
@@ -83,11 +87,35 @@ function gh(args, options = {}) {
     if (result.error || result.status !== 0) throw new Error('Windows payload GitHub request failed.');
     return result.stdout;
 }
+// Retry only read-only metadata requests. Invalid JSON and origin checks must still fail immediately.
+export async function queryWindowsMetadata(endpoint, request = gh, sleep = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+    for (let attempt = 1; ; attempt++) {
+        let response;
+        try {
+            response = request(['api', '--paginate', '--slurp', endpoint]);
+        } catch (error) {
+            if (attempt >= 3) throw error;
+            await sleep(2000 * attempt);
+            continue;
+        }
+        return JSON.parse(response);
+    }
+}
+
 export async function waitForWindowsPayload(context, { query, timeoutMs = 3000000, registrationMs = 300000,
     intervalMs = 20000, report = console.log, clock = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
-    const started = clock(); let lastReport = -Infinity;
+    const started = clock(); let lastReport = -Infinity, changing = 0;
     while (clock() - started <= timeoutMs) {
-        const selection = await selectWindowsPayload(context, { query, now: clock() });
+        let selection;
+        try {
+            selection = await selectWindowsPayload(context, { query, now: clock() });
+            changing = 0;
+        } catch (error) {
+            if (!(error instanceof ChangingInventoryError) || ++changing >= 5) throw error;
+            report('GitHub is still updating the list of the Windows producer. Reading it again.');
+            await sleep(intervalMs);
+            continue;
+        }
         if (selection.status === 'Ready') return selection;
         if (!selection.runId && clock() - started >= registrationMs) throw new Error(selection.reason);
         if (clock() - lastReport >= 60000) { report(selection.reason); lastReport = clock(); }
@@ -128,7 +156,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         const context = { repository: process.env.GITHUB_REPOSITORY, sha,
             event: process.env.GITHUB_EVENT_NAME, branch: process.env.GITHUB_HEAD_REF || process.env.GITHUB_REF_NAME,
             pullRequest: event.pull_request?.number, sourceRepository: event.pull_request?.head?.repo?.full_name || process.env.GITHUB_REPOSITORY };
-        const query = endpoint => JSON.parse(gh(['api', '--paginate', '--slurp', endpoint]));
+        const query = endpoint => queryWindowsMetadata(endpoint);
         const selection = await waitForWindowsPayload(context, { query });
         mkdirSync(output, { recursive: false });
         const accepted = await downloadWindowsPayload(selection, version, output, { query, download: async (origin, file) => {

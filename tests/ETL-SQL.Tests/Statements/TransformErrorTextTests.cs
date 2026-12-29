@@ -1,0 +1,41 @@
+using ETL_SQL.App;
+using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Parser;
+using ETL_SQL.Engine;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace ETL_SQL.Tests.Statements;
+
+/// <summary>Errors go to logs and the job history, so a TRANSFORM names the column of a bad row, never its values.</summary>
+public sealed class TransformErrorTextTests
+{
+    private const string Marker = "SYNTH7Q";
+
+    private const string Dim = "CREATE TABLE #dim (id VARCHAR(20), tier VARCHAR(20), amt INT, EffectiveFrom DATE, EffectiveTo DATE, IsCurrent INT); ";
+    private const string Snap = "CREATE TABLE #src (id VARCHAR(20), tier VARCHAR(20), amt VARCHAR(20)); ";
+    private const string Scd2 = "TRANSFORM #dim FROM #src USING SCD2 (KEY_COLS='id', TRACK_COLS='tier', EFFECTIVE_DATE='2026-01-01');";
+    private const string Bad = "CREATE TABLE #src (g INT, c VARCHAR(20), v INT); INSERT INTO #src VALUES (1,'" + Marker + "',1),(1,'2',2); ";
+
+    [Theory]
+    [InlineData("c", Bad + "TRANSFORM #out FROM #src USING FILL_DATES (DATE_COL='c', INTERVAL='DAY', GAPS_FILL=0);")]
+    [InlineData("c", Bad + "TRANSFORM #out FROM #src USING PERIOD_COMPARISON (DATE_COL='c', VALUE_COL='v', PERIOD='MONTH');")]
+    [InlineData("c", Bad + "TRANSFORM #out FROM #src USING INTERPOLATE (ORDER_COL='c', VALUE_COL='v');")]
+    [InlineData("c", Bad + "TRANSFORM #out FROM #src USING NORMALIZE (VALUE_COLS='c', METHOD='MIN_MAX');")]
+    [InlineData("amt", Dim + "INSERT INTO #dim VALUES ('1','A',1,'2025-01-01',NULL,1); " + Snap + "INSERT INTO #src VALUES ('1','B','" + Marker + "'); " + Scd2)]
+    [InlineData("id", Snap + "INSERT INTO #src VALUES ('" + Marker + "','A','1'),('" + Marker + "','B','1'); " + Scd2)]
+    [InlineData("id", Dim + "INSERT INTO #dim VALUES ('" + Marker + "','A',1,'2025-01-01',NULL,1),('" + Marker + "','B',1,'2025-01-01',NULL,1); " + Snap + "INSERT INTO #src VALUES ('2','B','1'); " + Scd2)]
+    [InlineData("id", Dim + "INSERT INTO #dim VALUES ('" + Marker + "','A',1,'2026-06-01',NULL,1); " + Snap + "INSERT INTO #src VALUES ('" + Marker + "','B','1'); " + Scd2)]
+    [Trait("CompatBreak", "0.24")]
+    public async Task ABadRow_IsDescribedWithoutItsValues(string column, string sql)
+    {
+        await using var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        var script = new Parser(new Lexer(sql).Tokenize(), sql).Parse();
+        Assert.True(script.Diagnostics.Count == 0, string.Join("; ", script.Diagnostics.Select(d => d.Message)));
+        var error = await Assert.ThrowsAnyAsync<ETLException>(() => evaluator.Evaluate(script));
+        Assert.Matches($@"\b{column}\b", error.Message);
+        // With the inner errors, as a log with details shows it.
+        Assert.DoesNotContain(Marker, error.ToString());
+    }
+}

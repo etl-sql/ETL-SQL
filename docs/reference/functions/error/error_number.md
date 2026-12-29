@@ -28,6 +28,8 @@ Returns `NULL` outside an active `CATCH` error context.
 ## Examples
 
 ```sql
+CREATE TABLE #errors (error_number INT, error_message VARCHAR(4000));
+
 BEGIN TRY
   THROW 'Invalid input.';
 END TRY

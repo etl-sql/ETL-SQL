@@ -339,7 +339,7 @@ public sealed class ColumnarSelectRoutingTests
         var results = await handler.EvaluateQuery(statement, evaluator).ToListAsync();
 
         Assert.Equal(new[] { "ResultId" }, results.Single().ColumnNames);
-        Assert.Equal(new object?[] { 3m }, results.Single().Rows.Select(row => row["ResultId"]).ToArray());
+        Assert.Equal(new object?[] { 3 }, results.Single().Rows.Select(row => row["ResultId"]).ToArray());
         Assert.Equal(0, source.RowReadAttempts);
         var decision = Assert.Single(evaluator.Telemetry.PlanDecisions,
             d => d.CandidatePath == "ColumnarProjection");
@@ -479,8 +479,8 @@ public sealed class ColumnarSelectRoutingTests
         Assert.Equal(5m, row["n"]);
         Assert.Equal(4m, row["ni"]);
         Assert.Equal(4_294_967_298m, row["s"]);
-        Assert.Equal(1m, row["mn"]);
-        Assert.Equal((decimal)int.MaxValue, row["mx"]);
+        Assert.Equal(1, row["mn"]);
+        Assert.Equal(int.MaxValue, row["mx"]);
         Assert.Equal(1_073_741_824.5m, row["av"]);
         Assert.Equal(0, source.RowReadAttempts);
         var decision = Assert.Single(evaluator.Telemetry.PlanDecisions,
@@ -594,16 +594,16 @@ public sealed class ColumnarSelectRoutingTests
 
         var rows = Assert.Single(results).Rows.OrderBy(row => row["GroupId"]?.ToString()).ToList();
         Assert.Equal(2, rows.Count);
-        Assert.Equal(1m, rows[0]["GroupId"]);
+        Assert.Equal(1, rows[0]["GroupId"]);
         Assert.Equal(3m, rows[0]["RowCount"]);
         Assert.Equal(2m, rows[0]["ValueCount"]);
         Assert.Equal(30m, rows[0]["Total"]);
         Assert.Equal(15m, rows[0]["MeanValue"]);
-        Assert.Equal(10m, rows[0]["Minimum"]);
-        Assert.Equal(20m, rows[0]["Maximum"]);
+        Assert.Equal(10, rows[0]["Minimum"]);
+        Assert.Equal(20, rows[0]["Maximum"]);
         Assert.Equal(300m, rows[0]["OtherTotal"]);
         Assert.Equal(150m, rows[0]["OtherMean"]);
-        Assert.Equal(2m, rows[1]["GroupId"]);
+        Assert.Equal(2, rows[1]["GroupId"]);
         Assert.Equal(2m, rows[1]["RowCount"]);
         Assert.Equal(12m, rows[1]["Total"]);
         Assert.Equal(120m, rows[1]["OtherTotal"]);
@@ -716,7 +716,7 @@ public sealed class ColumnarSelectRoutingTests
         {
             new ColumnBatch(schema, new IColumnBuffer[]
             {
-                Utf8ColumnBuffer.FromStrings(new string?[] { "A", " A ", "1", null })
+                Utf8ColumnBuffer.FromStrings(new string?[] { "A", "A  ", "1", null })
             }, 4),
             new ColumnBatch(schema, new IColumnBuffer[]
             {
@@ -741,7 +741,7 @@ public sealed class ColumnarSelectRoutingTests
         rowSource.SetSchema(new[] { new ColumnDefinition("Category", "VARCHAR(20)", false) });
         var rowBatch = new DataTable();
         rowBatch.SetColumns(new[] { "Category" });
-        foreach (var value in new string?[] { "A", " A ", "1", null, "1.0", "a", null })
+        foreach (var value in new string?[] { "A", "A  ", "1", null, "1.0", "a", null })
         {
             var row = rowBatch.NewRow();
             row["Category"] = value;
@@ -1012,13 +1012,15 @@ public sealed class ColumnarSelectRoutingTests
         var handler = new SelectStatementHandler(NullLogger.Instance);
 
         await handler.Execute(statement, evaluator);
+        await using var published = Assert.IsType<AppendOnlyColumnDataSource>(evaluator.Connections["#dest"]);
+        Assert.NotSame(destination, published);
 
-        Assert.Equal(3, destination.EstimatedRowCount);
+        Assert.Equal(3, published.EstimatedRowCount);
         Assert.Equal(0, source.RowReadAttempts);
         Assert.Equal(3L, evaluator.Variables["@@ROWCOUNT"]);
         var lineage = evaluator.LineageTracker.GetLineage("#dest").ToList();
         Assert.Contains(lineage, entry => entry.Operation == "SELECT INTO" && entry.SourceTables.Contains("col"));
-        var batches = await destination.ReadColumnBatches().ToListAsync();
+        var batches = await published.ReadColumnBatches().ToListAsync();
         try
         {
             var ids = Assert.Single(batches).GetColumn<int>("Id");
@@ -1047,11 +1049,13 @@ public sealed class ColumnarSelectRoutingTests
         var statement = ParseSelect("SELECT * INTO #dest FROM col WHERE Id > 1;");
 
         await new SelectStatementHandler(NullLogger.Instance).Execute(statement, evaluator);
+        await using var published = Assert.IsType<AppendOnlyColumnDataSource>(evaluator.Connections["#dest"]);
+        Assert.NotSame(destination, published);
 
-        Assert.Equal(1, destination.EstimatedRowCount);
+        Assert.Equal(1, published.EstimatedRowCount);
         Assert.Equal(0, source.RowReadAttempts);
         Assert.Equal(1L, evaluator.Variables["@@ROWCOUNT"]);
-        var batches = await destination.ReadColumnBatches().ToListAsync();
+        var batches = await published.ReadColumnBatches().ToListAsync();
         try
         {
             var batch = Assert.Single(batches);
@@ -1079,9 +1083,11 @@ public sealed class ColumnarSelectRoutingTests
         var statement = ParseSelect("SELECT Name AS Label, Id AS ResultId INTO #dest FROM col WHERE Id > 1;");
 
         await new SelectStatementHandler(NullLogger.Instance).Execute(statement, evaluator);
+        await using var published = Assert.IsType<AppendOnlyColumnDataSource>(evaluator.Connections["#dest"]);
+        Assert.NotSame(destination, published);
 
         Assert.Equal(0, source.RowReadAttempts);
-        var batches = await destination.ReadColumnBatches().ToListAsync();
+        var batches = await published.ReadColumnBatches().ToListAsync();
         try
         {
             var batch = Assert.Single(batches);
@@ -1111,14 +1117,16 @@ public sealed class ColumnarSelectRoutingTests
             "SELECT Id * 2 AS Doubled, 10 - Id AS Remaining INTO #dest FROM col WHERE Id IS NOT NULL;");
 
         await new SelectStatementHandler(NullLogger.Instance).Execute(statement, evaluator);
+        await using var published = Assert.IsType<AppendOnlyColumnDataSource>(evaluator.Connections["#dest"]);
+        Assert.NotSame(destination, published);
 
         Assert.Equal(0, source.RowReadAttempts);
-        Assert.Equal(2, destination.EstimatedRowCount);
+        Assert.Equal(2, published.EstimatedRowCount);
         Assert.Equal(2L, evaluator.Variables["@@ROWCOUNT"]);
         var lineage = evaluator.LineageTracker.GetLineage("#dest").ToList();
         AssertDerivedColumnLineage("Doubled");
         AssertDerivedColumnLineage("Remaining");
-        var batches = await destination.ReadColumnBatches().ToListAsync();
+        var batches = await published.ReadColumnBatches().ToListAsync();
         try
         {
             var batch = Assert.Single(batches);
@@ -1239,7 +1247,7 @@ public sealed class ColumnarSelectRoutingTests
         });
         await using var left = new NativeOnlyDataSource(new[]
         {
-            Batch(new string?[] { " A ", "a", null }, new[] { 1, 1, 1 }, new[] { "left-a", "left-lower", "left-null" })
+            Batch(new string?[] { "A  ", "a", null }, new[] { 1, 1, 1 }, new[] { "left-a", "left-lower", "left-null" })
         }, true);
         await using var right = new NativeOnlyDataSource(new[]
         {

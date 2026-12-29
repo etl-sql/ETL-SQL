@@ -24,6 +24,7 @@ Returns `NULL` when `name` is `NULL`.
 
 ## Remarks
 
+- With two arguments, the second one is the content. For attributes without content, use `XMLELEMENT(name, attributes, NULL)`.
 - Use `XMLELEMENT` to build small XML payloads from relational values.
 - Use [`XMLFOREST`](xmlforest.md) when constructing multiple sibling elements.
 

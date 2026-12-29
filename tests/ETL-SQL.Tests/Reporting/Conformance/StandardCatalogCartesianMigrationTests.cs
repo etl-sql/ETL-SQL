@@ -396,7 +396,6 @@ public sealed class StandardCatalogCartesianMigrationTests
     }
 
     [Fact]
-    [Trait("CompatBreak", "0.19")]
     public async Task Pie_ExplicitLeaderLineOptionEmitsLeaders()
     {
         var (_, manifest, _) = await RepresentativeVisualConformanceHarness.CompileFixtureAsync("pie_donut_proportions.rptsql");

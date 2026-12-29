@@ -3,14 +3,18 @@
   <PropertyGroup>
     <RootNamespace>ETL_SQL.Portal.Tests</RootNamespace>
     <IsPackable>false</IsPackable>
+    <!-- DatasetWriteIntegrityTests runs this assembly as separate worker processes. -->
+    <GenerateProgramFile Condition="'$(EnterpriseHardeningCertification)' != 'true'">false</GenerateProgramFile>
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\TestSupport\TestTempRoot.cs" Link="TestSupport\TestTempRoot.cs" />
     <Compile Include="..\TestSupport\LoadAwareWait.cs" Link="TestSupport\LoadAwareWait.cs" Condition="'$(EnterpriseHardeningCertification)' == 'true'" />
     <!-- Linked rather than reached through the ETL-SQL.Tests reference, because that reference is
          absent in the certification lane. The class is internal, so each assembly sees its own copy
          and the two never collide. -->
     <Compile Include="..\TestSupport\JobStoreNameAddressingTestExtensions.cs" Link="TestSupport\JobStoreNameAddressingTestExtensions.cs" />
+    <Compile Include="..\TestSupport\TrustedLocalHost.cs" Link="TestSupport\TrustedLocalHost.cs" />
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
@@ -40,6 +44,7 @@
 
   <ItemGroup Condition="'$(EnterpriseHardeningCertification)' == 'true'">
     <Compile Remove="CrossHostConsistencyTests.cs" />
+    <Compile Remove="DatasetWriteIntegrityTests.cs" />
     <Compile Remove="JobSchedulingIntegrationTests.cs" />
     <Compile Remove="OrchestratorJobApiAuthTests.cs" />
     <Compile Remove="OrchestratorStartupTests.cs" />
@@ -47,6 +52,7 @@
     <Compile Remove="ScheduledJobActivityApiTests.cs" />
     <Compile Remove="PortalMultiProcessPostgresTests.cs" />
     <Compile Remove="RuntimeSecretRotationTests.cs" />
+    <Compile Remove="St57TuiHostedLiveTests.cs" />
     <Compile Remove="SubscriptionIntegrationTests.cs" />
   </ItemGroup>
 

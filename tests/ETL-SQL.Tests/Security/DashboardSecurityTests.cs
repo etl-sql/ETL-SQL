@@ -15,6 +15,7 @@ namespace ETL_SQL.Tests.Security
             // 1. Create a dummy report script
             var scriptPath = Path.Combine(Path.GetTempPath(), "security_test_" + Guid.NewGuid().ToString() + ".rptsql");
             var scriptBody = @"
+DECLARE @SafeParam STRING INPUT;
 CREATE VISUAL V1 AS CARD (SOURCE = (SELECT @SafeParam AS val, 'Label' AS lbl));
 ";
 

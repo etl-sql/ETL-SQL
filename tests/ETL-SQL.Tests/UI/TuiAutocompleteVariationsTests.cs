@@ -16,18 +16,6 @@ namespace ETL_SQL.Tests.UI
 {
     public class TuiAutocompleteVariationsTests
     {
-        private readonly Dictionary<string, IDataSource> _mockConnections;
-
-        public TuiAutocompleteVariationsTests()
-        {
-            // Set up a mock database environment
-            var mockDb = new MockSqlDataSource(SystemExecutionContext.Instance, "MOCKDB", "MOCKDB");
-            _mockConnections = new Dictionary<string, IDataSource>(StringComparer.OrdinalIgnoreCase)
-            {
-                { "m", mockDb }
-            };
-        }
-
         private SuggestionContext CreateContext(string fullScript, string prefix)
         {
             var connections = new Dictionary<string, IDataSource>();

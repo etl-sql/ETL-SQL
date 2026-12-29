@@ -22,6 +22,7 @@ WINDOW <window_name> AS (
 - **`PARTITION BY`** - Splits input rows into independent window partitions.
 - **`ORDER BY`** - Orders rows within each partition.
 - **`ROWS`, `RANGE`, `GROUPS`** - Defines the frame used by aggregate window functions.
+- **`RANGE` with an offset** - `RANGE BETWEEN 5 PRECEDING AND CURRENT ROW` needs one numeric `ORDER BY` column. Use `ROWS` or `GROUPS` for other types.
 
 ```sql
 SELECT

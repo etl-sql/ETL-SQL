@@ -69,6 +69,7 @@ public sealed class PortalDesignerSchemaService(
         CancellationToken cancellationToken = default)
     {
         var options = await ResolveSecretReferencesAsync(definition.Options, cancellationToken);
+        options.Remove(LineageName.Option);
         var target = await ResolveSecretReferenceAsync(definition.Target, cancellationToken) ?? string.Empty;
         var connector = connectors.GetConnector(definition.ConnectorType)
             ?? throw new InvalidOperationException($"Connection type '{definition.ConnectorType}' is not registered.");

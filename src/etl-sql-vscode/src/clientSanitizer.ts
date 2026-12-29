@@ -2,7 +2,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null;
 }
 
-export function isSensitiveName(name: unknown): boolean {
+function isSensitiveName(name: unknown): boolean {
     const text = String(name ?? '');
     return /(password|passwd|pwd|secret|token|api[_-]?key|credential|private[_-]?key)/i.test(text);
 }

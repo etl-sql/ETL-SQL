@@ -72,7 +72,7 @@ namespace ETL_SQL.Tests.Reporting
         }
 
         [Fact]
-        public async Task KeyFileTransport_PublicPrivateRoundTrips_MissingAndWrongKeysFail()
+        public async Task KeyFileTransport_OldExportsOpen_NewOnesAreRefused_MissingAndWrongKeysFail()
         {
             var (publicKey, privateKey) = WriteRsaKeyPair("transport");
             var (_, wrongPrivateKey) = WriteRsaKeyPair("wrong");
@@ -80,7 +80,12 @@ namespace ETL_SQL.Tests.Reporting
             var encrypted = Path.Combine(_root, "keyfile-export.enc");
             var decrypted = Path.Combine(_root, "keyfile-export.dec");
 
-            await KeyFile(publicKey).EncryptFileAsync(plain, encrypted);
+            // #539: new exports with KEYFILE are refused; exports from before 0.24 still open.
+            var refused = await Assert.ThrowsAsync<ExecutionException>(
+                async () => await KeyFile(publicKey).EncryptFileAsync(plain, encrypted));
+            Assert.Contains("PGP_KEY", refused.Message);
+            Assert.False(File.Exists(encrypted));
+            await ETL_SQL.Common.CryptoUtils.EncryptFileWithSshAsync(plain, encrypted, publicKey, overwrite: true);
 
             AssertCiphertextDiffers(plain, encrypted);
             await KeyFile(privateKey).DecryptFileAsync(encrypted, decrypted);

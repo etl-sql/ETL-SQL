@@ -81,6 +81,8 @@ public class Linter
     {
         if (statement == null) return;
         DiscoverCtes(statement, overlay);
+        foreach (var target in statement.NativeDestinations())
+            if (target.TableName.StartsWith('#')) overlay.RegisterTable("DEFAULT", NormalizeName(target.TableName));
 
         switch (statement)
         {

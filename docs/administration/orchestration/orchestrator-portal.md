@@ -375,7 +375,8 @@ Resume is opt-in at script-authoring time: enable persistence with `SET PERSIST 
 top-level label at a boundary that is safe to replay. Existing runs cannot become resumable
 retroactively. A disabled action states whether the run has no named checkpoint or has a terminal
 status that does not permit recovery; a `409 Conflict` after selection means the checkpoint expired,
-the current script no longer contains the label, or the same job is already running.
+the current script no longer contains the label, or the same job is already running. If the script has
+changed since the failed run, the resumed run stops with `PREFLIGHT_PIN_MISMATCH`; trigger a new run.
 
 The engine resumes only at the last completed named label. It does not accept a statement number or
 instruction offset: variables, `#temp` tables, connection state, and transactions make an arbitrary

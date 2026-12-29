@@ -18,12 +18,12 @@ BEGIN TRY
     WHERE PostedDate = TRUNC(GETDATE());
 
     PRINT 'Encrypting payload...';
-    ENCRYPT FILE  'samples/output/daily_finances.csv' TO 'samples/output/daily_finances.csv.enc' PASSWORD('SecureVendorKey2026!');
+    ENCRYPT FILE  'samples/output/daily_finances.csv' TO 'samples/output/daily_finances.csv.pgp' PASSWORD('SecureVendorKey2026!');
 
     PRINT 'Transmitting to Vendor...';
     -- Simulate SFTP by dropping into a local mock folder
     CREATE DIRECTORY 'samples/output/vendor_sftp/';
-    MOVE FILE 'samples/output/daily_finances.csv.enc' TO 'samples/output/vendor_sftp/daily_finances.csv.enc';
+    MOVE FILE 'samples/output/daily_finances.csv.pgp' TO 'samples/output/vendor_sftp/daily_finances.csv.pgp';
 
     PRINT 'Transmission successful.';
 END TRY

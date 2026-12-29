@@ -31,38 +31,32 @@ Flags:
 | `--output`, `-o` | `<script>.report.<ext>` | Override the output file path. |
 | `--format`, `-f` | `md` | Output format: `md`, `json`, or `pdf`. |
 | `--mock` | `false` | Run evaluation in dry-run mock mode using stubbed connection data. |
+| `--strict` | `false` | Exit with code `3` and list each failed visual if any visual fails (the report is still written). |
 | `--json` | `false` | Output build results and diagnostics in structured JSON format. |
 
 ### PDF export modes
 
-Script-level report export supports an optional PDF mode selector:
+Script-level report export renders PDFs with the built-in static exporter:
 
 ```sql
 EXPORT REPORT 'reports/sales.rptsql'
 FORMAT PDF
-TO 'out/sales.pdf'
-WITH (PDF_MODE = STATIC);
-
-EXPORT REPORT 'reports/sales.rptsql'
-FORMAT PDF
-TO 'out/sales.pdf'
-WITH (
-  PDF_MODE     = BROWSER,
-  BROWSER_PATH = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
-);
+TO 'out/sales.pdf';
 ```
+
+`AUTO`, `HOSTED` and `BROWSER` are deprecated, as are `HOST` and `BROWSER_PATH`. They still run, and log a deprecation warning. `STATIC` renders the same native SVG charts without a browser; the ReportPlayer's PDF export uses it.
 
 | Mode | Behavior |
 |---|---|
 | `STATIC` | Default. Uses the built-in PDFsharp/MigraDoc exporter; no browser is required. |
-| `AUTO` | Uses a configured high-fidelity path when available, otherwise falls back to `STATIC` with a warning. |
-| `HOSTED` | Reserved for Portal / `report serve` browser-backed export. Explicit mode fails if unavailable. |
-| `BROWSER` | Uses an optional installed Chrome, Edge, or Chromium executable. No browser is bundled or required. |
+| `AUTO` | Deprecated. Uses `STATIC` for paginated layouts. Otherwise attempts browser export when a host is configured and falls back to `STATIC` with a warning when unavailable. |
+| `HOSTED` | Deprecated. Uses the same browser-backed exporter as `BROWSER`. Supply an already running report URL and an installed browser. |
+| `BROWSER` | Deprecated. Opens a supplied report URL in an installed Chrome, Edge, or Chromium executable and prints it to PDF. |
 
 `HOST` and `BROWSER_PATH` are accepted only with `FORMAT PDF`. `HOST` must be an absolute `http` or
 `https` URL on an allowed host. `BROWSER_PATH` selects one of the installed browsers found on `PATH` or
-in a standard install location; any other file is refused. `HOSTED` and `BROWSER` are opt-in
-high-fidelity modes; `STATIC` remains the portable default.
+in a standard install location. Explicit browser-backed modes require `HOST` and surface exporter
+errors without a static fallback. Start the host and install the browser separately.
 
 ## `etl-sql-report refresh`
 

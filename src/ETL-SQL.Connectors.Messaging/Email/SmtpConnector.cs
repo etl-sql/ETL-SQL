@@ -12,6 +12,9 @@ namespace ETL_SQL.Connectors.Email
     /// </summary>
     public class SmtpConnector : IConnector
     {
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Sends, ChangeMethod.NotSupported);
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
         public string Name => "SMTP";
         public IReadOnlyList<string> Aliases => new[] { "EMAIL" };
 
@@ -31,12 +34,14 @@ namespace ETL_SQL.Connectors.Email
             { "PASSWORD", Array.Empty<string>() },
             { "USE_SSL", new[] { "TRUE", "FALSE" } },
             { "DEFAULT_FROM", Array.Empty<string>() },
-            { "TIMEOUT_SECONDS", Array.Empty<string>() }
+            { "TIMEOUT_SECONDS", Array.Empty<string>() },
+            { "ALLOW_PLAINTEXT_AUTH", new[] { "OFF", "ON" } }
         };
 
         public Dictionary<string, string[]> GetOptionValues() => new()
         {
-            { "USE_SSL", new[] { "TRUE", "FALSE" } }
+            { "USE_SSL", new[] { "TRUE", "FALSE" } },
+            { "ALLOW_PLAINTEXT_AUTH", new[] { "OFF", "ON" } }
         };
 
         public string GetHelp() => "SMTP Connector: Integrated email notification service.";

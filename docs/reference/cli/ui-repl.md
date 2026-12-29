@@ -14,7 +14,7 @@ etl-sql ui repl [options]
 | :--- | :--- |
 | `--batch-size, -b` | The size of data chunks to process in memory. |
 | `--json` | Output results and messages in structured JSON format. |
-| `--log, -l` | Enable logging. Optional: specify path/directory. |
+| `--log, -l` | Directory for the script log (default: logs in the current directory). The application log always goes to Logging:AppLog:Directory. |
 | `--perf, -p` | Display performance metrics after execution. |
 | `--session` | Enable session persistence with the specified session ID. |
 | `--var, -d` | Inject a variable into the script (e.g. @Name=Value). |

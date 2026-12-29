@@ -1,32 +1,43 @@
 # ETL-SQL User Manual: Thinking in Pipelines
 
-Welcome to ETL-SQL. This guide helps you transition from "Single Database SQL" to "Multi-Context Data Flow." It is a **narrative onboarding** — the mental model, your first script, connections, and variables. When a topic turns into lookup (every option, every function, every flag), this guide links you to the exact reference page instead of restating it.
+ETL-SQL is a script-first, SQL-first language for data workflows and reports. Use familiar SQL
+to work with data across sources and keep that work in a readable script you can review, test,
+and version. If you want to run something first, start with the [5-Minute Quickstart](QUICKSTART.md).
 
 > [!TIP]
 > **Looking for exact syntax?** Use the [Syntax Index](../../syntax-index.md) (keyword map) or the [Task Index](../../task-index.md) ("how do I…" locator). For connector options and auth, see [Data Connectors](../../reference/connectors/README.md). For errors and gotchas, see the [FAQ](../patterns/faq.md).
 
-> **Applies to:** every deployment profile. The language is identical from a workstation to SaaS — larger profiles add operational boundaries around your scripts, never new syntax.
+> **Applies to:** the CLI and editor examples below. In managed deployments, configured
+> connectors, permissions, and policies determine which operations are available.
 
 ## What Makes ETL-SQL Different
 
-ETL-SQL is script-first data orchestration. Pipelines, reports, schedules, validation, and governance metadata live in plain-text `.etlsql` and `.rptsql` files that can be reviewed, diffed, tested, packaged, and run from the CLI, VS Code, notebooks, Portal, Orchestrator, or CI/CD.
+The Octocolee orchestration engine coordinates reads and writes across named connections. Query
+supported sources directly when the query expresses the whole task. Use engine-managed
+`#temp` tables when you need an intermediate result to inspect, validate, transform, or reuse.
+A report and a pipeline can both use SQL for preparation, then deliver the result in different ways.
 
-The engine puts the **T** back in the middle of ETL. Instead of loading everything first and hoping every downstream transformation fits one warehouse dialect, ETL-SQL stages data in engine-managed `#temp` tables where validation, masking, enrichment, fuzzy matching, lineage tags, and quality gates run before rows reach their destination. Compatible database work can still be pushed down, but cross-source work stays portable and explicit.
-
-Lineage is part of the workflow rather than an after-the-fact reconstruction. Tags and transformation metadata travel with rows and columns through joins, aggregations, reports, OpenLineage exports, and Mermaid diagrams.
+Keep quality rules and metadata beside the query where you know what the data means. Use
+[`eng.lineage`](../../reference/statements/session-control/lineage.md) to inspect source columns
+and transformations for supported operations. Plain-text scripts and structured diagnostics also
+give developers and optional AI assistants the same material to work from. Developers review
+requirements and verify the result.
 
 ## First Hour Walkthrough
 
-The fastest way to understand ETL-SQL is to run one small pipeline that has no external dependencies. `MOCKDB` is an in-memory demo connector, so this script needs no database server, files, credentials, or network access.
+Run the [5-Minute Quickstart](QUICKSTART.md) for your first result. This follow-on adds
+statement profiling to a small in-memory pipeline. `MOCKDB()` needs no database server,
+credentials, or network access.
 
 Save this as `first_hour.etlsql`:
 
 ```sql
+SET INTERACTIVE_MODE ON;
 SET PROFILING ON;
 
 CREATE CONNECTION demo AS MOCKDB();
 
--- Extract: copy remote rows into the engine workspace.
+-- Extract: copy mock rows into the engine workspace.
 SELECT
     Region,
     Total
@@ -60,7 +71,12 @@ SELECT * FROM eng.profile;
 SET PROFILING OFF;
 ```
 
-Press **F5** in VS Code, or run it from a terminal with the CLI:
+With the editor focused and no text selected, press **F5** in VS Code. Interactive mode
+lets `CREATE CONNECTION` update `demo` on a full rerun of this file in its editor session.
+A normal CLI run starts fresh. See [editor sessions](../../administration/orchestration/sessions-and-variables.md#editor-sessions-vs-code)
+for partial execution and reset.
+
+To run it from a terminal:
 
 ```powershell
 ETL-SQL run first_hour.etlsql
@@ -74,21 +90,24 @@ This one script shows the core workflow used throughout the rest of the manual:
 | Stage | `SELECT ... INTO #orders` | Data enters the engine workspace before transformation. |
 | Validate | `ASSERT ...` | Bad input stops the pipeline before load or delivery. |
 | Transform | `GROUP BY Region` against `#orders` | Engine-side tables let ETL-SQL apply its own functions and rules. |
-| Deliver | Final `SELECT` | The last query is the result a caller, job, or report can consume. |
+| Deliver | Summary `SELECT` | The regional totals are a separate result set from the profiling query. |
 | Diagnose | `eng.profile` | Profiling exposes statement timing while you develop. |
 
-After this works, change only one thing at a time: swap `MOCKDB` for a real connector, add a `WHERE` filter, write the summary to a file, or turn the final query into a report visual.
+Compare the regional totals with the profiling result. Then try a smaller change such as a
+`WHERE` filter. When you move to a real source, configure its connection and adapt the source
+columns and types as needed.
 
 ---
 
 ## The Pipeline Mental Model
 
-The most important concept to master is **Context Awareness**. In standard SQL, your query runs against a single engine. In ETL-SQL, you are the **Conductor** of an orchestra of engines.
+Identify which engine runs each expression. Octocolee manages the workflow, and each connected
+database has its own SQL execution context.
 
 ```
 ┌──────────────────────────────────────────────────────┐
-│              ETL-SQL Engine ("The Brain")            │
-│  - Holds @variables and #temp tables in memory       │
+│              Octocolee orchestration engine          │
+│  - Manages session @variables and #temp tables       │
 │  - Evaluates ETL-SQL syntax and functions            │
 │  - Coordinates reads/writes across connections       │
 └────────────┬──────────────┬──────────────┬───────────┘
@@ -100,10 +119,13 @@ The most important concept to master is **Context Awareness**. In standard SQL, 
 | Context | What runs here | Key examples |
 | :--- | :--- | :--- |
 | **Engine** | ETL-SQL syntax, `@variables`, `#temp` tables, functions, `FOREACH`, `IF`, `MERGE` | `SELECT ... INTO #stage FROM conn.Table` |
-| **Remote** | Native SQL of the target engine — passed verbatim | `EXECUTE mssql_conn BEGIN ... END` |
+| **Remote** | Native SQL in the target database's dialect | `EXECUTE mssql_conn BEGIN ... END` |
 
 > [!IMPORTANT]
-> **The Golden Rule**: Data always flows *through* the engine. To move data from Postgres to a CSV file, you stage it in a `#temp` table first — that is where validation, masking, regex, and lineage tagging happen. The remote engines only ever receive simple native SQL they can execute directly.
+> Use an engine `#temp` table when the workflow needs a named boundary for engine-side
+> validation, masking, or transformations before delivery. An explicit native `EXECUTE`
+> block runs in its target database. The optimizer can also push eligible work from an
+> ETL-SQL query to a compatible connector.
 
 Two consequences worth internalizing early:
 
@@ -135,7 +157,8 @@ Connections accept either a **structured** option list (recommended — readable
 
 ### Running a script
 
-The same script file runs in every host — the host only changes how you interact with results, logs, prompts, and reports.
+Start with a local run while developing. Before moving a script to a different host, check connector
+availability, credentials, file paths, and deployment policy.
 
 ```powershell
 # Run once
@@ -213,7 +236,14 @@ ETL-SQL's query surface is broad — full clause order, `TOP`/`LIMIT`/pagination
 
 ### Cross-source joins
 
-When data comes from multiple systems, stage each side into engine `#temp` tables first. This avoids asking one remote database to understand another system's dialect or credentials.
+For a supported join with compatible keys, start by naming the sources directly.
+[Academy 001](../../../samples/11_Academy/001_Cross_Source_Join/README.md) runs this pattern
+with built-in data and a CSV. The [README's SQLite example](../../../README.md#join-a-csv-to-database-rows)
+uses a real database and the same direct pattern.
+
+Stage explicitly when you want to inspect or reuse a prepared result, convert keys, or
+validate data before delivery. This example filters the active customers and prepares a
+revenue summary before the join. Each prepared input can be inspected on its own.
 
 ```sql
 SELECT CustomerId, Email, Region
@@ -233,11 +263,16 @@ LEFT JOIN #revenue AS r ON c.CustomerId = r.CustomerId
 GROUP BY c.Region;
 ```
 
-This is the safest default. Push work down with `EXECUTE ... BEGIN ... END` only when it is clearly native to one remote system and needs no engine-side tables. More complete patterns — incremental load, quality gates, dead-letter queues — are in the [ETL Recipes](../../cookbooks/etl/README.md) cookbook.
+For the same SQLite/CSV result with explicit staging, see the
+[staged variant](../../cookbooks/etl/sqlite-csv-staging.md). Find incremental loads,
+quality gates, and dead-letter queues in the [ETL Cookbook](../../cookbooks/etl/README.md).
 
 ### Dialect awareness
 
-ETL-SQL validates dialect mismatches before execution: a query against a Postgres connection should use Postgres syntax; a query against SQL Server can use T-SQL. The portable move is to **stage to `#temp`**, where engine functions behave the same regardless of source.
+Use ETL-SQL expressions in engine context. Use the target database's dialect inside an
+explicit `EXECUTE ... BEGIN ... END` block. For example, SQL Server accepts `TOP` and
+PostgreSQL accepts `LIMIT`. A named engine `#temp` table is useful when you need to use a
+returned result in a later engine query.
 
 | Pattern | SQL Server | Postgres | Engine-safe alternative |
 | :--- | :--- | :--- | :--- |
@@ -245,7 +280,10 @@ ETL-SQL validates dialect mismatches before execution: a query against a Postgre
 | Current timestamp | `GETDATE()` | `NOW()` | Engine-side `GETDATE()` after staging |
 | Null fallback | `ISNULL(x, y)` | `COALESCE(x, y)` | `COALESCE(x, y)` |
 
-Rule of thumb: if the query touches one remote SQL system and benefits from its indexes, push it down; if it touches multiple systems, files, variables, or engine-only functions, stage to `#temp`.
+Use explicit `EXECUTE` when you need to choose the database execution boundary or use
+native SQL. A direct query lets Octocolee coordinate the sources and may still push
+eligible operations to a connector. See [execution blocks](../../reference/statements/execution-blocks.md)
+for supported result capture and variants.
 
 ---
 

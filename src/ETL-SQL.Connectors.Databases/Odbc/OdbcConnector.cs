@@ -13,6 +13,9 @@ namespace ETL_SQL.Connectors.Odbc
     /// </summary>
     public class OdbcConnector : IConnector
     {
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.CheckedRewrite) { Native = NativeChanges.UpdateAndDelete };
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
         public string Name => "ODBC";
         public IReadOnlyList<string> Aliases => new[] { "ODBC_BRIDGE" };
 
@@ -84,7 +87,12 @@ namespace ETL_SQL.Connectors.Odbc
                     if (!string.IsNullOrEmpty(proc)) procs.Add(proc);
                 }
             }
-            catch { /* Suppress errors for schema discovery */ }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A failed discovery is an error, not "no procedures". Every provider failure (including
+                // a missing driver manager) goes through the wrapper, which sanitizes the message.
+                throw ETL_SQL.Connectors.Shared.ConnectorExceptionWrapper.Wrap("ODBC", ex);
+            }
             return procs;
         }
 

@@ -47,7 +47,6 @@ namespace ETL_SQL.TUI.UI
     public class SidebarPanel : IUIComponent
     {
         private readonly EditorRenderer _renderer;
-        private readonly Evaluator _evaluator;
 
         public List<SidebarNode> RootNodes { get; } = new();
         public int SelectedIndex { get; set; } = 0;
@@ -57,10 +56,9 @@ namespace ETL_SQL.TUI.UI
         public List<SidebarNode> MetadataRoots { get; } = new();
         private MetadataManager? _metadata;
 
-        public SidebarPanel(EditorRenderer renderer, Evaluator evaluator)
+        public SidebarPanel(EditorRenderer renderer)
         {
             _renderer = renderer;
-            _evaluator = evaluator;
         }
 
         /// <summary>Supplies the metadata source for the schema-explorer mode (set once at startup).</summary>
@@ -116,6 +114,7 @@ namespace ETL_SQL.TUI.UI
             if (node.IsLoaded || _metadata == null || !node.IsLazyMetadata) return;
 
             _renderer.ShowStatus($"Loading {node.Name}…");
+            string? failure = null;
             try
             {
                 if (node.Kind is SidebarNodeKind.Connection or SidebarNodeKind.TempTable)
@@ -152,10 +151,16 @@ namespace ETL_SQL.TUI.UI
                         node.Children.Add(new SidebarNode { Name = col, Kind = SidebarNodeKind.Column, InsertText = col });
                 }
             }
-            catch { }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // A connector that cannot list its catalog leaves the node empty; say why.
+                failure = ex.GetType().Name;
+            }
 
             node.IsLoaded = true;
-            _renderer.ShowStatus($"{node.Name}: {node.Children.Count} item(s).");
+            _renderer.ShowStatus(failure == null
+                ? $"{node.Name}: {node.Children.Count} item(s)."
+                : $"{node.Name}: could not load ({failure}).");
         }
 
         public void Initialize(string? currentFilePath)
@@ -172,7 +177,10 @@ namespace ETL_SQL.TUI.UI
                         rootPath = dir;
                     }
                 }
-                catch { }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+                {
+                    rootPath = Directory.GetCurrentDirectory(); // a malformed file path browses the working directory
+                }
             }
 
             if (rootPath == _lastRootPath && RootNodes.Count > 0)
@@ -236,7 +244,11 @@ namespace ETL_SQL.TUI.UI
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Keep what was listed before the failure, and say the folder is incomplete.
+                _renderer.ShowStatus($"{node.Name}: could not list ({ex.GetType().Name}).");
+            }
             node.IsLoaded = true;
         }
 
@@ -291,7 +303,10 @@ namespace ETL_SQL.TUI.UI
                 var parent = Directory.GetParent(path);
                 if (parent != null && parent.Exists) return parent.FullName;
             }
-            catch { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return null; // no ".." entry for a root we cannot step out of
+            }
             return null;
         }
 

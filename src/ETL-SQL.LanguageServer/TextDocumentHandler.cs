@@ -266,7 +266,7 @@ namespace ETL_SQL.LSP
                 });
 
                 // Push variables to client sidebar
-                var scriptVariables = new List<object>();
+                var scriptVariables = new List<ScriptVariableNotification>();
                 var sensitiveVariables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var stmt in script.Statements)
                     DiscoverVariablesRecursive(stmt, scriptVariables, sensitiveVariables);
@@ -274,7 +274,7 @@ namespace ETL_SQL.LSP
                 _server?.SendNotification("etlsql/scriptVariables", new
                 {
                     uri = uri.ToString(),
-                    variables = scriptVariables.GroupBy(v => ((dynamic)v).name).Select(g => g.First()).ToList()
+                    variables = scriptVariables.GroupBy(v => v.name).Select(g => g.First()).ToList()
                 });
 
                 // Lineage analysis — store result in DocumentStateStore
@@ -547,15 +547,15 @@ namespace ETL_SQL.LSP
             }
             else if (stmt is ExecuteRemoteBlockStatement erbs)
                 await DiscoverMetadataRecursiveAsync(erbs.Body, uri, activeConnections, activeTempTables);
-            else if (stmt is ExecutePushdownStatement eps)
+            else if (stmt is ExecutePushdownStatement or ExecStatement or ExecuteStatement)
             {
                 // For pushdown, if 'INTO' is used, we should register it at least as a 'known' table
-                if (eps.IntoTable != null && eps.IntoTable.TableName.StartsWith("#"))
+                foreach (var target in stmt.NativeDestinations().Where(t => t.TableName.StartsWith('#')))
                 {
                     // We don't know the columns easily without parsing the SQLText (which is native),
                     // but we can register it with no columns to avoid "Table not found" errors.
-                    _metadata.RegisterTempTable(uri, eps.IntoTable.TableName, new List<string>());
-                    activeTempTables.Add(eps.IntoTable.TableName);
+                    _metadata.RegisterTempTable(uri, target.TableName, new List<string>());
+                    activeTempTables.Add(target.TableName);
                 }
             }
             else if (stmt is BlockStatement block)
@@ -606,7 +606,9 @@ namespace ETL_SQL.LSP
             return dot >= 0 ? name[..dot] : name;
         }
 
-        private void DiscoverVariablesRecursive(Statement? stmt, List<object> vars, HashSet<string> sensitiveVariables)
+        private sealed record ScriptVariableNotification(string name, string typeName, string? value);
+
+        private void DiscoverVariablesRecursive(Statement? stmt, List<ScriptVariableNotification> vars, HashSet<string> sensitiveVariables)
         {
             if (stmt == null) return;
 
@@ -619,12 +621,10 @@ namespace ETL_SQL.LSP
                     || IsSensitiveVariableName(dec.VariableName);
                 if (isSensitive)
                     sensitiveVariables.Add(dec.VariableName);
-                vars.Add(new
-                {
-                    name = dec.VariableName,
-                    typeName = dec.DataType ?? "scalar",
-                    value = isSensitive && dec.InitialValue is not null ? "(secret)" : dec.InitialValue?.ToSql()
-                });
+                vars.Add(new ScriptVariableNotification(
+                    dec.VariableName,
+                    dec.DataType ?? "scalar",
+                    isSensitive && dec.InitialValue is not null ? "(secret)" : dec.InitialValue?.ToSql()));
             }
             else if (stmt is SetVariableStatement set)
             {
@@ -634,21 +634,19 @@ namespace ETL_SQL.LSP
                     || sensitiveVariables.Contains(variableName)
                     || IsSensitiveVariableName(rootName)
                     || IsSensitiveVariableName(variableName);
-                vars.Add(new
-                {
-                    name = variableName,
-                    typeName = "unknown",
-                    value = isSensitive ? "(secret)" : set.Value?.ToSql()
-                });
+                vars.Add(new ScriptVariableNotification(
+                    variableName,
+                    "unknown",
+                    isSensitive ? "(secret)" : set.Value?.ToSql()));
             }
             else if (stmt is ForStatement f)
             {
-                vars.Add(new { name = f.VariableName, typeName = "INT", value = "loop" });
+                vars.Add(new ScriptVariableNotification(f.VariableName, "INT", "loop"));
                 DiscoverVariablesRecursive(f.Body, vars, sensitiveVariables);
             }
             else if (stmt is ForeachStatement fe)
             {
-                vars.Add(new { name = fe.VariableName, typeName = "item", value = "loop" });
+                vars.Add(new ScriptVariableNotification(fe.VariableName, "item", "loop"));
                 DiscoverVariablesRecursive(fe.Body, vars, sensitiveVariables);
             }
             else if (stmt is BlockStatement block)

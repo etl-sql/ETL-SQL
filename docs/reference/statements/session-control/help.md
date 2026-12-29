@@ -1,46 +1,56 @@
 # HELP
-Displays documentation for a keyword, function, connector, or option directly in the REPL or output pane.
+
+Displays authoritative documentation for statements, functions, connectors, `SET` options, visuals, system variables, and `$`-triggered Money Command snippets directly in the CLI, REPL, or editor output pane.
 
 ## Syntax
-```sql
-HELP <topic>;
 
+```sql
+HELP;
+HELP <topic>;
+HELP <category> <subtopic>;
 ```
 
 ## Examples
+
 ```sql
--- Get help on a statement keyword
+-- List top-level help categories
+HELP;
+
+-- Exact lookup for a statement, compound keyword, function, connector, or SET option
 HELP SELECT;
-HELP MERGE;
-HELP EXPLAIN;
-
--- Get help on a built-in function
+HELP BULK INSERT;
 HELP DATEADD;
-HELP COALESCE;
-
--- Get help on a connector type
 HELP SNOWFLAKE;
-HELP POSTGRES;
-
--- Get help on a configuration option
 HELP BATCHSIZE;
+HELP SET BATCHSIZE;
 
--- List all available code snippets
+-- Category-scoped lookup with runtime metadata
+HELP CONNECTION SNOWFLAKE;
+HELP FUNCTION DATEADD;
+
+-- Prefix discovery (single match displays directly; multiple matches list exact HELP commands)
+HELP DATE;
+HELP FUNCTION DATE;
+HELP CONNECTION SNOW;
+
+-- List and inspect Money Command snippets
 HELP SNIPPETS;
-
+HELP SNIPPETS csv;
 ```
 
 ## Notes
-- `HELP SNIPPETS` lists all available code snippets with their trigger keyword and description.
-- In the VS Code extension, HELP output appears in the results panel.
-- In the TUI, HELP output appears in an inline scroll pane that can be navigated without leaving the editor.
-- Partial matches are supported: `HELP DATE` returns help for all DATE-prefixed functions.
-- See: LINT, SHOW
 
-References:
-- [Statements](../README.md)
-
+- **Exact match first**: Exact topic, subtopic, function, and connector names resolve before prefix fallback.
+- **Bare names and overlaps**: When a bare name exists in several places, the order is the exact top-level page (statement, keyword, or operation), then the `FUNCTION` page, then other category pages, then the runtime registries. `HELP DIRECTORY` opens directory management; `HELP FUNCTION DIRECTORY` opens the table-valued function. A category-qualified form always selects its own category.
+- **Every offered command runs**: Each command in a candidate list resolves to the topic beside it. Names that are not single words, such as `SELECT-MODIFIERS`, are offered quoted: `HELP 'SELECT-MODIFIERS'`.
+- **Prefix matching**: When no exact match exists, `HELP` performs a case-insensitive prefix search (scoped when a category is given, or unscoped across categories). A single match displays that topic directly; multiple matches print a grouped, sorted, deduplicated candidate list with the exact `HELP` commands to run (capped at 30 entries with the total match count reported).
+- **Authoritative Markdown first**: `HELP FUNCTION <name>` and `HELP CONNECTION <name>` display the embedded reference page when present, enriched with runtime options for connectors, and fall back to runtime registry descriptions when no reference page exists.
+- **Output and credentials**: Embedded reference pages print as written. Runtime registry descriptions, connector option listings, user snippet text, and candidate names are never treated as reference pages: they get full credential redaction. A connector page with runtime options prints the page first and the options after it, each under its own rules. If a runtime description contains something that looks like a credential, it is masked even when it was meant as a label.
+- **Exit status**: Unmatched `HELP` queries print clear guidance and available categories and exit with code `0`.
+- **Editor presentation**: In VS Code, `HELP` output appears in the results panel; in the TUI, `HELP` output appears in an inline scroll pane.
+- See: `LINT`, `SHOW`
 
 ## References
 
 - [Statements](../README.md)
+- [Snippets (Money Commands)](../../snippets/README.md)

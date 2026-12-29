@@ -772,8 +772,9 @@ public sealed partial class PipelineTaskAuthoringService
         if (GotoTargets(ast).Contains(task.Id))
             return PipelineEditResult.Refused(source, $"'{task.Id}' is a GOTO target; removing it would break the jump.");
 
+        var lineEnding = DetectLineEnding(source);
         var (start, end) = RemovableSpan(source, task);
-        var committed = Commit(source, Splice(source, start, end, string.Empty));
+        var committed = Commit(source, Splice(source, start, end, CutReplacement(source, start, lineEnding)));
 
         // A gate reading the status of a task that is no longer in the script would fail the run on
         // a line the author never wrote, so the edges that watched it come out with it.
@@ -831,22 +832,31 @@ public sealed partial class PipelineTaskAuthoringService
         if (insertAt >= start && insertAt <= end)
             return PipelineEditResult.Ok(source); // Already in that position; moving it would be a no-op edit.
 
-        // Cut first or insert first, whichever keeps the other offset valid.
-        var builder = new StringBuilder(source);
-        var payload = lineEnding + moved + lineEnding;
-        if (insertAt > end)
-        {
-            builder.Insert(insertAt, payload);
-            builder.Remove(start, end - start);
-        }
-        else
-        {
-            builder.Remove(start, end - start);
-            builder.Insert(insertAt, payload);
-        }
+        var replacement = CutReplacement(source, start, lineEnding);
+        var cut = Splice(source, start, end, replacement);
+        var at = insertAt > end ? insertAt - (end - start) + replacement.Length : insertAt;
 
-        return Commit(source, Tidy(builder.ToString(), lineEnding));
+        // Land on the start of a line. The first task's anchor can be the break that ends the line
+        // above it, when no blank line separates the two.
+        if (at > 0 && at < cut.Length && (cut[at] is '\r' or '\n') && cut[at - 1] != '\n') at = EndOfLine(cut, at);
+
+        // A blank line goes with the task only where the script already puts one between tasks, and
+        // a file that does not end in a newline gets one before the payload rather than running into it.
+        var blankBelow = at < cut.Length && (cut[at] is '\r' or '\n');
+        var payload = (at > 0 && cut[at - 1] != '\n' ? lineEnding : string.Empty)
+            + (blankBelow ? lineEnding : string.Empty)
+            + moved + lineEnding;
+
+        return Commit(source, Tidy(Splice(cut, at, at, payload), lineEnding));
     }
+
+    /// <summary>
+    /// What a removed task's span is replaced with. The span starts at the line break above the
+    /// task; when that break ends a blank line, taking it closes the gap, but when it ends the line
+    /// of the statement above, that statement needs it back or the next line runs onto it.
+    /// </summary>
+    private static string CutReplacement(string script, int start, string lineEnding) =>
+        start > 0 && script[start - 1] != '\n' ? lineEnding : string.Empty;
 
     /// <summary>
     /// Relabels a task, repoints its connection, or replaces its body. Null leaves that part alone,
@@ -954,6 +964,9 @@ public sealed partial class PipelineTaskAuthoringService
         var edits = new List<(int Start, int End, string Text)>();
         if (newId is not null) edits.Add((spans.Value.LabelStart, spans.Value.LabelEnd, newId));
         if (connection is not null) edits.Add((spans.Value.ConnectionStart, spans.Value.ConnectionEnd, connection));
+        // The editor sends the body back with every edit, a rename included, exactly as Read reported
+        // it. Unchanged, it is not rewritten: the author's bytes stay the author's.
+        if (body is not null && SameText(body, task.Body)) body = null;
         if (body is not null)
         {
             var lineEnding = DetectLineEnding(source);
@@ -2939,11 +2952,21 @@ public sealed partial class PipelineTaskAuthoringService
         while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[^1])) lines.RemoveAt(lines.Count - 1);
         if (lines.Count == 0) lines.Add("SELECT 1;");
 
-        var indented = lines.Select(line => string.IsNullOrWhiteSpace(line) ? string.Empty : "    " + line.TrimEnd());
+        // A body read back from the script already carries its indentation; indenting it again would
+        // push every line four spaces further right on each edit. Only flush-left text is indented.
+        var prefix = lines.Where(line => !string.IsNullOrWhiteSpace(line)).All(line => char.IsWhiteSpace(line[0]))
+            ? string.Empty
+            : "    ";
+        var indented = lines.Select(line => string.IsNullOrWhiteSpace(line) ? string.Empty : prefix + line.TrimEnd());
         return lineEnding + string.Join(lineEnding, indented) + lineEnding;
     }
 
-    /// <summary>The span a move or a delete takes with it: the task plus the line it sits on.</summary>
+    private static bool SameText(string left, string? right) =>
+        string.Equals(
+            left.Replace("\r\n", "\n", StringComparison.Ordinal).Trim('\n'),
+            (right ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Trim('\n'),
+            StringComparison.Ordinal);
+
     /// <summary>
     /// The span a move or a delete takes with it: the task, the line it sits on, and the
     /// <c>-- @after:</c> declaration above it.

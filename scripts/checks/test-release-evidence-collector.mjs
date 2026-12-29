@@ -26,6 +26,8 @@ const policy = { ...releaseEvidencePolicy, workflows: [{ ...releaseEvidencePolic
   // The reusable paired-timing workflow: caller job name, then the called matrix job names.
   assert.match(workflow.replace(/\r\n/g, '\n'), /^ {2}paired-timing:\n {4}name: Paired timing\n {4}needs: candidate\n {4}uses: \.\/\.github\/workflows\/perf-ab\.yml$/m);
   const pairedWorkflow = readFileSync(new URL('../../.github/workflows/perf-ab.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  // An older release can need another Node.js version than the candidate.
+  assert.match(pairedWorkflow, /node-version-file: baseline\/scripts\/typecheck\/package\.json[\s\S]*working-directory: baseline[\s\S]*node-version-file: candidate\/\.node-version[\s\S]*working-directory: candidate/);
   const paired = pairedWorkflow.match(/^\s+scenario: \[([^\]]+)\]/m)[1].split(',').map(item => item.trim());
   assert.match(workflow.replace(/\r\n/g, '\n'), /^ {2}paired-timing-two-back:\n {4}name: Paired timing two releases back\n {4}needs: candidate\n {4}uses: \.\/\.github\/workflows\/perf-ab\.yml\n {4}with:\n {6}release_back: 2\n {6}fail_ratio: '1\.15'$/m);
   for (const caller of ['Paired timing', 'Paired timing two releases back'])

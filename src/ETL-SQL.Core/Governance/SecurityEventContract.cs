@@ -22,7 +22,9 @@ public enum SecurityEventType
     CatalogMutation,
     CapabilityAccessed,
     ExecutionCompleted,
-    ViewerContextAccepted
+    ViewerContextAccepted,
+    /// <summary>The parent's authoritative record of importing a job worker's audit spool, or of the gap (PA P6 c2).</summary>
+    AuditIngestion
 }
 
 public enum SecurityEventDecision
@@ -59,6 +61,24 @@ public sealed record SecurityEvent
     public required string SanitizedTarget { get; init; }
     public required SecurityEventDecision Decision { get; init; }
     public required string Reason { get; init; }
+
+    /// <summary>
+    /// Where the event came from when it is not the recording process's own: <see cref="SecurityEventSources.WorkerReported"/>
+    /// for an event a job worker wrote to its spool and the parent imported. Absent for the process's own
+    /// events, so their serialization is unchanged.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Source { get; init; }
+}
+
+/// <summary>The values of <see cref="SecurityEvent.Source"/>.</summary>
+public static class SecurityEventSources
+{
+    /// <summary>
+    /// Written by a job worker into its per-run spool and imported by the parent. A compromised worker can forge or omit such
+    /// events (limitation L-6); the parent's own events about the attempt are the authoritative ones.
+    /// </summary>
+    public const string WorkerReported = "worker-reported";
 }
 
 public static class SecurityEventContract
@@ -115,6 +135,8 @@ public static class SecurityEventContract
             throw new JsonException("Security event ID must not be empty.");
         if (securityEvent.TimestampUtc.Offset != TimeSpan.Zero)
             throw new JsonException("Security event timestamp must be expressed in UTC.");
+        if (securityEvent.Source is not (null or SecurityEventSources.WorkerReported))
+            throw new JsonException("Unsupported security event source.");
 
         RequireValue(securityEvent.ActorIdentity, nameof(securityEvent.ActorIdentity));
         RequireValue(securityEvent.EffectiveIdentity, nameof(securityEvent.EffectiveIdentity));

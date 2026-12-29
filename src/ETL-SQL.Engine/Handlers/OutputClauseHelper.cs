@@ -3,8 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 
@@ -26,6 +29,7 @@ public static class OutputClauseHelper
     public static async Task ValidateNamesAsync(OutputClause? output, IExecutionContext context, IEnumerable<string> targetColumns)
     {
         if (output == null) return;
+        DestinationReplacement.EnsureIntoAllowed(output.IntoTable, context);
 
         var probe = new Row { ["$action"] = null };
         foreach (var col in targetColumns)
@@ -47,6 +51,22 @@ public static class OutputClauseHelper
                 // Not a naming error; the real evaluation after the mutation decides.
             }
         }
+    }
+
+    /// <summary>
+    /// Refuses <c>OUTPUT</c> on a change that the database makes itself. The statement is sent without the clause and returns
+    /// no rows, so the audit table stayed empty while the change succeeded.
+    /// </summary>
+    // COMPAT_BREAK: 0.24 — OUTPUT was ignored there (#537).
+    public static void RefuseInDatabase(OutputClause? output, string statement, TableReference target, Statement stmt)
+    {
+        if (output == null) return;
+        var instead = statement == "MERGE"
+            ? "Load the source into a #temp table and merge from that table"
+            : $"Copy the rows into a #temp table with SELECT ... INTO before the {statement}";
+        throw new ExecutionException(
+            $"OUTPUT is not available here, because the database runs this {statement} of {target.ToSql()} itself and the changed rows do not come back. " +
+            $"Nothing was changed. {instead}.", null, stmt.Line, stmt.Column);
     }
 
     private static bool IsUnknownName(Exception ex) =>
@@ -136,11 +156,22 @@ public static class OutputClauseHelper
                 var intoDest = await context.ResolveDataSourceAsync(output.IntoTable);
                 var targetCols = (await intoDest.GetColumnsAsync(context.CancellationToken)).ToList();
                 IAsyncEnumerable<DataTable> alignedBatches = new[] { outputTable }.ToAsyncEnumerable();
-                if (targetCols.Count > 0)
+                // OUTPUT INTO adds to a file's existing layout, unlike SELECT INTO.
+                if (targetCols.Count > 0 && (intoDest is IFileBackedDataSource || !DestinationReplacement.ContractOf(intoDest).KeepsQueryColumns))
                 {
                     alignedBatches = context.AlignColumns(alignedBatches, targetCols);
                 }
-                await intoDest.WriteBatches(alignedBatches);
+                using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, output.IntoTable, intoDest, output);
+                try
+                {
+                    await DestinationReplacement.StoreResultAsync(context, output.IntoTable.TableName, intoDest, alignedBatches);
+                    WriteOutcomeTracker.Complete(writeScope, outputRows.Count, intoDest, context);
+                }
+                catch (Exception ex)
+                {
+                    writeScope.Fail(outputRows.Count, ex.Message);
+                    throw;
+                }
             }
             else
             {

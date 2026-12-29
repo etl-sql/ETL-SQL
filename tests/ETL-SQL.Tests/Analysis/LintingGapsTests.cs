@@ -260,7 +260,8 @@ END CATCH";
             var context = new DefaultLintContext();
             await linter.AnalyzeAsync(script, context);
 
-            var tables = (await context.Metadata.GetTablesAsync("DEFAULT")).ToList();
+            Assert.NotNull(context.Metadata);
+            var tables = (await context.Metadata!.GetTablesAsync("DEFAULT")).ToList();
             Assert.True(tables.Any(t => t.Equals("#Result", StringComparison.OrdinalIgnoreCase) ||
                                         t.Equals("Result", StringComparison.OrdinalIgnoreCase)),
                 $"Table #Result inside TRY body should be discovered. Found: [{string.Join(", ", tables)}]");
@@ -278,7 +279,8 @@ END";
             var context = new DefaultLintContext();
             await linter.AnalyzeAsync(script, context);
 
-            var tables = (await context.Metadata.GetTablesAsync("DEFAULT")).ToList();
+            Assert.NotNull(context.Metadata);
+            var tables = (await context.Metadata!.GetTablesAsync("DEFAULT")).ToList();
             Assert.True(tables.Any(t => t.Equals("#Temp", StringComparison.OrdinalIgnoreCase) ||
                                         t.Equals("Temp", StringComparison.OrdinalIgnoreCase)),
                 $"Table #Temp inside procedure body should be discovered. Found: [{string.Join(", ", tables)}]");

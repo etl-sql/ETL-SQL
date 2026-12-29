@@ -12,13 +12,16 @@ ETL-SQL settings can be configured via `appsettings.json`, environment variables
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `Security:PathProtectionMode` | string | `Restricted` | Controls filesystem boundary protection. `Restricted` blocks reads/writes outside approved safe zones. |
-| `Security:ApprovedSafeZones` | array | `[]` | Absolute paths where scripts may read or write files when `PathProtectionMode` is `Restricted`. |
+| `Security:PathProtectionMode` | string | `Restricted` | Use `Restricted` for directory guardrails, `Defined` to require an approved zone, or `Unrestricted` only for standalone or eligible trusted local execution. Numeric values and unknown names are refused. |
+| `Security:ApprovedSafeZones` | array | `[]` | Use absolute, dedicated data directories. Enterprise approved roots limit access and do not grant a local exception. Tenant grants replace host zones. |
 | `Security:AdditionalBlockedPaths` | array | `[]` | Administrator-defined paths or path segment names to deny. Rooted entries match by canonical path prefix; relative entries match path segments. |
-| `Security:AdditionalBlockedExtensions` | array | `[]` | Extra file extensions to deny. These only add restrictions and cannot weaken built-in blocked extensions. |
+| `Security:AdditionalBlockedExtensions` | array | `[]` | Extra file extensions to deny, also inside a folder that a script copies, archives, moves or deletes. These only add restrictions and cannot weaken built-in blocked extensions. |
 
 > [!IMPORTANT]
 > Never add system directories (`C:\Windows`, `/etc`, `/root`, `.git`, `.ssh`) to `ApprovedSafeZones`. The engine blocks script reads/writes to `.sql`, `.etlsql`, and `.rptsql` files regardless of safe zones — this is the **Script Immutability Guardrail**.
+
+> [!NOTE]
+> **Docker and spawned workers (`Jobs:UseProcessSpawning=true`):** Both Docker Compose deployment stacks enable spawned worker processes, and workers enforce deny-all host file access when `Security:ApprovedSafeZones` is unset (`[]`). Operators running scheduled jobs or subscription deliveries that access mounted data files must explicitly configure `Security__ApprovedSafeZones__0` (pointing only to a dedicated data mount, never config, secret, or key-ring directories) or configure tenant-scoped grants.
 
 ---
 
@@ -26,7 +29,7 @@ ETL-SQL settings can be configured via `appsettings.json`, environment variables
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `Security:AllowedHosts` | array | `["*"]` | Hosts permitted to connect to the Portal's HTTP endpoints. |
+| `Security:AllowedHosts` | array | `["*"]` | Outbound destinations. Omit for the wildcard default. Set `[]` to deny every host. Enterprise restrictions and the infrastructure fence still apply. |
 | `Security:AllowedEnvVars` | array | `["TEMP", "USERDOMAIN", ...]` | Environment variables a script can read with `ENV()` or a `${NAME}` placeholder in `CREATE CONNECTION` / `ALTER CONNECTION`. `"*"` allows all. |
 
 ---
@@ -36,7 +39,7 @@ ETL-SQL settings can be configured via `appsettings.json`, environment variables
 | Key | Type | Default | Ad-Hoc SET Command | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `Security:MaxFileOperationsPerScript` | integer | `100` | `SET ALLOW_FILE_OPERATIONS = n` or `SET MAX_FILE_OPERATIONS = n` | Maximum file modifications per script run. |
-| `Security:MaxRecursiveNestingDepth` | integer | `5` | `SET ALLOW_RECURSIVE_LAYERS = n` | Maximum nesting depth when scripts call other scripts via `RUN SCRIPT`. |
+| `Security:MaxRecursiveNestingDepth` | integer | `5` | `SET ALLOW_RECURSIVE_LAYERS = n` | Maximum nesting depth for script calls and directory traversal. The session setting affects directories only. Increases require approved safe zones for the script and local path. |
 | `Security:MaxParallelDegree` | integer | `32` | `SET MAX_PARALLEL_DEGREE = n` | Maximum concurrent threads used in parallel command blocks. |
 | `Security:MaxStringResultSize` | integer | `104857600` | `SET MAX_STRING_RESULT_SIZE = n` | Maximum length in bytes for string results (default 100 MB). |
 | `Security:MaxSmtpEmailsPerScript` | integer | `100` | `SET MAX_SMTP_EMAILS_PER_SCRIPT = n` | Anti-spam ceiling on emails sent per script run. |
@@ -52,7 +55,7 @@ ETL-SQL settings can be configured via `appsettings.json`, environment variables
 | `Security:SpillEncryptionEnabled` | boolean | `true` | `SET SPILL_ENCRYPTION ON\|OFF` | Encrypts buffers spilled to local disk during heavy queries. |
 | `Security:SpillCompressionEnabled` | boolean | `true` | `SET SPILL_COMPRESSION ON\|OFF` | Compresses spilled buffers to reduce disk usage. |
 | `Security:SpillCompressionLevel` | string | `Adaptive` | — | Compression trade-off (`Adaptive`, `Fastest`, `Optimal`, `SmallestSize`); `Adaptive` uses `Fastest` under high CPU or concurrent writer pressure and `Optimal` when disk reserve headroom tightens. |
-| `Security:SpillFormat` | string | `Arrow` | `SET SPILL_FORMAT = 'AUTO'\|'JSON'\|'PARQUET'` | Serialization format for data spills. |
+| `Security:SpillFormat` | string | `Arrow` | — | Serialization format for data spills: `Arrow` or `Json`. |
 
 ### Memory Hygiene, Swap Encryption, and Crash-Dump Hardening
 
@@ -101,7 +104,7 @@ Declare your hosting control plane CIDRs, internal management networks, and othe
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `Security:DeniedEgressRanges` | array | `[]` | CIDR ranges this deployment's workloads may never reach. Cannot be exempted. A malformed entry is rejected by policy validation. |
+| `Security:DeniedEgressRanges` | array | `[]` | CIDR ranges this deployment's workloads may never reach. Cannot be exempted. Local configuration and policy validation reject malformed entries. |
 
 ```json
 "Security": {

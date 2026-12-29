@@ -76,13 +76,16 @@ ORDER BY order_date;
 
 ## DECLARE RELDATE variable type
 
-Use `DECLARE @var RELDATE` to hold a relative date expression as a typed variable. The expression is resolved at each point of use, not at declaration time.
+Use `DECLARE @var RELDATE` to hold a relative date expression as a typed variable. The expression is resolved at each point of use, not at declaration time. Use the variable directly: every read gives the resolved date, including a query pushed down to a database connection and `'${@var}'` text.
 
 ```sql
 DECLARE @window RELDATE = 'D-30';
 
 SELECT * FROM #events
-WHERE event_date >= RELDATE(@window);
+WHERE event_date >= @window;
+
+SELECT id, order_date FROM sales_db.dbo.Orders
+WHERE order_date >= @window;  -- the database receives the resolved date
 ```
 
 ## Use in report filters (RELDATEPICKER)

@@ -154,6 +154,38 @@ public sealed class FileSystemPolicyEnforcementTests : IDisposable
     }
 
     [Fact]
+    [Trait("CompatBreak", "0.24")]
+    public async Task WriteExtensionAllowlist_AlsoCoversTheFilesOfAFolder()
+    {
+        string P(string name) => Path.Combine(_root, name);
+        foreach (var file in new[] { "mixed/sub/a.txt", "plain/a.csv" })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(P(file))!);
+            await File.WriteAllTextAsync(P(file), "h\n1\n");
+        }
+        EnterprisePolicyRuntime.SetCurrent(EnrolledPolicy(_root, allowedWriteExtensions: ["csv", "zip"]));
+
+        foreach (var sql in new[]
+        {
+            $"MOVE DIRECTORY '{P("mixed")}' TO '{P("moved")}';",
+            $"RENAME DIRECTORY '{P("mixed")}' TO '{P("moved")}';",
+            $"MOVE DIRECTORY '{P("plain")}' TO '{P("mixed")}' WITH (OVERWRITE = ON);",
+            $"DELETE DIRECTORY '{P("mixed")}' WITH (RECURSIVE = ON);",
+        })
+        {
+            var denied = await Assert.ThrowsAnyAsync<Exception>(() => ExecuteAsync(sql));
+            Assert.Contains("write extensions", denied.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.True(File.Exists(P("mixed/sub/a.txt")) && File.Exists(P("plain/a.csv")), sql);
+        }
+
+        // An archive only reads the folder. A folder with permitted files can move and go.
+        await ExecuteAsync($"COMPRESS DIRECTORY '{P("mixed")}' TO '{P("mixed.zip")}'; MOVE DIRECTORY '{P("plain")}' TO '{P("moved")}';");
+        Assert.True(File.Exists(P("mixed.zip")) && File.Exists(P("moved/a.csv")));
+        await ExecuteAsync($"DELETE DIRECTORY '{P("moved")}' WITH (RECURSIVE = ON);");
+        Assert.False(Directory.Exists(P("moved")));
+    }
+
+    [Fact]
     public async Task SpillCeiling_EnterprisePolicyDeniesBeyondLimit()
     {
         // A 4 KB ceiling is exceeded quickly by a forced-spill temp table, which fails the script.

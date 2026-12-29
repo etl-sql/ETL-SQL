@@ -168,4 +168,10 @@ public static class DefaultThresholds
 
     public static bool ConnectionEncryption(IConfiguration? config)
         => config?.GetValue<bool?>("Engine:ConnectionEncryption") ?? false;
+
+    public static int MaxNativeBlockTimeoutSeconds(IConfiguration? config)
+        => Math.Max(1, config?.GetValue<int?>("Engine:MaxNativeBlockTimeoutSeconds") ?? 3600);
+
+    public static int MaxNativeBlockRetries(IConfiguration? config)
+        => Math.Max(0, config?.GetValue<int?>("Engine:MaxNativeBlockRetries") ?? 3);
 }

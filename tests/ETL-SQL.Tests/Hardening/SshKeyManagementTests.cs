@@ -35,7 +35,7 @@ namespace ETL_SQL.Tests.Hardening
 
             var stmt = new CreateSshKeyPairStatement(
                 new LiteralExpression(tempPath, TokenType.STRING),
-                new LiteralExpression(2048, TokenType.NUMBER),
+                new LiteralExpression(4096, TokenType.NUMBER),
                 new LiteralExpression("RSA", TokenType.STRING)
             );
 
@@ -83,7 +83,7 @@ namespace ETL_SQL.Tests.Hardening
 
             var stmt = new CreateSshKeyPairStatement(
                 new LiteralExpression(tempPath, TokenType.STRING),
-                new LiteralExpression(2048, TokenType.NUMBER),
+                new LiteralExpression(4096, TokenType.NUMBER),
                 new LiteralExpression("RSA", TokenType.STRING),
                 new LiteralExpression("test_passphrase", TokenType.STRING)
             );

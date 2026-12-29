@@ -43,6 +43,17 @@ public abstract record Statement : AstNode
     public virtual IEnumerable<string> GetSourceTables() => Enumerable.Empty<string>();
     /// <summary>Identifies the table created or populated by this statement (e.g. INTO #temp).</summary>
     public virtual string? GetCreatedTable() => null;
+
+    public IEnumerable<TableReference> NativeDestinations() => this switch
+    {
+        ExecutePushdownStatement s => Retained(s.IntoTable, s.IntoTables),
+        ExecStatement { ConnectionName: not null } s => Retained(s.IntoTable, s.IntoTables),
+        ExecuteStatement s => Retained(s.IntoTable, s.IntoTables),
+        _ => []
+    };
+
+    private static IEnumerable<TableReference> Retained(TableReference? single, IReadOnlyList<NativeCaptureSlot> slots)
+        => slots.Count > 0 ? slots.Select(slot => slot.Table).OfType<TableReference>() : single == null ? [] : [single];
 }
 
 public enum ObjectCreationMode { Create, Alter, CreateOrAlter, CreateOrReplace }
@@ -52,6 +63,7 @@ public sealed record Script : AstNode
     public List<Statement> Statements { get; init; } = new();
     public List<ETL_SQL.Core.Common.Diagnostic> Diagnostics { get; init; } = new();
     public Dictionary<string, string> Metadata { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public string? SourceText { get; init; }
 }
 
 public sealed record NoOpStatement : Statement
@@ -65,6 +77,11 @@ public sealed record CreateConnectionStatement(string name, string? type = null,
     public Expression? TargetExpression { get; } = target;
     public Dictionary<string, Expression>? Options { get; } = options;
     public ObjectCreationMode Mode { get; } = mode;
+    /// <summary>
+    /// Set by the dataset statements, never by the parser: the file belongs to a dataset, so it keeps the
+    /// ETL-SQL encryption format and its exact path (#539).
+    /// </summary>
+    public bool IsDatasetFile { get; init; }
 }
 
 
@@ -81,6 +98,8 @@ public sealed record CreateSshKeyPairStatement(Expression path, Expression? bits
     public Expression? Algorithm { get; } = algorithm;
     public Expression? Passphrase { get; } = passphrase;
     public Expression? Comment { get; } = comment;
+    /// <summary>ON replaces an existing key pair; otherwise an existing key is an error (TODO CR03).</summary>
+    public Expression? Overwrite { get; init; }
 }
 
 public sealed record CreatePgpKeyPairStatement(Expression path, Expression? bits = null, Expression? identity = null, Expression? passphrase = null) : Statement
@@ -89,13 +108,15 @@ public sealed record CreatePgpKeyPairStatement(Expression path, Expression? bits
     public Expression? Bits { get; } = bits;
     public Expression? Identity { get; } = identity;
     public Expression? Passphrase { get; } = passphrase;
+    /// <summary>ON replaces an existing key pair; otherwise an existing key is an error (TODO CR03).</summary>
+    public Expression? Overwrite { get; init; }
 }
 
 
 public sealed record SelectColumn(Expression expression, string? alias = null, Dictionary<string, string>? metadata = null) : AstNode
 {
     public Expression Expression { get; } = expression;
-    public string? Alias { get; } = alias;
+    public string? Alias { get; init; } = alias;
 
     /// <summary>
     /// Data-quality expectations declared on this column as
@@ -277,6 +298,8 @@ public sealed record MatchRecognizeClause : AstNode
     public string Pattern { get; set; } = "";
     public Dictionary<string, Expression> Definitions { get; } = new(StringComparer.OrdinalIgnoreCase);
     public bool AllRowsPerMatch { get; set; }
+    /// <summary>AFTER MATCH SKIP TO NEXT ROW, so matches can overlap. The default is PAST LAST ROW.</summary>
+    public bool SkipToNextRow { get; set; }
     public string? Alias { get; set; }
 }
 
@@ -285,8 +308,16 @@ public enum JoinHint { None, Hash, Loop, Merge }
 public sealed record JoinClause : AstNode
 {
     public string JoinType { get; }
-    public TableReference Table { get; }
-    public Expression Condition { get; }
+    public TableReference Table { get; init; }
+    public Expression Condition { get; init; }
+    /// <summary>
+    /// The columns of <c>USING (a, b)</c>. The engine makes <see cref="Condition"/> from them when it knows the columns of
+    /// the tables. Until then the condition is <c>TRUE</c>.
+    /// </summary>
+    public List<string>? Using { get; init; }
+    /// <summary><c>NATURAL JOIN</c>: <c>USING</c> with every column name that both sides have.</summary>
+    public bool IsNatural { get; init; }
+    public bool HasSharedColumns => IsNatural || Using != null;
     public JoinHint Hint { get; set; } = JoinHint.None;
     public int? KeepBest { get; init; }  // FUZZY JOIN: KEEP BEST n; null = keep all above threshold
     public bool IsApply => JoinType.Contains("APPLY");
@@ -396,6 +427,7 @@ public sealed record SelectStatement : Statement
     public bool IsDistinct { get; init; }
     public Expression? TopCount { get; init; }
     public bool IsTopPercent { get; init; }
+    /// <summary><c>TOP n WITH TIES</c> or <c>FETCH FIRST n ROWS WITH TIES</c>: also the rows with the same sort key as the last one.</summary>
     public bool WithTies { get; init; }
     public Expression? LimitCount { get; init; }
     public Expression? Offset { get; init; }
@@ -486,12 +518,24 @@ public sealed record FailureActionClause(
     FailAction Action,
     string? Target,
     RetentionInterval? Retention,
-    QuarantineHandling Handling = QuarantineHandling.Steward) : AstNode;
+    QuarantineHandling Handling = QuarantineHandling.Steward) : AstNode
+{
+    public TableReference? TargetTable { get; init; }
+}
 
-public enum SetOpType { UNION, UNION_ALL, EXCEPT, INTERSECT }
+public enum SetOpType { UNION, UNION_ALL, EXCEPT, INTERSECT, EXCEPT_ALL, INTERSECT_ALL }
+
+/// <summary>
+/// The <c>ORDER BY</c>, <c>LIMIT</c> and <c>OFFSET</c> after a set operation. They apply to its whole result. A number in
+/// <see cref="OrderBy"/> is the position of a column.
+/// </summary>
+public sealed record QueryTail(
+    List<OrderByClause>? OrderBy, bool OrderByAll, bool OrderByAllDescending, Expression? LimitCount, Expression? Offset,
+    bool WithTies = false) : AstNode;
 
 public sealed record SetOperationStatement : Statement
 {
+    public QueryTail? Tail { get; init; }
     public Statement Left { get; }
     public SetOpType Operation { get; }
     public Statement Right { get; }
@@ -519,19 +563,47 @@ public sealed record SetOperationStatement : Statement
     }
 }
 
+public sealed record NamedNativeParameter(string Name, Expression Value);
+
+public sealed record NativeExecutionOptions(
+    Expression? TimeoutSeconds = null,
+    Expression? RetryCount = null);
+
+/// <summary>One native rowset. A null table omits table storage while still allowing variable assignment.</summary>
+public sealed record NativeCaptureSlot(TableReference? Table, IReadOnlyList<string> Variables)
+{
+    public string ToSql()
+    {
+        var destination = Table?.ToSql() ?? "_";
+        return Variables.Count == 0 ? destination : $"{destination} ({string.Join(", ", Variables)})";
+    }
+}
+
 public sealed record ExecStatement : Statement
 {
+    /// <summary>Explicit native capture list. Empty uses IntoTable.</summary>
+    public IReadOnlyList<NativeCaptureSlot> IntoTables { get; init; } = [];
     public Expression SqlExpression { get; }
     public Expression? ConnectionName { get; set; }
     public TableReference? IntoTable { get; set; }
     public List<Expression> Parameters { get; } = new();
+    public List<NamedNativeParameter> NamedParameters { get; } = new();
+    public NativeExecutionOptions? Options { get; }
 
-    public ExecStatement(Expression sqlExpression, Expression? connectionName = null, TableReference? intoTable = null, List<Expression>? parameters = null)
+    public ExecStatement(
+        Expression sqlExpression,
+        Expression? connectionName = null,
+        TableReference? intoTable = null,
+        List<Expression>? parameters = null,
+        List<NamedNativeParameter>? namedParameters = null,
+        NativeExecutionOptions? options = null)
     {
         SqlExpression = sqlExpression;
         ConnectionName = connectionName;
         IntoTable = intoTable;
         if (parameters != null) Parameters.AddRange(parameters);
+        if (namedParameters != null) NamedParameters.AddRange(namedParameters);
+        Options = options;
     }
 }
 
@@ -560,18 +632,30 @@ public sealed record ExecuteToolStatement(string ToolAlias, TableReference? Sour
 
 public sealed record ExecutePushdownStatement : Statement
 {
+    /// <summary>Explicit native capture list. Empty uses IntoTable.</summary>
+    public IReadOnlyList<NativeCaptureSlot> IntoTables { get; init; } = [];
     public Expression ConnectionName { get; }
     public string SqlText { get; }
     public TableReference? IntoTable { get; }
     public List<Expression> Parameters { get; } = new();
+    public List<NamedNativeParameter> NamedParameters { get; } = new();
+    public NativeExecutionOptions? Options { get; }
     public bool HasUnbalancedBlocks { get; set; }
 
-    public ExecutePushdownStatement(Expression connectionName, string sqlText, TableReference? intoTable = null, List<Expression>? parameters = null)
+    public ExecutePushdownStatement(
+        Expression connectionName,
+        string sqlText,
+        TableReference? intoTable = null,
+        List<Expression>? parameters = null,
+        List<NamedNativeParameter>? namedParameters = null,
+        NativeExecutionOptions? options = null)
     {
         ConnectionName = connectionName;
         SqlText = sqlText;
         IntoTable = intoTable;
         if (parameters != null) Parameters.AddRange(parameters);
+        if (namedParameters != null) NamedParameters.AddRange(namedParameters);
+        Options = options;
     }
 
     public override IEnumerable<string> GetSourceTables()
@@ -1040,6 +1124,15 @@ public sealed record MergeStatement : Statement
     public List<MergeNotMatchedClause> NotMatchedClauses { get; init; }
     public OutputClause? Output { get; set; }
 
+    public string ResolveLineageTable(string qualifier)
+    {
+        if (qualifier.Equals(SourceAlias ?? SourceTable.Alias ?? SourceTable.TableName, StringComparison.OrdinalIgnoreCase))
+            return SourceTable.FullyQualifiedName;
+        if (qualifier.Equals(TargetAlias ?? TargetTable.Alias ?? TargetTable.TableName, StringComparison.OrdinalIgnoreCase))
+            return TargetTable.FullyQualifiedName;
+        return qualifier;
+    }
+
     public MergeStatement(
         TableReference targetTable,
         string? targetAlias,
@@ -1118,9 +1211,13 @@ public sealed record TableCheckConstraint : TableConstraint
 
 public sealed record ColumnDefinition : AstNode
 {
-    public string ColumnName { get; }
+    public string ColumnName { get; init; }
     public string DataType { get; }
-    public bool IsIdentity { get; }
+    public bool IsIdentity { get; init; }
+    /// <summary>The first number of an IDENTITY column.</summary>
+    public long IdentitySeed { get; init; } = 1;
+    /// <summary>The difference between two numbers of an IDENTITY column.</summary>
+    public long IdentityStep { get; init; } = 1;
     public Expression? DefaultExpression { get; set; }
     public Dictionary<string, string> Metadata { get; }
     public string? Description => Metadata.TryGetValue("d", out var d) ? d : null;
@@ -1282,6 +1379,20 @@ public sealed record DeclareStatement : Statement
     public bool IsRequired { get; set; }
     public Dictionary<string, string> Metadata { get; }
     public string? Description => Metadata.TryGetValue("d", out var d) ? d : null;
+
+    /// <summary>
+    /// A protected declaration: type <c>ENCRYPTED</c> (or its aliases <c>SECRET</c> and <c>SENSITIVE</c>)
+    /// or the <c>PASSWORD</c> modifier. The parser sets <see cref="IsSensitive"/> for all of them; the
+    /// type is checked too so a declaration built in code is protected the same way.
+    /// </summary>
+    public bool IsProtected => IsSensitive || IsSecret || IsProtectedTypeName(DataType);
+
+    /// <summary>True for <c>ENCRYPTED</c>, <c>SECRET</c> and <c>SENSITIVE</c>, in any case.</summary>
+    public static bool IsProtectedTypeName(string? type) =>
+        type is not null
+        && (type.Equals("ENCRYPTED", StringComparison.OrdinalIgnoreCase)
+            || type.Equals("SECRET", StringComparison.OrdinalIgnoreCase)
+            || type.Equals("SENSITIVE", StringComparison.OrdinalIgnoreCase));
 
     public DeclareStatement(string name, string type, Expression? initialValue = null, Dictionary<string, string>? metadata = null)
     {
@@ -1467,6 +1578,11 @@ public sealed record FileOperationStatement : Statement
     public Expression? Format { get; init; }
     /// <summary>DECOMPRESS: wildcard/glob pattern selecting archive entries to extract.</summary>
     public Expression? Pattern { get; init; }
+    /// <summary>
+    /// ENCRYPT, DECRYPT and SIGN with PGP_KEY: the PGP_* WITH options (TODO CR01), keyed by option name.
+    /// Null when none were given.
+    /// </summary>
+    public IReadOnlyDictionary<string, Expression>? PgpOptions { get; init; }
     public Expression? DateSuffix { get; }
     public Expression? SuffixSeparator { get; }
     public bool DestinationIsDirectory { get; }
@@ -1592,7 +1708,11 @@ public enum JobMetricKind
     /// <summary>Fraction of validated rows removed by QUARANTINE actions (0..1).</summary>
     QuarantinePercent,
     /// <summary>Fraction of validated rows that failed a WARN rule (0..1).</summary>
-    WarnPercent
+    WarnPercent,
+    /// <summary>Committed rows written to a specific target table.</summary>
+    RowsWritten,
+    /// <summary>Committed rows persisted to a quarantine destination, attributed to the intended target.</summary>
+    RowsQuarantined
 }
 
 /// <summary>
@@ -1609,7 +1729,8 @@ public sealed record JobMetricPredicate(
     decimal? Tolerance,
     string? TargetName = null,
     RetentionInterval? IntervalBound = null,
-    bool UsesSigma = false) : AstNode
+    bool UsesSigma = false,
+    TableReference? TargetReference = null) : AstNode
 {
     /// <summary>True for the <c>WITHIN &lt;frac&gt; OF HISTORICAL</c> form.</summary>
     public bool IsHistorical => Tolerance.HasValue;
@@ -1623,11 +1744,13 @@ public sealed record JobMetricPredicate(
             JobMetricKind.NullPercent => $"NULL_PERCENT({FormatQualifiedColumn()})",
             JobMetricKind.Freshness => $"FRESHNESS({FormatQualifiedColumn()})",
             JobMetricKind.QuarantinePercent => "QUARANTINE_PERCENT",
+            JobMetricKind.RowsWritten => $"ROWS_WRITTEN({FormatTargetReference()})",
+            JobMetricKind.RowsQuarantined => $"ROWS_QUARANTINED({FormatTargetReference()})",
             _ => "WARN_PERCENT"
         };
         if (IsHistorical) return UsesSigma
-            ? $"{metric} WITHIN {Tolerance} SIGMA OF HISTORICAL"
-            : $"{metric} WITHIN {Tolerance} OF HISTORICAL";
+            ? FormattableString.Invariant($"{metric} WITHIN {Tolerance} SIGMA OF HISTORICAL")
+            : FormattableString.Invariant($"{metric} WITHIN {Tolerance} OF HISTORICAL");
         var op = Op switch
         {
             CompareOp.GreaterOrEqual => ">=",
@@ -1638,11 +1761,14 @@ public sealed record JobMetricPredicate(
         };
         return IntervalBound != null
             ? $"{metric} {op} '{IntervalBound}'"
-            : $"{metric} {op} {Bound}";
+            : FormattableString.Invariant($"{metric} {op} {Bound}");
     }
 
     private string FormatQualifiedColumn() =>
         TargetName == null ? ColumnName ?? "" : $"{TargetName}.{ColumnName}";
+
+    private string FormatTargetReference() =>
+        TargetReference?.ToSql() ?? TargetName ?? "";
 }
 
 /// <summary>
@@ -1697,8 +1823,12 @@ public sealed record ExecuteParameter(Expression Expression, string? Name = null
 
 public sealed record ExecuteStatement : Statement
 {
+    /// <summary>Explicit native capture list. Empty uses IntoTable.</summary>
+    public IReadOnlyList<NativeCaptureSlot> IntoTables { get; init; } = [];
     public string ProcedureName { get; }
     public List<ExecuteParameter> Parameters { get; }
+    /// <summary>Where a remote procedure's last rowset goes: <c>EXECUTE conn.proc @a = 1 INTO #t</c>.</summary>
+    public TableReference? IntoTable { get; init; }
 
     public ExecuteStatement(string procedureName, List<ExecuteParameter> parameters)
     {
@@ -1958,6 +2088,9 @@ public sealed record IdentifierExpression : Expression
 {
     public string Name { get; }
 
+    /// <summary>A GROUP BY key that is a column of the source, although a select item has the same alias (#396).</summary>
+    public bool IsSourceColumn { get; init; }
+
     public IdentifierExpression(string name)
     {
         Name = name;
@@ -1982,9 +2115,15 @@ public sealed record MemberAccessExpression : Expression
     public override IEnumerable<string> GetSourceColumns() => new[] { MemberName };
 }
 
+public enum SubqueryQuantifier { None, Any, All }
+
 public sealed record SubqueryExpression : Expression
 {
     public Statement Query { get; }
+    /// <summary>
+    /// <c>ANY</c> (or <c>SOME</c>) and <c>ALL</c>, as in <c>x &gt; ALL (SELECT ...)</c>. Only the right side of a comparison has it.
+    /// </summary>
+    public SubqueryQuantifier Quantifier { get; init; }
 
     public SubqueryExpression(Statement query)
     {
@@ -2012,6 +2151,8 @@ public record FunctionCallExpression : Expression
     public string? WindowName { get; set; }
     public List<OrderByClause>? WithinGroupOrderBy { get; set; }
     public Expression? Filter { get; set; }
+    /// <summary><c>IGNORE NULLS</c>: the window function skips rows for which its first argument is <c>NULL</c>.</summary>
+    public bool IgnoreNulls { get; set; }
     public JsonTableSpec? JsonTable { get; set; }
 
     public FunctionCallExpression(string functionName, List<Expression> arguments)
@@ -2042,6 +2183,9 @@ public sealed record ListExpression : Expression
     {
         Items = items;
     }
+
+    public override IEnumerable<string> GetSourceTables() => Items.SelectMany(i => i.GetSourceTables()).Distinct(StringComparer.OrdinalIgnoreCase);
+    public override IEnumerable<string> GetSourceColumns() => Items.SelectMany(i => i.GetSourceColumns()).Distinct(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -2100,6 +2244,9 @@ public sealed record IsDistinctFromExpression : Expression
         Right = right;
         Not = not;
     }
+
+    public override IEnumerable<string> GetSourceTables() => Left.GetSourceTables().Concat(Right.GetSourceTables()).Distinct(StringComparer.OrdinalIgnoreCase);
+    public override IEnumerable<string> GetSourceColumns() => Left.GetSourceColumns().Concat(Right.GetSourceColumns()).Distinct(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>EXPORT REPORT 'path.rptsql' FORMAT PDF|CSV|MARKDOWN TO 'output.pdf' [WITH (...)]</summary>
@@ -2156,9 +2303,9 @@ public sealed record InExpression : Expression
         Subquery = subquery;
     }
 
-    // Subquery RHS has its own scope; only Left's columns belong to the outer query.
-    public override IEnumerable<string> GetSourceColumns() => Left.GetSourceColumns();
-    public override IEnumerable<string> GetSourceTables() => Left.GetSourceTables();
+    // A subquery on the right has its own scope and reports nothing. A list belongs to the outer query (#470).
+    public override IEnumerable<string> GetSourceColumns() => Left.GetSourceColumns().Concat(Right.GetSourceColumns()).Distinct(StringComparer.OrdinalIgnoreCase);
+    public override IEnumerable<string> GetSourceTables() => Left.GetSourceTables().Concat(Right.GetSourceTables()).Distinct(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed record BetweenExpression : Expression
@@ -2309,6 +2456,11 @@ public sealed record LikeExpression : Expression
         EscapeChar = escapeChar;
         IsCaseInsensitive = isCaseInsensitive;
     }
+
+    public override IEnumerable<string> GetSourceTables() => Left.GetSourceTables().Concat(Pattern.GetSourceTables())
+        .Concat(EscapeChar?.GetSourceTables() ?? []).Distinct(StringComparer.OrdinalIgnoreCase);
+    public override IEnumerable<string> GetSourceColumns() => Left.GetSourceColumns().Concat(Pattern.GetSourceColumns())
+        .Concat(EscapeChar?.GetSourceColumns() ?? []).Distinct(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed record ExistsExpression : Expression
@@ -2363,8 +2515,8 @@ public sealed record AtTimeZoneExpression : Expression
         TimeZone = timeZone;
     }
 
-    public override IEnumerable<string> GetSourceTables() => Left.GetSourceTables();
-    public override IEnumerable<string> GetSourceColumns() => Left.GetSourceColumns();
+    public override IEnumerable<string> GetSourceTables() => Left.GetSourceTables().Concat(TimeZone.GetSourceTables()).Distinct(StringComparer.OrdinalIgnoreCase);
+    public override IEnumerable<string> GetSourceColumns() => Left.GetSourceColumns().Concat(TimeZone.GetSourceColumns()).Distinct(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed record SubstringExpression : FunctionCallExpression
@@ -2380,9 +2532,6 @@ public sealed record SubstringExpression : FunctionCallExpression
         Start = start;
         Length = length;
     }
-
-    public override IEnumerable<string> GetSourceTables() => String.GetSourceTables();
-    public override IEnumerable<string> GetSourceColumns() => String.GetSourceColumns();
 }
 
 public sealed record GenerateRule(string ColumnName, string Rule) : AstNode;
@@ -2414,18 +2563,12 @@ public sealed record PositionExpression(Expression substring, Expression str) : 
 {
     public Expression Substring { get; } = substring;
     public Expression String { get; } = str;
-
-    public override IEnumerable<string> GetSourceTables() => String.GetSourceTables().Concat(Substring.GetSourceTables());
-    public override IEnumerable<string> GetSourceColumns() => String.GetSourceColumns().Concat(Substring.GetSourceColumns());
 }
 
 public sealed record ExtractExpression(string field, Expression source) : FunctionCallExpression("EXTRACT", new List<Expression> { new LiteralExpression(field, TokenType.IDENTIFIER), source })
 {
     public string Field { get; } = field;
     public Expression Source { get; } = source;
-
-    public override IEnumerable<string> GetSourceTables() => Source.GetSourceTables();
-    public override IEnumerable<string> GetSourceColumns() => Source.GetSourceColumns();
 }
 
 public sealed record OverlayExpression(Expression str, Expression overlay, Expression start, Expression? length = null) : FunctionCallExpression("OVERLAY", new List<Expression> { str, overlay, start, length ?? new LiteralExpression(null, TokenType.NULL) })
@@ -2434,9 +2577,6 @@ public sealed record OverlayExpression(Expression str, Expression overlay, Expre
     public Expression Overlay { get; } = overlay;
     public Expression Start { get; } = start;
     public Expression? Length { get; } = length;
-
-    public override IEnumerable<string> GetSourceTables() => String.GetSourceTables().Concat(Overlay.GetSourceTables());
-    public override IEnumerable<string> GetSourceColumns() => String.GetSourceColumns().Concat(Overlay.GetSourceColumns());
 }
 
 public enum TrimType { BOTH, LEADING, TRAILING }
@@ -2446,9 +2586,6 @@ public sealed record TrimExpression(TrimType type, Expression? characters, Expre
     public TrimType Type { get; } = type;
     public Expression? Characters { get; } = characters;
     public Expression String { get; } = str;
-
-    public override IEnumerable<string> GetSourceTables() => String.GetSourceTables().Concat(Characters?.GetSourceTables() ?? Enumerable.Empty<string>());
-    public override IEnumerable<string> GetSourceColumns() => String.GetSourceColumns().Concat(Characters?.GetSourceColumns() ?? Enumerable.Empty<string>());
 }
 
 public enum WindowFrameType { ROWS, RANGE, GROUPS }
@@ -2809,7 +2946,10 @@ public sealed record UsePasswordStatement : Statement
     public UsePasswordStatement(string password) { Password = password; }
     public UsePasswordStatement(bool prompt) { Prompt = prompt; }
 
-    public string ToSql(bool mask) => Prompt
+    /// <summary>The protected variable that holds the password: <c>USE PASSWORD @pw</c>.</summary>
+    public string? VariableName { get; init; }
+
+    public string ToSql(bool mask) => VariableName != null ? $"USE PASSWORD {VariableName};" : Prompt
         ? "USE PASSWORD PROMPT;"
         : $"USE PASSWORD = '{(mask ? "********" : (Password ?? "").Replace("'", "''"))}';";
     public override string ToSql() => AstSerializer.Format(this); // Always masked in serialization
@@ -2840,9 +2980,25 @@ public sealed record ShowBundleDependenciesStatement(string BundleName, int Vers
     public string? At { get; set; }
 }
 
-/// <summary>SET SHOW_SECRETS ON/OFF (alias: SET SHOW_PASSWORD)</summary>
-public sealed record SetShowPasswordStatement(bool Enabled) : Statement
+/// <summary>
+/// <c>SET SHOW_SECRETS OFF</c> (alias <c>SET SHOW_PASSWORD OFF</c>): a deprecated no-op kept so
+/// existing scripts still parse during v0.24.x. The statement carries no flag on purpose: nothing
+/// can express <c>ON</c>, so no host, serialized AST or runtime option can turn the removed display
+/// override back on. <c>ON</c> is rejected by the parser.
+/// </summary>
+// COMPAT_BREAK: 0.24 — SET SHOW_SECRETS / SET SHOW_PASSWORD no longer reveal protected values.
+public sealed record SetShowPasswordStatement : Statement
 {
+    /// <summary>Raised for <c>ON</c>. Names no value; it only says what to do instead.</summary>
+    public const string RemovedMessage =
+        "SET SHOW_SECRETS ON (and its alias SET SHOW_PASSWORD ON) was removed in v0.24.0: protected " +
+        "values can no longer be revealed in script output. Remove the statement; protected values " +
+        "are still used by connections and credentials.";
+
+    /// <summary>Logged for <c>OFF</c>, which still runs and does nothing.</summary>
+    public const string DeprecatedOffMessage =
+        "Warning: SET SHOW_SECRETS OFF (and SET SHOW_PASSWORD OFF) is deprecated and has no effect: " +
+        "protected values are always masked. Remove the statement; it will be rejected from v0.25.0.";
 }
 
 /// <summary>SET ALLOW_PLAINTEXT_SECRETS ON/OFF</summary>

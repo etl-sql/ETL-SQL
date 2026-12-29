@@ -285,6 +285,16 @@ namespace ETL_SQL.Tests.Connectors
         }
 
         [Fact]
+        public async Task Xml_AList_IsWrittenAsJsonText()
+        {
+            var path = PathOf("list.xml");
+            await new XmlDataSource(Ctx, path).WriteBatches(
+                Batches(await Table(new[] { "items" }, new object?[] { new ETL_SQL.Core.Data.ListValue([1, "p,q"]) })));
+
+            Assert.Equal("[1,\"p,q\"]", (await ReadAll(new XmlDataSource(Ctx, path)))[0]["items"]?.ToString());
+        }
+
+        [Fact]
         public async Task Xml_Latin1Write_RoundTripsThroughTheSameEncoding()
         {
             var path = PathOf("latin1.xml");

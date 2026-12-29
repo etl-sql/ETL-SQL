@@ -77,7 +77,7 @@ namespace ETL_SQL.Tests.Integration.Connectors
 
         private FtpConnector ValidConnector()
         {
-            var c = new FtpConnector(MakeContext(), _ftp.Host, FtpFixture.TestUser, FtpFixture.TestPassword, _ftp.Port);
+            var c = new FtpConnector(MakeContext(), _ftp.Host, FtpFixture.TestUser, FtpFixture.TestPassword, _ftp.Port, allowPlaintextAuth: true);
             // Docker passive-mode fix: the PASV response advertises the container's internal IP;
             // override it so the data connection always goes to the mapped host address instead.
             c.ConfigureClient(client => client.Config.AddressResolver = () => _ftp.Host);
@@ -85,7 +85,7 @@ namespace ETL_SQL.Tests.Integration.Connectors
         }
 
         private FtpConnector WrongPasswordConnector() =>
-            Logged(new FtpConnector(MakeContext(), _ftp.Host, FtpFixture.TestUser, "wrong-password", _ftp.Port));
+            Logged(new FtpConnector(MakeContext(), _ftp.Host, FtpFixture.TestUser, "wrong-password", _ftp.Port, allowPlaintextAuth: true));
 
         private string LocalPath(string filename) =>
             Path.Combine(_tmpDir, filename);
@@ -107,7 +107,9 @@ namespace ETL_SQL.Tests.Integration.Connectors
             {
                 ["USER"] = FtpFixture.TestUser,
                 ["PASSWORD"] = FtpFixture.TestPassword,
-                ["PORT"] = _ftp.Port.ToString()
+                ["PORT"] = _ftp.Port.ToString(),
+                // The test server has no TLS (TODO CR02).
+                ["ALLOW_PLAINTEXT_AUTH"] = "ON"
             };
 
             await using var connector = Logged((FtpConnector)new FtpConnector().CreateDataSource(MakeContext(), _ftp.Host, options));

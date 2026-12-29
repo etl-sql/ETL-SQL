@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -27,10 +28,8 @@ public class WhileStatementHandler : IStatementHandler
         {
             if (_logger.IsDebugEnabled)
                 _logger.Debug("Evaluating WHILE condition");
-            var conditionResult = await context.EvaluateValue(stmt.Condition, Row.Empty);
-            bool condition = conditionResult is bool b && b;
-
-            if (!condition) break;
+            // COMPAT_BREAK: 0.24 — only a BIT was true, so WHILE 1 never ran (#441).
+            if (!await context.EvaluateCondition(stmt.Condition, Row.Empty)) break;
 
             try
             {

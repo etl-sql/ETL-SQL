@@ -494,7 +494,7 @@ holding its own colour array is exactly how two visuals of the same categories e
 colours on one page; `FocusedLayoutPresentationConformanceTests` renders a focused visual and a
 plan-backed visual side by side over the same data and fails if their series colours diverge.
 
-Every graphical `VisualManifest` carries `NativeSvg`. The browser imports this SVG into the DOM and
+Visuals on the native SVG path carry `NativeSvg`. The browser imports this SVG into the DOM and
 wires `data-row-index` marks to actions, cross-filtering, drill context, and native `<title>` tooltips.
 No JavaScript option compiler or server-side script engine participates in rendering.
 
@@ -521,7 +521,7 @@ Server-side native SVG generation shared by manifests and `PdfExporter`. PlotPla
 `PlotPlanSvgRenderer`; approved specialized types use `SpecializedNativeSvgRenderer`.
 
 - `Render(VisualManifest vm, int width, int height) → string`
-- Returns SVG XML; the PDF exporter embeds it via QuestPDF's `SvgImage` element
+- Returns SVG XML. The static PDF exporter rasterizes chart SVG to PNG before inserting it.
 
 ### 6.3 PDF Export
 
@@ -530,11 +530,15 @@ Server-side native SVG generation shared by manifests and `PdfExporter`. PlotPla
 | Mode | Status | Behavior |
 |---|---|---|
 | `STATIC` | Default | Uses `PdfExporter` with PDFsharp/MigraDoc; no browser is required. |
-| `AUTO` | Selector mode | Uses a configured high-fidelity path when available, otherwise falls back to `STATIC` with a warning. |
-| `HOSTED` | Planned | Uses Portal or `report serve` to render all report pages through the browser runtime. |
-| `BROWSER` | Planned | Uses an installed Chrome, Edge, or Chromium executable; no browser is bundled. |
+| `AUTO` | Deprecated selector mode | Uses `STATIC` for paginated layouts. For other layouts, attempts browser-backed export if a host is configured and falls back to `STATIC` with a warning when unavailable. |
+| `HOSTED` | Deprecated browser-backed mode | Sends an installed browser to a supplied report URL. The exporter does not start or configure a report server. |
+| `BROWSER` | Deprecated browser-backed mode | Uses the same browser exporter with a report URL and an installed Chrome, Edge, or Chromium executable. |
 
-Explicit `HOSTED` and `BROWSER` modes fail clearly when unavailable. Only `AUTO` is allowed to fall back. Caller cancellation propagates without starting a fallback.
+Explicit `HOSTED` and `BROWSER` modes fail when their prerequisites are unavailable. Only `AUTO`
+can fall back, and caller cancellation propagates. No browser is bundled. The browser-backed modes are
+deprecated: `STATIC` renders the same native SVG charts, and the ReportPlayer's PDF endpoints use it,
+because the browser path printed the player page before its runtime drew the report. See the
+[PDF export options](../reference/visuals-reporting/report-cli.md) for host and browser restrictions.
 
 ### 6.3.1 `PdfExporter`
 
@@ -546,7 +550,7 @@ public Task<byte[]> ExportAsync(ReportManifest manifest, CancellationToken cance
 
 Layout:
 - One static document containing visuals in report page order
-- Chart types → SVG at 500×292 pt via `SvgChartRenderer`, embedded as `SvgImage`
+- Charts use `SvgChartRenderer`, followed by PNG conversion for insertion in the static PDF
 - TABLE → native PDF table, capped for readability
 - CARD → label + large-text value
 - TEXT → `CONTENT`, `DefaultValue`, or mapped `CONTENT` column rendered as paragraphs
@@ -614,9 +618,13 @@ treated as a missing snapshot so the host can rebuild it, and startup cleanup ca
 snapshot temporary files.
 
 Dataset Parquet caches use a separate `DatasetFileTransaction`: writes go to a managed staging file,
-the previous complete cache is backed up before replacement, and failures restore the backup. Portal
-startup reconciliation removes abandoned dataset transaction/rotation files and catalog/filesystem
-orphans inside `DatasetRootPath`.
+and the staged file is renamed to a path that was never used before (`DatasetFileVersions`). The
+catalog row names the current file together with its key version, so one row update publishes both,
+and a file is never changed while someone may be reading it. A refresh, replacement or key rotation
+that finds the row changed since it was read does not store its result: `RegisterOrUpdate` throws
+`DatasetChangedException`, and a rotation starts again from the newer data. Replaced files are removed
+after a retention period by `DatasetFileMaintenanceService`. Portal startup reconciliation removes
+abandoned staging files and catalog rows whose file is missing.
 
 ---
 
@@ -843,7 +851,7 @@ See the [Author Bookmarks ADR](decisions/author-bookmarks.md) for the accepted c
 | **9D** | `ETL-SQL.ReportHosting.DashboardService`, `ETL-SQL.ReportPlayer` Kestrel server, parameter binding, live rebuild |
 | **9E** | Filter visual types (DATEPICKER, SLIDER, MULTISELECT, SEARCH), batch parameter endpoint, responsive layout, page-level THEME |
 | **9F** | Multi-report hosting (`DashboardServiceFactory`, `reports.json`, catalog page, per-report API prefix) |
-| **9G** | PDF export (`SvgChartRenderer`, `PdfExporter` via QuestPDF), `--format pdf` CLI flag |
+| **9G** | Static PDF export (`SvgChartRenderer`, `PdfExporter` via PDFsharp/MigraDoc), `--format pdf` CLI flag |
 | **9H** | CREATE CONTAINER, CREATE NAVIGATION, SET REPORT TITLE/DESCRIPTION, COMBO visual type, STYLE clause, COLORS/LEGEND options |
 
 ---

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ETL_SQL.Core.Functions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -54,7 +55,10 @@ public static class LinterFactory
             if (linter.HasRuleOfType(type)) continue;
 
             if (Activator.CreateInstance(type) is ILintRule rule)
+            {
+                if (rule is Rules.FunctionArgumentCountRule arguments) arguments.Functions = serviceProvider?.GetService<IFunctionRegistry>();
                 linter.AddRule(rule);
+            }
         }
         return linter;
     }

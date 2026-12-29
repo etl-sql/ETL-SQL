@@ -388,7 +388,7 @@ namespace ETL_SQL.TUI.UI
                 .Select(kvp => new ReplVariable(
                     kvp.Key,
                     ETL_SQL.Core.Common.SecretRedactor.VariableDisplayValue(kvp.Value, metadataFor(kvp.Key), "NULL"),
-                    kvp.Value?.GetType().Name ?? "Object"))
+                    ETL_SQL.Core.Data.ProtectedValue.TypeOf(kvp.Value)?.Name ?? "Object"))
                 .ToList();
 
         internal sealed record ReplVariable(

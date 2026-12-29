@@ -30,11 +30,16 @@ namespace ETL_SQL.TUI.UI
                 if (File.Exists(ConfigPath))
                     return JsonSerializer.Deserialize<PortalConfig>(File.ReadAllText(ConfigPath)) ?? new PortalConfig();
             }
-            catch { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                // An unreadable or corrupt file means first-time setup: Publish asks for the URL again.
+                return new PortalConfig();
+            }
             return new PortalConfig();
         }
 
-        public void Save()
+        /// <summary>Writes the URL and token for the owner only. False when the file could not be written.</summary>
+        public bool Save()
         {
             try
             {
@@ -52,14 +57,26 @@ namespace ETL_SQL.TUI.UI
                 // so other local accounts can't read it. Windows inherits the per-user AppData ACL.
                 if (!OperatingSystem.IsWindows())
                     File.SetUnixFileMode(ConfigPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                return true;
             }
-            catch { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
         }
 
-        public static void Clear()
+        /// <summary>Deletes the stored URL and token. False when the file exists but could not be removed.</summary>
+        public static bool Clear()
         {
-            try { if (File.Exists(ConfigPath)) File.Delete(ConfigPath); }
-            catch { }
+            try
+            {
+                if (File.Exists(ConfigPath)) File.Delete(ConfigPath);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
         }
     }
 }

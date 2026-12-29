@@ -22,6 +22,26 @@ const bundledAssets = [
   ...readCodeMirrorLockAssets()
 ];
 
+// Every tool pinned in .config/dotnet-tools.json needs a reviewed license here (AGENTS.md section 11).
+// An unknown tool fails generation instead of being inventoried without a license.
+const dotnetToolLicenses = {
+  'dotnet-reportgenerator-globaltool': { component: 'ReportGenerator', license: 'Apache-2.0', project: 'https://github.com/danielpalme/ReportGenerator' },
+  'slopwatch.cmd': { component: 'Slopwatch', license: 'Apache-2.0', project: 'https://github.com/Aaronontheweb/dotnet-slopwatch' }
+};
+
+function readDotnetTools() {
+  const manifestPath = path.join(repoRoot, '.config', 'dotnet-tools.json');
+  if (!fs.existsSync(manifestPath)) return [];
+  const tools = JSON.parse(fs.readFileSync(manifestPath, 'utf8')).tools || {};
+  return Object.keys(tools).sort().map(id => {
+    const known = dotnetToolLicenses[id];
+    if (!known) {
+      throw new Error(`.config/dotnet-tools.json pins '${id}', which has no reviewed license in scripts/generate-third-party-inventory.js.`);
+    }
+    return { ...known, version: tools[id].version };
+  });
+}
+
 function readCodeMirrorLockAssets() {
   const bundleFile = 'src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js';
   const manifestFiles = 'scripts/codemirror/package.json; scripts/codemirror/package-lock.json';
@@ -297,6 +317,7 @@ function md(value) {
 }
 
 function render() {
+  const slt = require('./slt-provenance.js').validate(repoRoot);
   const nuget = parsePackageReferences();
   const npm = parseNpmPackages();
   return `# Third-Party Dependency Inventory
@@ -311,9 +332,14 @@ About screens. It is not legal advice.
 
 | Component | Version | License | Project |
 | --- | --- | --- | --- |
-| actionlint | ${JSON.parse(readText(path.join(repoRoot, "scripts/actionlint-lock.json"))).version} | MIT | https://github.com/rhysd/actionlint |
+${[
+  `| actionlint | ${JSON.parse(readText(path.join(repoRoot, "scripts/actionlint-lock.json"))).version} | MIT | https://github.com/rhysd/actionlint |`,
+  ...readDotnetTools().map(tool => `| ${md(tool.component)} | ${md(tool.version)} | ${md(tool.license)} | ${md(tool.project)} |`)
+].join('\n')}
 
-Downloaded for workflow validation only; not redistributed with the application. Archive checksums are pinned in scripts/actionlint-lock.json.
+Development tools only; none is redistributed with the application. actionlint is downloaded for
+workflow validation with archive checksums pinned in scripts/actionlint-lock.json. The .NET tools are
+pinned in .config/dotnet-tools.json and restored with \`dotnet tool restore\`.
 
 ## Bundled Browser Assets
 
@@ -332,6 +358,14 @@ ${nuget.map(pkg => `| ${md(pkg.name)} | ${md(pkg.version)} | ${md(usageText(pkg.
 | Package | Version ranges | Usage | License | Project URL | Source manifests |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 ${npm.map(pkg => `| ${md(pkg.name)} | ${md([...pkg.versions].join('; '))} | ${md(usageText(pkg.usage))} | ${md(pkg.license)} | ${md(pkg.projectUrl)} | ${md(pkg.sources.join('; '))} |`).join('\n')}
+
+## SQL logic test sources
+
+Test data only. None of it is part of a release. The file hashes are in the last column.
+
+| Project | License | Revision | Files | Changed by us | Source and hash of each file |
+| :--- | :--- | :--- | ---: | ---: | :--- |
+${slt.map(source => `| [${source.name}](${source.origin}) | ${[source.license, ...(source.licenseFiles ?? []).map((file, i) => `[text${i ? ' ' + (i + 1) : ''}](tests/slt_data/upstream/${file})`)].join(', ')} | [${source.revision.slice(0, 12)}](${source.mirror}/tree/${source.revision}) | ${source.files.length} | ${source.files.filter(f => f.adaptation).length} | [${source.manifest}](tests/slt_data/upstream/${source.manifest}) |`).join('\n')}
 
 ## Review Notes
 

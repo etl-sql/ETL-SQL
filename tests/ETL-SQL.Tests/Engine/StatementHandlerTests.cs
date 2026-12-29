@@ -184,7 +184,7 @@ namespace ETL_SQL.Tests.Engine
         public async Task Help_SpecificFunction_PrintsTopic()
         {
             var output = await Output("HELP FUNCTION CONCAT;");
-            Assert.Contains("Concatenates multiple strings", output);
+            Assert.Contains("Concatenates two or more strings", output);
         }
 
         [Fact]
@@ -215,7 +215,7 @@ namespace ETL_SQL.Tests.Engine
         public async Task Help_Snippets_UnknownTrigger_PrintsTopic()
         {
             var output = await Output("HELP SNIPPETS nonexistent;");
-            Assert.Contains("Snippet '$nonexistent' not found.", output);
+            Assert.Contains("No help topic matched 'SNIPPETS nonexistent'.", output);
         }
 
         // ── eng.version ───────────────────────────────────────────────────────
@@ -504,7 +504,7 @@ namespace ETL_SQL.Tests.Engine
                     SET @caught = 1;
                 END
             "));
-            Assert.Equal(1m, eval.GetVariable("@caught"));
+            Assert.Equal(1, eval.GetVariable("@caught"));
         }
 
         [Fact]
@@ -527,7 +527,7 @@ namespace ETL_SQL.Tests.Engine
                     IF @i = 3 BREAK;
                 END;
             "));
-            Assert.Equal(3m, eval.GetVariable("@i"));
+            Assert.Equal(3, eval.GetVariable("@i"));
         }
 
         [Fact]
@@ -543,7 +543,7 @@ namespace ETL_SQL.Tests.Engine
                     SET @sum = @sum + @i;
                 END;
             "));
-            Assert.Equal(12m, eval.GetVariable("@sum"));
+            Assert.Equal(12, eval.GetVariable("@sum"));
         }
 
         // ── TRUNCATE TABLE ────────────────────────────────────────────────────
@@ -579,7 +579,7 @@ namespace ETL_SQL.Tests.Engine
         {
             var eval = Eval();
             await eval.Evaluate(Parse("DECLARE @keep INT = 7;"));
-            Assert.Equal(7m, eval.GetVariable("@keep"));
+            Assert.Equal(7, eval.GetVariable("@keep"));
             await eval.Evaluate(Parse("CLEAR SESSION;"));
             Assert.Null(eval.GetVariable("@keep"));
         }

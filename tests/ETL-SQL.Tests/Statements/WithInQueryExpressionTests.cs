@@ -220,7 +220,8 @@ public class WithInQueryExpressionTests
         var lintContext = new DefaultLintContext();
         var linter = new Linter();
         await linter.AnalyzeAsync(script, lintContext);
-        var tables = (await lintContext.Metadata.GetTablesAsync("DEFAULT")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert.NotNull(lintContext.Metadata);
+        var tables = (await lintContext.Metadata!.GetTablesAsync("DEFAULT")).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Assert.Contains("inner_cte", tables);
         Assert.Contains("exists_cte", tables);
         var innerCols = (await lintContext.Metadata.GetColumnsAsync("DEFAULT", "inner_cte")).ToHashSet(StringComparer.OrdinalIgnoreCase);

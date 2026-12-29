@@ -39,7 +39,7 @@ jobs:
     outputs:
       artifact_id: ${{ steps.artifact.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 7
         with:
           ref: ${{ env.CANDIDATE_SHA }}
@@ -56,7 +56,7 @@ jobs:
           df -h /
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 10.0.x
@@ -100,7 +100,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 45
         run: |
-          ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/publish-release.ps1 -ScriptArguments @('-Platforms', 'linux-x64') -EvidenceDirectory release-validation/deb/publish -TimeoutSeconds 2400
+          ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/publish-release.ps1 -ScriptArguments @('-Platforms', 'linux-x64', '-IncludeStandaloneCli') -EvidenceDirectory release-validation/deb/publish -TimeoutSeconds 2400
       - name: Build package and resolve predecessor
         shell: pwsh
         timeout-minutes: 15
@@ -131,6 +131,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'DEB build failed.' }
           Move-Item "etl-sql_${version}_amd64.deb" candidate/current.deb
           Copy-Item "release/ETL-SQL-v$version-linux-x64.zip" candidate/current.zip
+          Copy-Item "release/ETL-SQL-CLI-v$version-linux-x64.zip" candidate/current.cli.zip
           $vsix = @(Get-ChildItem release -Filter '*-linux-x64.vsix' -File)
           if ($vsix.Count -ne 1) { throw 'Expected exactly one Linux VSIX.' }
           Copy-Item -LiteralPath $vsix[0].FullName -Destination candidate/current.vsix
@@ -140,6 +141,7 @@ jobs:
             schemaVersion = 1; sourceSha = $sha; version = $version; previousTag = $previous
             currentSha256 = (Get-FileHash candidate/current.deb -Algorithm SHA256).Hash
             previousSha256 = $previousSha256
+            linuxCliSha256 = (Get-FileHash candidate/current.cli.zip -Algorithm SHA256).Hash
             linuxZipSha256 = (Get-FileHash candidate/current.zip -Algorithm SHA256).Hash
             linuxVsixSha256 = (Get-FileHash candidate/current.vsix -Algorithm SHA256).Hash
           } | ConvertTo-Json | Set-Content candidate/candidate.json
@@ -174,13 +176,13 @@ jobs:
       artifact_id: ${{ needs.build.outputs.artifact_id }}
       receipt_id: ${{ steps.receipt.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 10
         with:
           ref: ${{ env.CANDIDATE_SHA }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         timeout-minutes: 10
         with:
@@ -198,6 +200,7 @@ jobs:
           foreach ($name in $names) {
             if ((Get-FileHash "candidate/$name.deb" -Algorithm SHA256).Hash -cne $receipt."${name}Sha256") { throw "Candidate hash mismatch: $name" }
           }
+          if ((Get-FileHash candidate/current.cli.zip -Algorithm SHA256).Hash -cne $receipt.linuxCliSha256) { throw 'Standalone CLI hash mismatch' }
           foreach ($extension in @('zip', 'vsix')) {
             $key = if ($extension -eq 'zip') { 'linuxZipSha256' } else { 'linuxVsixSha256' }
             if ((Get-FileHash "candidate/current.$extension" -Algorithm SHA256).Hash -cne $receipt.$key) { throw "Candidate hash mismatch: $extension" }

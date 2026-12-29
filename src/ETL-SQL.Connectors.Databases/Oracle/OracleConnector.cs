@@ -13,6 +13,9 @@ namespace ETL_SQL.Connectors.Oracle
     /// </summary>
     public class OracleConnector : IConnector
     {
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.CheckedRewrite) { Native = NativeChanges.UpdateAndDelete };
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
         public string Name => "ORACLE";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();
 
@@ -49,6 +52,7 @@ namespace ETL_SQL.Connectors.Oracle
             "  POOLING: Set to TRUE to enable connection pooling.\n" +
             "  MIN_POOL_SIZE / MAX_POOL_SIZE: Connection pooling bounds.\n" +
             "  CONNECTION_LIFETIME: Maximum seconds a connection remains in the pool.\n" +
+            "  DBMS_OUTPUT: Set to TRUE to log what native statements and procedures write with DBMS_OUTPUT.\n" +
             "  TABLE: Pre-selects a default table context.";
 
         public Dictionary<string, string[]> GetSupportedOptions() => new(StringComparer.OrdinalIgnoreCase)
@@ -64,6 +68,7 @@ namespace ETL_SQL.Connectors.Oracle
             { "MAX_POOL_SIZE", Array.Empty<string>() },
             { "CONNECTION_LIFETIME", Array.Empty<string>() },
             { "TIMEOUT_SECONDS", Array.Empty<string>() },
+            { OracleServerOutput.Option, new[] { "TRUE", "FALSE" } },
             { "TABLE", Array.Empty<string>() }
         };
 

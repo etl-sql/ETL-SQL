@@ -37,8 +37,11 @@ namespace ETL_SQL.App
             await Console.Out.WriteLineAsync(JsonSerializer.Serialize(new { type = "ready", protocol = 1 }));
             await Console.Out.FlushAsync();
 
+            // COMPAT_BREAK: 0.24 — a runner serves one request and exits. The Orchestrator retires
+            // each runner after one job too; exiting here means a parent that kept the process
+            // could still not hand it a second job (and another tenant's job) with this one's state.
             string? line;
-            while ((line = await Console.In.ReadLineAsync()) != null)
+            if ((line = await Console.In.ReadLineAsync()) != null)
             {
                 WarmRunnerRequest? request = null;
                 try
@@ -84,13 +87,21 @@ namespace ETL_SQL.App
                 throw new FileNotFoundException("Runner script file not found.", request.ScriptFile);
 
             var configuration = services.GetService<IConfiguration>();
+            var bytes = await File.ReadAllBytesAsync(request.ScriptFile, System.Threading.CancellationToken.None);
+            ETL_SQL.Core.Multitenancy.TenantStorageCapability? storage = null;
             var executionIdentity = await ProcessCallerIdentityLoader.ReadAndConsumeAsync(
                 request.ScriptFile,
                 request.IdentityEnvelopeFile,
                 request.JobName,
-                request.IdentityKey);
+                request.IdentityKey,
+                scriptBytes: bytes,
+                acceptStorage: capability => storage = capability,
+                resume: request.Resume);
 
-            var scriptText = await File.ReadAllTextAsync(request.ScriptFile);
+            if (!string.IsNullOrWhiteSpace(executionIdentity?.TenantId) && storage is null)
+                throw new UnauthorizedAccessException("Matching tenant storage authority is required.");
+
+            var scriptText = EngineRunner.DecodeScriptText(bytes);
             var process = Process.GetCurrentProcess();
             var startCpu = process.TotalProcessorTime.TotalSeconds;
 
@@ -100,6 +111,7 @@ namespace ETL_SQL.App
                 BatchSize = request.BatchSize > 0 ? request.BatchSize : 10000,
                 IsJsonMode = true,
                 IsSilentMode = true,
+                IsOrchestratorWorker = true,
                 SaasTenantId = executionIdentity?.TenantId,
                 SessionId = string.IsNullOrWhiteSpace(request.SessionId)
                     ? Guid.NewGuid().ToString("N")
@@ -107,14 +119,16 @@ namespace ETL_SQL.App
             };
 
             var logger = services.GetRequiredService<ILogger>();
-            await using var session = new ExecutionSession(services, ctx, logger);
+            await using var session = new ExecutionSession(services, ctx, logger, storage);
             var execution = await session.ExecuteAsync(
                 scriptText,
                 jobName: request.JobName,
                 queueWaitMs: request.QueueWaitMs,
                 executionIdentity: executionIdentity,
                 variableOverrides: request.VariableOverrides,
-                resume: request.Resume);
+                resume: request.Resume,
+                jobId: request.JobId,
+                jobStateRefused: request.JobStateRefused);
 
             process.Refresh();
             var cpuSeconds = Math.Max(0, process.TotalProcessorTime.TotalSeconds - startCpu);
@@ -146,7 +160,9 @@ namespace ETL_SQL.App
                 execution.DataQualityColumnMetrics,
                 execution.DataQualityRuleFailures,
                 statementMetrics,
-                execution.RetryAllowed);
+                execution.RetryAllowed,
+                execution.RowsValidated,
+                execution.TargetWriteMetrics);
         }
     }
 
@@ -160,7 +176,9 @@ namespace ETL_SQL.App
         IReadOnlyDictionary<string, string>? VariableOverrides = null,
         bool Resume = false,
         string? IdentityEnvelopeFile = null,
-        string? IdentityKey = null);
+        string? IdentityKey = null,
+        ETL_SQL.Core.Data.JobId JobId = default,
+        bool JobStateRefused = false);
 
     internal sealed record WarmRunnerResponse(
         string Type,
@@ -177,5 +195,7 @@ namespace ETL_SQL.App
         IReadOnlyList<DataQualityColumnMetric>? DataQualityColumnMetrics = null,
         IReadOnlyList<DataQualityRuleFailureMetric>? DataQualityRuleFailures = null,
         IReadOnlyList<StatementMetricsPayload>? StatementMetrics = null,
-        bool RetryAllowed = true);
+        bool RetryAllowed = true,
+        long? RowsValidated = null,
+        IReadOnlyList<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>? TargetWriteMetrics = null);
 }

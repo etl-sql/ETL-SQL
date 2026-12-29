@@ -14,6 +14,7 @@ These guides describe how to execute, extend, and audit the test suites that gua
 
 | Guide | Description |
 | :--- | :--- |
+| [Developer onboarding](developer-onboarding.md) | Measure first tasks and check deployment prerequisites. |
 | [Test Lanes & Execution](test-lanes-and-execution.md) | PowerShell lane runners (`test-lane.ps1`, `test-smoke.ps1`), pre-push validation, and execution times. |
 | [Golden Scenarios & SQL Logic Tests](golden-scenarios-and-slt.md) | Multi-step pipeline golden tests and ANSI SQL compliance testing with SLT. |
 | [Enterprise Certification Testing](enterprise-certification-testing.md) | Zero-trust security certification and dual-platform (Windows / Linux) compliance. |

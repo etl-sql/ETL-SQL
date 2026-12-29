@@ -100,7 +100,7 @@ SELECT d2.label FROM d1 JOIN d2 ON d1.a = d2.k WHERE d1.id IN (1, 5);
 ----
 one
 
-statement error
+statement error Expected 'FROM' after IS [NOT] DISTINCT
 SELECT id FROM d1 WHERE a IS DISTINCT b;
 
 statement error Unknown column

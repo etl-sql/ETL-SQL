@@ -164,15 +164,8 @@ namespace ETL_SQL.ReportHosting
         public Task<ReportManifest> GetManifestAsync() => GetManifestAsync(CancellationToken.None);
 
         /// <summary>Returns the cached manifest, building it on first call.</summary>
-        public async Task<ReportManifest> GetManifestAsync(CancellationToken ct)
-        {
-            if (_manifest != null)
-            {
-                StampDefaultLayouts(_manifest);
-                return _manifest;
-            }
-            return await RebuildAsync(ct);
-        }
+        public Task<ReportManifest> GetManifestAsync(CancellationToken ct) =>
+            RebuildAsync(ct, onlyIfMissing: true);
 
         /// <summary>Compact single-visual layout patch returned by the responsive /layout endpoint.</summary>
         public sealed record VisualLayoutPatch(
@@ -509,9 +502,31 @@ namespace ETL_SQL.ReportHosting
         // One cache key per parameter: "@Region" and "Region" name the same variable.
         private static string ParameterKey(string name) => name.TrimStart('@');
 
-        private static ReportManifest CloneManifest(ReportManifest manifest) =>
-            JsonSerializer.Deserialize<ReportManifest>(JsonSerializer.Serialize(manifest))
-            ?? throw new InvalidOperationException("Unable to stage the report manifest.");
+        private static ReportManifest CloneManifest(ReportManifest manifest)
+        {
+            var cloned = JsonSerializer.Deserialize<ReportManifest>(JsonSerializer.Serialize(manifest))
+                ?? throw new InvalidOperationException("Unable to stage the report manifest.");
+            for (var i = 0; i < manifest.Visuals.Count && i < cloned.Visuals.Count; i++)
+            {
+                var source = manifest.Visuals[i];
+                var target = cloned.Visuals[i];
+                target.Options = new Dictionary<string, string>(source.Options, StringComparer.OrdinalIgnoreCase);
+                target.ResolvedMapFile = source.ResolvedMapFile;
+                target.GeographicGeometry = source.GeographicGeometry;
+                if (source.RowDetailKeys is not null)
+                {
+                    target.RowDetailKeys = source.RowDetailKeys
+                        .Select(row => new Dictionary<string, object?>(row, row.Comparer))
+                        .ToList();
+                }
+                if (source.MicroCharts is not null && target.MicroCharts is not null)
+                {
+                    for (var j = 0; j < source.MicroCharts.Count && j < target.MicroCharts.Count; j++)
+                        target.MicroCharts[j].PlotPlan = source.MicroCharts[j].PlotPlan;
+                }
+            }
+            return cloned;
+        }
 
         public async Task<(string Message, bool Refresh)> RunScriptAsync(string scriptPath, Dictionary<string, string> parameters)
         {
@@ -538,6 +553,7 @@ namespace ETL_SQL.ReportHosting
                 // Relative paths inside the action script resolve from the action script's folder.
                 var previousScriptPath = evaluator.CurrentScriptPath;
                 evaluator.CurrentScriptPath = fullPath;
+                evaluator.AllowInteractivePasswordPrompt = false;
                 try
                 {
                     // Set action-specific parameters
@@ -620,12 +636,21 @@ namespace ETL_SQL.ReportHosting
         public Task<ReportManifest> RebuildAsync() => RebuildAsync(CancellationToken.None);
 
         /// <summary>Full rebuild: re-evaluate the script and re-snapshot all visuals.</summary>
-        public async Task<ReportManifest> RebuildAsync(CancellationToken ct)
+        public Task<ReportManifest> RebuildAsync(CancellationToken ct) =>
+            RebuildAsync(ct, onlyIfMissing: false);
+
+        private async Task<ReportManifest> RebuildAsync(CancellationToken ct, bool onlyIfMissing)
         {
             await _lock.WaitAsync(ct);
             try
             {
                 ct.ThrowIfCancellationRequested();
+                if (onlyIfMissing && _manifest != null)
+                {
+                    StampDefaultLayouts(_manifest);
+                    // HTTP callers serialize after this lock is released, when interactions can mutate the live manifest.
+                    return CloneManifest(_manifest);
+                }
                 _drillStates.Clear();
                 var source = await File.ReadAllTextAsync(_scriptPath, ct);
 
@@ -654,6 +679,7 @@ namespace ETL_SQL.ReportHosting
                 var evaluator = _currentScope.ServiceProvider.GetRequiredService<Evaluator>();
                 _evaluator = evaluator;
                 evaluator.CurrentScriptPath = _scriptPath;
+                evaluator.AllowInteractivePasswordPrompt = false;
                 evaluator.ExecutionIdentity = _executionIdentity;
                 var portalConfig = _currentScope.ServiceProvider.GetService<ETL_SQL.Portal.PortalConfig>();
                 var persistedTenant = portalConfig?.SharedTenancy.Enabled == true
@@ -718,7 +744,7 @@ namespace ETL_SQL.ReportHosting
                     _manifest = await failBuilder.BuildAsync(_scriptPath);
                     _manifest.Error = ex.Message;
                     StampDefaultLayouts(_manifest);
-                    return _manifest;
+                    return onlyIfMissing ? CloneManifest(_manifest) : _manifest;
                 }
 
                 ct.ThrowIfCancellationRequested();
@@ -728,7 +754,7 @@ namespace ETL_SQL.ReportHosting
                 _manifest = await builder.BuildAsync(_scriptPath, runPages: runPages);
                 StampDefaultLayouts(_manifest);
 
-                return _manifest;
+                return onlyIfMissing ? CloneManifest(_manifest) : _manifest;
             }
             finally
             {

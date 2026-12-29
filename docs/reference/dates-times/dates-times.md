@@ -43,6 +43,23 @@ Casting `DateTimeOffset` to `DATETIME` or `TIMESTAMP` keeps its displayed wall-c
 the offset. It does not convert the instant to UTC first. Convert to UTC explicitly before dropping
 the offset when UTC wall-clock fields are required.
 
+### Comparing `TIME` with dates and time-of-day text
+
+A `TIME` value from zero up to 24 hours compares with a date, and with time-of-day text such as
+`'10:30:00'`, as that time on the statement's date. Each statement reads the date once, when it
+starts. Every comparison, join and spill in the statement uses that date, even if midnight passes
+while it runs, so a join gives the same rows whichever way the engine runs it.
+
+```sql
+-- On 2026-12-13, both match a TIME of 10:30:00.
+SELECT * FROM shifts WHERE start_time = '10:30:00';
+SELECT * FROM shifts s JOIN punches p ON s.start_time = p.punched_at; -- punched_at = 2026-12-13 10:30:00
+```
+
+A negative `TIME` value comes before every date and a 24-hour-plus value after every date; neither
+is ever equal to a date or to text. Two `TIME` values compare by duration alone, with no date
+involved. To compare text as a duration, write `CAST(text AS TIME)`.
+
 ---
 
 ## 3. `AT TIME ZONE`

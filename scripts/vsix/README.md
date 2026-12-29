@@ -1,6 +1,6 @@
 # Unsigned VSIX toolchain
 
-Use Node.js 22 and npm 10. Restore from this folder with `npm ci`; the lockfile is
+Use Node.js 26 and npm 11. Restore from this folder with `npm ci`; the lockfile is
 required. `node scripts/checks/test-vsix-toolchain.mjs` from the repository root checks
 the restored toolchain and creates real fixture archives for all four targets.
 The consumer gate runs this check too. Restore this folder before running pre-push.

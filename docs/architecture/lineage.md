@@ -1,6 +1,6 @@
 # ETL-SQL Lineage & Governance Architecture
 
-**Applies to ETL-SQL 0.23.1**
+**Applies to ETL-SQL 0.24.0**
 
 This document covers the lineage and governance subsystem: what is tracked automatically, how to query it during and after a run, how to export it, and how it connects to Orchestrator execution history.
 
@@ -8,7 +8,10 @@ This document covers the lineage and governance subsystem: what is tracked autom
 
 ## 1. What is tracked
 
-Every DML and transformation operation that the engine executes is recorded in the in-memory `LineageTracker`. Recording is automatic — scripts do not need to do anything to enable it.
+When tracking is enabled, supported statement handlers record lineage in the session's
+`LineageTracker`. Coverage depends on the operation and execution context. An explicit native
+`EXECUTE … BEGIN … END` can record its captured `INTO` result, with inferred source hints.
+It does not observe database-internal transformations, triggers, or other side effects.
 
 ### 1.1 Operations that generate lineage entries
 
@@ -44,7 +47,7 @@ Every DML and transformation operation that the engine executes is recorded in t
 
 ### 1.3 Global metadata
 
-The `LineageTracker` automatically populates `GlobalMetadata` from the script's header comment tags (`/* @owner: … */`, `/* @tags: … */`, etc.) and adds it to every entry recorded during that run. The `author` key defaults to `Environment.UserName` if no `@owner` tag is present.
+The `LineageTracker` automatically populates `GlobalMetadata` from the script's header comment tags (`/* @owner: … */`, `/* @tags: … */`, etc.) and adds it to every entry recorded during that run, together with `engine_version`. Script author metadata is present only when the script declares it with `@author`; it is not filled in from the account the process runs as. Script author, owner, job identity and the account a run executes under are separate: none stands in for another.
 
 ---
 
@@ -75,19 +78,19 @@ Auto-export to an OpenLineage endpoint (e.g., Marquez) can be configured by sett
 ### 3.1 Current-run lineage (in-session)
 
 ```sql
--- Full lineage for every table touched in this run
+-- Lineage recorded in this run
 SELECT * FROM eng.lineage;
 
--- All operations that produced #CustomerSummary
-SELECT * FROM eng.lineage WHERE TargetTable = '#CustomerSummary';
+-- Recorded operations that produced #CustomerSummary
+SELECT * FROM eng.lineage WHERE target_table = '#CustomerSummary';
 
 -- Column-level trace: how was the Revenue column derived?
 SELECT * FROM eng.lineage
-WHERE TargetTable = '#CustomerSummary' AND TargetColumn = 'Revenue';
+WHERE target_table = '#CustomerSummary' AND target_column = 'Revenue';
 
 -- Report and dataset targets
-SELECT * FROM eng.lineage WHERE TargetTable = 'report:SalesDashboard';
-SELECT * FROM eng.lineage WHERE TargetTable = 'dataset:&CustomerDS';
+SELECT * FROM eng.lineage WHERE target_table = 'report:SalesDashboard';
+SELECT * FROM eng.lineage WHERE target_table = 'dataset:&CustomerDS';
 ```
 
 `eng.lineage` is a normal virtual table, so it supports filtering, joins, ordering, and `INTO`:
@@ -96,12 +99,11 @@ SELECT * FROM eng.lineage WHERE TargetTable = 'dataset:&CustomerDS';
 -- Capture lineage into a temp table for further analysis
 SELECT * INTO #LineageResult
 FROM eng.lineage
-WHERE TargetTable = '#CustomerSummary';
-SELECT * FROM #LineageResult WHERE Operation = 'SELECT';
+WHERE target_table = '#CustomerSummary';
+SELECT * FROM #LineageResult WHERE operation = 'SELECT';
 ```
 
-The columns returned match the `LineageEntry` model:
-`Timestamp`, `Operation`, `TargetTable`, `TargetColumn`, `SourceTables`, `SourceColumns`, `Description`, `Metadata`, `DerivedFromDescriptions`, `SourceFile`, `Line`, `Column`, `TransformationKind`, `TransformationExpression`, `FunctionsApplied`.
+See [`eng.lineage`](../reference/statements/session-control/lineage.md#columns) for its columns.
 
 ### 3.2 Exporting from a script
 
@@ -114,37 +116,46 @@ EXPORT LINEAGE FOR #Orders AS OPENLINEAGE TO 'exports/orders.openlineage.jsonl';
 
 ## 4. Cross-run history (lineage catalog)
 
-While in-session lineage covers the current run, the `ILineageCatalogStore` persists entries across runs in the Orchestrator state store. Single-node deployments use SQLite by default; HA deployments use the same PostgreSQL-backed `RelationalJobHistoryStore` selected by `Orchestrator:Database:Provider=Postgres`. This catalog is populated automatically whenever an Orchestrator-managed job completes. Portal executions also flush run lineage through the configured catalog store. For standalone `--run` executions the catalog is populated when `Engine:AuditAdHocRuns = true`.
+In-session lineage covers the current run. For cross-run history, Orchestrator and Portal can
+persist entries in a configured catalog. Orchestrator uses SQLite by default for a single node
+and supports the PostgreSQL-backed `RelationalJobHistoryStore` in HA deployments. A standalone
+CLI run can be recorded via `Engine:AuditAdHocRuns` or the CLI recording option, subject to its
+configuration. An explicit lineage export is another way to retain evidence.
+
+Use [stewardship queries](../guides/data-quality/data-stewardship-and-impact.md) to inspect
+recorded metadata. Enforcement occurs at specific boundaries. Workspace lint checks authoring
+requirements. Portal publication can deny missing required report or dataset metadata under an
+active signed organization policy, within the policy's configured scope.
 
 ### 4.1 Querying the catalog
 
 ```sql
--- All runs that ever wrote to or read from DW.FactSales
-SELECT * FROM eng.lineage_history WHERE TargetTable = 'FactSales';
+-- Catalog entries whose recorded target is FactSales
+SELECT * FROM eng.lineage_history WHERE target_table = 'FactSales';
 
 -- Runs tagged @owner = 'finance'
-SELECT * FROM eng.lineage_history WHERE JSON_VALUE(Tags, '$.owner') = 'finance';
+SELECT * FROM eng.lineage_history WHERE JSON_VALUE(tags, '$.owner') = 'finance';
 
 -- All lineage recorded by job DailyLoad
-SELECT * FROM eng.lineage_history WHERE JobName = 'DailyLoad';
+SELECT * FROM eng.lineage_history WHERE job_name = 'DailyLoad';
 
 -- Limit results
-SELECT * FROM eng.lineage_history WHERE TargetTable = 'FactSales' LIMIT 50;
+SELECT * FROM eng.lineage_history WHERE target_table = 'FactSales' LIMIT 50;
 
 -- Capture into a temp table
 SELECT * INTO #OwnerHistory
 FROM eng.lineage_history
-WHERE JSON_VALUE(Tags, '$.owner') IS NOT NULL;
+WHERE JSON_VALUE(tags, '$.owner') IS NOT NULL;
 ```
 
-Catalog query results return these columns: `Id`, `RunAt`, `JobName`, `TargetTable`, `TargetColumn`, `SourceTables`, `Operation`, `Tags`, `SourceFile`, `Line`.
+Catalog query results return these columns: `id`, `run_at`, `job_name`, `target_table`, `target_column`, `source_tables`, `operation`, `tags`, `source_file`, `line`. The catalog doesn't keep `target_physical` or `source_physical`. It stores a table on a connection with a [`LINEAGE_NAME`](../reference/statements/ddl/lineage-name.md) with that name instead of the alias, so scripts with different aliases share one history. See [Lineage names for connections](decisions/lineage-names.md).
 
 ### 4.2 Remote catalog queries
 
 When the Orchestrator is deployed as a service, qualify the `eng` schema with its connection:
 
 ```sql
-SELECT * FROM OrchestratorConn.eng.lineage_history WHERE TargetTable = 'FactSales';
+SELECT * FROM OrchestratorConn.eng.lineage_history WHERE target_table = 'FactSales';
 ```
 
 `OrchestratorConn` must be a registered Orchestrator administration connection.
@@ -197,7 +208,19 @@ EXPORT LINEAGE AS OPENLINEAGE TO 'lineage/run.json';
 }
 ```
 
-The exporter (`OpenLineageExporter`) builds a `RunEvent` per lineage entry, using the script's `@owner` tag as the job namespace. The `author` global metadata key is used as the job name fallback when no explicit namespace is provided.
+The exporter (`OpenLineageExporter`) builds a `RunEvent` per lineage entry. `job.namespace` is the configured lineage namespace (`SET LINEAGE_NAMESPACE`), or `etl-sql`. `job.name` is the first of:
+
+1. the run's job name (a scheduled or named run);
+2. the script's declared `@job`;
+3. the script's declared `@name`;
+4. the script file's name without its folder or extension;
+5. `etl-sql-script`.
+
+`job.name` is never taken from `@author` or from the account the process runs as, and a run event carries no runtime execution identity.
+
+File-name stems and `etl-sql-script` are not unique: scripts with the same file name in different folders, and scripts run without a file, share a job name. Declare `@job` in the script header where downstream lineage tools need a distinct job.
+
+**Changing from earlier versions:** a script without `@author` no longer has an `author` tag, and its OpenLineage `job.name` no longer defaults to the account that ran it. Add `@author` to the header where you relied on the tag, and `@job` where you relied on the job name.
 
 ---
 

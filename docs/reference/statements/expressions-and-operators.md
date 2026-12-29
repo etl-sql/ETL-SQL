@@ -32,7 +32,7 @@ Standard mathematical operators support integer, decimal, and floating-point num
 - **`+` (Addition / String Concatenation)** — Adds two numbers, or concatenates strings.
 - **`-` (Subtraction)** — Subtracts right operand from left.
 - **`*` (Multiplication)** — Multiplies two numbers.
-- **`/` (Division)** — Divides left operand by right.
+- **`/` (Division)** — Divides left operand by right. If both are integers, the result has no fraction: `7 / 2` is `3`, and `7 / 2.0` is `3.5`.
 - **`%` (Modulo)** — Returns the remainder of integer division.
 
 ```sql
@@ -59,8 +59,9 @@ Comparison operators evaluate expressions and return boolean values (`TRUE`, `FA
 - **`>` / `>=`** — Greater than / Greater than or equal to.
 - **`BETWEEN start AND end`** — Inclusive range test (`val >= start AND val <= end`).
 - **`NOT BETWEEN start AND end`** — Outside range test.
+- **`ANY (subquery)`, `SOME (subquery)`, `ALL (subquery)`** — After a comparison operator: compares with every row of a subquery. See [ANY, SOME and ALL](query-syntax/any-all.md).
 - **`IN (val1, val2, ...)` / `IN (subquery)`** — Set membership test.
-- **`LIKE pattern` / `ILIKE pattern`** — Wildcard matching (`%`, `_`). `ILIKE` is case-insensitive.
+- **`LIKE pattern` / `ILIKE pattern`** — Wildcard matching (`%` for any text, `_` for one character). `LIKE` follows `SET CASE_SENSITIVE`, which is `OFF` by default. `ILIKE` always ignores case.
 - **`~ pattern` / `~* pattern`** — Regular expression matching. `~*` is case-insensitive regex.
 - **`IS [NOT] NULL`** — Tests whether an expression evaluates to `NULL`.
 - **`IS [NOT] DISTINCT FROM`** — Null-safe equality comparison treating `NULL` as a comparable value (never yields `NULL`).

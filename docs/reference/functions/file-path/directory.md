@@ -15,7 +15,9 @@ DIRECTORY(path [, recursive])
 
 ## Returns
 
-Returns a table of directory entries. Columns include file metadata such as name, path, size, and modified timestamp where available.
+Returns a table with one row per file. The columns in order are `file_name`, `path`, `extension`, `size`, `last_modified`, `is_read_only`, `creation_time`, `relative_path`, `is_hidden`.
+
+See the [DIRECTORY listing schema](../../connectors/services/directory.md#result-set-schema) for types and legacy aliases. The result matches both local listing functions and named directory connections.
 
 ## Null Behavior
 
@@ -27,6 +29,10 @@ Returns no rows when `path` is `NULL`.
 - Do not point examples or scripts at drive roots or system directories.
 - Recursive listing is subject to configured recursion and file-operation limits.
 
+## Schema Validation Note
+
+The linter treats table-valued functions (`DIRECTORY`, `FILE_LIST`, `REMOTE_FILE_LIST`) as opaque scopes rather than inferring their output columns statically. Qualified references to ordinary tables in a mixed query still receive missing-column diagnostics, while unqualified column names in a mixed query with a table-valued function are indeterminate and do not produce warnings.
+
 ## Examples
 
 ```sql
@@ -35,7 +41,7 @@ FROM DIRECTORY('inbound');
 ```
 
 ```sql
-SELECT path, size
+SELECT relative_path, size
 FROM DIRECTORY('inbound', TRUE)
 WHERE path LIKE '%.csv';
 ```

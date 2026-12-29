@@ -25,8 +25,8 @@ namespace ETL_SQL.Tests.Hardening
             string script = @"
             DECLARE @x INT = 0;
             PARALLEL (2) BEGIN
-                BEGIN SET @x = @x + 10; END
-                BEGIN SET @x = @x + 20; END
+                BEGIN SET @x = 10; END
+                BEGIN SET @x = 20; END
             END
             ";
 

@@ -8,7 +8,8 @@ Use this checklist before promoting the Portal to a production or customer-facin
 - [ ] **Required** — Replace the default JWT secret. Set `Portal__Jwt__Secret` in environment variables or `appsettings.json` to a randomly generated 256-bit value. Run `etl-sql config setup-jwt --update` to generate one.
 - [ ] **Required** — Set `Portal__Jwt__Issuer` and `Portal__Jwt__Audience` to values that match your deployment. Default `ETL-SQL-Portal` values are acceptable but should be documented.
 - [ ] **Required** — Enable HTTPS in production. Configure a reverse proxy (nginx, Caddy, IIS) or supply a TLS certificate via Kestrel. Do not run the portal over plain HTTP with real user data.
-- [ ] **Recommended** — Restrict `Security:AuthorizedHosts` in `appsettings.json` to the actual hostnames the portal will accept requests from.
+- [ ] **Recommended** — Set the top-level `AllowedHosts` in `appsettings.json` to the hostnames the portal answers to, separated by semicolons. The default `*` accepts any.
+- [ ] **Recommended** — Restrict `Security:AllowedHosts` to the servers that scripts and reports may connect to. The default allows every one. Earlier versions of this list named `Security:AuthorizedHosts`, which has never restricted anything; if you set it, move its values.
 - [ ] **Recommended** — Verify that connector secrets in report scripts use `ENC:` encryption with a master password, not plaintext connection strings.
 - [ ] **Recommended** — Review folder-level permissions. Users should not have access to reports or datasets outside their role.
 

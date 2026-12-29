@@ -42,6 +42,7 @@ Statements are the top-level actions in an ETL-SQL script.
 | `SCD2` | Transform | [Transform](reference/transform/scd2.md) | [scd2.md](reference/transform/scd2.md) |
 | `COMPARE DATASETS` | Data Prep / CDC | [Data Prep Helpers](reference/statements/data-prep.md) | [data-prep.md#compare-datasets](reference/statements/data-prep.md#compare-datasets) |
 | `CREATE CONNECTION` | DDL / Conn | [Statement Reference](reference/statements/README.md) | [CREATE.md](reference/statements/ddl/create.md) |
+| `LINEAGE_NAME` | DDL / Conn | [CREATE.md](reference/statements/ddl/create.md) | [LINEAGE_NAME.md](reference/statements/ddl/lineage-name.md) |
 | `ALTER CONNECTION` | DDL / Conn | [Statement Reference](reference/statements/README.md) | [ALTER.md](reference/statements/ddl/alter.md) |
 | `DROP CONNECTION` | DDL / Conn | [Statement Reference](reference/statements/README.md) | [DROP.md](reference/statements/ddl/drop.md) |
 | `CREATE TABLE` | DDL | [Statement Reference](reference/statements/README.md) | [CREATE.md](reference/statements/ddl/create.md) |
@@ -140,6 +141,8 @@ Statements are the top-level actions in an ETL-SQL script.
 | `Expressions and Operators` | Expressions | [Statement Reference](reference/statements/README.md) | [Expressions and Operators](reference/statements/expressions-and-operators.md) |
 | `Procedures and Functions` | Procedures | [Statement Reference](reference/statements/README.md) | [Procedures and Functions](reference/statements/procedures.md) |
 | `Containerized Test Databases (USE DOCKER)` | Containers | [Statement Reference](reference/statements/README.md) | [Containerized Test Databases (USE DOCKER)](reference/statements/use-docker.md) |
+| `ANY, SOME and ALL` | Expressions | [Statement Reference](reference/statements/README.md) | [ANY, SOME and ALL](reference/statements/query-syntax/any-all.md) |
+| `JOIN USING and NATURAL JOIN` | Statements | [Statement Reference](reference/statements/README.md) | [JOIN USING and NATURAL JOIN](reference/statements/query-syntax/join-using.md) |
 | `ASOF JOIN` | Join Syntax | [Statement Reference](reference/statements/README.md) | [ASOF JOIN](reference/statements/query-syntax/asof-join.md) |
 | `IS [NOT] DISTINCT FROM` | Expressions | [Statement Reference](reference/statements/README.md) | [IS [NOT] DISTINCT FROM](reference/statements/query-syntax/is-distinct-from.md) |
 | `LATERAL` | Query Clauses | [Statement Reference](reference/statements/README.md) | [LATERAL](reference/statements/query-syntax/lateral.md) |
@@ -199,7 +202,7 @@ Statements are the top-level actions in an ETL-SQL script.
 | `PIVOT` / `UNPIVOT` | DML / Transform | [Statement Reference](reference/statements/README.md) | [PIVOT.md](reference/statements/query-syntax/pivot.md) |
 | `MATCH_RECOGNIZE` | DML / Pattern Matching | [MATCH_RECOGNIZE](reference/statements/query-syntax/match-recognize.md) | [MATCH_RECOGNIZE.md](reference/statements/query-syntax/match-recognize.md) |
 | `EXPORT REPORT` | Orchestration | [Statement Reference](reference/statements/README.md) | [EXPORT.md](reference/orchestrator-jobs/export.md) |
-| `EXPORT REPORT ... WITH (PDF_MODE = ...)` | Reporting / Export | `PDF_MODE = STATIC\|AUTO\|HOSTED\|BROWSER`, `HOST`, `BROWSER_PATH` | [EXPORT.md](reference/orchestrator-jobs/export.md) |
+| `EXPORT REPORT ... WITH (PDF_MODE = ...)` | Reporting / Export | `PDF_MODE = STATIC` (`AUTO`, `HOSTED`, `BROWSER`, `HOST`, `BROWSER_PATH` deprecated) | [EXPORT.md](reference/orchestrator-jobs/export.md) |
 | `SUBSCRIPTION` | Orchestration | [Statement Reference](reference/statements/README.md) | [SUBSCRIPTION.md](reference/orchestrator-jobs/subscription.md) |
 | `RELDATE` | Variables | [RelativeDate_Parameters.md](reference/functions/datetime/reldate.md) | [RELDATE.md](reference/functions/datetime/reldate.md) |
 | `RAISEERROR` | Flow Control | [Statement Reference](reference/statements/README.md) | [THROW.md](reference/control-flow/throw.md) |
@@ -398,7 +401,7 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `CURRENT_DATE()` | Date | [CURRENT_DATE.md](reference/functions/datetime/current_date.md) | Current date (no time) |
 | `CURRENT_TIME()` | Date | [CURRENT_TIME.md](reference/functions/datetime/current_time.md) | Current time |
 | `CURRENT_TIMESTAMP()` | Date | [CURRENT_TIMESTAMP.md](reference/functions/datetime/current_timestamp.md) | Current datetime (UTC) |
-| `DATETRUNC(datepart, date)` | Date | [DATETRUNC.md](reference/functions/datetime/date_trunc.md) | Truncates date to unit boundary |
+| `DATETRUNC(datepart, date)` | Date | [DATETRUNC.md](reference/functions/datetime/datetrunc.md) | Truncates date to unit boundary |
 | `DATE_TRUNC(datepart, date)` | Date | [DATE_TRUNC.md](reference/functions/datetime/date_trunc.md) | Postgres-style datetrunc function |
 | `DAY(date)` | Date | [DAY.md](reference/functions/datetime/day.md) | Day-of-month component |
 | `MONTH(date)` | Date | [MONTH.md](reference/functions/datetime/month.md) | Month component |
@@ -427,7 +430,8 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `POW(base, exponent)` | Math | [POW.md](reference/functions/math/pow.md) | Alias for POWER |
 | `SQRT(number)` | Math | [SQRT.md](reference/functions/math/sqrt.md) | Square root |
 | `EXP(number)` | Math | [EXP.md](reference/functions/math/exp.md) | e raised to the power of number |
-| `LOG(number)` / `LN(number)` | Math | [LOG.md](reference/functions/math/log.md) | Natural logarithm |
+| `LOG(number)` | Math | [LOG.md](reference/functions/math/log.md) | Natural logarithm |
+| `LN(number)` | Math | [LN.md](reference/functions/math/ln.md) | Alias for LOG |
 | `LOG10(number)` | Math | [LOG10.md](reference/functions/math/log10.md) | Base-10 logarithm |
 | `LEAST(value1, value2, ...)` | Math | [LEAST.md](reference/functions/collections/least.md) | Smallest of arguments |
 | `GREATEST(value1, value2, ...)` | Math | [GREATEST.md](reference/functions/collections/greatest.md) | Largest of arguments |
@@ -447,7 +451,7 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `RADIANS(degrees)` | Math | [RADIANS.md](reference/functions/math/radians.md) | Converts degrees to radians |
 | `PI()` | Math | [PI.md](reference/functions/math/pi.md) | Mathematical constant Ï€ |
 | `QUOTIENT(number, divisor)` | Math | [QUOTIENT.md](reference/functions/math/quotient.md) | Integer quotient of division |
-| `TRUNCATE(number, decimals)` | Math | [TRUNCATE.md](reference/statements/dml/truncate.md) | Truncates number to N decimal places |
+| `TRUNCATE(number, decimals)` | Math | [TRUNCATE.md](reference/functions/math/truncate.md) | Truncates number to N decimal places |
 | `BITAND(a, b)` | Math | [BITAND.md](reference/functions/bitwise/bitand.md) | Bitwise AND |
 | `BITOR(a, b)` | Math | [BITOR.md](reference/functions/bitwise/bitor.md) | Bitwise OR |
 | `BITXOR(a, b)` | Math | [BITXOR.md](reference/functions/bitwise/bitxor.md) | Bitwise XOR |
@@ -469,8 +473,6 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `TRY_CAST(value AS type)` | System | [TRY_CAST.md](reference/functions/conversion/try_cast.md) | Converts value to type, NULL on fail |
 | `CONVERT(type, value)` | System | [CONVERT.md](reference/functions/conversion/convert.md) | Converts value to type |
 | `TRY_CONVERT(type, value)` | System | [TRY_CONVERT.md](reference/functions/conversion/try_convert.md) | CONVERT with NULL on failure |
-| `PARSE(string, type)` | System | [PARSE.md](reference/functions/conversion/parse.md) | Culture-aware string to type |
-| `TRY_PARSE(string, type)` | System | [TRY_PARSE.md](reference/functions/conversion/try_parse.md) | PARSE with NULL on failure |
 | `HASHBYTES(algorithm, string)` | System | [HASHBYTES.md](reference/functions/cryptography/hashbytes.md) | Returns hash of string |
 | `NEWID()` | System | [NEWID.md](reference/functions/random-guid/newid.md) | Generates a new GUID |
 | `NEWSEQUENTIALID()` | System | [NEWSEQUENTIALID.md](reference/functions/random-guid/newsequentialid.md) | Time-ordered GUID v7 |
@@ -765,8 +767,9 @@ Used in `DECLARE` to define behavior.
 | `LIST` / `LIST(t)` | Ordered collection | [Grammar.md#L137] |
 | `MINMAX(t)` | Pair of values (.MIN, .MAX) | [Grammar.md#L151] |
 | `RELDATE` | Relative date expression (e.g. 'D-7') | [RelativeDate_Parameters.md](reference/functions/datetime/reldate.md) |
-| `SENSITIVE` | Masked in output, auto-decrypts `ENC:` | [Grammar.md#L195] |
-| `SECRET` | Same as SENSITIVE, purged at session end | [Grammar.md#L213] |
+| `ENCRYPTED` | Protected value: sealed to `ENC:` on save, decrypted when declared, masked, cleared at session end | [declare.md](reference/variables-parameters/declare.md#protected-variables) |
+| `SENSITIVE` | Alias of `ENCRYPTED` | [declare.md](reference/variables-parameters/declare.md#protected-variables) |
+| `SECRET` | Alias of `ENCRYPTED` | [declare.md](reference/variables-parameters/declare.md#protected-variables) |
 | `MARKDOWN` | Hint for Portal rendering | [Grammar.md#L125] |
 
 ---
@@ -778,9 +781,9 @@ Options configured via `SET <Option> = <Value>` or `SET <Option> ON|OFF`.
 | Option | Category | Default | Help File |
 | :--- | :--- | :--- | :--- |
 | `WHAT_IF` | Execution | OFF | [SET WHAT_IF](reference/set-commands/set-what-if.md) |
-| `PROFILING` | Execution | OFF | [SET PROFILING](reference/set-commands/set-profiling.md) |
-| `SHOW_SECRETS` | Security | OFF | [SET SHOW_SECRETS](reference/set-commands/set-show-secrets.md) |
-| `SHOW_PASSWORD` | Security | OFF — alias for `SHOW_SECRETS` | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
+| `PROFILING` | Execution | ON | [SET PROFILING](reference/set-commands/set-profiling.md) |
+| `SHOW_SECRETS` | Security | Removed in v0.24.0 — `ON` rejected, `OFF` deprecated no-op | [SET SHOW_SECRETS](reference/set-commands/set-show-secrets.md) |
+| `SHOW_PASSWORD` | Security | Removed in v0.24.0 — alias for `SHOW_SECRETS` | [SET SHOW_SECRETS](reference/set-commands/set-show-secrets.md) |
 | `ALLOW_PLAINTEXT_SECRETS` | Security | OFF | [SET ALLOW_PLAINTEXT_SECRETS](reference/set-commands/set-allow-plaintext-secrets.md) |
 | `NO_SAVE_SENSITIVE` | Security | OFF | [SET NO_SAVE_SENSITIVE](reference/set-commands/set-no-save-sensitive.md) |
 | `NO_SAVE_CONNECTION` | Security | OFF | [SET NO_SAVE_CONNECTION](reference/set-commands/set-no-save-connection.md) |
@@ -815,7 +818,6 @@ Options configured via `SET <Option> = <Value>` or `SET <Option> ON|OFF`.
 | `REGEX_MATCH_TIMEOUT` | Flow | 1,000ms | [SET REGEX_MATCH_TIMEOUT](reference/set-commands/set-regex-match-timeout.md) |
 | `SPILL_COMPRESSION` | Performance | ON | [SET SPILL_COMPRESSION](reference/set-commands/set-spill-compression.md) |
 | `SPILL_ENCRYPTION` | Performance | ON | [SET SPILL_ENCRYPTION](reference/set-commands/set-spill-encryption.md) |
-| `SPILL_FORMAT` | Performance | AUTO | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
 | `WINDOW_SPILL_THRESHOLD` | Performance | 100,000 | [SET WINDOW_SPILL_THRESHOLD](reference/set-commands/set-window-spill-threshold.md) |
 | `MAX_LAST_RESULT_ROWS` | Performance | 1,000 | [SET MAX_LAST_RESULT_ROWS](reference/set-commands/set-max-last-result-rows.md) |
 | `MAX_INTERNAL_OPERATIONS`| Performance | 1,000,000 | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
@@ -854,8 +856,10 @@ CREATE CONNECTION name AS <Provider>( ... )
 | `ENCRYPT` | Enable SSL/TLS encryption | [MSSQL](reference/connectors/databases/mssql.md) |
 | `PATH` | Root path for file-based connectors | [FLATFILE](reference/connectors/files/flatfile.md) |
 | `DSN` / `DRIVER` | ODBC specific identifiers | [ODBC](reference/connectors/databases/odbc.md) |
-| `KEYFILE` | Path to private key (SFTP/PGP) | [SFTP](reference/connectors/services/sftp.md) |
+| `KEYFILE` | Path to private key (SFTP) | [SFTP](reference/connectors/services/sftp.md) |
 | `PASSPHRASE` | Keyfile decryption password | [SFTP](reference/connectors/services/sftp.md) |
+| `PGP_KEY` | PGP key that encrypts or opens a file | [FLATFILE](reference/connectors/files/flatfile.md) |
+| `SIGNING_KEY` / `VERIFY_KEY` | PGP key that signs a file, or checks who signed it | [FLATFILE](reference/connectors/files/flatfile.md) |
 | `SSL_MODE` | Postgres SSL behavior | [Postgres](reference/connectors/databases/postgres.md) |
 
 ### 7.2 CREATE TABLE
@@ -1118,7 +1122,7 @@ see the [Lifecycle Capability Matrix](reference/statements/lifecycle-matrix.md).
 - [Report Runtime Contract](reference/visuals-reporting/report-runtime-contract.md) — The report canvas is shared infrastructure. ReportPlayer, Portal, and the VS Code previ...
 - [Report-SQL](reference/visuals-reporting/report/index.md) — Report-SQL extends ETL-SQL with components for building interactive dashboards: dataset...
 - [CREATE THEME](reference/visuals-reporting/report/theme.md) — Defines a renderer-neutral color theme applied to visuals or pages with `STYLE (THEME = name)`.
-- [ETL-SQL Performance Reference](reference/performance/performance.md) — **Applies to ETL-SQL 0.23.1**
+- [ETL-SQL Performance Reference](reference/performance/performance.md) — **Applies to ETL-SQL 0.24.0**
 - [Large Data Certification](reference/performance/large-data-certification.md) — This document describes which large-data scenarios are certified, at which scale tiers,...
 
 ## 9. Portal & Orchestrator Admin
@@ -1499,11 +1503,13 @@ Commands run outside a script via `etl-sql <command>`. These are shell-level ent
 | `etl-sql admin session list` | List active Portal sessions | [admin session list](reference/cli/admin-session-list.md) |
 | `etl-sql admin session` | Inspect and disconnect Portal sign-in sessions | [admin session](reference/cli/admin-session.md) |
 | `etl-sql admin support-bundle` | Collect a redacted support archive (config, health, logs, database metrics) | [admin support bundle](reference/cli/admin-support-bundle.md) |
+| `etl-sql admin tenant backup` | Back up one Shared tenant into split-custody data and keys archives | [admin tenant backup](reference/cli/admin-tenant-backup.md) |
 | `etl-sql admin tenant export` | Compose a signed, optionally tenant-encrypted portability bundle | [admin tenant export](reference/cli/admin-tenant-export.md) |
 | `etl-sql admin tenant import` | Preflight and apply a bundle with workloads disabled | [admin tenant import](reference/cli/admin-tenant-import.md) |
 | `etl-sql admin tenant preflight` | Report what a target must supply before a bundle can be imported | [admin tenant preflight](reference/cli/admin-tenant-preflight.md) |
+| `etl-sql admin tenant restore` | Restore a Shared tenant backup into that tenant's empty partition, with work disabled | [admin tenant restore](reference/cli/admin-tenant-restore.md) |
 | `etl-sql admin tenant validate` | Verify a bundle's integrity and, with --operator-key, its authenticity | [admin tenant validate](reference/cli/admin-tenant-validate.md) |
-| `etl-sql admin tenant` | Export, inspect, and import tenant portability bundles | [admin tenant](reference/cli/admin-tenant.md) |
+| `etl-sql admin tenant` | Export, inspect, and import tenant portability bundles; back up and restore a Shared tenant | [admin tenant](reference/cli/admin-tenant.md) |
 | `etl-sql admin user create` | Create a Portal user | [admin user create](reference/cli/admin-user-create.md) |
 | `etl-sql admin user delete` | Delete a Portal user | [admin user delete](reference/cli/admin-user-delete.md) |
 | `etl-sql admin user disable` | Deactivate a Portal user | [admin user disable](reference/cli/admin-user-disable.md) |
@@ -1543,6 +1549,7 @@ Commands run outside a script via `etl-sql <command>`. These are shell-level ent
 | `etl-sql serve` | Start a live preview server for a Report-SQL script | [serve](reference/cli/serve.md) |
 | `etl-sql session clear` | Clear a session state | [session clear](reference/cli/session-clear.md) |
 | `etl-sql session` | Manage ad-hoc execution sessions | [session](reference/cli/session.md) |
+| `etl-sql skill` | Print or install the ETL-SQL skill for coding agents | [skill](reference/cli/skill.md) |
 | `etl-sql studio list` | List active ETL-SQL Studio background server instances | [studio list](reference/cli/studio-list.md) |
 | `etl-sql studio open` | Open or ensure an active ETL-SQL Studio server instance and launch in browser | [studio open](reference/cli/studio-open.md) |
 | `etl-sql studio stop` | Stop active ETL-SQL Studio background server instance | [studio stop](reference/cli/studio-stop.md) |
@@ -2289,6 +2296,12 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `PARENTS` | General | Canonical language token |
 | `PERCENT_MODE` | General | Canonical language token |
 | `PERSIST` | General | Canonical language token |
+| `PGP_ALLOW_LEGACY` | General | Canonical language token |
+| `PGP_ARMOR` | General | Canonical language token |
+| `PGP_CIPHER` | General | Canonical language token |
+| `PGP_COMPRESSION` | General | Canonical language token |
+| `PGP_HASH` | General | Canonical language token |
+| `PGP_REQUIRE_INTEGRITY` | General | Canonical language token |
 | `PLACING` | General | Canonical language token |
 | `PLOT_BACKGROUND` | General | Canonical language token |
 | `PLOT_BORDER` | General | Canonical language token |
@@ -2319,6 +2332,8 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `ROW_COUNT` | General | Canonical language token |
 | `ROW_DETAIL` | General | Canonical language token |
 | `ROW_TOTAL` | General | Canonical language token |
+| `ROWS_QUARANTINED` | General | Canonical language token |
+| `ROWS_WRITTEN` | General | Canonical language token |
 | `SAFE` | General | Canonical language token |
 | `SAMPLE` | General | Canonical language token |
 | `SAMPLING` | General | Canonical language token |
@@ -2460,6 +2475,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `BITSHIFTRIGHT` | Function | Canonical built-in function |
 | `BITXOR` | Function | Canonical built-in function |
 | `CAST` | Function | Canonical built-in function |
+| `CEIL` | Function | Canonical built-in function |
 | `CEILING` | Function | Canonical built-in function |
 | `CHAR` | Function | Canonical built-in function |
 | `CHARINDEX` | Function | Canonical built-in function |
@@ -2484,6 +2500,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `DATEPART` | Function | Canonical built-in function |
 | `DATETIMEFROMPARTS` | Function | Canonical built-in function |
 | `DATETIMEOFFSETSFROMPARTS` | Function | Canonical built-in function |
+| `DATETRUNC` | Function | Canonical built-in function |
 | `DECODE` | Function | Canonical built-in function |
 | `DEGREES` | Function | Canonical built-in function |
 | `DENSE_RANK` | Function | Canonical built-in function |
@@ -2537,6 +2554,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `LEN` | Function | Canonical built-in function |
 | `LENGTH` | Function | Canonical built-in function |
 | `LEVENSHTEIN` | Function | Canonical built-in function |
+| `LISTAGG` | Function | Canonical built-in function |
 | `LN` | Function | Canonical built-in function |
 | `LOG` | Function | Canonical built-in function |
 | `LOWER` | Function | Canonical built-in function |
@@ -2546,6 +2564,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `MASK_PHONE` | Function | Canonical built-in function |
 | `MASK_SSN` | Function | Canonical built-in function |
 | `MAX` | Function | Canonical built-in function |
+| `MEDIAN` | Function | Canonical built-in function |
 | `METAPHONE` | Function | Canonical built-in function |
 | `MIN` | Function | Canonical built-in function |
 | `MOD` | Function | Canonical built-in function |
@@ -2574,8 +2593,10 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `PERCENTILE_DISC` | Function | Canonical built-in function |
 | `PI` | Function | Canonical built-in function |
 | `POSITION` | Function | Canonical built-in function |
+| `POW` | Function | Canonical built-in function |
 | `POWER` | Function | Canonical built-in function |
 | `QUOTENAME` | Function | Canonical built-in function |
+| `QUOTIENT` | Function | Canonical built-in function |
 | `RADIANS` | Function | Canonical built-in function |
 | `RANDOM` | Function | Canonical built-in function |
 | `RANDOM_DECIMAL` | Function | Canonical built-in function |

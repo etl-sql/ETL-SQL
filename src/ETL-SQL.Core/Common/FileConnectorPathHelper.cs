@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using ETL_SQL.Core.Common.Exceptions;
 
 namespace ETL_SQL.Core.Common
 {
@@ -36,150 +38,187 @@ namespace ETL_SQL.Core.Common
                     validateFileType: false);
         }
 
-        public static string CoerceFilePathExtension(string path, bool encrypt, bool compress)
+        private static readonly string[] PgpExtensions = [".pgp", ".gpg", ".asc"];
+
+        /// <summary>The extension of the ETL-SQL encryption format, which only ETL-SQL opens (#539).</summary>
+        public const string InternalFormatExtension = ".etlenc";
+
+        /// <summary>
+        /// Makes the name say what is in the file: <c>.zip</c> for compressed content, then <c>.pgp</c> for
+        /// OpenPGP or <c>.etlenc</c> for the ETL-SQL format. <c>sales.csv</c> becomes <c>sales.csv.pgp</c>, and
+        /// <c>sales.zip</c> or <c>sales.zip.pgp</c> with <c>sales.csv</c> inside.
+        /// </summary>
+        public static string CoerceFilePathExtension(string path, bool encrypt, bool compress, bool internalFormat = false)
         {
-            if (string.IsNullOrEmpty(path)) return path;
+            if (string.IsNullOrEmpty(path) || (!encrypt && !compress)) return path;
 
-            // Do not coerce temporary, backup, or staging files used internally by the engine
-            if (path.Contains(".tmp", StringComparison.OrdinalIgnoreCase) ||
-                path.Contains(".bak", StringComparison.OrdinalIgnoreCase) ||
-                path.Contains(".staged", StringComparison.OrdinalIgnoreCase))
-            {
-                return path;
-            }
+            // COMPAT_BREAK: 0.24. sales.csv became sales.csv.zip, also when it was encrypted and no ZIP tool could open it.
+            var content = WithoutEncryptedExtension(path);
+            var given = path[content.Length..];
+            var isZip = content.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+            if (compress && !isZip) content = ReplaceExtension(content);
+            else if (!compress && isZip) content = content[..^4];
+            if (!encrypt) return content;
 
-            // Do not coerce exported dataset files (which end in .etlds)
-            if (path.EndsWith(".etlds", StringComparison.OrdinalIgnoreCase))
-            {
-                return path;
-            }
+            var isInternalName = given.Equals(InternalFormatExtension, StringComparison.OrdinalIgnoreCase);
+            if (given.Length > 0 && isInternalName == internalFormat) return content + given;
+            return content + (internalFormat ? InternalFormatExtension : PgpExtensions[0]);
+        }
 
-            // Do not coerce portal dataset registry/cache files (which end in _<id>.parquet or _<id>.avro)
-            int lastDot = path.LastIndexOf('.');
-            if (lastDot > 0)
-            {
-                string stem = path.Substring(0, lastDot);
-                int lastUnderscore = stem.LastIndexOf('_');
-                if (lastUnderscore > 0 && lastUnderscore < stem.Length - 1)
-                {
-                    string idStr = stem.Substring(lastUnderscore + 1);
-                    if (int.TryParse(idStr, out _) && (path.EndsWith(".parquet", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".avro", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        return path;
-                    }
-                }
-            }
-
-            if (encrypt)
-            {
-                if (compress)
-                {
-                    // Encrypted and compressed: must end with .zip
-                    if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (path.EndsWith(".pgp", StringComparison.OrdinalIgnoreCase))
-                            path = path.Substring(0, path.Length - 4);
-                        path += ".zip";
-                    }
-                }
-                else
-                {
-                    // Encrypted only: must end with .pgp
-                    if (!path.EndsWith(".pgp", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                            path = path.Substring(0, path.Length - 4);
-                        path += ".pgp";
-                    }
-                }
-            }
-            else if (compress)
-            {
-                // Compressed only: must end with .zip
-                if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (path.EndsWith(".pgp", StringComparison.OrdinalIgnoreCase))
-                        path = path.Substring(0, path.Length - 4);
-                    path += ".zip";
-                }
-            }
+        /// <summary>The name of the content inside an encrypted file: the name without .pgp, .gpg, .asc or .etlenc.</summary>
+        public static string WithoutEncryptedExtension(string path)
+        {
+            foreach (var extension in (string[])[.. PgpExtensions, InternalFormatExtension])
+                if (path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) return path[..^extension.Length];
             return path;
         }
 
-        public static Stream OpenReadStream(string filePath, EncryptionOptions encryption, bool compress, string defaultExtension)
+        // A name that is only an extension, such as .csv, keeps it.
+        private static string ReplaceExtension(string path) =>
+            System.IO.Path.GetFileNameWithoutExtension(path).Length == 0 ? path + ".zip" : System.IO.Path.ChangeExtension(path, ".zip");
+
+        private static bool IsZipName(string path) =>
+            WithoutEncryptedExtension(path).EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The name of the file inside the ZIP of a connection to <paramref name="givenPath"/>: <c>sales.csv</c> for
+        /// <c>sales.csv</c> and <c>sales.csv.zip</c>, and with <paramref name="extension"/> for <c>sales.zip</c>.
+        /// </summary>
+        public static string ZipEntryName(string givenPath, string extension)
         {
-            var baseStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            Stream currentStream = baseStream;
-
-            if (encryption.Enabled)
-            {
-                currentStream = encryption.DecryptStream(currentStream);
-            }
-
-            if (compress && (filePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                             || encryption.Enabled))
-            {
-                var archive = new System.IO.Compression.ZipArchive(currentStream, System.IO.Compression.ZipArchiveMode.Read);
-                var entry = archive.Entries.FirstOrDefault();
-                if (entry != null)
-                {
-                    var entryStream = entry.Open();
-                    return new ChainedStream(entryStream, archive, currentStream, baseStream);
-                }
-                else
-                {
-                    archive.Dispose();
-                }
-            }
-
-            return new ChainedStream(currentStream, baseStream);
+            var name = WithoutEncryptedExtension(System.IO.Path.GetFileName(givenPath));
+            if (IsZipName(name)) name = name[..^4];
+            return System.IO.Path.HasExtension(name) ? name : name + extension;
         }
 
         /// <summary>
-        /// Returns an engine-owned staging path for a file write. If <paramref name="transactional"/> is true,
-        /// the path is forced into the exact same directory as the target <paramref name="targetFilePath"/>
-        /// so that the final publication via File.Move is an instantaneous, atomic file-system metadata swap.
-        /// If transactional is false, falls back to the OS %TEMP% directory.
+        /// Writes <paramref name="contentFile"/> as the one file of a new ZIP. Fails when the ZIP it would replace holds
+        /// another kind of file: <c>sales.csv</c> and <c>sales.json</c> both become <c>sales.zip</c> (#539).
         /// </summary>
-        public static string GetStagingFilePath(
-            ETL_SQL.Core.IExecutionContext? context,
-            string targetFilePath,
-            bool transactional)
+        public static void WriteZip(string zipFile, string contentFile, string targetPath, string givenPath, string extension, EncryptionOptions encryption)
         {
-            if (transactional)
+            if (System.IO.File.Exists(targetPath) && encryption.CanRead)
             {
-                var dir = System.IO.Path.GetDirectoryName(targetFilePath);
-                if (string.IsNullOrEmpty(dir)) dir = Environment.CurrentDirectory;
-                else System.IO.Directory.CreateDirectory(dir);
-
-                ReconcileStaleStagingFiles(targetFilePath, TimeSpan.FromHours(24));
-
-                var candidate = System.IO.Path.Combine(
-                    dir,
-                    System.IO.Path.GetFileName(targetFilePath) + ".etl-stage-" + Guid.NewGuid().ToString("N"));
-                var resolved = context?.ResolvePath(candidate) ?? System.IO.Path.GetFullPath(candidate);
-                EnsureSameDirectory(targetFilePath, resolved);
-                return resolved;
+                using var existing = OpenZip(targetPath, encryption);
+                if (existing != null) FindEntry(existing.Archive, targetPath, givenPath, replacing: true);
             }
-            return System.IO.Path.Combine(
-                System.IO.Path.GetTempPath(),
-                "etlsql-stage-" + Guid.NewGuid().ToString("N"));
+            using var zip = System.IO.Compression.ZipFile.Open(zipFile, System.IO.Compression.ZipArchiveMode.Create);
+            zip.CreateEntryFromFile(contentFile, ZipEntryName(givenPath, extension));
         }
 
-        public static string GetStagingFilePath(string targetFilePath, bool transactional) =>
-            GetStagingFilePath(null, targetFilePath, transactional);
+        private sealed record OpenArchive(System.IO.Compression.ZipArchive Archive, Stream Content) : IDisposable
+        {
+            public void Dispose()
+            {
+                Archive.Dispose();
+                Content.Dispose();
+            }
+        }
+
+        // Null for a file that this connection cannot open. Replacing such a file is allowed, as it is for any other name.
+        private static OpenArchive? OpenZip(string path, EncryptionOptions encryption)
+        {
+            Stream? content = null;
+            try
+            {
+                content = encryption.OpenDecrypted(path);
+                return new OpenArchive(new System.IO.Compression.ZipArchive(content, System.IO.Compression.ZipArchiveMode.Read), content);
+            }
+            catch (Exception ex) when (ex is ExecutionException or InvalidDataException)
+            {
+                content?.Dispose();
+                return null;
+            }
+        }
 
         /// <summary>
-        /// Publishes a completely written staging file. Transactional publication is restricted to
-        /// a same-directory rename, and never deletes the prior target before the replacement call.
+        /// The file to read in a ZIP: the one with the name the connection gives, or else the first. When the name of the
+        /// ZIP came from another name, a file of another kind is not the content of this connection.
         /// </summary>
-        public static void PublishStagedFile(string stagingFilePath, string targetFilePath, bool transactional)
+        private static System.IO.Compression.ZipArchiveEntry? FindEntry(System.IO.Compression.ZipArchive archive, string zipPath, string? givenPath,
+            bool replacing = false)
+        {
+            var first = archive.Entries.FirstOrDefault();
+            if (first == null || givenPath == null) return first;
+            var name = WithoutEncryptedExtension(System.IO.Path.GetFileName(givenPath));
+            var named = archive.Entries.FirstOrDefault(e => e.FullName.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (named != null && !replacing) return named;
+
+            var isDerivedName = !IsZipName(givenPath) && System.IO.Path.HasExtension(name) && WithoutEncryptedExtension(System.IO.Path.GetFileName(zipPath))
+                .Equals(ReplaceExtension(name), StringComparison.OrdinalIgnoreCase);
+            var other = archive.Entries.FirstOrDefault(e => System.IO.Path.GetExtension(e.Name) is { Length: > 0 } extension
+                && !extension.Equals(System.IO.Path.GetExtension(name), StringComparison.OrdinalIgnoreCase));
+            if (isDerivedName && other != null)
+                throw new ExecutionException(
+                    $"'{System.IO.Path.GetFileName(zipPath)}' holds '{other.Name}', which is not the file of this connection, '{name}'. " +
+                    $"Files that differ only in their extension share one ZIP name. Give the ZIP its own name in PATH, such as '{name}.zip'.");
+            return named ?? first;
+        }
+
+        /// <param name="givenPath">The path the connection gives, which says which file of a ZIP to read.</param>
+        public static Stream OpenReadStream(string filePath, EncryptionOptions encryption, bool compress, CancellationToken cancellationToken = default,
+            string? givenPath = null)
+        {
+            var content = encryption.OpenDecrypted(filePath, cancellationToken);
+            if (!compress || (!encryption.Enabled && !filePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)))
+                return content;
+
+            try
+            {
+                var archive = new System.IO.Compression.ZipArchive(content, System.IO.Compression.ZipArchiveMode.Read);
+                if (FindEntry(archive, filePath, givenPath) is { } entry)
+                    return new ChainedStream(entry.Open(), archive, content);
+                archive.Dispose();
+                return content;
+            }
+            catch
+            {
+                content.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Returns an engine-owned staging path in the target's own folder, so that publication is one rename. In any
+        /// other folder the final move can be a copy, and a crash during it leaves a partial file (#260).
+        /// </summary>
+        public static string GetStagingFilePath(ETL_SQL.Core.IExecutionContext? context, string targetFilePath)
+        {
+            var dir = System.IO.Path.GetDirectoryName(targetFilePath);
+            if (string.IsNullOrEmpty(dir)) dir = Environment.CurrentDirectory;
+            else System.IO.Directory.CreateDirectory(dir);
+
+            ReconcileStaleStagingFiles(targetFilePath, TimeSpan.FromHours(24));
+
+            var candidate = System.IO.Path.Combine(
+                dir,
+                System.IO.Path.GetFileName(targetFilePath) + ".etl-stage-" + Guid.NewGuid().ToString("N"));
+            var resolved = context?.ResolvePath(candidate) ?? System.IO.Path.GetFullPath(candidate);
+            EnsureSameDirectory(targetFilePath, resolved);
+            return resolved;
+        }
+
+        /// <summary>
+        /// Returns the path for a file's plain content while it is built. When the target is encrypted that content must
+        /// not lie readable beside it, so the path is in a temporary folder that only this account can open, and only the
+        /// encrypted file is staged.
+        /// </summary>
+        public static string GetWorkFilePath(ETL_SQL.Core.IExecutionContext? context, string targetFilePath, bool encrypted) =>
+            encrypted
+                ? CreatePrivateWorkPath()
+                : GetStagingFilePath(context, targetFilePath);
+
+        /// <summary>
+        /// Returns a path for plain content in a new folder that only this account can open.
+        /// <see cref="ETL_SQL.Common.TempFileHelper.SafeDelete"/> removes the file and its folder.
+        /// </summary>
+        public static string CreatePrivateWorkPath() => PrivateWorkFolders.Create();
+
+        /// <summary>Publishes a completely written staging file with one rename in the target's folder.</summary>
+        public static void PublishStagedFile(string stagingFilePath, string targetFilePath)
         {
             if (string.Equals(stagingFilePath, targetFilePath, StringComparison.OrdinalIgnoreCase)) return;
-            if (transactional) EnsureSameDirectory(targetFilePath, stagingFilePath);
-
-            var dir = System.IO.Path.GetDirectoryName(targetFilePath);
-            if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
+            EnsureSameDirectory(targetFilePath, stagingFilePath);
             System.IO.File.Move(stagingFilePath, targetFilePath, overwrite: true);
         }
 
@@ -226,7 +265,7 @@ namespace ETL_SQL.Core.Common
             if (!string.Equals(targetDirectory, stagingDirectory, comparison))
             {
                 throw new InvalidOperationException(
-                    "Transactional file publication requires the staging file and target to be in the same directory.");
+                    "File publication requires the staging file and target to be in the same directory.");
             }
         }
     }

@@ -5,15 +5,19 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
+using Microsoft.Extensions.Configuration;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
 /// Handles the BULK INSERT statement, providing high-performance data loading from flat files into target tables.
 /// Supports FIELDTERMINATOR, ROWTERMINATOR, FIRSTROW, and batching.
 /// </summary>
-public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, ILogger logger) : IStatementHandler
+public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, ILogger logger, IConfiguration? configuration = null) : IStatementHandler
 {
     private readonly IConnectorRegistry _connectorRegistry = connectorRegistry;
     private readonly ILogger _logger = logger;
@@ -27,18 +31,20 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
 
 
         // 1. Resolve Target
+        InsertTarget.RequireCreated(context, stmt.TargetTable, "BULK INSERT", stmt);
         var destination = await context.ResolveDataSourceAsync(stmt.TargetTable);
         if (destination == null)
             throw new ExecutionException($"Target table {stmt.TargetTable.TableName} not found.");
+        await InsertTarget.RequireColumnsAsync(stmt.Columns, destination, $"BULK INSERT {stmt.TargetTable.TableName}", stmt, context);
 
-        string connName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;
+        string targetName = stmt.TargetTable.FullyQualifiedName;
 
         if (stmt.Columns != null && stmt.Columns.Count > 0)
         {
             foreach (var col in stmt.Columns)
             {
                 context.LineageTracker.Record(
-                    connName,
+                    targetName,
                     stmt.GetSourceTables(),
                     "BULK INSERT",
                     targetColumn: col,
@@ -51,7 +57,7 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
         else
         {
             context.LineageTracker.Record(
-                connName,
+                targetName,
                 stmt.GetSourceTables(),
                 "BULK INSERT",
                 metadata: stmt.Metadata,
@@ -63,7 +69,7 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
         var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var opt in stmt.Options)
         {
-            var val = (await context.EvaluateValue(opt.Value, new Row(), decryptSensitive: true))?.ToString() ?? "";
+            var val = (await context.EvaluateConnectionOption(opt.Key, opt.Value, new Row()))?.ToString() ?? "";
             options[opt.Key] = val;
         }
 
@@ -79,45 +85,36 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
         if (options.TryGetValue("FIELDTERMINATOR", out var ft)) ffOptions["DELIMITER"] = Unescape(ft);
         if (options.TryGetValue("ROWTERMINATOR", out var rt)) ffOptions["ROW_DELIMITER"] = Unescape(rt);
 
-        int firstRow = 1;
-        if (options.TryGetValue("FIRSTROW", out var fr) && int.TryParse(fr, out var parsedFirstRow))
-            firstRow = parsedFirstRow;
+        var connector = _connectorRegistry.GetConnector("FLATFILE");
+        if (connector == null)
+            throw new ExecutionException("FLATFILE connector not found.");
+        RequireKnownOptions(options, connector, stmt);
+
+        int firstRow = WholeNumber(options, "FIRSTROW", 1, 1, stmt);
+        int batchSize = WholeNumber(options, "BATCHSIZE", context.EffectiveBatchSize, 1, stmt);
+        int maxErrors = WholeNumber(options, "MAXERRORS", 0, 0, stmt);
 
         // A header is present when the caller skipped a row (the T-SQL idiom, FIRSTROW = 2) or said
         // so outright. Knowing that is what lets the load map by column name below; T-SQL cannot,
         // because it never reads the header, and needs a format file to map by anything but ordinal.
-        bool headerPresent = firstRow >= 2
-            || (options.TryGetValue("HEADER", out var hdr) && IsTrue(hdr));
-
-        if (headerPresent)
-        {
-            // Let the reader consume row 1 as names rather than discarding it positionally, so the
-            // names reach the mapping step. FIRSTROW counts the header, so anything beyond row 2 is
-            // additional data to skip.
-            ffOptions["HEADER"] = "TRUE";
-            ffOptions["START_AT"] = Math.Max(0, firstRow - 2).ToString();
-        }
-        else
-        {
-            ffOptions["HEADER"] = "FALSE";
-            ffOptions["START_AT"] = Math.Max(0, firstRow - 1).ToString();
-        }
-
-        foreach (var opt in options)
-        {
-            if (!ffOptions.ContainsKey(opt.Key)) ffOptions[opt.Key] = opt.Value;
-        }
+        bool headerPresent = options.TryGetValue("HEADER", out var header)
+            ? OneOf(header, "HEADER", stmt, "TRUE", "FALSE", "ON", "OFF", "YES", "NO", "1", "0") is "TRUE" or "ON" or "YES" or "1"
+            : firstRow >= 2;
+        if (headerPresent && firstRow < 2) firstRow = 2;
 
         // MAPPING = 'POSITION' forces T-SQL's ordinal pairing for scripts ported from SQL Server,
         // where the header's names are data rather than metadata.
         bool forcePositional = options.TryGetValue("MAPPING", out var mappingMode)
-            && mappingMode.Trim().Equals("POSITION", StringComparison.OrdinalIgnoreCase);
+            && OneOf(mappingMode, "MAPPING", stmt, "NAME", "POSITION") == "POSITION";
 
-        // 4. Create Source via ConnectorRegistry to avoid circular dependency
-        var connector = _connectorRegistry.GetConnector("FLATFILE");
-        if (connector == null)
-            throw new ExecutionException("FLATFILE connector not found.");
+        foreach (var opt in options)
+        {
+            if (ffOptions.ContainsKey(opt.Key) || StatementOptions.Contains(opt.Key)) continue;
+            ffOptions[opt.Key] = opt.Value;
+        }
+        PgpCryptoPolicy.ApplyToConnection(connector, ffOptions, context, configuration, _logger, "BULK INSERT");
 
+        // 4. Create the source to avoid circular dependency
         List<ColumnDefinition>? destColumnDefs = null;
         try
         {
@@ -147,22 +144,42 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                 + "No rows were loaded.");
         }
 
-        // The template schema names columns for a header-less file. When the file has its own header
-        // those names are the ones the mapping needs, so the template must not stand in for them.
-        var source = connector.CreateDataSource(
-            context, resolvedPath, ffOptions, headerPresent ? null : destColumnDefs);
+        // The names stand in the row above the data or, when FIRSTROW skips data rows too, in the first row. The row
+        // above the data can hold any values, so it only names the columns when it has the name of every target (#447).
+        int? headerRow = null;
+        IReadOnlyList<string> headerNames = [];
+        if (headerPresent)
+        {
+            var receivers = destColumnDefs?.Select(column => column.ColumnName).ToList() ?? [];
+            foreach (var row in new[] { firstRow - 1, 1 }.Distinct())
+            {
+                var names = (await FileFrom(row, hasHeader: true).GetColumnsAsync(context.CancellationToken)).ToList();
+                if (headerNames.Count == 0) headerNames = names;
+                var targets = stmt.Columns ?? OmittedColumns.Receiving(destination, receivers, names.Count);
+                if (forcePositional || targets.Count == 0 || !targets.All(target => names.Contains(target, StringComparer.OrdinalIgnoreCase))) continue;
+                headerRow = row;
+                headerNames = names;
+                break;
+            }
+        }
+
+        var source = headerRow == firstRow - 1
+            ? FileFrom(firstRow - 1, hasHeader: true)
+            : FileFrom(firstRow, hasHeader: false, headerPresent ? null : destColumnDefs);
+
+        IDataSource FileFrom(int row, bool hasHeader, List<ColumnDefinition>? template = null)
+        {
+            var readOptions = new Dictionary<string, string>(ffOptions, StringComparer.OrdinalIgnoreCase)
+            {
+                ["HEADER"] = hasHeader ? "TRUE" : "FALSE",
+                ["START_AT"] = (row - 1).ToString(System.Globalization.CultureInfo.InvariantCulture)
+            };
+            return connector.CreateDataSource(context, resolvedPath, readOptions, template);
+        }
 
         try
         {
             _logger.Debug("Bulk loading from {FilePath} into {TableName}", stmt.FilePath, stmt.TargetTable.TableName);
-
-            int batchSize = context.EffectiveBatchSize;
-            if (options.TryGetValue("BATCHSIZE", out var bs) && int.TryParse(bs, out var bsv))
-                batchSize = bsv;
-
-            int maxErrors = 0;
-            if (options.TryGetValue("MAXERRORS", out var me) && int.TryParse(me, out var mev))
-                maxErrors = mev;
 
             var batches = context.InterceptProgress(source.ReadBatches(batchSize, context.CancellationToken));
 
@@ -178,66 +195,105 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
             int mappingWarningCount = 0;
             int batchIndex = 0;
 
-            await foreach (var batch in batches.WithCancellation(context.CancellationToken))
+            async IAsyncEnumerable<DataTable> MappedBatches()
             {
-                batchIndex++;
-                // Map columns by position from source to destination
-                var mappedBatch = new DataTable();
-                mappedBatch.SetColumns(destColumns);
-
-                // Resolve the pairing once per batch, not per row. When the file carries a header and
-                // every target column matches one of its names, pair by name: positional pairing is
-                // what lets a file whose columns are merely in a different order load transposed,
-                // with no error whenever the types happen to be compatible. Any target left
-                // unmatched means the header does not describe this table, so fall back to ordinal
-                // rather than half-mapping — and say so, because a silent fallback is the same
-                // defect wearing a different hat.
-                var pairing = ResolvePairing(
-                    mapping, batch.ColumnNames, headerPresent && !forcePositional, out var pairedByName);
-
-                if (batchIndex == 1)
+                await foreach (var batch in batches.WithCancellation(context.CancellationToken))
                 {
-                    if (!headerPresent && LooksLikeTargetHeader(batch, mapping))
+                    batchIndex++;
+                    // Map columns by position from source to destination
+                    var mappedBatch = new DataTable();
+                    mappedBatch.SetColumns(destColumns);
+
+                    // Resolve the pairing once per batch, not per row. When the file carries a header and
+                    // every target column matches one of its names, pair by name: positional pairing is
+                    // what lets a file whose columns are merely in a different order load transposed,
+                    // with no error whenever the types happen to be compatible. Any target left
+                    // unmatched means the header does not describe this table, so fall back to ordinal
+                    // rather than half-mapping — and say so, because a silent fallback is the same
+                    // defect wearing a different hat.
+                    var pairing = ResolvePairing(
+                        stmt.Columns ?? OmittedColumns.Receiving(destination, destColumns, headerRow != null ? headerNames.Count : batch.ColumnNames.Count),
+                        batch.ColumnNames, headerRow != null ? headerNames : null);
+
+                    if (batchIndex == 1)
                     {
-                        throw new ExecutionException(
-                            $"Bulk insert source appears to begin with a header row matching target "
-                            + $"columns [{string.Join(", ", mapping)}]. Specify FIRSTROW = 2 or "
-                            + "HEADER = TRUE; the header was not loaded as data.");
+                        if (!headerPresent && LooksLikeTargetHeader(batch, mapping))
+                        {
+                            throw new ExecutionException(
+                                $"Bulk insert source appears to begin with a header row matching target "
+                                + $"columns [{string.Join(", ", mapping)}]. Specify FIRSTROW = 2 or "
+                                + "HEADER = TRUE; the header was not loaded as data.");
+                        }
+
+                        if (headerRow != null)
+                            _logger.Debug("Bulk insert into '{Target}' paired {Count} columns by header name.",
+                                stmt.TargetTable.TableName, pairing.Count);
+                        else if (headerPresent && !forcePositional)
+                        {
+                            mappingWarningCount++;
+                            // That line can be data, so the message does not show its values.
+                            _logger.Warning(
+                                "Bulk insert into '{Target}': the file's header does not name every target column, "
+                                + "so columns were paired by position instead. Columns in the file: {FileColumns}; target: [{Target2}]. "
+                                + "Positional pairing loads a reordered file transposed without error.",
+                                stmt.TargetTable.TableName, headerNames.Count, string.Join(", ", mapping));
+                        }
+
+                        if (batch.ColumnNames.Count != mapping.Count)
+                        {
+                            mappingWarningCount++;
+                            _logger.Warning(
+                                "Bulk insert into '{Target}' maps {SourceCount} source columns to {TargetCount} target "
+                                + "columns. Surplus source columns are ignored; unmatched target columns get their DEFAULT, or NULL.",
+                                stmt.TargetTable.TableName, batch.ColumnNames.Count, mapping.Count);
+                        }
                     }
 
-                    if (pairedByName)
-                        _logger.Debug("Bulk insert into '{Target}' paired {Count} columns by header name.",
-                            stmt.TargetTable.TableName, pairing.Count);
-                    else if (headerPresent && !forcePositional)
+                    var omitted = OmittedColumns.Of(destination, pairing.Select(pair => pair.Target).ToList());
+                    foreach (var sourceRow in batch.Rows)
                     {
-                        mappingWarningCount++;
-                        _logger.Warning(
-                            "Bulk insert into '{Target}': the file's header does not name every target column, "
-                            + "so columns were paired by position instead. Header: [{Header}]; target: [{Target2}]. "
-                            + "Positional pairing loads a reordered file transposed without error.",
-                            stmt.TargetTable.TableName, string.Join(", ", batch.ColumnNames), string.Join(", ", mapping));
+                        var mappedRow = new Row();
+                        foreach (var (target, sourceColumn) in pairing)
+                        {
+                            mappedRow[target] = NullIfBlank(sourceRow[sourceColumn]);
+                        }
+                        if (omitted != null && !context.IsWhatIf) await omitted.FillAsync(mappedRow, context);
+                        await mappedBatch.AddRowAsync(mappedRow);
                     }
+                    yield return mappedBatch;
+                }
+            }
 
-                    if (batch.ColumnNames.Count != mapping.Count)
+            if (!context.IsWhatIf && DestinationReplacement.ContractOf(destination).AppendsInOneCall)
+            {
+                if (!string.IsNullOrEmpty(destination.Path))
+                    context.SecurityService.ValidateWriteAccess(destination.Path);
+
+                async IAsyncEnumerable<DataTable> CountedBatches()
+                {
+                    await foreach (var mapped in MappedBatches())
                     {
-                        mappingWarningCount++;
-                        _logger.Warning(
-                            "Bulk insert into '{Target}' maps {SourceCount} source columns to {TargetCount} target "
-                            + "columns. Surplus source columns are ignored; unmatched target columns remain NULL.",
-                            stmt.TargetTable.TableName, batch.ColumnNames.Count, mapping.Count);
+                        count += mapped.Rows.Count;
+                        yield return mapped;
                     }
                 }
 
-                foreach (var sourceRow in batch.Rows)
+                // One connector call owns the route. A failed write cannot safely be bisected.
+                using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, destination, stmt);
+                try
                 {
-                    var mappedRow = new Row();
-                    foreach (var (target, sourceColumn) in pairing)
-                    {
-                        mappedRow[target] = NullIfBlank(sourceRow[sourceColumn]);
-                    }
-                    await mappedBatch.AddRowAsync(mappedRow);
+                    await MutationGuard.WriteBatches(destination, CountedBatches(), append: true, cancellationToken: context.CancellationToken);
+                    WriteOutcomeTracker.Complete(writeScope, count, destination, context);
                 }
-
+                catch (Exception ex)
+                {
+                    writeScope.Fail(count, ex.Message);
+                    throw;
+                }
+            }
+            else await foreach (var mappedBatch in MappedBatches())
+            {
+                WriteOutcomeScope? batchScope = null;
                 try
                 {
                     if (context.IsWhatIf)
@@ -252,13 +308,27 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                             context.SecurityService.ValidateWriteAccess(destination.Path);
                         }
 
-                        await destination.WriteBatches(new[] { mappedBatch }.ToAsyncEnumerable(), append: true, cancellationToken: context.CancellationToken);
+                        batchScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, destination, stmt);
+                        await MutationGuard.WriteBatches(destination, new[] { mappedBatch }.ToAsyncEnumerable(), append: true, cancellationToken: context.CancellationToken);
+                        WriteOutcomeTracker.Complete(batchScope, mappedBatch.Rows.Count, destination, context);
+                        batchScope.Dispose();
+                        batchScope = null;
                     }
                     count += mappedBatch.Rows.Count;
                 }
                 catch (Exception ex)
                 {
+                    batchScope?.Fail(mappedBatch.Rows.Count, ex.Message);
+                    batchScope?.Dispose();
                     if (context.IsWhatIf) throw;
+                    if (errorCount < maxErrors && !MutationGuard.MayBisect)
+                    {
+                        // the failed batch may have been applied in part,
+                        // and no destination declares an atomic-batch contract, so it is not resent in halves.
+                        throw new ExecutionException(
+                            $"Bulk insert into '{stmt.TargetTable.TableName}' failed on batch #{batchIndex}, which may have been applied " +
+                            $"in part; MAXERRORS does not resend it while the run records its effects. Error: {ex.Message}", ex);
+                    }
                     if (errorCount < maxErrors)
                     {
                         int rowStart = count + 1;
@@ -273,11 +343,11 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                         // vs. O(N) for the old row-by-row loop (M = number of bad rows).
                         var mid = mappedBatch.Rows.Count / 2;
                         var (w1, e1) = await WriteBisect(
-                            mappedBatch.Rows.Take(mid).ToList(), destColumns, destination, context.CancellationToken,
+                            mappedBatch.Rows.Take(mid).ToList(), destColumns, destination, context, stmt,
                             batchIndex, stmt.TargetTable.TableName, maxErrors, errorCount);
                         var (w2, e2) = await WriteBisect(
-                            mappedBatch.Rows.Skip(mid).ToList(), destColumns, destination, context.CancellationToken,
-                            batchIndex, stmt.TargetTable.TableName, maxErrors, errorCount + e1);
+                            mappedBatch.Rows.Skip(mid).ToList(), destColumns, destination, context, stmt,
+                            batchIndex, stmt.TargetTable.TableName, maxErrors, currentErrors: errorCount + e1);
                         count += w1 + w2;
                         errorCount += e1 + e2;
                     }
@@ -289,8 +359,15 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
             }
 
 
+            // COMPAT_BREAK: 0.24 — every row that was read counted, also a skipped one, so @@ROWCOUNT was too high (#436).
+            context.Telemetry.RowsSkipped += errorCount;
+
+            if (context.IsWhatIf)
+                WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, count, statement: stmt);
+
+            var verb = context.IsWhatIf ? "would load" : "loaded";
             _logger.WriteLine(
-                $"Bulk insert completed. {count} rows loaded. {errorCount} errors skipped. "
+                $"Bulk insert completed. {count} rows {verb}. {errorCount} errors skipped. "
                 + $"{mappingWarningCount} mapping warnings.");
         }
         finally
@@ -299,41 +376,60 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
         }
     }
 
-    private static bool IsTrue(string value) =>
-        value.Trim() is var v
-        && (v.Equals("ON", StringComparison.OrdinalIgnoreCase)
-            || v.Equals("TRUE", StringComparison.OrdinalIgnoreCase)
-            || v.Equals("1", StringComparison.Ordinal)
-            || v.Equals("YES", StringComparison.OrdinalIgnoreCase));
+    private static readonly HashSet<string> StatementOptions = new(StringComparer.OrdinalIgnoreCase)
+        { "FIELDTERMINATOR", "ROWTERMINATOR", "FIRSTROW", "HEADER", "MAPPING", "BATCHSIZE", "MAXERRORS" };
+
+    // COMPAT_BREAK: 0.24 — these options and values were ignored without a message (#447).
+    private static void RequireKnownOptions(Dictionary<string, string> options, IConnector connector, BulkInsertStatement stmt)
+    {
+        var reader = connector.GetSupportedOptions().Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in options.Keys)
+        {
+            var reason = name.ToUpperInvariant() switch
+            {
+                "START_AT" => "Use FIRSTROW.",
+                "DELIMITER" when options.ContainsKey("FIELDTERMINATOR") => "FIELDTERMINATOR already sets it.",
+                "ROW_DELIMITER" when options.ContainsKey("ROWTERMINATOR") => "ROWTERMINATOR already sets it.",
+                "LASTROW" => "Use END_AT to skip rows at the end of the file.",
+                _ when StatementOptions.Contains(name) || reader.Contains(name) => null,
+                _ => $"The options are {string.Join(", ", StatementOptions)}, and those of a FLATFILE connection."
+            };
+            if (reason != null)
+                throw new ExecutionException($"BULK INSERT does not support the option {name} here. {reason}", null, stmt.Line, stmt.Column);
+        }
+    }
+
+    private static int WholeNumber(Dictionary<string, string> options, string name, int otherwise, int lowest, BulkInsertStatement stmt)
+    {
+        if (!options.TryGetValue(name, out var text)) return otherwise;
+        if (int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var number) && number >= lowest) return number;
+        throw new ExecutionException($"BULK INSERT option {name} must be an integer ≥ {lowest}. Got: '{text}'.", null, stmt.Line, stmt.Column);
+    }
+
+    private static string OneOf(string text, string name, BulkInsertStatement stmt, params string[] values)
+    {
+        var value = text.Trim().ToUpperInvariant();
+        if (values.Contains(value)) return value;
+        throw new ExecutionException($"BULK INSERT option {name} must be {string.Join(", ", values[..^1])} or {values[^1]}. Got: '{text}'.", null, stmt.Line, stmt.Column);
+    }
 
     /// <summary>
-    /// Pairs each target column with the source column it reads from.
-    ///
-    /// <para>Name pairing is used only when every target column is named by the header, so the
-    /// choice is all-or-nothing: a partial match means the header describes a different table, and
-    /// filling some columns by name and the rest by position would be worse than either.</para>
+    /// Pairs each target column with the source column it reads from: by its place in the header, or by its own place
+    /// when the header does not name every target. A partial match means that the header describes a different table,
+    /// and filling some columns by name and the rest by position would be worse than either.
     /// </summary>
     private static List<(string Target, string Source)> ResolvePairing(
-        IReadOnlyList<string> targets, IReadOnlyList<string> sourceColumns, bool preferNames, out bool pairedByName)
+        IReadOnlyList<string> targets, IReadOnlyList<string> sourceColumns, IReadOnlyList<string>? header)
     {
-        pairedByName = false;
-
-        if (preferNames)
+        var pairing = new List<(string, string)>();
+        for (int i = 0; i < targets.Count; i++)
         {
-            var byName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var source in sourceColumns) byName.TryAdd(source, source);
-
-            if (targets.All(t => byName.ContainsKey(t)))
-            {
-                pairedByName = true;
-                return targets.Select(t => (t, byName[t])).ToList();
-            }
+            var place = i;
+            if (header != null)
+                for (place = 0; !header[place].Equals(targets[i], StringComparison.OrdinalIgnoreCase);) place++;
+            if (place < sourceColumns.Count) pairing.Add((targets[i], sourceColumns[place]));
         }
-
-        var positional = new List<(string, string)>();
-        for (int i = 0; i < targets.Count && i < sourceColumns.Count; i++)
-            positional.Add((targets[i], sourceColumns[i]));
-        return positional;
+        return pairing;
     }
 
     /// <summary>
@@ -360,22 +456,27 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
 
     private async Task<(int written, int errors)> WriteBisect(
         IReadOnlyList<Row> rows, IReadOnlyList<string> destColumns, IDataSource destination,
-        System.Threading.CancellationToken cancellationToken,
+        IExecutionContext context, BulkInsertStatement stmt,
         int batchIndex, string targetTable, int maxErrors, int currentErrors)
     {
+        var cancellationToken = context.CancellationToken;
         if (rows.Count == 0) return (0, 0);
 
         var batch = new DataTable();
         batch.SetColumns(destColumns.ToList());
         foreach (var row in rows) await batch.AddRowAsync(row);
 
+        // Each bisection resend is tracked as its own attempt; a failure leaves the target unknown (V-14).
+        using var bisectScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, destination, stmt);
         try
         {
-            await destination.WriteBatches(new[] { batch }.ToAsyncEnumerable(), append: true, cancellationToken: cancellationToken);
+            await MutationGuard.WriteBatches(destination, new[] { batch }.ToAsyncEnumerable(), append: true, cancellationToken: cancellationToken);
+            WriteOutcomeTracker.Complete(bisectScope, rows.Count, destination, context);
             return (rows.Count, 0);
         }
         catch (Exception ex) when (rows.Count == 1)
         {
+            bisectScope.Fail(rows.Count, ex.Message);
             if (currentErrors + 1 > maxErrors)
                 throw new ExecutionException(
                     $"Max errors ({maxErrors}) exceeded during bulk insert into '{targetTable}'. Last error: {ex.Message}", ex);
@@ -383,14 +484,15 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                 batchIndex, targetTable, ex.Message);
             return (0, 1);
         }
-        catch
+        catch (Exception ex)
         {
+            bisectScope.Fail(rows.Count, ex.Message);
             var mid = rows.Count / 2;
             var (w1, e1) = await WriteBisect(
-                rows.Take(mid).ToList(), destColumns, destination, cancellationToken,
+                rows.Take(mid).ToList(), destColumns, destination, context, stmt,
                 batchIndex, targetTable, maxErrors, currentErrors);
             var (w2, e2) = await WriteBisect(
-                rows.Skip(mid).ToList(), destColumns, destination, cancellationToken,
+                rows.Skip(mid).ToList(), destColumns, destination, context, stmt,
                 batchIndex, targetTable, maxErrors, currentErrors + e1);
             return (w1 + w2, e1 + e2);
         }

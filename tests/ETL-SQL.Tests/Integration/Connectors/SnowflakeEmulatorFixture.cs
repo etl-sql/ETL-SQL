@@ -1,3 +1,4 @@
+using System;
 using System.Threading.Tasks;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
@@ -13,12 +14,17 @@ namespace ETL_SQL.Tests.Integration.Connectors
     {
         private IContainer? _container;
 
+        internal static bool UseBindingImage =>
+            Environment.GetEnvironmentVariable("ETLSQL_SNOWFLAKE_BINDINGS") == "1";
+
         public string Host => "127.0.0.1";
         public int Port { get; private set; }
 
         public async Task InitializeAsync()
         {
-            _container = new ContainerBuilder("ghcr.io/nnnkkk7/snowflake-emulator:latest")
+            _container = new ContainerBuilder(UseBindingImage
+                    ? "local/etl-snowflake:0.0.10"
+                    : "ghcr.io/nnnkkk7/snowflake-emulator:latest")
                 .WithName("etl-sql-snowflake")
                 .WithLabel("test-suite", "ETL-SQL.Integration")
                 .WithPortBinding(8080, true)

@@ -86,7 +86,7 @@ namespace ETL_SQL.Tests.Reporting
         public void Render_NoSource_StillGenerates()
         {
             var m = M();
-            m.Source = null;
+            m.Source = null!;
             var md = MD().Render(m);
             Assert.NotNull(md);
             Assert.Contains("Generated:", md);

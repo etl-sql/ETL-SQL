@@ -12,9 +12,28 @@ namespace ETL_SQL.Engine.Engines;
 
 internal interface IColumnarGroupedAggregatePlan : IDisposable
 {
+    /// <summary>
+    /// True when the batches come from a spill, whose values must come out as they went in. A table instead declares its
+    /// types, and reading it applies them.
+    /// </summary>
+    bool ReadsSpill { get; set; }
+
     bool CanApply(ColumnBatch batch);
     void Accumulate(ColumnBatch batch, SelectionVector? selection);
     Task<DataTable> FinalizeResultAsync(IReadOnlyList<string> outputNames);
+}
+
+internal static class ValueRestorer
+{
+    /// <summary>Turns the values of a native column into the values of a row.</summary>
+    public static Func<object?, object?> For(ColumnBatch batch, string column, bool readsSpill)
+    {
+        var ordinal = batch.Schema.GetOrdinal(column);
+        var logicalType = batch.Schema.Fields[ordinal].LogicalType;
+        // CAST gives a DECIMAL without a length one decimal place: 5 becomes 5.0.
+        if (readsSpill && batch.Schema.TypeOf(ordinal)?.ValueType == typeof(decimal)) return value => value;
+        return value => ColumnBatchAdapter.RestoreEngineValue(value, logicalType);
+    }
 }
 
 internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePlan
@@ -31,6 +50,10 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
     private readonly string[] _keyReferenceNames;
     private readonly long _memoryCeilingBytes;
     private readonly List<IState> _states = new();
+    // The types of the first batch. The states are built for them.
+    private CatalogType?[]? _types;
+
+    public bool ReadsSpill { get; set; }
 
     private ColumnarGroupedAggregatePlan(
         IExecutionContext context, string keyColumn, string[] valueColumns, Slot[] slots, Expression? havingClause,
@@ -45,6 +68,11 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
         _keyReferenceNames = keyReferenceNames;
         _memoryCeilingBytes = MemoryGovernor.Ceiling(context);
     }
+
+    /// <summary>In HAVING, a key is the column, and not a select item with the same alias (#396). These plans read the alias.</summary>
+    internal static bool NamesAnotherItem(IEnumerable<SelectColumn> columns, IReadOnlyCollection<string> keys) =>
+        columns.Any(column => column.Alias is { } alias && keys.Contains(alias, StringComparer.OrdinalIgnoreCase)
+            && !(column.Expression is IdentifierExpression id && id.Name.Split('.').Last().Equals(alias, StringComparison.OrdinalIgnoreCase)));
 
     public static bool TryCreate(
         IExecutionContext context,
@@ -109,6 +137,7 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
             aggregateAliases[column.Expression.ToSql()] = outputName;
         }
         if (valueColumns.Count > 1 && !slots.Any(slot => slot.Kind == SlotKind.Key)) return false;
+        if (statement.HavingClause != null && NamesAnotherItem(statement.Columns, [keyColumn])) return false;
         // Eligibility only: the rewrite that runs is made in FinalizeResultAsync over the real names.
         if (!TryRewriteHaving(statement.HavingClause, aggregateAliases, projectedNames, out _))
             return false;
@@ -130,6 +159,11 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
             return false;
         }
         if (!IsSupportedKey(key.ElementType)) return false;
+        // The values of a mixed column can't be compared as they are stored.
+        var keyType = batch.Schema.TypeOf(batch.Schema.GetOrdinal(_keyColumn));
+        if (keyType == ColumnBatchValues.MixedType) return false;
+        var types = _valueColumns.Select(name => batch.Schema.TypeOf(batch.Schema.GetOrdinal(name))).Prepend(keyType);
+        if (_types != null && !_types.SequenceEqual(types)) return false;
         foreach (var valueColumn in _valueColumns)
         {
             try { if (!IsNumeric(batch.GetColumn(valueColumn).ElementType)) return false; }
@@ -142,6 +176,8 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
     {
         if (_states.Count == 0)
         {
+            _types = _valueColumns.Prepend(_keyColumn)
+                .Select(name => batch.Schema.TypeOf(batch.Schema.GetOrdinal(name))).ToArray();
             if (_valueColumns.Length == 0) _states.Add(CreateState(batch, null));
             else foreach (var valueColumn in _valueColumns) _states.Add(CreateState(batch, valueColumn));
         }
@@ -212,7 +248,7 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
             var countType = typeof(CountState<>).MakeGenericType(keyType);
             return (IState)Activator.CreateInstance(
                 countType, _context, _keyColumn,
-                batch.Schema.Fields[batch.Schema.GetOrdinal(_keyColumn)].LogicalType,
+                ValueRestorer.For(batch, _keyColumn, ReadsSpill),
                 _memoryCeilingBytes)!;
         }
         var valueType = batch.GetColumn(valueColumn).ElementType;
@@ -221,14 +257,14 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
             var stringStateType = typeof(StringState<>).MakeGenericType(valueType);
             return (IState)Activator.CreateInstance(
                 stringStateType, _context, _keyColumn, valueColumn,
-                batch.Schema.Fields[batch.Schema.GetOrdinal(valueColumn)].LogicalType,
+                ValueRestorer.For(batch, valueColumn, ReadsSpill),
                 _memoryCeilingBytes)!;
         }
         var stateType = typeof(State<,>).MakeGenericType(keyType, valueType);
         return (IState)Activator.CreateInstance(
             stateType, _context, _keyColumn, valueColumn,
-            batch.Schema.Fields[batch.Schema.GetOrdinal(_keyColumn)].LogicalType,
-            batch.Schema.Fields[batch.Schema.GetOrdinal(valueColumn)].LogicalType,
+            ValueRestorer.For(batch, _keyColumn, ReadsSpill),
+            ValueRestorer.For(batch, valueColumn, ReadsSpill),
             _memoryCeilingBytes)!;
     }
 
@@ -306,8 +342,8 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
         private readonly IExecutionContext _context;
         private readonly string _keyColumn;
         private readonly string _valueColumn;
-        private readonly string _keyLogicalType;
-        private readonly string _valueLogicalType;
+        private readonly Func<object?, object?> _restoreKey;
+        private readonly Func<object?, object?> _restoreValue;
         private readonly long _memoryCeilingBytes;
         private NativeGroupAggregateResult<TKey, TValue>? _result;
 
@@ -315,15 +351,15 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
             IExecutionContext context,
             string keyColumn,
             string valueColumn,
-            string keyLogicalType,
-            string valueLogicalType,
+            Func<object?, object?> restoreKey,
+            Func<object?, object?> restoreValue,
             long memoryCeilingBytes)
         {
             _context = context;
             _keyColumn = keyColumn;
             _valueColumn = valueColumn;
-            _keyLogicalType = keyLogicalType;
-            _valueLogicalType = valueLogicalType;
+            _restoreKey = restoreKey;
+            _restoreValue = restoreValue;
             _memoryCeilingBytes = memoryCeilingBytes;
         }
 
@@ -348,7 +384,7 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
                 existing = table.Rows.ToDictionary(row => row[GetKeyOrdinal(slots)] ?? nullKey);
             foreach (var (key, state) in _result.Groups)
             {
-                var restoredKey = key.IsNull ? null : ColumnBatchAdapter.RestoreEngineValue(key.Value, _keyLogicalType);
+                var restoredKey = key.IsNull ? null : _restoreKey(key.Value);
                 var row = createRows
                     ? table.NewRow()
                     : existing![restoredKey ?? nullKey];
@@ -370,10 +406,10 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
                     row[index] = slot.Kind switch
                     {
                         SlotKind.Count => (decimal)state.NonNullCount,
-                        SlotKind.Sum => state.NonNullCount == 0 ? null : state.Sum,
-                        SlotKind.Average => state.Average,
-                        SlotKind.Min => state.NonNullCount == 0 ? null : ColumnBatchAdapter.RestoreEngineValue(state.Min, _valueLogicalType),
-                        SlotKind.Max => state.NonNullCount == 0 ? null : ColumnBatchAdapter.RestoreEngineValue(state.Max, _valueLogicalType),
+                        SlotKind.Sum => state.NonNullCount == 0 ? null : NumericResult.Of(state.Sum, typeof(TValue) == typeof(float) || typeof(TValue) == typeof(double)),
+                        SlotKind.Average => state.NonNullCount == 0 ? null : NumericResult.Average(state.Sum, state.NonNullCount, typeof(TValue) == typeof(float) || typeof(TValue) == typeof(double)),
+                        SlotKind.Min => state.NonNullCount == 0 ? null : _restoreValue(state.Min),
+                        SlotKind.Max => state.NonNullCount == 0 ? null : _restoreValue(state.Max),
                         _ => null
                     };
                 }
@@ -399,14 +435,14 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
     {
         private readonly IExecutionContext _context;
         private readonly string _keyColumn;
-        private readonly string _keyLogicalType;
+        private readonly Func<object?, object?> _restoreKey;
         private readonly NativeGroupCountResult<TKey> _result;
 
-        public CountState(IExecutionContext context, string keyColumn, string keyLogicalType, long memoryCeilingBytes)
+        public CountState(IExecutionContext context, string keyColumn, Func<object?, object?> restoreKey, long memoryCeilingBytes)
         {
             _context = context;
             _keyColumn = keyColumn;
-            _keyLogicalType = keyLogicalType;
+            _restoreKey = restoreKey;
             _result = new NativeGroupCountResult<TKey>(context.MemoryArbiter, memoryCeilingBytes);
         }
 
@@ -425,7 +461,7 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
                 {
                     row[index] = slots[index].Kind switch
                     {
-                        SlotKind.Key => key.IsNull ? null : ColumnBatchAdapter.RestoreEngineValue(key.Value, _keyLogicalType),
+                        SlotKind.Key => key.IsNull ? null : _restoreKey(key.Value),
                         SlotKind.Count when slots[index].CountStar => (decimal)count,
                         _ => null
                     };
@@ -443,20 +479,20 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
         private readonly IExecutionContext _context;
         private readonly string _keyColumn;
         private readonly string _valueColumn;
-        private readonly string _valueLogicalType;
+        private readonly Func<object?, object?> _restoreValue;
         private readonly NativeStringGroupAggregateResult<TValue> _result;
 
         public StringState(
             IExecutionContext context,
             string keyColumn,
             string valueColumn,
-            string valueLogicalType,
+            Func<object?, object?> restoreValue,
             long memoryCeilingBytes)
         {
             _context = context;
             _keyColumn = keyColumn;
             _valueColumn = valueColumn;
-            _valueLogicalType = valueLogicalType;
+            _restoreValue = restoreValue;
             _result = new NativeStringGroupAggregateResult<TValue>(context.MemoryArbiter, memoryCeilingBytes);
         }
 
@@ -494,10 +530,10 @@ internal sealed class ColumnarGroupedAggregatePlan : IColumnarGroupedAggregatePl
                     row[index] = slot.Kind switch
                     {
                         SlotKind.Count => (decimal)state.NonNullCount,
-                        SlotKind.Sum => state.NonNullCount == 0 ? null : state.Sum,
-                        SlotKind.Average => state.Average,
-                        SlotKind.Min => state.NonNullCount == 0 ? null : ColumnBatchAdapter.RestoreEngineValue(state.Min, _valueLogicalType),
-                        SlotKind.Max => state.NonNullCount == 0 ? null : ColumnBatchAdapter.RestoreEngineValue(state.Max, _valueLogicalType),
+                        SlotKind.Sum => state.NonNullCount == 0 ? null : NumericResult.Of(state.Sum, typeof(TValue) == typeof(float) || typeof(TValue) == typeof(double)),
+                        SlotKind.Average => state.NonNullCount == 0 ? null : NumericResult.Average(state.Sum, state.NonNullCount, typeof(TValue) == typeof(float) || typeof(TValue) == typeof(double)),
+                        SlotKind.Min => state.NonNullCount == 0 ? null : _restoreValue(state.Min),
+                        SlotKind.Max => state.NonNullCount == 0 ? null : _restoreValue(state.Max),
                         _ => null
                     };
                 }

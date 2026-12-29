@@ -51,7 +51,7 @@ namespace ETL_SQL.Tests.Connectors
             Assert.True(File.Exists(path), $"Missing test data: {path}");
 
             await ev.Evaluate(TestHelpers.Parse($@"
-                CREATE CONNECTION prod_xml AS XML('{path}', ROOT = 'product');
+                CREATE CONNECTION prod_xml AS XML('{path}');
                 SELECT id, name, category, price FROM prod_xml;
             "));
 

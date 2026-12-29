@@ -70,6 +70,8 @@ selection and missing comparison history always require packaging. Native checks
 preflight before builds, retain their selection report, and reject missing or invalid gate outcomes.
 Superseded native-package PR runs are cancelled within the same PR ref. Manual candidate runs use
 separate SHA identities and are preserved. A no-impact PR skip does not certify release packages.
+Every VSIX these builds make uses the shared-runtime layout (#298): the four extension tools share one
+bundled .NET runtime, are built from source rather than taken from the ZIP, and must stay under 256 MB.
 
 Release promotes the Windows ZIP/VSIX from a successful manual native-package run on the frozen
 release branch. `collect-certified-windows.mjs` verifies the original job/artifact, acceptance details,
@@ -135,8 +137,8 @@ the complete job inventory, not merely a green workflow badge. Diagnostic manual
 cannot qualify.
 
 The `build-and-test` impact lane runs solution verification and Portal smoke/security on separate
-workers. Push/full-certification CI also divides the existing 12 engine coverage shards into three
-groups of four. Each worker builds its focused test project from the same checkout; solution-wide
+workers. Push/full-certification CI also divides 24 engine coverage shards into three
+groups of eight. Each worker builds its focused test project from the same checkout; solution-wide
 build, formatting and dependency audit remain in `Build Verification`. PRs retain engine smoke,
 Portal smoke/security, generated contracts and the complete language-server suite.
 
@@ -252,17 +254,7 @@ instructions for inspection and recovery; the workflow does not retry tests auto
 Hosted timing and retry behavior still need a rehearsal; case-count balancing is not a duration
 measurement.
 
-## Packaged browser runtime acceptance
-
-`test-packaged-browser-runtime.mjs` checks an extracted Windows release outside its checkout.
-It starts the published Player, WorkstationEditor, and report CLI with Node absent from their
-`PATH`, compares served and embedded assets with preparation, checks media types and missing-file
-responses, and renders an offline report with networking disabled. It uses the Playwright package
-already restored by the .NET browser test project; no new browser dependency is installed.
-
-```powershell
-node scripts\test-packaged-browser-runtime.mjs C:\acceptance\source C:\acceptance\installed\bin C:\acceptance\evidence tests\ETL-SQL.Portal.BrowserTests\bin\Debug\net10.0\.playwright\package
-```
+## VS Code extension acceptance
 
 For real VS Code acceptance, install the candidate VSIX into a dedicated `--extensions-dir` and
 `--user-data-dir`. Launch VS Code with `--extensionDevelopmentPath` pointing at that installed
@@ -273,11 +265,11 @@ The extension test driver uses the actual bundled LSP, report CLI, and productio
 - `ETLSQL_ACCEPTANCE_INVENTORY`: the package source's `artifacts/browser-assets.json`.
 - `ETLSQL_ACCEPTANCE_FIXTURE`: absolute `asset-proof.rptsql` path created by the runtime check above.
 
-Use a Node-free `PATH` for the installed-package run. The watcher variant needs Node 22 and a
+Use a Node-free `PATH` for the installed-package run. The watcher variant needs Node 26 and a
 disposable prepared checkout: run the extension's `npm run compile` first, select its source folder
 as `--extensionDevelopmentPath`, and configure `etlsql.server.path` and
 `etlsql.report.executable.path` in the isolated profile to the built LSP and report executables.
-Also set `ETLSQL_ACCEPTANCE_WATCH_SOURCE` to that checkout, `ETLSQL_ACCEPTANCE_NODE` to Node 22,
+Also set `ETLSQL_ACCEPTANCE_WATCH_SOURCE` to that checkout, `ETLSQL_ACCEPTANCE_NODE` to Node 26,
 and `ETLSQL_ACCEPTANCE_NPM` to its `node_modules/npm/bin/npm-cli.js`. The driver starts both npm
 watchers, edits and restores the disposable browser source, verifies rendered markers, and stops
 its watchers. Do not run watch acceptance against a checkout with unsaved work.
@@ -305,7 +297,6 @@ than the operator front door.
 | **[`Parse-SltResults.ps1`](./Parse-SltResults.ps1)** | PowerShell | Windows / macOS / Linux | Parses TRX files from an SLT run to output a clean color-coded summary of passes, skips, and failed stack traces. |
 | **[`Test-AllSamples.ps1`](./Test-AllSamples.ps1)** / **[`test-all-samples.sh`](./test-all-samples.sh)** | PowerShell / Bash | Cross-platform | Discovers and executes all samples (`*.etlsql` and `*.rptsql`) in the `samples/` folder to validate engine runtime backward compatibility. |
 | **[`start-sample-services.sh`](./start-sample-services.sh)** | Bash | Cross-platform | Builds and starts the Portal (5000) and Orchestrator (5001) from source with throwaway state, for the samples tagged `@requires: portal` or `orchestrator`. The CI Linux sample job runs it; PIDs and logs go to the directory you pass. |
-| **[`Compare-Benchmarks.ps1`](./Compare-Benchmarks.ps1)** / **[`compare-benchmarks.sh`](./compare-benchmarks.sh)** | PowerShell / Bash | Cross-platform | Compares BenchmarkDotNet JSON results against a checked-in baseline file and returns an exit code of 1 if regression exceeds a given threshold. |
 | **[`Test-ScaleCertification.ps1`](./Test-ScaleCertification.ps1)** / **[`test-scale-certification.sh`](./test-scale-certification.sh)** | PowerShell / Bash | Cross-platform | Runs the dedicated scale fixture with repeated samples and a fixture-definition hash. Smoke and Standard isolate each scenario in its own test host; other complete tiers retain their entry points. Bash delegates to the canonical PowerShell runner. Huge (~50M+, 1000x) is opt-in and needs a capable host. |
 | **[`Test-DeploymentProfileCertification.ps1`](./Test-DeploymentProfileCertification.ps1)** | PowerShell | Cross-platform | Composes Solo, Team, Enterprise, SaaS, transition, and upgrade proof from focused suites; fails closed and writes commit-bound JSON/Markdown evidence with phase logs. |
 | **[`Test-ProviderNeutralFaultCertification.ps1`](./Test-ProviderNeutralFaultCertification.ps1)** | PowerShell | Cross-platform | Repeats the provider-neutral failure matrix through local, Docker, and cloud adapters and writes invariant/checkpoint evidence for each supported profile. |
@@ -339,6 +330,7 @@ than the operator front door.
 | **[`Export-PostgresHaMetricsSnapshot.ps1`](./Export-PostgresHaMetricsSnapshot.ps1)** | PowerShell | Cross-platform | Captures non-secret PostgreSQL database size, connection, activity, and I/O metrics for an HA soak topology run. |
 | **[`Test-PostgresHaMetricsSnapshot.ps1`](./Test-PostgresHaMetricsSnapshot.ps1)** | PowerShell | Cross-platform | Self-test for PostgreSQL HA metrics snapshot validation and redaction behavior. |
 | **[`Export-HaSoakDiagnostics.ps1`](./Export-HaSoakDiagnostics.ps1)** | PowerShell | Cross-platform | Exports a non-secret diagnostics bundle with redacted env, topology metadata, run-root inventory, and Docker Compose status/logs. |
+| **[`test-ha-soak-spill-files.mjs`](./checks/test-ha-soak-spill-files.mjs)** | Node.js | Cross-platform | Pins which files on the spill volume the HA soak counts as spilled data, and which must be gone after a run. |
 | **[`Test-HaSoakDiagnostics.ps1`](./Test-HaSoakDiagnostics.ps1)** | PowerShell | Cross-platform | Self-test for diagnostics bundle generation and secret omission. |
 | **[`New-HaSoakEvidencePlan.ps1`](./New-HaSoakEvidencePlan.ps1)** | PowerShell | Cross-platform | Creates a non-secret per-run HA soak evidence checklist from topology metadata, workload input, soak manifest, and fault matrix. |
 | **[`Test-HaSoakEvidencePlan.ps1`](./Test-HaSoakEvidencePlan.ps1)** | PowerShell | Cross-platform | Self-test for HA soak evidence-plan generation and secret omission. |
@@ -372,13 +364,14 @@ Candidate artifacts are not product claims until the public certification matrix
 | **[`test-service-capacity-smoke.mjs`](./checks/test-service-capacity-smoke.mjs)** | Node.js | Cross-platform | Runs the capacity harness against local mock endpoints to verify report generation without deployed services. |
 | **[`Test-PreRelease.ps1`](./Test-PreRelease.ps1)** / **[`test-pre-release.sh`](./test-pre-release.sh)** | PowerShell / Bash | Cross-platform | Runs the local-first pre-release validation gate with resumable phases, optional Docker/Standard-scale/installer checks, and JSON/Markdown reports under `release-validation/`. |
 | **[`Publish-TenantValidator.ps1`](./Publish-TenantValidator.ps1)** | PowerShell | Windows / Linux / macOS targets | Publishes the offline, self-contained tenant-bundle validator for customer-held signature and recipient keys. |
-| **[`Compile-Changelog.ps1`](./Compile-Changelog.ps1)** | PowerShell | Cross-platform | Compiles literal `changelog.d/*.md` paths into the checkout's `CHANGELOG.md`, requiring one Unreleased heading before and after compilation. Coverage includes committed, staged, unstaged and untracked feature paths, both rename paths, Unicode and embedded newlines; empty fragments cannot provide it. Invalid/missing comparison commits, failed Git queries and parent-repository discovery stop verification. `-CoverageBase` supplies a commit when no main-branch merge base or release tag is available. `-CheckCoverageOnly` preserves files and directories; it is mutually exclusive with `-SkipCoverageCheck`. |
+| **[`repo-inventory.mjs`](./repo-inventory.mjs)** | Node.js | Cross-platform | Writes the repository hygiene ledger (`docs/architecture/roadmaps/repository-hygiene-ledger.md`): folders, docs subtrees, large tracked files, certification results, sample sets, top-level scripts and `COMPAT_BREAK` versions, each with references, last change and a proposed action. Keeps the owner's Decision column across reruns. `--stdout` prints instead of writing. See the repository hygiene strategy. |
+| **[`Compile-Changelog.ps1`](./Compile-Changelog.ps1)** | PowerShell | Cross-platform | Compiles literal `changelog.d/*.md` paths into the checkout's `CHANGELOG.md`, requiring one Unreleased heading before and after compilation. Entries sharing a `###` heading merge under one heading, after any entries already under Unreleased, in the order Breaking Changes, Added, Changed, Deprecated, Removed, Fixed, Security, Documentation, Internal (other headings follow in first-seen order). A fragment with text before its first `###` heading fails the compile without changing anything. Coverage includes committed, staged, unstaged and untracked feature paths, both rename paths, Unicode and embedded newlines; empty fragments cannot provide it. Invalid/missing comparison commits, failed Git queries and parent-repository discovery stop verification. `-CoverageBase` supplies a commit when no main-branch merge base or release tag is available. `-CheckCoverageOnly` preserves files and directories; it is mutually exclusive with `-SkipCoverageCheck`. |
 | **[`test-changelog-compiler.mjs`](./checks/test-changelog-compiler.mjs)** | Node.js / PowerShell | Cross-platform | Exercises read-only checking, conflicting switches, invalid headings, literal checkout/fragment names, neighboring-checkout preservation, Unicode/untracked coverage, comparison failures and tag fallback through public commands in private unsigned Git fixtures. Runs in the shared source preflight. |
 | **[`test-vsix-module-identity.mjs`](./checks/test-vsix-module-identity.mjs)** | Node.js | Cross-platform | Verifies that packaged-webview acceptance finds the activated module through filesystem aliases and rejects other copies. Runs in the shared source preflight. |
 | **[`Test-VulnerablePackages.ps1`](./Test-VulnerablePackages.ps1)** | PowerShell | Cross-platform | CI gate that fails when any NuGet package (direct or transitive) has a known vulnerability. Requires a prior `dotnet restore`; response procedure in `SECURITY.md` §13. |
 | **[`sync-assets.ps1`](./sync-assets.ps1)** / **[`sync-assets.js`](./sync-assets.js)** | PowerShell / JavaScript | Cross-platform | Synchronizes canonical shared browser assets from `src/ETL-SQL.ReportRuntime` to dependent shell host directories (VS Code extension, portal, player). |
 | **[`generate-syntax-index.js`](./generate-syntax-index.js)** | JavaScript | Cross-platform | Regenerates the canonical token inventory appendix inside `docs/syntax-index.md` from `LanguageMetadata.cs`. |
-| **[`Master-Release.ps1`](./Master-Release.ps1)** | PowerShell 7 | Windows / Linux / macOS | Builds portable bundles and the host's native package. Validates installer sources before publishing, checks every command and collects a fresh nonempty MSI/DEB/Intel DMG into `release/`. Requires Node.js 22; restores caller location and version environment state. |
+| **[`Master-Release.ps1`](./Master-Release.ps1)** | PowerShell 7 | Windows / Linux / macOS | Builds portable bundles and the host's native package. Validates installer sources before publishing, checks every command and collects a fresh nonempty MSI/DEB/Intel DMG into `release/`. Requires Node.js 26; restores caller location and version environment state. |
 | **[`publish-release.ps1`](./publish-release.ps1)** | PowerShell | Windows | Publishes the CLI applications for different platforms (Windows, Linux, macOS) targeting x64 and arm64 architectures. |
 | **[`build-msi.ps1`](./build-msi.ps1)** | PowerShell | Windows | Bundles Windows published binaries into an MSI setup package using the WiX candle/light compilation toolset. |
 | **[`Test-MsiUpgrade.ps1`](./Test-MsiUpgrade.ps1)** | PowerShell | Windows (Administrator) | Installs release N then N+1, proves a single upgraded uninstall entry, sentinel preservation, installed CLI version, and complete uninstall, with verbose MSI logs and JSON evidence. |
@@ -386,12 +379,16 @@ Candidate artifacts are not product claims until the public certification matrix
 | **[`build-linux-packages.sh`](./build-linux-packages.sh)** | Bash | Linux | Packages published binaries into a Debian `.deb` with `dpkg-deb`. Requires repository-bound staging and removes non-owner write access from the program payload. |
 | **[`build-mac-dmg.sh`](./build-mac-dmg.sh)** | Bash | macOS | Creates an Intel app bundle and DMG with `hdiutil`. Removes non-owner write access from the bundle; signing and notarization are separate release steps. |
 | **[`test-native-package-permissions.sh`](./checks/test-native-package-permissions.sh)** | Bash + dpkg-deb | Linux | Builds a synthetic DEB and macOS bundle, checks non-owner write permissions and protected staging paths, and verifies missing-tool failures. DMG image creation is mocked; nothing is installed. |
+| **[npm distribution](./npm-distribution/README.md)** | Node.js | Cross-platform | Build and smoke-test npm packages in which the CLI and TUI share one engine. |
 | **[`build-vsix.ps1`](./build-vsix.ps1)** / **[`build-vsix.sh`](./build-vsix.sh)** | PowerShell / Bash | Cross-platform | Restores pinned tools, rebuilds browser/UI/extension sources, publishes four self-contained tools, and atomically promotes a validated native VSIX. Optional `-Platform` / `--platform` selects win-x64, linux-x64, osx-x64, or osx-arm64; default uses the host architecture. |
 | **[`publish-vsix.ps1`](./publish-vsix.ps1)** / **[`publish-vsix.sh`](./publish-vsix.sh)** | PowerShell / Bash | Cross-platform | Uses the same coordinator with `-Platform` / `--platform` and `-BinSourceDir` / `--bin-dir`. Checks actual tool versions/architectures and published Player assets before packaging. Optional `-Version` / `--version` must match repository metadata; `-OutputDir` / `--out-dir` selects an owned workspace directory. Default is `release/vsix/<name>-<version>-<target>.vsix`. |
+| **Shared VSIX** | Node.js / PowerShell | Cross-platform | Run `node scripts/package-vsix.mjs shared --platform win-x64` to build four hosts with a bundled runtime in `artifacts/shared-vsix`. `publish-release.ps1` always uses this layout and gives the package its normal release asset name. On Windows run `node scripts/qualify-shared-vsix-upgrade.mjs <unpacked-extension-directory>` on a trusted build to test replacing files while the server runs. |
 | **[`generate-third-party-inventory.js`](./generate-third-party-inventory.js)** | JavaScript | Cross-platform | Scans npm and NuGet locks to build the third-party dependency licensing inventory report. |
-| **[`test-sdk-build.ps1`](./test-sdk-build.ps1)** / **[`test-sdk-build.sh`](./test-sdk-build.sh)** | PowerShell / Bash | Cross-platform | Verifies compilation of self-contained single-file SDK CLI tools and runs validation smoke tests on them. |
 | **[`Set-Version.ps1`](./Set-Version.ps1)** / **[`set-version.sh`](./set-version.sh)** | PowerShell / Bash | Cross-platform | Updates the version string across all canonical locations (build props, manifests, docs, scripts). Does not modify `CHANGELOG.md`. |
 | **[`Invoke-Release.ps1`](./Invoke-Release.ps1)** / **[`invoke-release.sh`](./invoke-release.sh)** | PowerShell / Bash | Cross-platform | Mechanical release driver: lands `main`, tags, sets curated release notes, and drives the tag-to-publish steps. Run with `-DryRun` first; `-Force` continues a partial release. |
+| **[`finalize-release-metadata.mjs`](./finalize-release-metadata.mjs)** | JavaScript | Cross-platform | Checks, then with `--write` sets, the release date and shipped state in the release notes and changelog together. Contributor release tool; see the [release checklist](../docs/releases/release-checklist.md). |
+| **[`collect-release-timeline.mjs`](./collect-release-timeline.mjs)** | JavaScript | Cross-platform | Records hosted CI and MSI timings for a candidate commit from the given run IDs. Contributor release tool; see the [release checklist](../docs/releases/release-checklist.md). |
+| **[`New-WindowsToolArtifactQualificationBundle.ps1`](./New-WindowsToolArtifactQualificationBundle.ps1)** | PowerShell 7 | Windows | Builds the XT08 external-tool qualification bundle and prints its archive path and SHA-256. See [external tool use and artifact approval](../docs/architecture/decisions/external-tool-use-and-artifact-approval.md). |
 | **[`generate-sbom.js`](./generate-sbom.js)** | JavaScript | Cross-platform | Emits the CycloneDX `sbom.json` published with each release. Called by the release pipeline. |
 | **[`scan-secrets.js`](./scan-secrets.js)** | JavaScript | Cross-platform | Dependency-free pre-release secret scan over the tree. Called by the release pipeline. |
 | **[`pre-commit`](./pre-commit)** | POSIX shell | Cross-platform via Git | Git hook enabled with `git config core.hooksPath scripts`; verifies staged C# whitespace in an isolated index snapshot, preserving partial staging and working-tree edits. |
@@ -468,9 +465,8 @@ ones below are also included in the `portal` and `full` test lanes.
 | Script Name | Language | Platform | Description |
 | :--- | :--- | :---: | :--- |
 | **[`build-codemirror-bundle.ps1`](./build-codemirror-bundle.ps1)** | PowerShell | Cross-platform | Rebuilds the vendored CodeMirror 6 bundle used by the designer. Run after changing `scripts/codemirror/package.json`. |
-| **[`generate-readmes.js`](./generate-readmes.js)** | JavaScript | Cross-platform | Regenerates the per-folder `README.md` index pages across the documentation tree. |
-| **[`Generate-ReportingCascadingSlicerBaselines.ps1`](./Generate-ReportingCascadingSlicerBaselines.ps1)** | PowerShell | Windows | Regenerates `docs/benchmarks/reporting-phase6-cascading-slicer-baselines.md` and `.json` from `CascadingSlicerBaselineModel`. Build `tests/ETL-SQL.Tests` (Debug) first. |
-| **[`Generate-ReportingSemanticReadiness.ps1`](./Generate-ReportingSemanticReadiness.ps1)** | PowerShell | Windows | Regenerates `docs/benchmarks/reporting-phase7-semantic-readiness.md` and `.json` from `AdvancedAuthoringSemanticReadinessHarness`. Build `tests/ETL-SQL.Tests` (Debug) first. |
+| **[`Measure-ReportingBaselines.ps1`](./Measure-ReportingBaselines.ps1)** | PowerShell | Cross-platform | Regenerates, or with `-CheckOnly` validates, the reporting baseline evidence in `docs/benchmarks/reporting-phase2-baselines.*`. |
+| **[`update-readme-gallery.mjs`](./update-readme-gallery.mjs)** | JavaScript | Cross-platform | Renders the README report gallery from the runnable report recipes. Rerun after a visual or theme change. |
 
 ---
 
@@ -515,7 +511,7 @@ Runs groups of tests mapped to standard pipeline stages:
   ```
 
 *Supported lanes are: `smoke`, `fast`, `engine`, `portal`, `portal-hosted`, `browser`, `integration`,
-`perf`, `release`, `full`, `benchmarks`, `slt`, `spill`, `ebnf`, `fuzz-smoke`, and `fuzz`.* The
+`perf`, `release`, `full`, `benchmarks`, `slt`, `slt-index`, `spill`, `ebnf`, `fuzz-smoke`, and `fuzz`.* The
 `ebnf` lane uses fixed seeds and strict parser acceptance/rejection checks, and is included in the
 release and pre-release paths without slowing the default smoke/fast feedback loops.
 
@@ -631,7 +627,8 @@ The scripts update `Directory.Build.props`, the VS Code extension manifest and l
 
 ## 4. Web Asset Synchronization
 
-Use Node.js 22.x and npm 10.x, as pinned in the browser toolchain's package engines. TypeScript is
+Use the Node.js major in `.node-version` (26.x) and npm 11.x; the browser toolchain's package engines
+follow it, and `check-node-version.mjs` keeps them in step. TypeScript is
 locked to 6.0.3. From a fresh checkout, prepare assets
 before .NET build/test/publish, an IDE build, extension packaging, or the UI sandbox:
 

@@ -41,6 +41,7 @@ namespace ETL_SQL.Orchestrator.Storage
 
         public OrchestratorStoreFactory(IConfiguration configuration)
         {
+            ETL_SQL.Core.Data.OrchestrationStoreGuard.ThrowIfDenied(typeof(OrchestratorStoreFactory));
             _provider = DatabaseProviderParser.Parse(configuration["Orchestrator:Database:Provider"]);
             _connectionString = configuration["Orchestrator:Database:ConnectionString"];
         }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Spill;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Planning;
@@ -48,8 +49,9 @@ public class JoinEngine
         if (a == null && b == null) return 0;
         if (a == null) return -1;
         if (b == null) return 1;
+        if (a is string left && b is string right) return ValueComparison.CompareText(left, right, caseSensitive: true);
         if (a.GetType() == b.GetType() && a is IComparable cmp) return cmp.CompareTo(b);
-        if (decimal.TryParse(a.ToString(), out var da) && decimal.TryParse(b.ToString(), out var db)) return da.CompareTo(db);
+        if (NumberText.TryToDecimal(a, out var da) && NumberText.TryToDecimal(b, out var db)) return da.CompareTo(db);
         return string.Compare(a.ToString(), b.ToString(), StringComparison.Ordinal);
     }
 
@@ -63,6 +65,7 @@ public class JoinEngine
         var leftTables = new List<TableReference> { stmt.FromTable };
         foreach (var join in joins)
         {
+            if (join.HasSharedColumns) throw new InvalidOperationException("USING and NATURAL must be turned into ON before the join runs.");
             currentStream = StreamSingleJoin(currentStream, join, stmt, leftTables.ToList(), requiredColumns);
             leftTables.Add(join.Table);
         }
@@ -135,8 +138,8 @@ public class JoinEngine
                 join.Condition, leftAlias, rightAlias, streamingLeftKeys, streamingRightKeys))
         {
             _logger.WriteLine(
-                $"[yellow]HYPER-SCALE: Right-side estimate ({estimatedRightRows} rows) exceeds threshold. " +
-                "Streaming both sides directly into ExternalJoinEngine.[/]");
+                $"HYPER-SCALE: Right-side estimate ({estimatedRightRows} rows) exceeds threshold. " +
+                "Streaming both sides directly into ExternalJoinEngine.", ConsoleColor.Yellow);
             var externalJoin = new ExternalJoinEngine(_context, _logger) { Shape = shape };
             await foreach (var row in externalJoin.ApplyHashJoinExternal(
                 leftStream,
@@ -150,6 +153,8 @@ public class JoinEngine
         }
 
         var joinRows = await GetJoinRows(join, shape, requiredColumns); // Buffer right side (usually smaller)
+        // A table function has named its columns now.
+        if (join.Table.FunctionCall != null || join.Table.TableOperators.Count > 0) await AmbiguousColumns.RefuseAsync(stmt, _context);
         if (joinRows.Count > 0) shape.SeeRight(joinRows[0]);
         else await DeclareEmptyRightAsync(join, shape, rightSource);
 
@@ -162,6 +167,8 @@ public class JoinEngine
             var applicable = new List<Expression>();
             foreach (var p in wherePredicates)
             {
+                // A subquery can use another table of this query, which is not joined yet.
+                if (ETL_SQL.Engine.Planning.PredicatePushdownOptimizer.ContainsSubquery(p)) continue;
                 var tables = p.GetSourceTables().ToHashSet(StringComparer.OrdinalIgnoreCase);
                 if (tables.Count == 1 && tables.Contains(rightAlias))
                 {
@@ -248,7 +255,7 @@ public class JoinEngine
         // leftStream is still unconsumed here, so it can be passed directly.
         if (hasEquality && joinRows.Count > _context.JoinSpillThreshold)
         {
-            _logger.WriteLine($"[yellow]HYPER-SCALE: Right side ({joinRows.Count} rows) exceeds threshold. Using ExternalJoinEngine.[/]");
+            _logger.WriteLine($"HYPER-SCALE: Right side ({joinRows.Count} rows) exceeds threshold. Using ExternalJoinEngine.", ConsoleColor.Yellow);
             var externalJoin = new ExternalJoinEngine(_context, _logger) { Shape = shape };
             await foreach (var r in externalJoin.ApplyHashJoinExternal(
                 leftRows, joinRows.ToAsyncEnumerable(), join, hashKeysLeft, hashKeysRight,
@@ -300,7 +307,7 @@ public class JoinEngine
         {
             if (join.Hint != JoinHint.Loop && !hasEquality)
             {
-                _logger.WriteLine($"[yellow]WARNING: {join.Hint} JOIN requested but no equality condition found. Falling back to LOOP JOIN.[/]");
+                _logger.WriteLine($"WARNING: {join.Hint} JOIN requested but no equality condition found. Falling back to LOOP JOIN.", ConsoleColor.Yellow);
                 return JoinHint.Loop;
             }
             return join.Hint;
@@ -331,9 +338,7 @@ public class JoinEngine
     {
         var joinBatches = _context.ResolveAndApplyOperators(join.Table);
         string joinName = join.Table.Alias ?? join.Table.TableName;
-        TableSchema? sourceSchema = null;
-        TableSchema? joinSchema = null;
-        int[] keptIndices = Array.Empty<int>();
+        var layout = new QualifiedRowLayout(joinName, requiredColumns);
 
         await foreach (var jb in joinBatches)
         {
@@ -343,45 +348,10 @@ public class JoinEngine
 
             foreach (var jr in jb.Rows)
             {
-                if (jr.Schema != null && !jr.HasDynamicColumns)
+                if (layout.TryQualify(jr) is { } qualified)
                 {
-                    // Build schema once per join: bare names are canonical, qualified names are
-                    // aliases pointing to the same slot. Prune columns not referenced by the query
-                    // so ExternalJoinEngine never spills or packs unused right-side columns.
-                    if (!ReferenceEquals(jr.Schema, sourceSchema) || joinSchema == null)
-                    {
-                        var kept = new List<int>(jr.Schema.ColumnCount);
-                        var names = new List<string>(jr.Schema.ColumnCount);
-                        for (int i = 0; i < jr.Schema.ColumnCount; i++)
-                        {
-                            var name = jr.Schema.GetName(i);
-                            if (requiredColumns != null && !QualifiedRowLayout.IsColumnOrAliasRequired(jr.Schema, i, name, requiredColumns))
-                                continue;
-                            kept.Add(i);
-                            names.Add(name);
-                        }
-                        if (kept.Count == 0 && jr.Schema.ColumnCount > 0)
-                        {
-                            kept.Add(0);
-                            names.Add(jr.Schema.GetName(0));
-                        }
-
-                        var built = new TableSchema(names);
-                        jr.Schema.CopyAliasesTo(built);
-                        for (int outIdx = 0; outIdx < names.Count; outIdx++)
-                        {
-                            if (!names[outIdx].Contains('.'))
-                                built.AddAlias($"{joinName}.{names[outIdx]}", outIdx);
-                        }
-                        sourceSchema = jr.Schema;
-                        joinSchema = built;
-                        keptIndices = kept.ToArray();
-                    }
-
-                    var vals = new object?[keptIndices.Length];
-                    for (int i = 0; i < keptIndices.Length; i++)
-                        vals[i] = jr[keptIndices[i]];
-                    yield return new Row(joinSchema, vals);
+                    qualified.MayLackColumns = jr.MayLackColumns;
+                    yield return qualified;
                 }
                 else
                 {
@@ -650,6 +620,7 @@ public class JoinEngine
     {
         var cols = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        List<(string Alias, int Index)>? rightAliases = null;
         leftSample.ForEachColumn((k, _) => { if (seen.Add(k)) cols.Add(k); });
         rightSample.ForEachColumn((k, _) =>
         {
@@ -659,10 +630,24 @@ public class JoinEngine
             }
             else if (rightSample.Schema != null)
             {
-                // Bare name conflicts with the left. Add the right's qualified aliases as
-                // separate canonical slots so both sides' values remain independently addressable.
+                // All qualified spellings of a conflicting right column share one value.
+                // A bare synonym (such as Name) must never overwrite a left column.
+                int slot = -1;
                 foreach (var alias in rightSample.Schema.EnumerateAliasesOf(k))
-                    if (seen.Add(alias)) cols.Add(alias);
+                {
+                    if (!alias.Contains('.') || !seen.Add(alias)) continue;
+                    if (slot < 0)
+                    {
+                        slot = cols.Count;
+                        cols.Add(alias);
+                    }
+                    else (rightAliases ??= []).Add((alias, slot));
+                }
+                if (slot >= 0)
+                {
+                    foreach (var alias in rightSample.Schema.EnumerateAliasesOf(k))
+                        if (!alias.Contains('.')) (rightAliases ??= []).Add((alias, slot));
+                }
             }
         });
         if (cols.Count == 0) return null;
@@ -671,8 +656,8 @@ public class JoinEngine
         // Propagate qualified-name aliases from both sides so lookups like t6.d6
         // resolve correctly in the combined row even when the canonical name is the bare d6.
         leftSample.Schema?.CopyAliasesTo(schema);
-        // Right's CopyAliasesTo: for any alias whose canonical was already in the left and
-        // whose qualified name is now a separate canonical slot, TryAdd is a no-op (correct).
+        if (rightAliases != null)
+            foreach (var (alias, index) in rightAliases) schema.AddAlias(alias, index);
         rightSample.Schema?.CopyAliasesTo(schema);
         return schema;
     }
@@ -693,7 +678,7 @@ public class JoinEngine
     /// name kept as a schema alias (SP07) was dropped and the other side's bare column of the same
     /// name took its place (<c>d.name</c> was unknown after <c>CROSS JOIN LATERAL (...) e</c>).
     /// </summary>
-    private static Row QualifyForApply(Row row, string? alias)
+    internal static Row QualifyForApply(Row row, string? alias)
     {
         var qualified = new Row
         {
@@ -732,7 +717,7 @@ public class JoinEngine
                 {
                     int leftSlot = schema.GetIndex(k);
                     string? rightSlot = right.Schema.EnumerateAliasesOf(k)
-                        .FirstOrDefault(a => schema.GetIndex(a) != leftSlot && schema.GetIndex(a) >= 0);
+                        .FirstOrDefault(a => a.Contains('.') && schema.GetIndex(a) != leftSlot && schema.GetIndex(a) >= 0);
                     if (rightSlot != null)
                     { combined[rightSlot] = v; return; }
                 }
@@ -788,7 +773,9 @@ public class JoinEngine
     private async Task DeclareEmptyRightAsync(JoinClause join, OuterJoinShape shape, IDataSource rightSource)
     {
         var table = join.Table;
-        if (shape.RightKnown || !IsLeftOuter(join.JoinType)) return;
+        // An empty derived batch can carry just the first input's schema. Expand
+        // the projection across all inputs before null-extending a joined star.
+        if (!IsLeftOuter(join.JoinType) || (shape.RightKnown && table.Subquery is null)) return;
 
         if (table.FunctionCall != null && table.TableOperators.Count == 0)
         {
@@ -916,7 +903,8 @@ public class JoinEngine
         var values = new object?[keys.Count];
         for (int i = 0; i < keys.Count; i++)
         {
-            values[i] = row[keys[i]];
+            // A 0–24 h TIME keys as that time on the statement's date, as the comparator places it.
+            values[i] = ETL_SQL.Core.Data.StatementDate.ForJoinKey(row[keys[i]]);
         }
         return CompoundKey.CreateJoinKey(_context.CaseSensitiveComparison, values);
     }

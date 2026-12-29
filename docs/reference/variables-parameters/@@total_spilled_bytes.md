@@ -16,7 +16,7 @@ END;
 
 High spill volumes slow execution significantly. To reduce them:
 - Pre-filter the result set before sorting or joining.
-- Raise spill thresholds in appsettings.json (Engine.SortSpillThreshold, Engine.JoinSpillThreshold).
+- Raise spill thresholds in appsettings.json (Engine:ExternalSortChunkSize, Engine:JoinSpillThreshold).
 - Add intermediate INTO #temp steps to reduce sort/join input size.
 
 References:

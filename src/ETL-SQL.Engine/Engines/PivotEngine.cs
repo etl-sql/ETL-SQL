@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Engines;
@@ -113,7 +114,7 @@ public class PivotEngine
         var unpivotCols = ResolveUnpivotColumns(rows[0], unpivot);
         var resultRows = new List<Row>();
         var allCols = rows[0].Columns.Keys.ToList();
-        var colsToKeep = allCols.Where(c => !unpivotCols.Any(uc => IsMatch(c, uc))).ToList();
+        var colsToKeep = KeptColumns(allCols, unpivotCols);
 
         foreach (var row in rows)
         {
@@ -133,6 +134,16 @@ public class PivotEngine
         }
 
         return resultRows;
+    }
+
+    /// <summary>
+    /// The columns that UNPIVOT leaves as they are. A row can also hold each column under its table name (<c>t.id</c>),
+    /// which <c>SELECT *</c> returned as one more column (#369).
+    /// </summary>
+    private List<string> KeptColumns(List<string> columns, List<string> unpivoted)
+    {
+        var plain = columns.Where(c => !c.Contains('.')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return columns.Where(c => !unpivoted.Any(u => IsMatch(c, u)) && (!c.Contains('.') || !plain.Contains(c.Split('.').Last()))).ToList();
     }
 
     /// <summary>
@@ -260,7 +271,7 @@ public class PivotEngine
             if (x == null && y == null) continue;
             if (x == null) return -1;
             if (y == null) return 1;
-            int cmp = decimal.TryParse(x.ToString(), out var dx) && decimal.TryParse(y.ToString(), out var dy)
+            int cmp = NumberText.TryToDecimal(x, out var dx) && NumberText.TryToDecimal(y, out var dy)
                 ? dx.CompareTo(dy)
                 : string.Compare(x.ToString(), y.ToString(), StringComparison.Ordinal);
             if (cmp != 0) return cmp;
@@ -306,7 +317,7 @@ public class PivotEngine
             yield break;
         }
 
-        _logger.WriteLine($"[yellow]HYPER-SCALE: PIVOT input exceeded {threshold:N0} rows. Switching to spill-backed filtered aggregation.[/]");
+        _logger.WriteLine($"HYPER-SCALE: PIVOT input exceeded {threshold:N0} rows. Switching to spill-backed filtered aggregation.", ConsoleColor.Yellow);
         var groupingCols = GetGroupingColumns(buffered[0], pivot);
         var groupBy = groupingCols.Select(c => (Expression)new IdentifierExpression(c)).ToList();
         var finalColumns = groupingCols
@@ -361,7 +372,7 @@ public class PivotEngine
         var first = enumerator.Current;
         var unpivotCols = ResolveUnpivotColumns(first, unpivot);
         var allCols = first.Columns.Keys.ToList();
-        var colsToKeep = allCols.Where(c => !unpivotCols.Any(uc => IsMatch(c, uc))).ToList();
+        var colsToKeep = KeptColumns(allCols, unpivotCols);
 
         foreach (var row in UnpivotRow(first, colsToKeep, unpivotCols, unpivot))
             yield return row;

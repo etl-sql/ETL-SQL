@@ -54,9 +54,10 @@ public class FormatterOptions
                 currentDir = Path.GetDirectoryName(currentDir);
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
-            // Fallback to null
+            // An unreadable or malformed workspace config falls back to the next source.
+            return null;
         }
         return null;
     }
@@ -89,9 +90,10 @@ public class FormatterOptions
                 }
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
-            // Fallback to defaults
+            // An unreadable or malformed config file leaves the default formatting.
+            return options;
         }
 
         return options;

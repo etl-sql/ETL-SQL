@@ -33,6 +33,7 @@ SELECT DATEADD(DAY, -30, GETDATE()) AS one_month_ago;
 ```
 
 ```sql
+CREATE TABLE #log (created_at DATETIME);
 INSERT INTO #log (created_at) VALUES (GETDATE());
 ```
 

@@ -1,12 +1,62 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import { describe, it, expect } from 'vitest';
 import {
     analyzeSavePolicy,
     extractLiteralUsePassword,
     getSealPasswordRequirement,
+    hasUnsealedProtectedDeclaration,
     hasUsePasswordPrompt,
     requiresRunPasswordPrompt,
     stripSqlComments
 } from '../savePolicy';
+
+interface ProtectedDeclarationCase { name: string; text: string; requiresPassword: boolean }
+
+// The engine test ProtectedDeclarationSaveCaseTests reads the same cases.
+const protectedDeclarationCases: ProtectedDeclarationCase[] = JSON.parse(fs.readFileSync(
+    path.resolve(__dirname, '../../../../tests/fixtures/protected-declaration-save-cases.json'), 'utf8')).cases;
+
+// The engine test ConnectionCredentialSaveCaseTests reads the same cases.
+const connectionCredentialCases: ProtectedDeclarationCase[] = JSON.parse(fs.readFileSync(
+    path.resolve(__dirname, '../../../../tests/fixtures/connection-credential-save-cases.json'), 'utf8')).cases;
+
+describe('savePolicy protected declarations (PV01)', () => {
+    it.each(protectedDeclarationCases)('$name', ({ text, requiresPassword }) => {
+        expect(getSealPasswordRequirement(text).needsPassword).toBe(requiresPassword);
+        if (requiresPassword) {
+            expect(analyzeSavePolicy(text)).toMatchObject({ action: 'auto-seal', needsPassword: true });
+        }
+    });
+
+    it('seals a script that holds only a protected declaration', () => {
+        // Before PV01's correction this returned { action: 'none' } and VS Code saved the plaintext.
+        expect(hasUnsealedProtectedDeclaration("DECLARE @tok ENCRYPTED = 'synthetic-vsc-01';")).toBe(true);
+        expect(analyzeSavePolicy("DECLARE @tok ENCRYPTED = 'synthetic-vsc-01';")).toEqual({
+            action: 'auto-seal',
+            needsPassword: true,
+            literalUsePassword: undefined
+        });
+    });
+
+    it('uses a literal USE PASSWORD to seal a protected declaration without prompting', () => {
+        const sql = "USE PASSWORD = 'synthetic-pass';\nDECLARE @tok SECRET = 'synthetic-vsc-13';";
+        expect(getSealPasswordRequirement(sql)).toEqual({ needsPassword: true, literalUsePassword: 'synthetic-pass' });
+    });
+
+    it('asks for a run password when a value is sealed with a lower-case prefix', () => {
+        expect(requiresRunPasswordPrompt("DECLARE @tok ENCRYPTED = 'enc:AQIDBAUGBwg=';")).toBe(true);
+    });
+});
+
+describe('savePolicy connection credentials (PV04)', () => {
+    it.each(connectionCredentialCases)('$name', ({ text, requiresPassword }) => {
+        expect(getSealPasswordRequirement(text).needsPassword).toBe(requiresPassword);
+        if (requiresPassword) {
+            expect(analyzeSavePolicy(text)).toMatchObject({ action: 'auto-seal', needsPassword: true });
+        }
+    });
+});
 
 describe('savePolicy', () => {
     it('ignores commented-out directives and secrets', () => {

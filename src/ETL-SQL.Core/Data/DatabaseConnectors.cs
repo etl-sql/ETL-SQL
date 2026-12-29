@@ -160,6 +160,12 @@ public interface IConnector
     bool IsDataWarehouse => false;
 
     /// <summary>
+    /// #343: how connections of this type replace and change data, for the options given in CREATE CONNECTION. The editor
+    /// calls it without connecting, and an option may be missing when the script computes its value.
+    /// </summary>
+    WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.Undeclared;
+
+    /// <summary>
     /// Returns a catalog metadata provider for the given connection string, or <c>null</c> if
     /// the connector does not support catalog metadata import.
     /// Enabled when <c>Lineage:ImportCatalogMetadata = true</c> in appsettings.

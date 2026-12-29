@@ -62,6 +62,15 @@ namespace ETL_SQL.Tests.Analysis
             // Connections
             new object[] { "CREATE CONNECTION src AS MSSQL (PASSWORD = 'abc');" },
             new object[] { "CREATE CONNECTION f AS FLATFILE (PATH = 'C:\\data.csv', COMPRESS = ON);" },
+            // Native capture lists, capture variables, and dynamic SQL text after INTO
+            new object[] { "EXECUTE src INTO #a, _, #b BEGIN SELECT 1; SELECT 2; SELECT 3; END;" },
+            new object[] { "EXECUTE src INTO #a, _ (@wm, @n) WITH (@id) BEGIN SELECT 1; SELECT 2, 3; END;" },
+            new object[] { "EXEC ('SELECT 1; SELECT 2') AT src INTO #a, #b (@n);" },
+            new object[] { "EXECUTE src.dbo.GetRows INTO _ (@wm, @n);" },
+            new object[] { "EXECUTE src INTO #a (@query);" },
+            new object[] { "EXECUTE src INTO #a (CONCAT('SELECT ', @n));" },
+            new object[] { "EXECUTE src INTO #a (@n) (CONCAT('SELECT ', CONCAT('1', '2')));" },
+            new object[] { "EXECUTE src INTO #a (@n) OPTION (RETRY = 1) BEGIN SELECT 1; END;" },
             // File operations
             new object[] { "COMPRESS FILE 'C:\\raw.csv' TO 'C:\\raw.zip' WITH (OVERWRITE = ON);" },
             new object[] { "ENCRYPT FILE 'C:\\raw.csv' TO 'C:\\raw.pgp' PASSWORD 'Secret123';" },
@@ -79,6 +88,13 @@ namespace ETL_SQL.Tests.Analysis
             new object[] { "WHILE @x < 10 BEGIN SET @x = @x + 1; END;" },
             new object[] { "DECLARE @x INT;" },
             new object[] { "SET @x = 5;" },
+            // Native blocks with OPTION (TODO NT02/NT03): the state tree had no OPTION, so the
+            // EXEC ... AT form linted as a syntax error and EXECUTE only passed through the
+            // permissive tail after WITH (...).
+            new object[] { "EXEC ('CALL rebuild()') AT dw OPTION (TIMEOUT_SECONDS = 600, RETRY = 1);" },
+            new object[] { "EXEC ('SELECT 1') AT dw INTO #t OPTION (RETRY = 2);" },
+            new object[] { "EXECUTE dw OPTION (TIMEOUT_SECONDS = 30) BEGIN SELECT 1; END" },
+            new object[] { "EXECUTE dw INTO #t OPTION (TIMEOUT_SECONDS = @t) BEGIN SELECT 1; END" },
         };
 
         // Statements the parser rejects at a token the state tree models: the state transitions

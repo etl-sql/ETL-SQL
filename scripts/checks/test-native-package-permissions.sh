@@ -44,6 +44,44 @@ grep -F 'dpkg-deb is required' missing-tool.log
 mkdir caller
 (cd caller; bash -euo pipefail "$FIXTURE/scripts/build-linux-packages.sh" 0.22.0 "$FIXTURE/payload")
 PACKAGE=etl-sql_0.22.0_amd64.deb
+# Exercise only the service-stop boundary with a fake systemctl and no installed paths.
+dpkg-deb --control "$PACKAGE" control
+bash -n control/preinst
+sed -e 's|/run/systemd/system|./fake-systemd|g' -e 's|/usr/lib/etl-sql/bin/appsettings.json|./no-settings|g' \
+    -e 's|/var/lib/etl-sql-upgrade|./saved|g' control/preinst > test-preinst
+mkdir fake-systemd fake-bin
+cat > fake-bin/systemctl <<'FAKE'
+#!/bin/bash
+case "$1" in
+    is-active) [[ "$3" != "${MISSING:-}" && "$3" != "${INACTIVE:-}" ]] ;;
+    stop)
+        echo "$*" >> calls
+        if [[ "$2" == "${MISSING:-}" ]]; then exit 5; fi
+        if [[ "$2" == "${FAIL:-}" ]]; then exit 1; fi
+        ;;
+    start) echo "$*" >> calls ;;
+    *) exit 90 ;;
+esac
+FAKE
+chmod +x fake-bin/systemctl
+portal=etl-sql-portal.service
+orch=etl-sql-orchestrator.service
+run_preinst() { PATH="$PWD/fake-bin:$PATH" bash test-preinst "$@"; }
+run_preinst install
+test ! -e calls
+for missing in '' "$portal" "$orch"; do
+    : > calls
+    MISSING="$missing" run_preinst upgrade 0.21.0
+    test "$(cat calls)" = "$(printf 'stop %s\n' "$portal" "$orch")"
+done
+: > calls
+if FAIL="$orch" run_preinst upgrade 0.21.0; then exit 1; fi
+test "$(cat calls)" = "$(printf 'stop %s\nstop %s\nstart %s\nstart %s\n' "$portal" "$orch" "$portal" "$orch")"
+for state in MISSING INACTIVE; do
+    : > calls
+    if env PATH="$PWD/fake-bin:$PATH" "$state=$portal" FAIL="$orch" bash test-preinst upgrade 0.21.0; then exit 1; fi
+    test "$(cat calls)" = "$(printf 'stop %s\nstop %s\nstart %s\n' "$portal" "$orch" "$orch")"
+done
 dpkg-deb --contents "$PACKAGE" > contents.txt
 awk '
     $NF ~ /^\.\/usr\/lib\/etl-sql\/bin\// && substr($1,1,1) == "-" &&

@@ -26,8 +26,8 @@ public class KillJobStatementHandler : IStatementHandler
     {
         var stmt = (KillJobStatement)statement;
 
-        var jobIdObj = await context.EvaluationContext.EvaluateValue(stmt.JobIdExpr, new Row());
-        if (jobIdObj == null || !long.TryParse(jobIdObj.ToString(), out long historyId))
+        var jobIdObj = await context.EvaluationContext.EvaluateOperand(stmt.JobIdExpr, new Row());
+        if (!NumberText.TryToWhole(jobIdObj, out long historyId))
         {
             throw new ExecutionException($"KILL JOB requires a valid numeric HistoryId. Got: {jobIdObj ?? "NULL"}");
         }
@@ -44,6 +44,12 @@ public class KillJobStatementHandler : IStatementHandler
                     OrchestratorObjectPermission.Manage, job.CreatedBy);
                 killedJobName = job.Name;
             }
+        }
+
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would kill run {historyId}{(killedJobName is null ? "" : $" of job '{killedJobName}'")}.", ConsoleColor.Yellow);
+            return;
         }
 
         _logger.Info("Attempting to kill job with HistoryId: {HistoryId}", historyId);

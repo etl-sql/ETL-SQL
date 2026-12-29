@@ -94,12 +94,7 @@ public class ExternalWindowEngine
             _context.SessionId ?? "DEFAULT",
             effectiveCancellationToken,
             owner: this);
-        var allWindowCalls = stmt.Columns
-            .Where(c => WindowEngine.ContainsWindowFunction(c.Expression))
-            .SelectMany(c => WindowEngine.CollectWindowCalls(c.Expression))
-            .GroupBy(f => f.ToSql().ToUpperInvariant())
-            .Select(g => g.First())
-            .ToList();
+        var allWindowCalls = WindowEngine.CallsOf(stmt);
         if (allWindowCalls.Count == 0)
         {
             await foreach (var row in inputStream.WithCancellation(effectiveCancellationToken)) yield return row;
@@ -108,7 +103,7 @@ public class ExternalWindowEngine
 
         var groups = BuildWindowGroups(allWindowCalls);
 
-        _logger.WriteLine($"[yellow]HYPER-SCALE: Processing {allWindowCalls.Count} window functions across {groups.Count} signature groups.[/]");
+        _logger.WriteLine($"HYPER-SCALE: Processing {allWindowCalls.Count} window functions across {groups.Count} signature groups.", ConsoleColor.Yellow);
         _context.Telemetry.PartitionsCount = groups.Count;
         PlanDecisionRecorder.Record(_context, "external-window", "ExternalWindow",
             PlanDecisionOutcome.Accepted, PlanDecisionReasonCodes.SemanticGuard,
@@ -172,7 +167,7 @@ public class ExternalWindowEngine
         long? knownRowCount,
         long? knownInputBytes)
     {
-        _logger.WriteLine($"[blue]   - Group: {group.Columns.Count} cols, PARTITION BY ({(group.Signature.PartitionBy?.Count ?? 0)} expressions)[/]");
+        _logger.WriteLine($"   - Group: {group.Columns.Count} cols, PARTITION BY ({(group.Signature.PartitionBy?.Count ?? 0)} expressions)", ConsoleColor.Blue);
 
         // Unpartitioned deep-spill windows (e.g. ROW_NUMBER() OVER (ORDER BY val)) stream
         // directly into the single-pass sort/window pipeline without first spilling the whole
@@ -203,7 +198,7 @@ public class ExternalWindowEngine
 
                 if (useDeepSpill && IsOrderedPartitionValueReplayCompatible(group))
                 {
-                    _logger.WriteLine($"[magenta]     * ORDERED-VALUE-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via sorted value replay.[/]");
+                    _logger.WriteLine($"     * ORDERED-VALUE-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via sorted value replay.", ConsoleColor.Magenta);
                     await foreach (var row in ProcessBucketOrderedValueReplay(info.Name, group))
                     {
                         yield return row;
@@ -211,7 +206,7 @@ public class ExternalWindowEngine
                 }
                 else if (useDeepSpill && IsDistributionReplayCompatible(group))
                 {
-                    _logger.WriteLine($"[magenta]     * DISTRIBUTION-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via sorted cardinality replay.[/]");
+                    _logger.WriteLine($"     * DISTRIBUTION-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via sorted cardinality replay.", ConsoleColor.Magenta);
                     await foreach (var row in ProcessBucketDistributionReplay(info.Name, group))
                     {
                         yield return row;
@@ -219,7 +214,7 @@ public class ExternalWindowEngine
                 }
                 else if (useDeepSpill && IsLeadSpillCompatible(group))
                 {
-                    _logger.WriteLine($"[magenta]     * LEAD-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via bounded lookahead.[/]");
+                    _logger.WriteLine($"     * LEAD-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via bounded lookahead.", ConsoleColor.Magenta);
                     await foreach (var row in ProcessBucketLeadSpill(info.Name, group))
                     {
                         yield return row;
@@ -227,7 +222,7 @@ public class ExternalWindowEngine
                 }
                 else if (useDeepSpill && IsDeepSpillCompatible(group))
                 {
-                    _logger.WriteLine($"[magenta]     * DEEP-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via streaming.[/]");
+                    _logger.WriteLine($"     * DEEP-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via streaming.", ConsoleColor.Magenta);
                     await foreach (var row in ProcessBucketDeepSpill(info.Name, group, stmt))
                     {
                         yield return row;
@@ -235,7 +230,7 @@ public class ExternalWindowEngine
                 }
                 else if (useDeepSpill && IsPartitionReplayCompatible(group))
                 {
-                    _logger.WriteLine($"[magenta]     * PARTITION-REPLAY-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via two-pass streaming state.[/]");
+                    _logger.WriteLine($"     * PARTITION-REPLAY-SPILL: Partition has {info.RowCount:N0} rows (threshold: {_context.WindowSpillThreshold:N0}). Processing via two-pass streaming state.", ConsoleColor.Magenta);
                     await foreach (var row in ProcessBucketPartitionReplaySpill(info.Name, group))
                     {
                         yield return row;
@@ -391,6 +386,7 @@ public class ExternalWindowEngine
             && group.Columns.All(c =>
                 c.Expression is FunctionCallExpression f
                 && f.FunctionName.Equals("LEAD", StringComparison.OrdinalIgnoreCase)
+                && !f.IgnoreNulls
                 && f.Arguments.Count is >= 1 and <= 3
                 && TryGetOffset(f, out _));
     }
@@ -417,6 +413,7 @@ public class ExternalWindowEngine
             && group.Columns.All(c =>
                 c.Expression is FunctionCallExpression f
                 && f.FunctionName.ToUpperInvariant() is "FIRST_VALUE" or "LAST_VALUE"
+                && !f.IgnoreNulls
                 && f.Arguments.Count == 1
                 && f.Filter == null
                 && IsDefaultRunningFrame(f.Window?.Frame));
@@ -438,6 +435,7 @@ public class ExternalWindowEngine
         {
             "FIRST_VALUE" => f.Arguments.Count == 1
                 && f.Filter == null
+                && (!f.IgnoreNulls || f.Window?.OrderBy is { Count: > 0 })
                 && (IsDefaultRunningFrame(f.Window?.Frame) || IsCumulativeRowsFrame(f.Window?.Frame)),
             "LAST_VALUE" => f.Arguments.Count == 1
                 && f.Filter == null
@@ -445,6 +443,7 @@ public class ExternalWindowEngine
                 && (IsDefaultRunningFrame(f.Window?.Frame) || IsCumulativeRowsFrame(f.Window?.Frame)),
             "LAG" => f.Arguments.Count is >= 1 and <= 3 && TryGetLagOffset(f, out _),
             "NTH_VALUE" => IsCumulativeRowsFrame(f.Window?.Frame)
+                && !f.IgnoreNulls
                 && f.Arguments.Count == 2
                 && TryGetPositiveLiteral(f.Arguments[1], out _),
             _ => false
@@ -556,7 +555,7 @@ public class ExternalWindowEngine
             {
                 "COUNT" => f.Arguments.Count <= 1,
                 "SUM" or "AVG" or "MIN" or "MAX" => f.Arguments.Count == 1,
-                "FIRST_VALUE" or "LAST_VALUE" => f.Arguments.Count == 1 && f.Filter == null,
+                "FIRST_VALUE" or "LAST_VALUE" => f.Arguments.Count == 1 && f.Filter == null && !f.IgnoreNulls,
                 _ => false
             };
         });
@@ -578,7 +577,7 @@ public class ExternalWindowEngine
 
         await foreach (var row in ReadPartitionStream(name))
         {
-            var key = await PartitionKeyTextAsync(row, group);
+            var key = await PartitionReplayKeyAsync(row, group);
             if (!results.TryGetValue(key, out var values))
             {
                 // The replay pass saw a partition the scan pass did not. That can only mean the two
@@ -594,32 +593,41 @@ public class ExternalWindowEngine
         }
     }
 
-    /// <summary>
-    /// The partition key rendered as text, so the scan and replay passes agree even when one reads a
-    /// value from a column batch and the other from a materialized row: the same column can come
-    /// back as <c>long</c> one way and <c>int</c> the other, and boxed equality would then place the
-    /// same partition under two keys.
-    /// </summary>
-    private async Task<string> PartitionKeyTextAsync(Row row, WindowGroup group)
-    {
-        if (group.Signature.PartitionBy is not { Count: > 0 } partitionBy) return string.Empty;
+    private static readonly CompoundKey EmptyPartitionReplayKey = new(Array.Empty<object?>());
 
-        var builder = new System.Text.StringBuilder();
+    private async Task<CompoundKey> PartitionReplayKeyAsync(Row row, WindowGroup group)
+    {
+        if (group.Signature.PartitionBy is not { Count: > 0 } partitionBy) return EmptyPartitionReplayKey;
+
+        var values = new object?[partitionBy.Count];
         for (var i = 0; i < partitionBy.Count; i++)
-        {
-            if (i > 0) builder.Append('\u001F');
-            builder.Append(RenderPartitionKeyPart(await _context.EvaluateValue(partitionBy[i], row)));
-        }
-        return builder.ToString();
+            values[i] = NormalizePartitionReplayKeyPart(await _context.EvaluateValue(partitionBy[i], row));
+        return CompoundKey.CreateJoinKey(_context.CaseSensitiveComparison, values);
     }
 
-    private static string RenderPartitionKeyPart(object? value) => value switch
+    private static object? NormalizePartitionReplayKeyPart(object? value) => value switch
     {
-        null or DBNull => "\u0000",
-        string text => text,
-        IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
-        _ => value.ToString() ?? string.Empty
+        null or DBNull => null,
+        byte[] bytes => new BinaryPartitionKey(bytes),
+        _ => value
     };
+
+    private sealed class BinaryPartitionKey(byte[] bytes) : IEquatable<BinaryPartitionKey>
+    {
+        private readonly byte[] _bytes = bytes;
+
+        public bool Equals(BinaryPartitionKey? other) =>
+            other is not null && _bytes.AsSpan().SequenceEqual(other._bytes);
+
+        public override bool Equals(object? obj) => obj is BinaryPartitionKey other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.AddBytes(_bytes);
+            return hash.ToHashCode();
+        }
+    }
 
     /// <summary>
     /// Columnar fast path for the scan pass, folding one accumulator set per partition key.
@@ -627,7 +635,7 @@ public class ExternalWindowEngine
     /// function's argument cannot be read from a batch, or when a partition expression is not a
     /// plain column this batch carries, since the key cannot be built by ordinal then.
     /// </summary>
-    private async Task<Dictionary<string, Dictionary<string, object?>>?> TryScanPartitionReplayBatches(
+    private async Task<Dictionary<CompoundKey, Dictionary<string, object?>>?> TryScanPartitionReplayBatches(
         string name,
         WindowGroup group)
     {
@@ -649,7 +657,7 @@ public class ExternalWindowEngine
                 || function.FunctionName.Equals("LAST_VALUE", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        var states = new Dictionary<string, PartitionReplayState>(StringComparer.Ordinal);
+        var states = new Dictionary<CompoundKey, PartitionReplayState>();
         long scannedRows = 0;
 
         await using var reader = await _context.SpillStore.CreateReaderAsync(name);
@@ -659,6 +667,8 @@ public class ExternalWindowEngine
         {
             using (batch)
             {
+                var plan = RowPacker.BatchColumnPlan.For(batch);
+
                 int? Ordinal(FunctionCallExpression function)
                 {
                     if (!TryGetBatchArgument(function, out var argument) || argument == null) return null;
@@ -678,7 +688,7 @@ public class ExternalWindowEngine
 
                 for (var rowIndex = 0; rowIndex < batch.RowCount; rowIndex++)
                 {
-                    var key = BatchPartitionKeyText(batch, partitionOrdinals, rowIndex);
+                    var key = BatchPartitionReplayKey(batch, plan, partitionOrdinals, rowIndex, _context.CaseSensitiveComparison);
                     if (!states.TryGetValue(key, out var state))
                         states[key] = state = new PartitionReplayState(aggregateFunctions.Count);
 
@@ -686,7 +696,7 @@ public class ExternalWindowEngine
                     {
                         var function = aggregateFunctions[i];
                         var value = aggregateOrdinals[i] is { } ordinal
-                            ? RowPacker.ReadBatchValue(batch, ordinal, rowIndex)
+                            ? RowPacker.ReadBatchScalar(plan, ordinal, rowIndex)
                             : null;
                         state.Accumulators[i].Add(function.FunctionName, value, _context, IsCountStar(function));
                     }
@@ -695,7 +705,7 @@ public class ExternalWindowEngine
                     {
                         var function = valueFunctions[i];
                         var resultKey = WindowResultKey(function);
-                        var value = RowPacker.ReadBatchValue(batch, valueOrdinals[i], rowIndex);
+                        var value = RowPacker.ReadBatchScalar(plan, valueOrdinals[i], rowIndex);
                         if (function.FunctionName.Equals("LAST_VALUE", StringComparison.OrdinalIgnoreCase)
                             || !state.Values.ContainsKey(resultKey))
                             state.Values[resultKey] = value;
@@ -709,16 +719,18 @@ public class ExternalWindowEngine
         return Materialize(states, aggregateFunctions);
     }
 
-    private static string BatchPartitionKeyText(ColumnBatch batch, int[] ordinals, int rowIndex)
+    private static CompoundKey BatchPartitionReplayKey(
+        ColumnBatch batch,
+        RowPacker.BatchColumnPlan plan,
+        int[] ordinals,
+        int rowIndex,
+        bool caseSensitive)
     {
-        if (ordinals.Length == 0) return string.Empty;
-        var builder = new System.Text.StringBuilder();
+        if (ordinals.Length == 0) return EmptyPartitionReplayKey;
+        var values = new object?[ordinals.Length];
         for (var i = 0; i < ordinals.Length; i++)
-        {
-            if (i > 0) builder.Append('\u001F');
-            builder.Append(RenderPartitionKeyPart(RowPacker.ReadBatchValue(batch, ordinals[i], rowIndex)));
-        }
-        return builder.ToString();
+            values[i] = NormalizePartitionReplayKeyPart(RowPacker.ReadBatchScalar(plan, ordinals[i], rowIndex));
+        return CompoundKey.CreateJoinKey(caseSensitive, values);
     }
 
     private static bool TryGetBatchArgument(FunctionCallExpression function, out string? argument)
@@ -732,17 +744,17 @@ public class ExternalWindowEngine
     }
 
     /// <summary>Row-based scan pass; the fallback whenever the columnar one cannot apply.</summary>
-    private async Task<Dictionary<string, Dictionary<string, object?>>> ScanPartitionReplayRows(
+    private async Task<Dictionary<CompoundKey, Dictionary<string, object?>>> ScanPartitionReplayRows(
         string name,
         WindowGroup group)
     {
         var functions = group.Columns.Select(column => (FunctionCallExpression)column.Expression).ToList();
         var aggregateFunctions = functions.Where(IsPartitionAggregate).ToList();
-        var states = new Dictionary<string, PartitionReplayState>(StringComparer.Ordinal);
+        var states = new Dictionary<CompoundKey, PartitionReplayState>();
 
         await foreach (var row in ReadPartitionStream(name))
         {
-            var key = await PartitionKeyTextAsync(row, group);
+            var key = await PartitionReplayKeyAsync(row, group);
             if (!states.TryGetValue(key, out var state))
                 states[key] = state = new PartitionReplayState(aggregateFunctions.Count);
 
@@ -781,11 +793,11 @@ public class ExternalWindowEngine
         return Materialize(states, aggregateFunctions);
     }
 
-    private static Dictionary<string, Dictionary<string, object?>> Materialize(
-        Dictionary<string, PartitionReplayState> states,
+    private static Dictionary<CompoundKey, Dictionary<string, object?>> Materialize(
+        Dictionary<CompoundKey, PartitionReplayState> states,
         List<FunctionCallExpression> aggregateFunctions)
     {
-        var results = new Dictionary<string, Dictionary<string, object?>>(StringComparer.Ordinal);
+        var results = new Dictionary<CompoundKey, Dictionary<string, object?>>();
         foreach (var (key, state) in states)
         {
             for (var i = 0; i < aggregateFunctions.Count; i++)
@@ -833,9 +845,9 @@ public class ExternalWindowEngine
         private long _count;
         private long _nonNullCount;
         private decimal _sum;
+        private bool _isFloat;
         private object? _min;
         private object? _max;
-        private bool _allIntegers = true;
 
         public void Add(string functionName, object? value, IExecutionContext context, bool countStar)
         {
@@ -854,8 +866,8 @@ public class ExternalWindowEngine
             {
                 case "SUM":
                 case "AVG":
-                    _sum += Convert.ToDecimal(value);
-                    _allIntegers &= IsIntegerValue(value);
+                    _sum += NumericResult.Operand(value);
+                    _isFloat |= NumericResult.IsFloat(value);
                     break;
                 case "MIN":
                     if (_min == null || context.CompareConstants(value, _min) < 0)
@@ -873,7 +885,7 @@ public class ExternalWindowEngine
             return functionName.ToUpperInvariant() switch
             {
                 "COUNT" => (decimal)_count,
-                "SUM" => _nonNullCount == 0 ? null : _sum,
+                "SUM" => _nonNullCount == 0 ? null : NumericResult.Of(_sum, _isFloat),
                 "AVG" => GetAverage(),
                 "MIN" => _min,
                 "MAX" => _max,
@@ -884,14 +896,7 @@ public class ExternalWindowEngine
         private object? GetAverage()
         {
             if (_nonNullCount == 0) return null;
-            var avg = _sum / _nonNullCount;
-            return _allIntegers ? Math.Truncate(avg) : avg;
-        }
-
-        public static bool IsIntegerValue(object value)
-        {
-            return value is sbyte or byte or short or ushort or int or uint or long or ulong
-                or System.Numerics.BigInteger;
+            return NumericResult.Average(_sum, _nonNullCount, _isFloat);
         }
     }
 
@@ -903,8 +908,8 @@ public class ExternalWindowEngine
         private long _sequence;
         private long _count;
         private long _nonNullCount;
-        private long _nonIntegerCount;
         private decimal _sum;
+        private bool _isFloat;
 
         public void Add(string functionName, object? value, bool included, bool countStar, int windowSize, IExecutionContext context)
         {
@@ -942,7 +947,7 @@ public class ExternalWindowEngine
             return functionName.ToUpperInvariant() switch
             {
                 "COUNT" => (decimal)_count,
-                "SUM" => _nonNullCount == 0 ? null : _sum,
+                "SUM" => _nonNullCount == 0 ? null : NumericResult.Of(_sum, _isFloat),
                 "AVG" => GetAverage(),
                 "MIN" => _minimums.First?.Value.Value,
                 "MAX" => _maximums.First?.Value.Value,
@@ -961,16 +966,14 @@ public class ExternalWindowEngine
             }
             if (value is null or DBNull) return;
             _nonNullCount += direction;
-            if (!StreamingWindowAggregate.IsIntegerValue(value))
-                _nonIntegerCount += direction;
-            _sum += direction * Convert.ToDecimal(value);
+            _sum += direction * NumericResult.Operand(value);
+            _isFloat |= NumericResult.IsFloat(value);
         }
 
         private object? GetAverage()
         {
             if (_nonNullCount == 0) return null;
-            var average = _sum / _nonNullCount;
-            return _nonIntegerCount == 0 ? Math.Truncate(average) : average;
+            return NumericResult.Average(_sum, _nonNullCount, _isFloat);
         }
     }
 
@@ -1024,9 +1027,12 @@ public class ExternalWindowEngine
             .Where(f => IsRunningAggregateCompatible(f)
                 && (f.Window?.Frame == null || f.Window.Frame.Type == WindowFrameType.RANGE))
             .ToList();
+        // The value for all rows with the same key: LAST_VALUE, and FIRST_VALUE when it ignores nulls,
+        // because the first known value can be in a later row of the same key.
         var rangeLastValueFuncs = group.Columns
             .Select(c => (FunctionCallExpression)c.Expression)
-            .Where(f => f.FunctionName.Equals("LAST_VALUE", StringComparison.OrdinalIgnoreCase)
+            .Where(f => (f.FunctionName.Equals("LAST_VALUE", StringComparison.OrdinalIgnoreCase)
+                    || (f.IgnoreNulls && f.FunctionName.Equals("FIRST_VALUE", StringComparison.OrdinalIgnoreCase)))
                 && f.Filter == null
                 && f.Window?.OrderBy is { Count: > 0 }
                 && IsDefaultRunningFrame(f.Window?.Frame))
@@ -1037,13 +1043,15 @@ public class ExternalWindowEngine
         Row? lastPeerRow = null;
         var maxLagOffset = group.Columns
             .Select(c => (FunctionCallExpression)c.Expression)
-            .Where(f => f.FunctionName.Equals("LAG", StringComparison.OrdinalIgnoreCase))
+            .Where(f => f.FunctionName.Equals("LAG", StringComparison.OrdinalIgnoreCase) && !f.IgnoreNulls)
             .Select(f => TryGetLagOffset(f, out var offset) ? offset : 0)
             .DefaultIfEmpty(0)
             .Max();
         var lagHistory = new Queue<Row>(Math.Max(1, maxLagOffset));
         Row? firstPartitionRow = null;
         var nthRows = new Dictionary<string, Row>(StringComparer.OrdinalIgnoreCase);
+        // IGNORE NULLS: the known values that a later row can still need, for each call.
+        var knownValues = new Dictionary<FunctionCallExpression, Queue<object>>(ReferenceEqualityComparer.Instance);
         // Per-column names computed once, not per row (ToSql + upper-casing per row per column was
         // the largest string allocation of a spilled window).
         var columnFuncs = group.Columns.Select(c => (FunctionCallExpression)c.Expression).ToArray();
@@ -1119,7 +1127,7 @@ public class ExternalWindowEngine
             if (peerBuffer is { Count: > 0 } && (partitionChanged || !samePeer))
             {
                 await foreach (var buffered in FlushDeepSpillPeerBufferAsync(
-                    peerBuffer, rangeRunningFuncs, rangeLastValueFuncs, runningAggregates, lastPeerRow!))
+                    peerBuffer, rangeRunningFuncs, rangeLastValueFuncs, runningAggregates, knownValues, lastPeerRow!))
                     yield return buffered;
                 await peerBuffer.ClearAsync();
                 lastPeerRow = null;
@@ -1135,6 +1143,7 @@ public class ExternalWindowEngine
                 lagHistory.Clear();
                 firstPartitionRow = row;
                 nthRows.Clear();
+                knownValues.Clear();
             }
             else
             {
@@ -1151,7 +1160,11 @@ public class ExternalWindowEngine
                 var f = columnFuncs[ci];
                 var name_func = upperNames[ci];
                 object? winVal;
-                if (IsRunningAggregateCompatible(f))
+                if (f.IgnoreNulls)
+                {
+                    winVal = await NextIgnoringNulls(f, name_func, row, knownValues);
+                }
+                else if (IsRunningAggregateCompatible(f))
                 {
                     var key = sqlKeys[ci];
                     if (!runningAggregates.TryGetValue(key, out var accumulator))
@@ -1268,9 +1281,42 @@ public class ExternalWindowEngine
         if (peerBuffer is { Count: > 0 })
         {
             await foreach (var buffered in FlushDeepSpillPeerBufferAsync(
-                peerBuffer, rangeRunningFuncs, rangeLastValueFuncs, runningAggregates, lastPeerRow!))
+                peerBuffer, rangeRunningFuncs, rangeLastValueFuncs, runningAggregates, knownValues, lastPeerRow!))
                 yield return buffered;
         }
+    }
+
+    /// <summary>
+    /// The result of FIRST_VALUE, LAST_VALUE or LAG with <c>IGNORE NULLS</c> for the next row in order. Keeps one known
+    /// value, or as many as the offset of LAG.
+    /// </summary>
+    private async Task<object?> NextIgnoringNulls(
+        FunctionCallExpression f, string name, Row row, Dictionary<FunctionCallExpression, Queue<object>> knownValues)
+    {
+        if (!knownValues.TryGetValue(f, out var known)) knownValues[f] = known = new Queue<object>();
+        var value = await _context.EvaluateValue(f.Arguments[0], row);
+        bool isKnown = value is not (null or DBNull);
+
+        if (name == "LAG")
+        {
+            TryGetLagOffset(f, out var offset);
+            if (offset == 0) return value;
+            var result = known.Count == offset ? known.Peek()
+                : f.Arguments.Count >= 3 ? await _context.EvaluateValue(f.Arguments[2], row) : null;
+            if (isKnown)
+            {
+                if (known.Count == offset) known.Dequeue();
+                known.Enqueue(value!);
+            }
+            return result;
+        }
+
+        if (isKnown && (name == "LAST_VALUE" || known.Count == 0))
+        {
+            known.Clear();
+            known.Enqueue(value!);
+        }
+        return known.TryPeek(out var kept) ? kept : null;
     }
 
     /// <summary>
@@ -1331,13 +1377,16 @@ public class ExternalWindowEngine
         List<FunctionCallExpression> rangeRunningFuncs,
         List<FunctionCallExpression> rangeLastValueFuncs,
         Dictionary<string, StreamingWindowAggregate> runningAggregates,
+        Dictionary<FunctionCallExpression, Queue<object>> knownValues,
         Row lastPeerRow)
     {
         var lastValues = new (string Key, object? Value)[rangeLastValueFuncs.Count];
         for (int i = 0; i < rangeLastValueFuncs.Count; i++)
         {
             var lf = rangeLastValueFuncs[i];
-            lastValues[i] = ($"WINDOW_{lf.ToSql().ToUpperInvariant()}", await _context.EvaluateValue(lf.Arguments[0], lastPeerRow));
+            var value = !lf.IgnoreNulls ? await _context.EvaluateValue(lf.Arguments[0], lastPeerRow)
+                : knownValues.TryGetValue(lf, out var known) && known.TryPeek(out var kept) ? kept : null;
+            lastValues[i] = ($"WINDOW_{lf.ToSql().ToUpperInvariant()}", value);
         }
 
         var runningKeys = rangeRunningFuncs.Select(rf => rf.ToSql().ToUpperInvariant()).ToArray();
@@ -1829,13 +1878,11 @@ public class ExternalWindowEngine
                 int pIdx = 0;
                 if (partitionBy != null && partitionBy.Count > 0)
                 {
-                    int hash = 17;
-                    foreach (var expr in partitionBy)
-                    {
-                        var val = await _context.EvaluateValue(expr, row);
-                        hash = hash * 31 + (val?.GetHashCode() ?? 0);
-                    }
-                    pIdx = Math.Abs(hash % PartitionCount);
+                    var keyValues = new object?[partitionBy.Count];
+                    for (var i = 0; i < partitionBy.Count; i++)
+                        keyValues[i] = NormalizePartitionReplayKeyPart(await _context.EvaluateValue(partitionBy[i], row));
+                    var partitionKey = CompoundKey.CreateJoinKey(_context.CaseSensitiveComparison, keyValues);
+                    pIdx = (partitionKey.GetHashCode() & 0x7FFFFFFF) % PartitionCount;
                 }
 
                 await writers[pIdx].WriteRowAsync(row);
@@ -1876,8 +1923,8 @@ public class ExternalWindowEngine
             inputBytes = checked(inputBytes + row.EstimateHeapBytes());
             var values = new object?[partitionBy.Count];
             for (var i = 0; i < partitionBy.Count; i++)
-                values[i] = CompoundKey.NormalizeValue(await _context.EvaluateValue(partitionBy[i], row));
-            var key = new CompoundKey(values);
+                values[i] = NormalizePartitionReplayKeyPart(await _context.EvaluateValue(partitionBy[i], row));
+            var key = CompoundKey.CreateJoinKey(_context.CaseSensitiveComparison, values);
             keyBytes = checked(keyBytes + RowMemory.EstimateKeyBytes(key));
             frequencies[key] = frequencies.TryGetValue(key, out var count) ? count + 1 : 1;
         }

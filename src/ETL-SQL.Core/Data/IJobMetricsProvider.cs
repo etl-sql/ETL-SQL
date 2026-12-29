@@ -11,7 +11,12 @@ namespace ETL_SQL.Core.Data;
 public sealed record JobRunMetrics(
     long RowsProcessed,
     long RowsQuarantined,
-    long RowsWarned);
+    long RowsWarned,
+    /// <summary>
+    /// Rows checked by data-quality rules during this run: the denominator of its quarantine and warn
+    /// percentages. Null when not recorded, which includes every run stored before this was kept.
+    /// </summary>
+    long? RowsValidated = null);
 
 /// <summary>One completed run's column-level metric for a specific sink column.</summary>
 public sealed record ColumnRunMetrics(
@@ -106,6 +111,20 @@ public interface IJobMetricsProvider
         int limit,
         CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<ColumnRunMetrics>>(Array.Empty<ColumnRunMetrics>());
+
+    /// <summary>
+    /// Returns recent successfully completed non-replay per-target write metrics for
+    /// <paramref name="targetKey"/>. Missing storage in an older orchestrator returns an empty
+    /// list rather than failing a rolling upgrade (AC-6).
+    /// </summary>
+    Task<IReadOnlyList<Execution.Effects.TargetWriteRunMetric>> GetRecentTargetWriteMetricsAsync(
+        string? tenantId,
+        string jobName,
+        string targetKey,
+        int limit,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<Execution.Effects.TargetWriteRunMetric>>(
+            Array.Empty<Execution.Effects.TargetWriteRunMetric>());
 
     Task<AssertJobAlertState?> GetAssertJobAlertStateAsync(
         string? tenantId,

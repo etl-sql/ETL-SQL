@@ -369,6 +369,19 @@ public partial class RelationalJobHistoryStore
             if (await fenceState.ExecuteNonQueryAsync(ct) != 1)
                 throw new InvalidOperationException("Tenant is already fenced by another lifecycle operation.");
         }
+        // Advance every one of the tenant's lease fence tokens. A scheduler that claimed a job before
+        // the fence keeps its lease, so the drain still waits for it, but its token is now stale: the
+        // fenced completion write (TryUpdateJobLastRunFenced) matches no row, and the run it finishes
+        // cannot move the job's schedule after the fence. Disabling the job alone did not stop that.
+        await using (var invalidate = connection.CreateCommand())
+        {
+            invalidate.Transaction = transaction;
+            invalidate.CommandText = @"
+                UPDATE jobs SET lease_fence_token = lease_fence_token + 1
+                 WHERE tenant_id = @tenant;";
+            invalidate.AddParam("@tenant", tenantId);
+            await invalidate.ExecuteNonQueryAsync(ct);
+        }
         await using (var remember = connection.CreateCommand())
         {
             remember.Transaction = transaction;
@@ -429,11 +442,9 @@ public partial class RelationalJobHistoryStore
         // across tenants, so the name-resolved form these statements used to take would delete another
         // tenant's history, state, and links the moment two tenants shared a job name — a silent,
         // unrecoverable loss in the one operation that must not overreach.
-        foreach (var sql in new[]
-        {
-            "DELETE FROM job_column_metrics WHERE tenant_id = @tenant;",
-            "DELETE FROM job_data_quality_failures WHERE tenant_id = @tenant;",
-            "DELETE FROM job_statement_metrics WHERE tenant_id = @tenant;",
+        foreach (var sql in (string[])
+        [
+            .. RunDetailTables.All.Select(table => $"DELETE FROM {table} WHERE tenant_id = @tenant;"),
             // History and its rollup carry the tenant directly: they outlive the job, so a join
             // through Jobs would strand the rows of an already-dropped job in the tenant's partition.
             "DELETE FROM job_history_daily WHERE tenant_id = @tenant;",
@@ -452,12 +463,13 @@ public partial class RelationalJobHistoryStore
             "DELETE FROM bundle_files WHERE tenant_id = @tenant;",
             "DELETE FROM bundle_versions WHERE tenant_id = @tenant;",
             "DELETE FROM tenant_portability_fenced_jobs WHERE tenant_id = @tenant;",
+            "DELETE FROM tenant_portability_applied_points WHERE tenant_id = @tenant;",
             "DELETE FROM tenant_portability_cutovers WHERE tenant_id = @tenant;",
             "DELETE FROM shared_tenant_lifecycle_fenced_jobs WHERE tenant_id = @tenant;",
             "DELETE FROM schedules WHERE tenant_id = @tenant;",
             "DELETE FROM notifications WHERE tenant_id = @tenant;",
             "DELETE FROM jobs WHERE tenant_id = @tenant;"
-        })
+        ])
         {
             await using var command = connection.CreateCommand();
             command.Transaction = transaction;

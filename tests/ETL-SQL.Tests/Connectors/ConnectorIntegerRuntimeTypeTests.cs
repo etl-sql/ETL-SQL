@@ -28,7 +28,10 @@ public sealed class ConnectorIntegerRuntimeTypeTests
 
             var row = Assert.Single(evaluator.LastResult!.Rows);
             Assert.Equal(7m, Convert.ToDecimal(row["id"]));
-            Assert.Equal(3.5m, Convert.ToDecimal(row["half"]));
+            // #188: this query used to run natively, where SQLite divided by the bound text '2.0'
+            // (3.5). It now runs in the engine, which truncates integer division for every source
+            // (SELECT 7 / 2 is 3), so the SQLite integer column computes like an engine integer.
+            Assert.Equal(3m, Convert.ToDecimal(row["half"]));
             Assert.Equal(7.5m, Convert.ToDecimal(row["plus_half"]));
             Assert.Equal(21m, Convert.ToDecimal(row["triple"]));
         });

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Connectors.Files;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Connectors.Parquet
@@ -13,6 +14,8 @@ namespace ETL_SQL.Connectors.Parquet
     /// </summary>
     public class ParquetConnector : IConnector
     {
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.StagedFile;
+
         public string Name => "PARQUET";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();
         public bool IsFileBased => true;
@@ -23,27 +26,24 @@ namespace ETL_SQL.Connectors.Parquet
         public HashSet<string> GetSupportedFunctions() => new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> GetSupportedKeywords() => new(StringComparer.OrdinalIgnoreCase);
 
-        public Dictionary<string, string[]> GetSupportedOptions() => new(StringComparer.OrdinalIgnoreCase)
+        public Dictionary<string, string[]> GetSupportedOptions() => new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
             { "PATH", Array.Empty<string>() },
             { "COMPRESSION", new[] { "SNAPPY", "GZIP", "LZO", "BROTLI", "LZ4", "ZSTD", "UNCOMPRESSED" } },
-            { "ENCRYPT", new[] { "ON", "OFF", "MACHINE", "PASSWORD", "KEYFILE", "PORTAL" } },
-            { "PASSWORD", Array.Empty<string>() },
             { "TRANSACTIONAL", new[] { "ON", "OFF", "TRUE", "FALSE" } }
-        };
+        }.WithEncryption();
 
         public Dictionary<string, string[]> GetOptionValues() => new(StringComparer.OrdinalIgnoreCase)
         {
-            { "ENCRYPT", new[] { "ON", "OFF", "MACHINE", "PASSWORD", "KEYFILE", "PORTAL" } }
+            { "ENCRYPT", FileEncryptionHelp.Modes }
         };
 
         public string GetHelp() =>
             "Parquet Connector: Connects to Apache Parquet files.\n" +
             "Options:\n" +
             "  COMPRESSION: SNAPPY (default) | GZIP | LZO | BROTLI | LZ4 | ZSTD | UNCOMPRESSED\n" +
-            "  ENCRYPT: ON | OFF | MACHINE | PASSWORD | KEYFILE | PORTAL (AES encryption for the file)\n" +
-            "  PASSWORD: Password for encryption/decryption\n" +
-            "  TRANSACTIONAL: ON | OFF (Stage write locally and rename atomically)";
+            FileEncryptionHelp.Text + "\n" +
+            "  TRANSACTIONAL: ON | OFF (Accepted for older scripts; every write is staged and renamed atomically)";
 
         public IDataSource CreateDataSource(IExecutionContext context, string connectionString, Dictionary<string, string>? options = null)
             => new ParquetDataSource(context, connectionString, options);

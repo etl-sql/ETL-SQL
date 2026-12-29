@@ -25,7 +25,6 @@ public class SessionStateManager : ISessionStateManager
 {
     public string SessionRoot { get; }
     private readonly ILogger _logger;
-    private readonly ETL_SQL.Services.SecurityService _securityService;
     private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
     private readonly ISessionMetadataStoreFactory _metadataStoreFactory;
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> _sessionLocks = new();
@@ -34,13 +33,11 @@ public class SessionStateManager : ISessionStateManager
 
     public SessionStateManager(
         ILogger logger,
-        ETL_SQL.Services.SecurityService securityService,
         Microsoft.Extensions.Configuration.IConfiguration configuration,
         ISessionMetadataStoreFactory metadataStoreFactory,
         string? customSessionDir = null)
     {
         _logger = logger;
-        _securityService = securityService;
         _configuration = configuration;
         _metadataStoreFactory = metadataStoreFactory;
         SessionRoot = InitializeSessionRoot(customSessionDir);
@@ -67,6 +64,8 @@ public class SessionStateManager : ISessionStateManager
 
     public void RegisterActiveSession(string sessionId) => _activeSessions.TryAdd(sessionId, 0);
     public void UnregisterActiveSession(string sessionId) => _activeSessions.TryRemove(sessionId, out _);
+    /// <summary>Sessions whose engine has not been disposed yet.</summary>
+    public int ActiveSessionCount => _activeSessions.Count;
     public bool IsSessionInUse(string sessionId) => _activeSessions.ContainsKey(sessionId);
 
     private SemaphoreSlim GetSessionLock(string sessionId) => _sessionLocks.GetOrAdd(sessionId, _ => new SemaphoreSlim(1, 1));
@@ -120,6 +119,7 @@ public class SessionStateManager : ISessionStateManager
             // 1. Save Variables
             var (vars, meta) = evaluator.GetGlobalState();
             await store.SaveVariablesAsync(vars, meta);
+            await store.SavePreflightPinsAsync(evaluator.GetPreflightPins(sessionId));
 
             // 2. Save Lineage
             var lineage = evaluator.LineageTracker.GetFullLineage();
@@ -133,7 +133,11 @@ public class SessionStateManager : ISessionStateManager
                     Name = c.Key,
                     Type = c.Value.ConnectorType,
                     ConnectionString = GetSafeConnectionString(c.Value),
-                    Options = c.Value.Options ?? new()
+                    Options = c.Value.Options ?? new(),
+                    HoldsProtectedValue = Handlers.ConnectionDeclarations.OpenedIn(c.Value).Count > 0,
+                    BuiltBy = Handlers.ConnectionDeclarations.BuiltBy(c.Value, evaluator.RootScript),
+                    PublicSettings = DigestPublicSettings(c.Value),
+                    LineageName = Handlers.ConnectionDeclarations.LineageNameOf(c.Value)
                 }).ToList();
             await store.SaveConnectionsAsync(connections);
 
@@ -168,7 +172,12 @@ public class SessionStateManager : ISessionStateManager
         }
     }
 
-    private string GetSafeConnectionString(IDataSource ds)
+    /// <summary>Equal for two connections whose public settings are the same; see <see cref="ConnectionInfo.PublicSettings"/>.</summary>
+    internal static string DigestPublicSettings(IDataSource ds) => ProtectionBoundary.DigestPublicSettings(
+        ds.ConnectorType, GetSafeConnectionString(ds), ds.Options, Handlers.ConnectionDeclarations.OpenedIn(ds),
+        ETL_SQL.Services.SecurityService.GetMachineKey());
+
+    private static string GetSafeConnectionString(IDataSource ds)
     {
         // Database connectors often hide the connection string from IDataSource.Path for security/legacy reasons.
         // We look for a 'ConnectionString' property via reflection to ensure we persist the real credentials.
@@ -200,6 +209,9 @@ public class SessionStateManager : ISessionStateManager
 
             // 1. Load Variables
             var (vars, meta) = await store.LoadVariablesAsync();
+            state.WithheldVariables = vars.Where(v => v.Value is WithheldValue).Select(v => v.Key).ToList();
+            foreach (var name in state.WithheldVariables) vars.Remove(name);
+            state.PreflightPins = await store.LoadPreflightPinsAsync();
             state.GlobalVariables = vars;
             state.GlobalMetadata = meta;
 
@@ -224,7 +236,11 @@ public class SessionStateManager : ISessionStateManager
                 {
                     Name = saved.TableName,
                     Columns = saved.Schema,
-                    SpillChunkNames = saved.ChunkNames
+                    SpillChunkNames = saved.ChunkNames,
+                    Rules = saved.Rules,
+                    RowCount = saved.RowCount,
+                    LastIdentity = saved.LastIdentity,
+                    Indexes = saved.Indexes ?? []
                 });
             }
 
@@ -246,15 +262,38 @@ public class SessionStateManager : ISessionStateManager
             return;
         }
 
-        _securityService.ExecuteInternal(() =>
+        var sessionDir = GetSessionDirectory(sessionId);
+        if (Directory.Exists(sessionDir))
         {
-            var sessionDir = GetSessionDirectory(sessionId);
-            if (Directory.Exists(sessionDir))
+            DeleteSessionDirectory(sessionId, sessionDir);
+            _logger.Info("[SESSION] Cleared all persistent data for session {SessionId}", sessionId);
+        }
+    }
+
+    /// <summary>
+    /// Virus scanners and indexers open new files for a moment, and Windows does not delete an open file.
+    /// </summary>
+    private static void DeleteSessionDirectory(string sessionId, string sessionDir)
+    {
+        for (var delayMs = 50; ; delayMs *= 2)
+        {
+            try
             {
                 Directory.Delete(sessionDir, true);
-                _logger.Info("[SESSION] Cleared all persistent data for session {SessionId}", sessionId);
+                return;
             }
-        });
+            catch (DirectoryNotFoundException)
+            {
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (delayMs > 800)
+                    throw new ExecutionException(
+                        $"Session '{sessionId}' was not cleared completely: {ex.Message} Close the program that uses the file, then clear the session again.", ex);
+                Thread.Sleep(delayMs);
+            }
+        }
     }
 
     /// <summary>Returns a list of all managed sessions on disk.</summary>
@@ -299,11 +338,6 @@ public class SessionStateManager : ISessionStateManager
     private static long MeasureDirectorySize(string directory)
         => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
             .Sum(file => new FileInfo(file).Length);
-
-    private void PurgeUnreferencedSpillChunks(
-        string sessionId,
-        IReadOnlyCollection<SavedTempTable> savedTables) =>
-        PurgeUnreferencedSpillChunksAtRoot(sessionId, savedTables, SessionRoot);
 
     private void PurgeUnreferencedSpillChunksAtRoot(
         string sessionId,
@@ -413,32 +447,6 @@ public class SessionStateManager : ISessionStateManager
         {
             _logger.Error("Error during session reaping: {Message}", ex);
         }
-    }
-
-    private string Compress(string data)
-    {
-        if (string.IsNullOrEmpty(data)) return data;
-        var bytes = System.Text.Encoding.UTF8.GetBytes(data);
-        using var ms = new MemoryStream();
-        using (var gzip = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Optimal))
-        {
-            gzip.Write(bytes, 0, bytes.Length);
-        }
-        return "COMP:" + Convert.ToBase64String(ms.ToArray());
-    }
-
-    private string Decompress(string data)
-    {
-        if (string.IsNullOrEmpty(data) || !data.StartsWith("COMP:")) return data;
-        var base64 = data.Substring(5);
-        var bytes = Convert.FromBase64String(base64);
-        using var ms = new MemoryStream(bytes);
-        using var decompressed = new MemoryStream();
-        using (var gzip = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionMode.Decompress))
-        {
-            gzip.CopyTo(decompressed);
-        }
-        return System.Text.Encoding.UTF8.GetString(decompressed.ToArray());
     }
 
     private long MeasureSessionSize(Evaluator evaluator)

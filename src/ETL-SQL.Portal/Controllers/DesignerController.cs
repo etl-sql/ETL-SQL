@@ -750,7 +750,10 @@ public class DesignerController : ControllerBase
         if (ValidateTextLimit(req.Word, "word", MaxHoverWordCharacters) is { } limitResult)
             return limitResult;
 
-        var (markdown, kind) = _hoverService.Lookup(req.Word);
+        if (!string.IsNullOrEmpty(req.Script) && ValidateTextLimit(req.Script, "script", MaxScriptCharacters) is { } scriptLimitResult)
+            return scriptLimitResult;
+
+        var (markdown, kind) = _hoverService.Lookup(req.Word, req.Script);
         return Ok(new HoverDesignerResponse(markdown, kind));
     }
 

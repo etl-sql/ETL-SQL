@@ -155,8 +155,8 @@ public sealed class ColumnBatchTests
         Assert.True(batch.GetColumn<byte>("Tiny").IsNull(1));
 
         var roundTrip = ColumnBatchAdapter.ToDataTable(batch);
-        Assert.Equal(42m, roundTrip.Rows[0]["Id"]);
-        Assert.Equal(-5m, roundTrip.Rows[1]["Id"]);
+        Assert.Equal(42, roundTrip.Rows[0]["Id"]);
+        Assert.Equal(-5, roundTrip.Rows[1]["Id"]);
         Assert.Equal(true, roundTrip.Rows[0]["Active"]);
         Assert.Null(roundTrip.Rows[1]["Name"]);
 

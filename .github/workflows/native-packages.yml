@@ -30,14 +30,14 @@ jobs:
     env:
       CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 13
         with:
           ref: ${{ env.CANDIDATE_SHA }}
           fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Select package consumers
         timeout-minutes: 13
         id: impact
@@ -103,7 +103,7 @@ jobs:
     steps:
       - name: Checkout candidate
         timeout-minutes: 15
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.CANDIDATE_SHA }}
           fetch-depth: 0
@@ -116,7 +116,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
 
       - name: Install browser compiler
         shell: bash
@@ -168,9 +168,9 @@ jobs:
             runUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
             startedAt = [DateTime]::UtcNow.ToString('o')
             status = 'Incomplete'
-            scope = 'Native ZIP, DMG, and VSIX packaging, checksum verification, extracted CLI launch, webview acceptance'
+            scope = 'Native ZIP, DMG, and VSIX packaging, checksum verification, launch of every extracted program, webview acceptance'
             uncovered = @('MSI in-place upgrade and deployment-profile certification use their separate evidence lanes.',
-              'DEB installation and live service startup are not established by this package check.')
+              'DEB installation and installed services are not established by this package check.')
           } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $outDir 'certification.json')
           dotnet --info | Tee-Object -FilePath (Join-Path $outDir 'dotnet-info.log')
           if ($LASTEXITCODE -ne 0) { throw '.NET host inspection failed.' }
@@ -184,7 +184,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $log = "artifacts/native-packages/$env:PACKAGE_RID/publish.log"
           $script = if ($env:PACKAGE_RID -eq 'win-x64') { 'scripts/Build-WindowsNativePackages.ps1' } else { 'scripts/publish-release.ps1' }
-          $arguments = if ($env:PACKAGE_RID -eq 'win-x64') { @() } else { @('-Platforms', $env:PACKAGE_RID) }
+          $arguments = if ($env:PACKAGE_RID -eq 'win-x64') { @() } else { @('-Platforms', $env:PACKAGE_RID, '-IncludeStandaloneCli') }
           & ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath $script `
             -ScriptArguments $arguments `
             -EvidenceDirectory "artifacts/native-packages/$env:PACKAGE_RID/publish-process" -TimeoutSeconds 4500 *>&1 |
@@ -233,6 +233,14 @@ jobs:
             & node scripts/verify-packaged-browser-assets.mjs (Join-Path $expanded 'bin') *>&1 |
               Tee-Object -FilePath (Join-Path $outDir 'packaged-assets.log')
             if ($LASTEXITCODE -ne 0) { throw 'Packaged browser assets do not match the prepared inventory.' }
+            if (-not $IsWindows) {
+              # Expand-Archive drops the executable mode of the programs.
+              & find (Join-Path $expanded 'bin') -maxdepth 1 -type f -name 'ETL-SQL*' ! -name '*.*' -exec chmod +x '{}' +
+              if ($LASTEXITCODE -ne 0) { throw 'Cannot set the executable mode of the extracted programs.' }
+            }
+            & node scripts/check-package-programs.mjs (Join-Path $expanded 'bin') *>&1 |
+              Tee-Object -FilePath (Join-Path $outDir 'package-programs.log')
+            if ($LASTEXITCODE -ne 0) { throw 'A program of the extracted package does not start.' }
             $dirty = @(git status --porcelain)
             if ($LASTEXITCODE -ne 0 -or $dirty.Count -ne 0) { throw 'Packaging changed candidate source files.' }
             $summary | Add-Member -NotePropertyName version -NotePropertyValue $version
@@ -295,6 +303,10 @@ jobs:
             & node scripts/verify-packaged-browser-assets.mjs '/Volumes/ETL-SQL/ETL-SQL.app/Contents/Resources/bin' *>&1 |
               Tee-Object -FilePath $dmgLog -Append
             if ($LASTEXITCODE -ne 0) { throw 'Packaged browser assets inside mounted DMG do not match inventory.' }
+
+            & node scripts/check-package-programs.mjs '/Volumes/ETL-SQL/ETL-SQL.app/Contents/Resources/bin' *>&1 |
+              Tee-Object -FilePath $dmgLog -Append
+            if ($LASTEXITCODE -ne 0) { throw 'A program inside the mounted DMG does not start.' }
           } catch {
             $acceptanceFailure = $_
             throw

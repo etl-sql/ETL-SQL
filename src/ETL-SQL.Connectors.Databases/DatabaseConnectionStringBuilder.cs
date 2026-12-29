@@ -187,6 +187,23 @@ namespace ETL_SQL.Connectors
             }
         }
 
+        /// <summary>
+        /// Reads SSL_MODE by name only. A value the driver does not know used to be dropped, which left
+        /// the driver default: TLS only when offered, and no certificate check (TODO CR04). Case,
+        /// hyphens and underscores are ignored, so 'verify-full' and 'VERIFY_FULL' mean VerifyFull.
+        /// Numbers and flag combinations are refused.
+        /// </summary>
+        // COMPAT_BREAK: 0.24. An unknown SSL_MODE fails instead of falling back to the driver default.
+        internal static TEnum ParseSslMode<TEnum>(string value, string provider) where TEnum : struct, Enum
+        {
+            var wanted = value.Replace("-", "").Replace("_", "").Trim();
+            foreach (var name in Enum.GetNames<TEnum>())
+                if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))
+                    return Enum.Parse<TEnum>(name);
+            throw new ExecutionException(
+                $"{provider} SSL_MODE '{value}' is not a known mode. Use one of: {string.Join(", ", Enum.GetNames<TEnum>())}.");
+        }
+
         private static string BuildPostgres(Dictionary<string, string> props)
         {
             var builder = new NpgsqlConnectionStringBuilder();
@@ -212,8 +229,7 @@ namespace ETL_SQL.Connectors
 
             // Production Options: Security
             if (props.TryGetValue("SSL_MODE", out var sslMode) && sslMode != null)
-                if (Enum.TryParse<SslMode>(sslMode, true, out var mode))
-                    builder.SslMode = mode;
+                builder.SslMode = ParseSslMode<SslMode>(sslMode, "POSTGRES");
 
             if (props.TryGetValue("TRUST_SERVER_CERTIFICATE", out var trustCert) && trustCert != null && ConnectorOptionValues.IsTrue(trustCert))
                 builder["Trust Server Certificate"] = true;
@@ -360,10 +376,7 @@ namespace ETL_SQL.Connectors
 
             // Production Options: Security
             if (props.TryGetValue("SSL_MODE", out var sslMode) && sslMode != null)
-            {
-                if (Enum.TryParse<MySqlConnector.MySqlSslMode>(sslMode, true, out var mode))
-                    builder.SslMode = mode;
-            }
+                builder.SslMode = ParseSslMode<MySqlConnector.MySqlSslMode>(sslMode, "MYSQL");
 
             if (props.TryGetValue("ALLOW_PUBLIC_KEY_RETRIEVAL", out var pkr) && pkr != null)
                 builder.AllowPublicKeyRetrieval = ConnectorOptionValues.IsTrue(pkr);

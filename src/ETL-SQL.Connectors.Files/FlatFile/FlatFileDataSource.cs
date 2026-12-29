@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using ETL_SQL.Common;
+using ETL_SQL.Connectors.Files;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
@@ -18,9 +19,10 @@ namespace ETL_SQL.Connectors.FlatFile
     /// <summary>
     /// Data source implementation for reading and writing delimited text files (CSV, TSV, etc.).
     /// </summary>
-    public class FlatFileDataSource : IDatabaseSource
+    public class FlatFileDataSource : IDatabaseSource, IFileBackedDataSource
     {
         private readonly string _filePath;
+        private readonly string _givenPath;
         private readonly bool _hasHeader;
         private readonly char _delimiter;
         private readonly Encoding _encoding;
@@ -29,7 +31,10 @@ namespace ETL_SQL.Connectors.FlatFile
         private readonly int _endAtRows;
         private readonly string? _countAtEndPattern;
         private readonly string? _headerFile;
+        /// <summary>Whether HEADER names a checked file. Other text is the header line, also if a file has that name.</summary>
+        private readonly bool _headerIsFile;
         private readonly string _rowDelimiter;
+        private readonly bool _writesRowDelimiter;
         private readonly char? _escapeChar;
         private readonly string[]? _nullAsValues;  // one or more sentinel strings that map to null on read
         private readonly string? _nullAsWriteValue;  // the sentinel written for null values on write (first element)
@@ -41,6 +46,9 @@ namespace ETL_SQL.Connectors.FlatFile
         private readonly bool _mapByHeaderName;
         private readonly bool _compress;
         private readonly EncryptionOptions _encryption;
+
+        /// <summary>The file to read: <see cref="_filePath"/>, or an encrypted file under an older name (#539).</summary>
+        private string ReadPath => _encryption.ReadPath(_filePath, _givenPath, _compress);
         private readonly Dictionary<string, string>? _options;
         private readonly List<FixedWidthColumn>? _fixedColumns;
         private readonly bool _trim = true;
@@ -64,7 +72,6 @@ namespace ETL_SQL.Connectors.FlatFile
             IFormattable formattable when _cultureNamed => formattable.ToString(null, _culture),
             _ => ETL_SQL.Core.Data.TypeConverter.ToInvariantText(value) ?? ""
         };
-        private readonly bool _transactional = false;
 
         private class FixedWidthColumn
         {
@@ -101,6 +108,15 @@ namespace ETL_SQL.Connectors.FlatFile
         public Dictionary<string, string>? Options => _options;
         public IDataSource WithTable(string tableName) => this;
         public string ConnectorType => "FLATFILE";
+        public WriteContract Writes => WriteContract.StagedFile;
+
+        private static Encoding WithoutByteOrderMark(Encoding encoding) => encoding switch
+        {
+            UTF8Encoding => new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            UnicodeEncoding => new UnicodeEncoding(bigEndian: encoding.CodePage == 1201, byteOrderMark: false),
+            UTF32Encoding => new UTF32Encoding(bigEndian: encoding.CodePage == 12001, byteOrderMark: false),
+            _ => encoding,
+        };
 
         public FlatFileDataSource(IExecutionContext? context, string filePath, Dictionary<string, string>? options = null, IEnumerable<ColumnDefinition>? templateSchema = null)
         {
@@ -122,12 +138,10 @@ namespace ETL_SQL.Connectors.FlatFile
             {
                 if (options.TryGetValue("HEADER", out var h))
                 {
-                    string hv = h.ToUpperInvariant();
-                    if (hv == "OFF" || hv == "FALSE") _hasHeader = false;
-                    else if (hv == "ON" || hv == "TRUE") _hasHeader = true;
+                    if (FileOptionValues.Switch(h) is { } hasHeader) _hasHeader = hasHeader;
                     else
                     {
-                        if (h.Contains('\n') || h.Contains('\r') || h.Contains(',') || h.Contains('|') || h.Contains('\t'))
+                        if (h.Contains('\n') || h.Contains('\r') || h.Contains(',') || h.Contains('|') || h.Contains('\t') || h.Contains(';'))
                         {
                             _headerFile = h;
                         }
@@ -139,10 +153,11 @@ namespace ETL_SQL.Connectors.FlatFile
                                 context.SecurityService.ValidatePath(resolved);
                                 context.SecurityService.ValidateFileType(resolved, context.AllowUnknownFileTypes);
                                 _headerFile = resolved;
+                                _headerIsFile = true;
                             }
                             else
                             {
-                                _headerFile = h;
+                                throw FileOptionValues.Refused("HEADER", h, "ON, OFF, a line with the column names, or a file that has this line");
                             }
                         }
                         else
@@ -157,17 +172,18 @@ namespace ETL_SQL.Connectors.FlatFile
                     _delimiter = d.ToUpperInvariant() switch
                     {
                         "PIPE" => '|',
-                        "TAB" => '\t',
+                        "TAB" or "\\T" => '\t',
                         "COMMA" => ',',
                         "SEMICOLON" => ';',
                         "COLON" => ':',
                         "TILDE" => '~',
-                        _ => d.Length == 1 ? d[0] : ','
+                        _ => d.Length == 1 ? d[0] : throw FileOptionValues.Refused("DELIMITER", d, "COMMA, PIPE, TAB, SEMICOLON, COLON, TILDE, or one character")
                     };
                 }
 
                 if (options.TryGetValue("ROW_DELIMITER", out var rd))
                 {
+                    _writesRowDelimiter = true;
                     _rowDelimiter = rd.ToUpperInvariant() switch
                     {
                         "LF" => "\n",
@@ -179,13 +195,14 @@ namespace ETL_SQL.Connectors.FlatFile
                         "COMMA" => ",",
                         "TAB" => "\t",
                         "PIPE" => "|",
-                        _ => rd
+                        "" => throw FileOptionValues.Refused("ROW_DELIMITER", rd, "LF, CR, CRLF, or a text"),
+                        _ => rd.Replace("\\r", "\r").Replace("\\n", "\n").Replace("\\t", "\t")
                     };
                 }
 
                 if (options.TryGetValue("ESCAPE_CHAR", out var esc))
                 {
-                    if (esc.Length == 1) _escapeChar = esc[0];
+                    _escapeChar = esc.Length == 1 ? esc[0] : throw FileOptionValues.Refused("ESCAPE_CHAR", esc, "one character");
                 }
 
                 if (options.TryGetValue("NULL_AS", out var nullas))
@@ -199,44 +216,17 @@ namespace ETL_SQL.Connectors.FlatFile
                     _dateFormat = df;
                 }
 
-                if (options.TryGetValue("STRICT_SCHEMA", out var ss))
-                {
-                    _strictSchema = ss.ToUpperInvariant() == "ON" || ss.ToUpperInvariant() == "TRUE";
-                }
-
-                if (options.TryGetValue("IGNORE_EXTRA_COLUMNS", out var iec))
-                {
-                    _ignoreExtraColumns = iec.ToUpperInvariant() == "ON" || iec.ToUpperInvariant() == "TRUE";
-                }
-
-                if (options.TryGetValue("NULL_MISSING_COLUMNS", out var nmc))
-                {
-                    _nullMissingColumns = nmc.ToUpperInvariant() == "ON" || nmc.ToUpperInvariant() == "TRUE";
-                }
-
-                if (options.TryGetValue("MAP_BY_HEADER_NAME", out var mbh))
-                {
-                    _mapByHeaderName = mbh.ToUpperInvariant() == "ON" || mbh.ToUpperInvariant() == "TRUE";
-                }
-
-                if (options.TryGetValue("ENCODING", out var enc))
-                {
-                    _encoding = enc.ToUpperInvariant() switch
-                    {
-                        "ANSI" or "LATIN1" => Encoding.GetEncoding("ISO-8859-1"),
-                        "UTF8" => Encoding.UTF8,
-                        "UTF16" or "UNICODE" => Encoding.Unicode,
-                        "UTF32" => Encoding.UTF32,
-                        "ASCII" => Encoding.ASCII,
-                        _ => Encoding.GetEncoding(enc)
-                    };
-                }
+                _strictSchema = FileOptionValues.IsOn(options, "STRICT_SCHEMA", _strictSchema);
+                _ignoreExtraColumns = FileOptionValues.IsOn(options, "IGNORE_EXTRA_COLUMNS", _ignoreExtraColumns);
+                _nullMissingColumns = FileOptionValues.IsOn(options, "NULL_MISSING_COLUMNS", _nullMissingColumns);
+                _mapByHeaderName = FileOptionValues.IsOn(options, "MAP_BY_HEADER_NAME", _mapByHeaderName);
+                _encoding = FileOptionValues.Encoding(options, _encoding);
 
                 // Culture is already initialized to InvariantCulture
                 if (options.TryGetValue("CULTURE", out var cult))
                 {
-                    try { _culture = new CultureInfo(cult); _cultureNamed = true; }
-                    catch { _logger?.Debug("[FlatFileDataSource] Invalid culture '{Culture}', falling back to Invariant.", cult); }
+                    try { _culture = CultureInfo.GetCultureInfo(cult, predefinedOnly: true); _cultureNamed = true; }
+                    catch (CultureNotFoundException) { throw FileOptionValues.Refused("CULTURE", cult, "the name of a culture, such as de-DE"); }
                 }
 
                 if (options.TryGetValue("TEXT_QUALIFIER", out var tq))
@@ -249,24 +239,33 @@ namespace ETL_SQL.Connectors.FlatFile
                         "SINGLEQUOTE" => '\'',
                         "SINGLEQUOTES" => '\'',
                         "\'" => '\'',
-                        _ => tq.Length == 1 ? tq[0] : (char?)null
+                        "" or "NONE" => null,
+                        _ => tq.Length == 1 ? tq[0] : throw FileOptionValues.Refused("TEXT_QUALIFIER", tq, "DOUBLEQUOTE, SINGLEQUOTE, NONE, or one character")
                     };
                 }
 
-                if (options.TryGetValue("START_AT", out var sa) && int.TryParse(sa, out var sav))
-                    _startAtRows = sav;
+                // A quote that escapes itself is what a quoted field does without the option.
+                if (_escapeChar == _textQualifier) _escapeChar = null;
 
-                if (options.TryGetValue("END_AT", out var ea) && int.TryParse(ea, out var eav))
-                    _endAtRows = eav;
+                _startAtRows = FileOptionValues.Count(options, "START_AT");
+                _endAtRows = FileOptionValues.Count(options, "END_AT");
 
                 if (options.TryGetValue("COUNT_AT_END", out var cae))
+                {
+                    if (FileOptionValues.Switch(cae) == false) cae = null;
+                    else if (!cae.Contains("COUNT", StringComparison.Ordinal))
+                        throw FileOptionValues.Refused("COUNT_AT_END", cae, "OFF, or the text of the last line with the word COUNT, such as 'Total: COUNT'");
                     _countAtEndPattern = cae;
+                }
 
-                if (options.TryGetValue("COMPRESS", out var comp))
-                    _compress = comp.ToUpperInvariant() == "ON" || comp.ToUpperInvariant() == "TRUE";
+                _compress = FileOptionValues.IsOn(options, "COMPRESS", _compress);
+                _trim = FileOptionValues.IsOn(options, "TRIM", _trim);
+                var writesByteOrderMark = FileOptionValues.IsOn(options, "BOM", true);
+                FileOptionValues.IsOn(options, "TRUNCATE_STRING", false);
+                FileOptionValues.IsOn(options, "SKIP_ERROR", false);
 
-                if (options.TryGetValue("TRIM", out var tr))
-                    _trim = tr.ToUpperInvariant() == "ON" || tr.ToUpperInvariant() == "TRUE";
+                if (options.TryGetValue("FORMAT", out var format) && format.Trim().ToUpperInvariant() is not ("FIXED" or "DELIMITED" or "CSV"))
+                    throw FileOptionValues.Refused("FORMAT", format, "DELIMITED or FIXED");
 
                 if (options.TryGetValue("FORMAT", out var fmt) && fmt.ToUpperInvariant() == "FIXED")
                 {
@@ -293,20 +292,24 @@ namespace ETL_SQL.Connectors.FlatFile
                     }
                 }
 
-                if (options.TryGetValue("TRANSACTIONAL", out var tx))
+                // GitHub #165: BOM=OFF writes UTF-8, UTF-16 and UTF-32 without a byte order mark, for
+                // strict readers that would otherwise see it in the first header name. The default
+                // stays ON. Reading is unchanged: a byte order mark is still recognized and skipped.
+                if (!writesByteOrderMark)
                 {
-                    _transactional = tx.ToUpperInvariant() == "ON" || tx.ToUpperInvariant() == "TRUE";
+                    _encoding = WithoutByteOrderMark(_encoding);
                 }
             }
 
-            _encryption = new EncryptionOptions(options);
+            _encryption = new EncryptionOptions(options, context);
 
             var cleanPath = filePath.Trim('\'', '\"', ' ', '\t', '\r', '\n');
             if (context == null)
                 throw new ArgumentNullException(nameof(context), "An execution context is required for path resolution and Zero-Trust path validation.");
 
             var resolvedPath = context.ResolvePath(cleanPath);
-            _filePath = FileConnectorPathHelper.CoerceFilePathExtension(resolvedPath, _encryption.Enabled, _compress);
+            _givenPath = resolvedPath;
+            _filePath = _encryption.NameFor(resolvedPath, _compress);
 
             // Security Hardening: Defense in depth
             context.SecurityService.ValidatePath(_filePath);
@@ -489,7 +492,8 @@ namespace ETL_SQL.Connectors.FlatFile
                     continue;
                 }
 
-                if (_textQualifier.HasValue && c == q)
+                // Inside a field, a quote is an ordinary character: 5" pipe.
+                if (_textQualifier.HasValue && c == q && sb.Length == 0)
                 {
                     i++;
                     while (i < line.Length)
@@ -539,13 +543,30 @@ namespace ETL_SQL.Connectors.FlatFile
             return fields.ToArray();
         }
 
+        /// <summary>Without quotes, these characters would start a new row in the file (#446).</summary>
+        private void RequireOneRow(string value)
+        {
+            if (value.Contains('\n') || value.Contains('\r') || value.Contains(_rowDelimiter, StringComparison.Ordinal))
+                throw new ExecutionException("A value has a line break or a ROW_DELIMITER, which a file without a TEXT_QUALIFIER, or with a fixed width, cannot hold.");
+        }
+
         private string FormatField(string value)
         {
+            if (_escapeChar is { } escape && value.Contains(escape))
+                value = value.Replace(escape.ToString(), new string(escape, 2));
+
             if (_textQualifier == null)
-                return value;
+            {
+                RequireOneRow(value);
+                if (_escapeChar != null) return value.Replace(_delimiter.ToString(), $"{_escapeChar}{_delimiter}");
+                return value.Contains(_delimiter)
+                    ? throw new ExecutionException($"A value has the delimiter '{_delimiter}', which a file without a TEXT_QUALIFIER or ESCAPE_CHAR cannot hold.")
+                    : value;
+            }
 
             char q = _textQualifier.Value;
-            bool needsQuoting = value.Contains(_delimiter) || value.Contains(q) || value.Contains('\n') || value.Contains('\r');
+            bool needsQuoting = value.Contains(_delimiter) || value.Contains(q) || value.Contains('\n') || value.Contains('\r')
+                || value.Contains(_rowDelimiter, StringComparison.Ordinal);
 
             if (!needsQuoting) return value;
 
@@ -561,26 +582,26 @@ namespace ETL_SQL.Connectors.FlatFile
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            if (!System.IO.File.Exists(_filePath))
-                yield break;
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            // #181: a missing file or a directory is an error, not zero rows.
+            FileSourceAcquisition.EnsureExists(ReadPath);
 
             ValidateFileAccess();
 
-            using var stream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".csv");
+            using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
             using var reader = new StreamReader(stream, _encoding);
-            var recordReader = new RecordReader(reader, _rowDelimiter);
+            var recordReader = OpenRecordReader(reader);
 
             for (int i = 0; i < _startAtRows; i++)
             {
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                await recordReader.ReadRecordAsync(effectiveCancellationToken);
+                await recordReader.SkipLineAsync(effectiveCancellationToken);
             }
 
             string? headerLine = null;
             if (_headerFile != null)
             {
-                if (System.IO.File.Exists(_headerFile))
+                if (_headerIsFile)
                 {
                     FileConnectorPathHelper.AuthorizeRead(_context, _headerFile);
                     headerLine = (await System.IO.File.ReadAllTextAsync(_headerFile, effectiveCancellationToken)).Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
@@ -598,7 +619,16 @@ namespace ETL_SQL.Connectors.FlatFile
             }
 
             if (string.IsNullOrWhiteSpace(headerLine))
+            {
+                // #181: an empty file has no columns of its own. A template still names them.
+                if (_templateSchema != null)
+                {
+                    var templated = new DataTable();
+                    templated.SetColumns(_templateSchema.Select(c => c.ColumnName).ToList());
+                    yield return templated;
+                }
                 yield break;
+            }
 
             var headers = _fixedColumns != null ? SplitFixedWidthLine(headerLine) : SplitLine(headerLine);
             var actualHeaders = new List<string>();
@@ -724,6 +754,7 @@ namespace ETL_SQL.Connectors.FlatFile
             var nullFilledMissingColumnCount = sourceMapping.Count(i => i < 0);
             var emitResilienceDiagnostics = ignoredExtraColumnCount > 0 || nullFilledMissingColumnCount > 0;
             var affectedRowCount = 0;
+            var yieldedAny = false;
 
             if (!_hasHeader)
             {
@@ -734,6 +765,7 @@ namespace ETL_SQL.Connectors.FlatFile
                 affectedRowCount++;
                 if (currentBatch.Rows.Count >= batchSize || (targetBytes > 0 && currentBatchBytes >= targetBytes))
                 {
+                    yieldedAny = true;
                     yield return currentBatch;
                     currentBatch = new DataTable();
                     currentBatch.SetColumns(actualHeaders);
@@ -760,6 +792,7 @@ namespace ETL_SQL.Connectors.FlatFile
 
                     if (currentBatch.Rows.Count >= batchSize || (targetBytes > 0 && currentBatchBytes >= targetBytes))
                     {
+                        yieldedAny = true;
                         yield return currentBatch;
                         currentBatch = new DataTable();
                         currentBatch.SetColumns(actualHeaders);
@@ -774,7 +807,9 @@ namespace ETL_SQL.Connectors.FlatFile
                 ValidateFooterCount(countLine, totalRowsRead);
             }
 
-            if (currentBatch.Rows.Count > 0)
+            // #181: a header-only file is a valid empty source. Its one empty batch carries the
+            // header, so SELECT * keeps the columns.
+            if (currentBatch.Rows.Count > 0 || !yieldedAny)
                 yield return currentBatch;
 
             if (emitResilienceDiagnostics)
@@ -800,59 +835,166 @@ namespace ETL_SQL.Connectors.FlatFile
             }
         }
 
-        private sealed class RecordReader
+        /// <summary>Whether the file ends without a row delimiter, so that an appended row would continue its last row.</summary>
+        private bool LastRowIsOpen(string path)
         {
-            private readonly StreamReader _reader;
-            private readonly string _rowDelimiter;
+            using var file = System.IO.File.OpenRead(path);
+            if (file.Length <= _encoding.GetPreamble().Length) return false;
+
+            string[] endings = _rowDelimiter is "\n" or "\r\n" or "\r" ? ["\n", "\r"] : [_rowDelimiter];
+            return !endings.Any(ending =>
+            {
+                var expected = _encoding.GetBytes(ending);
+                if (file.Length < expected.Length) return false;
+                var actual = new byte[expected.Length];
+                file.Seek(-expected.Length, SeekOrigin.End);
+                file.ReadExactly(actual);
+                return actual.AsSpan().SequenceEqual(expected);
+            });
+        }
+
+        private RecordReader OpenRecordReader(StreamReader reader) =>
+            new(reader, _rowDelimiter, _delimiter, _fixedColumns == null ? _textQualifier : null, _escapeChar);
+
+        /// <summary>Reads one row at a time. A row delimiter inside a quoted field belongs to the field (#446).</summary>
+        private sealed class RecordReader(StreamReader reader, string rowDelimiter, char delimiter, char? qualifier, char? escape)
+        {
+            /// <summary>Without a limit, a quote that never closes would read the rest of the file into memory.</summary>
+            private const int MaxQuotedRecordLength = 16 * 1024 * 1024;
+
+            private enum Place { FieldStart, Field, Quoted, AfterQuoted }
+
+            private readonly bool _endsAtNewLine = rowDelimiter is "\n" or "\r\n" or "\r";
             private readonly char[] _buffer = new char[16 * 1024];
-            private readonly StringBuilder _record = new();
+            private readonly StringBuilder _line = new();
             private int _position;
             private int _length;
+            private string _ending = "";
+            private long _linesRead;
 
-            public RecordReader(StreamReader reader, string rowDelimiter)
-            {
-                _reader = reader;
-                _rowDelimiter = rowDelimiter;
-            }
+            /// <summary>Reads one line of the file as it is. Quotes have no meaning in the lines above the header.</summary>
+            public async Task SkipLineAsync(CancellationToken cancellationToken) => await ReadLineAsync(cancellationToken);
 
             public async Task<string?> ReadRecordAsync(CancellationToken cancellationToken = default)
             {
-                if (_rowDelimiter == "\n" || _rowDelimiter == "\r\n" || _rowDelimiter == "\r")
-                    return await _reader.ReadLineAsync(cancellationToken);
+                var line = await ReadLineAsync(cancellationToken);
+                if (line == null || qualifier == null || !line.Contains(qualifier.Value)) return line;
 
-                _record.Clear();
-                int delimIdx = 0;
+                var place = Follow(line, Place.FieldStart);
+                if (place != Place.Quoted) return line;
+
+                var firstLine = _linesRead;
+                var record = new StringBuilder(line);
+                while (place == Place.Quoted)
+                {
+                    record.Append(_ending);
+                    line = await ReadLineAsync(cancellationToken);
+                    if (line == null)
+                        throw new ExecutionException($"The quoted field that starts in the row on line {firstLine} never closes. {Advice}");
+                    record.Append(line);
+                    if (record.Length > MaxQuotedRecordLength)
+                        throw new ExecutionException(
+                            $"The quoted field that starts in the row on line {firstLine} does not close within {MaxQuotedRecordLength} characters. {Advice}");
+                    place = Follow(line, place);
+                }
+                return record.ToString();
+            }
+
+            private const string Advice = "Correct the file, or set TEXT_QUALIFIER if this character is not a quote.";
+
+            /// <summary>Follows the quotes of a line in the way that <see cref="SplitLine"/> reads them.</summary>
+            private Place Follow(string line, Place place)
+            {
+                for (int i = 0; i < line.Length; i++)
+                {
+                    char c = line[i];
+                    if (place != Place.AfterQuoted && c == escape && i + 1 < line.Length)
+                    {
+                        i++;
+                        if (place == Place.FieldStart) place = Place.Field;
+                    }
+                    else if (place == Place.Quoted)
+                    {
+                        if (c != qualifier) continue;
+                        if (i + 1 < line.Length && line[i + 1] == qualifier) i++;
+                        else place = Place.AfterQuoted;
+                    }
+                    else if (c == delimiter) place = Place.FieldStart;
+                    else if (place == Place.FieldStart && !char.IsWhiteSpace(c))
+                        place = c == qualifier ? Place.Quoted : Place.Field;
+                }
+                return place;
+            }
+
+            private async Task<string?> ReadLineAsync(CancellationToken cancellationToken)
+            {
+                _line.Clear();
+                _ending = "";
+                int matched = 0;
 
                 while (true)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (_position >= _length)
+                    if (_position >= _length && !await FillAsync(cancellationToken))
                     {
-                        _length = await _reader.ReadAsync(_buffer.AsMemory(0, _buffer.Length), cancellationToken);
-                        _position = 0;
-                        if (_length == 0) return _record.Length > 0 ? _record.ToString() : null;
+                        if (_line.Length == 0) return null;
+                        _linesRead++;
+                        return _line.ToString();
+                    }
+
+                    if (_endsAtNewLine)
+                    {
+                        int found = _buffer.AsSpan(_position, _length - _position).IndexOfAny('\r', '\n');
+                        if (found < 0)
+                        {
+                            _line.Append(_buffer, _position, _length - _position);
+                            _position = _length;
+                            continue;
+                        }
+
+                        var line = _line.Length == 0
+                            ? new string(_buffer, _position, found)
+                            : _line.Append(_buffer, _position, found).ToString();
+                        _position += found;
+                        _ending = _buffer[_position++] == '\n' ? "\n" : "\r";
+                        if (_ending == "\r" && (_position < _length || await FillAsync(cancellationToken)) && _buffer[_position] == '\n')
+                        {
+                            _position++;
+                            _ending = "\r\n";
+                        }
+                        _linesRead++;
+                        return line;
                     }
 
                     while (_position < _length)
                     {
                         char c = _buffer[_position++];
-                        _record.Append(c);
+                        _line.Append(c);
 
-                        if (c == _rowDelimiter[delimIdx])
+                        if (c == rowDelimiter[matched])
                         {
-                            delimIdx++;
-                            if (delimIdx == _rowDelimiter.Length)
+                            matched++;
+                            if (matched == rowDelimiter.Length)
                             {
-                                _record.Length -= _rowDelimiter.Length;
-                                return _record.ToString();
+                                _line.Length -= rowDelimiter.Length;
+                                _ending = rowDelimiter;
+                                _linesRead++;
+                                return _line.ToString();
                             }
                         }
                         else
                         {
-                            delimIdx = c == _rowDelimiter[0] ? 1 : 0;
+                            matched = c == rowDelimiter[0] ? 1 : 0;
                         }
                     }
                 }
+            }
+
+            private async ValueTask<bool> FillAsync(CancellationToken cancellationToken)
+            {
+                _position = 0;
+                _length = await reader.ReadAsync(_buffer.AsMemory(), cancellationToken);
+                return _length > 0;
             }
         }
 
@@ -915,7 +1057,10 @@ namespace ETL_SQL.Connectors.FlatFile
             if (string.IsNullOrEmpty(_countAtEndPattern)) return;
             var pattern = _countAtEndPattern.Replace("COUNT", "(\\d+)");
             var match = Regex.Match(footerLine, pattern);
-            if (match.Success)
+            // COMPAT_BREAK: 0.24 — a last row without a count was dropped without a message (#448).
+            if (!match.Success)
+                throw new ExecutionException($"The last line of the file does not have the form of COUNT_AT_END '{_countAtEndPattern}'.");
+            else
             {
                 if (int.TryParse(match.Groups[1].Value, out var expected) && expected != actualCount)
                 {
@@ -933,33 +1078,39 @@ namespace ETL_SQL.Connectors.FlatFile
             // Security Hardening: local write guardrail + enterprise policy re-check at the boundary.
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeWrite(_context, _filePath);
 
-            string tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+            string tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
             string? publicationFile = null;
             string? zippedTemp = null;
 
             try
             {
-                bool appendToExisting = append && System.IO.File.Exists(_filePath);
+                bool appendToExisting = append && System.IO.File.Exists(ReadPath);
+                // Rows for a file with a header go under its own columns, whatever order they arrive in (#358).
+                var header = appendToExisting && _fixedColumns == null && (_hasHeader || _headerFile != null)
+                    ? (await GetColumnsAsync(effectiveCancellationToken)).ToList() : [];
                 if (appendToExisting)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                     if (!_compress && !_encryption.Enabled)
                     {
-                        System.IO.File.Copy(_filePath, tempFile, true);
+                        System.IO.File.Copy(ReadPath, tempFile, true);
                     }
                     else
                     {
                         // A compressed or encrypted file is staged as its plain content, so the new
                         // rows are appended to the existing rows and the whole file is re-packed.
                         // Copying nothing here published a file holding only the new batch.
-                        await using var existing = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".csv");
+                        await using var existing = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
                         await using var staged = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None);
                         await existing.CopyToAsync(staged, effectiveCancellationToken);
                     }
                 }
 
+                var lastRowIsOpen = appendToExisting && LastRowIsOpen(tempFile);
                 using (var writer = new StreamWriter(tempFile, appendToExisting, _encoding))
                 {
+                    if (_writesRowDelimiter) writer.NewLine = _rowDelimiter;
+                    if (lastRowIsOpen) await writer.WriteLineAsync().ConfigureAwait(false);
                     bool headersWritten = appendToExisting && new System.IO.FileInfo(tempFile).Length > 0;
                     int totalRows = 0;
 
@@ -968,7 +1119,7 @@ namespace ETL_SQL.Connectors.FlatFile
                         effectiveCancellationToken.ThrowIfCancellationRequested();
                         if (!headersWritten && batch.ColumnNames.Count > 0)
                         {
-                            if (!string.IsNullOrEmpty(_headerFile) && System.IO.File.Exists(_headerFile))
+                            if (_headerIsFile && _headerFile != null)
                             {
                                 FileConnectorPathHelper.AuthorizeRead(_context, _headerFile);
                                 await writer.WriteLineAsync(
@@ -999,6 +1150,13 @@ namespace ETL_SQL.Connectors.FlatFile
                             headersWritten = true;
                         }
 
+                        var unknown = header.Count == 0 ? null
+                            : batch.ColumnNames.FirstOrDefault(name => !header.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase));
+                        if (unknown != null)
+                            throw new ExecutionException($"Cannot append to this file: its header has no column '{unknown}'.");
+                        IReadOnlyList<string?> fields = header.Count == 0 ? (IReadOnlyList<string?>)batch.ColumnNames
+                            : header.Select(column => batch.ColumnNames.FirstOrDefault(name => name.Trim().Equals(column, StringComparison.OrdinalIgnoreCase))).ToList();
+
                         var truncateEnabled = IsTruncateStringEnabled();
                         var skipErrorEnabled = IsSkipErrorEnabled();
                         var errors = new List<string>();
@@ -1016,6 +1174,7 @@ namespace ETL_SQL.Connectors.FlatFile
                                 foreach (var col in _fixedColumns)
                                 {
                                     var raw = FormatCell(row[col.Name]);
+                                    RequireOneRow(raw);
 
                                     // A sign constraint is a domain rule, not a width rule, so it is
                                     // checked before overflow: INT(N,+) rejects negatives outright
@@ -1083,9 +1242,9 @@ namespace ETL_SQL.Connectors.FlatFile
                             else
                             {
                                 var values = new List<string>();
-                                foreach (var col in batch.ColumnNames)
+                                foreach (var col in fields)
                                 {
-                                    var cellVal = row[col];
+                                    var cellVal = col == null ? null : row[col];
                                     string fieldStr;
                                     if ((cellVal == null || cellVal == DBNull.Value) && _nullAsWriteValue != null)
                                         fieldStr = _nullAsWriteValue;
@@ -1117,34 +1276,25 @@ namespace ETL_SQL.Connectors.FlatFile
                 if (_compress)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
-                    zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
-                    using (var zip = System.IO.Compression.ZipFile.Open(zippedTemp, System.IO.Compression.ZipArchiveMode.Create))
-                    {
-                        string entryName = System.IO.Path.GetFileName(_filePath);
-                        if (entryName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                            entryName = entryName.Substring(0, entryName.Length - 4);
-                        else if (entryName.EndsWith(".pgp", StringComparison.OrdinalIgnoreCase))
-                            entryName = entryName.Substring(0, entryName.Length - 4);
-
-                        zip.CreateEntryFromFile(tempFile, entryName);
-                    }
+                    zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
+                    FileConnectorPathHelper.WriteZip(zippedTemp, tempFile, _filePath, _givenPath, ".csv", _encryption);
                     fileToEncrypt = zippedTemp;
                 }
 
                 if (_encryption.Enabled)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
-                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
-                    await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken);
+                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
+                    await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken, _filePath);
                     fileToEncrypt = publicationFile;
                 }
 
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToEncrypt, _filePath, _transactional);
+                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToEncrypt, _filePath);
 
                 if (zippedTemp != null && System.IO.File.Exists(zippedTemp))
                 {
-                    try { System.IO.File.Delete(zippedTemp); } catch { /* best effort */ }
+                    TempFileHelper.SafeDelete(zippedTemp, _logger);
                 }
             }
             finally
@@ -1161,7 +1311,7 @@ namespace ETL_SQL.Connectors.FlatFile
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
-            if (!System.IO.File.Exists(_filePath)) return Enumerable.Empty<string>();
+            if (!System.IO.File.Exists(ReadPath)) return Enumerable.Empty<string>();
 
             ValidateFileAccess();
 
@@ -1170,7 +1320,7 @@ namespace ETL_SQL.Connectors.FlatFile
                 string? headerLine = null;
                 if (_headerFile != null)
                 {
-                    if (System.IO.File.Exists(_headerFile))
+                    if (_headerIsFile)
                     {
                         FileConnectorPathHelper.AuthorizeRead(_context, _headerFile);
                         headerLine = (await System.IO.File.ReadAllTextAsync(_headerFile, effectiveCancellationToken)).Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
@@ -1180,14 +1330,15 @@ namespace ETL_SQL.Connectors.FlatFile
                 }
                 else
                 {
-                    using var stream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".csv");
+                    using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
                     using var reader = new StreamReader(stream, _encoding);
+                    var recordReader = OpenRecordReader(reader);
                     for (int i = 0; i < _startAtRows; i++)
                     {
                         effectiveCancellationToken.ThrowIfCancellationRequested();
-                        await reader.ReadLineAsync(effectiveCancellationToken);
+                        await recordReader.SkipLineAsync(effectiveCancellationToken);
                     }
-                    headerLine = await reader.ReadLineAsync(effectiveCancellationToken);
+                    headerLine = await recordReader.ReadRecordAsync(effectiveCancellationToken);
                 }
 
                 if (string.IsNullOrWhiteSpace(headerLine)) return Enumerable.Empty<string>();
@@ -1198,21 +1349,43 @@ namespace ETL_SQL.Connectors.FlatFile
             catch (Exception ex) { _logger?.Debug("[FlatFileDataSource.GetColumnsAsync] Failed to read headers from '{FilePath}': {Message}", _filePath, ex.Message); return Enumerable.Empty<string>(); }
         }
 
+
+        void IFileBackedDataSource.EnsureReadable()
+        {
+            FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureOpenable(ReadPath);
+        }
+
+        async Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken)
+        {
+            if (!System.IO.File.Exists(ReadPath)) return null;
+
+            // The plain header is read directly. Templates, header files, fixed widths, header-less
+            // files and custom row delimiters shape the columns at read time, so the reader decides.
+            if (_templateSchema != null || _headerFile != null || _fixedColumns != null || !_hasHeader
+                || _rowDelimiter is not ("\n" or "\r\n" or "\r"))
+                return await FileSourceAcquisition.EmptyFileReadSchemaAsync(this, ReadPath, cancellationToken);
+
+            FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureOpenable(ReadPath);
+            ValidateFileAccess();
+            using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
+            using var reader = new StreamReader(stream, _encoding);
+            var recordReader = OpenRecordReader(reader);
+            for (int i = 0; i < _startAtRows; i++)
+                await recordReader.SkipLineAsync(cancellationToken);
+            var headerLine = await recordReader.ReadRecordAsync(cancellationToken);
+            if (string.IsNullOrWhiteSpace(headerLine)) return Array.Empty<string>();
+            return SplitLine(headerLine).Select(h => h.Trim()).ToList();
+        }
+
         private void ValidateFileAccess()
         {
             if (_hasValidatedAccess) return;
             _hasValidatedAccess = true;
             if (_context != null)
             {
-                CryptoUtils.ValidateFileAccess(_filePath, _options, _context);
-            }
-        }
-
-        private void DeleteTempFiles(IEnumerable<string> tempFiles)
-        {
-            foreach (var tempFile in tempFiles.Reverse())
-            {
-                TempFileHelper.SafeDelete(tempFile, _logger);
+                CryptoUtils.ValidateFileAccess(ReadPath, _options, _context);
             }
         }
 
@@ -1221,18 +1394,24 @@ namespace ETL_SQL.Connectors.FlatFile
             // Security Hardening: Block truncating script files
             _context?.SecurityService.ValidateWriteAccess(_filePath);
 
-            if (System.IO.File.Exists(_filePath))
-            {
-                System.IO.File.Delete(_filePath);
-            }
-            await Task.CompletedTask;
+            if (!System.IO.File.Exists(ReadPath)) return;
+
+            // COMPAT_BREAK: 0.24 — TRUNCATE used to delete the file.
+            // #181: a truncated file is an empty table, not a missing one, because reading a missing
+            // file is an error. Keep the header so the columns survive, and write through the normal
+            // staged writer so encryption and compression stay intact.
+            var header = new DataTable();
+            if (_hasHeader && _headerFile == null)
+                header.SetColumns((await GetColumnsAsync(CancellationToken.None)).ToList());
+            static async IAsyncEnumerable<DataTable> One(DataTable batch) { yield return batch; await Task.CompletedTask; }
+            await WriteBatches(One(header), append: false, CancellationToken.None);
         }
 
         private bool IsTruncateStringEnabled()
         {
             if (_options != null && _options.TryGetValue("TRUNCATE_STRING", out var tsStr))
             {
-                return tsStr.Equals("ON", StringComparison.OrdinalIgnoreCase) || tsStr.Equals("TRUE", StringComparison.OrdinalIgnoreCase);
+                return FileOptionValues.Switch(tsStr) == true;
             }
             return _context?.TruncateString ?? false;
         }
@@ -1241,7 +1420,7 @@ namespace ETL_SQL.Connectors.FlatFile
         {
             if (_options != null && _options.TryGetValue("SKIP_ERROR", out var seStr))
             {
-                return seStr.Equals("ON", StringComparison.OrdinalIgnoreCase) || seStr.Equals("TRUE", StringComparison.OrdinalIgnoreCase);
+                return FileOptionValues.Switch(seStr) == true;
             }
             return _context?.SkipError ?? false;
         }
@@ -1262,16 +1441,9 @@ namespace ETL_SQL.Connectors.FlatFile
             IEnumerable<object?>? parameters,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            if (sql.Trim().ToUpperInvariant().StartsWith("SELECT * FROM FILE"))
-            {
-                await foreach (var batch in ReadBatches(10000, cancellationToken).WithCancellation(cancellationToken))
-                    yield return batch;
-            }
-            else
-            {
-                _logger?.Debug("[FlatFile] ExecuteRawSql received unknown SQL: {Sql}. Returning empty result as native pushdown is not supported.", sql);
-                yield return new DataTable { ColumnNames = { "Status" }, Rows = { new Row { ["Status"] = "NOT_SUPPORTED" } } };
-            }
+            FileNativeSql.EnsureWholeRead(sql, parameters, "FLATFILE");
+            await foreach (var batch in ReadBatches(10000, cancellationToken).WithCancellation(cancellationToken))
+                yield return batch;
         }
 
         public string ConnectionString => _filePath;

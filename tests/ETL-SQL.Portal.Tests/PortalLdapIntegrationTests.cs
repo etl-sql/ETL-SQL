@@ -71,6 +71,20 @@ namespace ETL_SQL.Portal.Tests
                 connection.SendRequest(new System.DirectoryServices.Protocols.DeleteRequest(JohnDn));
             }
 
+            private bool CanBind()
+            {
+                try
+                {
+                    using var probe = CreateLdapConnection();
+                    probe.Bind();
+                    return true;
+                }
+                catch (System.DirectoryServices.Protocols.LdapException)
+                {
+                    return false;
+                }
+            }
+
             public async Task InitializeAsync()
             {
                 // 1. Start the container
@@ -88,8 +102,13 @@ namespace ETL_SQL.Portal.Tests
                 await _ldapContainer.StartAsync();
                 LdapPort = _ldapContainer.GetMappedPublicPort(389);
 
-                // Wait a moment for LDAP to prepare
-                await Task.Delay(2000);
+                // The port opens before slapd accepts binds: retry an admin bind until it succeeds.
+                await ETL_SQL.TestSupport.LoadAwareWait.UntilAsync(
+                    "LDAP container accepts an admin bind",
+                    _ => Task.FromResult(CanBind()),
+                    ready => ready,
+                    TimeSpan.FromSeconds(30),
+                    TimeSpan.FromMilliseconds(250));
 
                 // 2. Seed LDAP entries using standard System.DirectoryServices.Protocols
                 using var conn = CreateLdapConnection();

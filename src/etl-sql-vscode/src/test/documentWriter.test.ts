@@ -9,11 +9,13 @@ const state = vi.hoisted(() => ({
     saved: [] as string[],
     executedCommands: [] as string[],
     shownDocuments: [] as unknown[],
-    applyResult: true
+    applyResult: true,
+    active: undefined as unknown
 }));
 
 vi.mock('vscode', () => {
     class WorkspaceEdit {
+        set(uri: { fsPath: string }, edits: { newText: string }[]) { for (const e of edits) { state.edits.push({ fsPath: uri.fsPath, text: e.newText }); } }
         replace(uri: { fsPath: string }, _range: unknown, text: string) { state.edits.push({ fsPath: uri.fsPath, text }); }
     }
     class Range { constructor(public start: number, public end: number) { } }
@@ -21,7 +23,9 @@ vi.mock('vscode', () => {
         Uri: { file: (fsPath: string) => ({ fsPath, scheme: 'file', toString: () => `file://${fsPath}` }) },
         WorkspaceEdit,
         Range,
+        TextEdit: { replace: (range: unknown, newText: string) => ({ range, newText }) },
         window: {
+            get activeTextEditor() { return state.active; },
             showTextDocument: vi.fn(async (doc: unknown) => {
                 state.shownDocuments.push(doc);
                 return undefined;
@@ -50,7 +54,7 @@ vi.mock('vscode', () => {
     };
 });
 
-import { readScriptText, writeScriptThroughEditor, replaceDocumentWithoutUndoHistory } from '../documentWriter';
+import { readScriptText, writeScriptThroughEditor, replaceWithSealedText } from '../documentWriter';
 
 describe('documentWriter', () => {
     let root: string;
@@ -62,6 +66,7 @@ describe('documentWriter', () => {
         state.executedCommands = [];
         state.shownDocuments = [];
         state.applyResult = true;
+        state.active = undefined;
     });
     afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -110,26 +115,40 @@ describe('documentWriter', () => {
         expect(state.saved).toEqual([]);
     });
 
-    it('writes sealed content to disk and reverts file-backed editors so Ctrl+Z cannot undo plaintext back', async () => {
+    const saved = (file: string, isClosed = false) => ({
+        uri: { fsPath: file, scheme: 'file', toString: () => `file://${file}` },
+        isUntitled: false,
+        isClosed,
+        getText: () => `USE PASSWORD = 'plain';\nSELECT 1;`,
+        positionAt: (n: number) => n,
+        lineAt: (n: number) => ({ range: n }),
+        save: async () => { state.saved.push(file); return true; }
+    }) as unknown as import('vscode').TextDocument;
+
+    it('writes sealed text to disk and reverts the active editor', async () => {
         const file = path.join(root, 'secret.etlsql');
-        fs.writeFileSync(file, `USE PASSWORD = 'plain';`);
-        const editorEdit = vi.fn();
-        const editor = {
-            document: {
-                uri: { fsPath: file, scheme: 'file', toString: () => `file://${file}` },
-                isUntitled: false,
-                getText: () => `USE PASSWORD = 'plain';`,
-                positionAt: (n: number) => n,
-                save: vi.fn()
-            },
-            edit: editorEdit
-        } as unknown as import('vscode').TextEditor;
+        const document = saved(file);
+        state.active = { document };
 
-        const outcome = await replaceDocumentWithoutUndoHistory(editor, 'USE PASSWORD PROMPT;');
+        expect(await replaceWithSealedText(document, 'USE PASSWORD PROMPT;\nSELECT 1;')).toBe(true);
+        expect(fs.readFileSync(file, 'utf8')).toBe('USE PASSWORD PROMPT;\nSELECT 1;');
+        expect(state.executedCommands).toEqual(['workbench.action.files.revert']);
+    });
 
-        expect(outcome).toBe('reverted');
+    it('edits and saves a document that is not the active one, without reverting what is', async () => {
+        const file = path.join(root, 'hidden.etlsql');
+
+        expect(await replaceWithSealedText(saved(file), 'USE PASSWORD PROMPT;\nSELECT 1;')).toBe(true);
+        expect(state.edits).toEqual([{ fsPath: file, text: 'USE PASSWORD PROMPT;' }]);
+        expect(state.saved).toEqual([file]);
+        expect(state.executedCommands).toEqual([]);
+    });
+
+    it('writes the file of a document closed before it was sealed', async () => {
+        const file = path.join(root, 'closed.etlsql');
+
+        expect(await replaceWithSealedText(saved(file, true), 'USE PASSWORD PROMPT;')).toBe(true);
         expect(fs.readFileSync(file, 'utf8')).toBe('USE PASSWORD PROMPT;');
-        expect(state.executedCommands).toContain('workbench.action.files.revert');
-        expect(editorEdit).not.toHaveBeenCalled();
+        expect(state.executedCommands).toEqual([]);
     });
 });

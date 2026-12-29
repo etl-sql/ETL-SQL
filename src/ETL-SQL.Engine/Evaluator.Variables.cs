@@ -10,11 +10,15 @@ public partial class Evaluator
 {
     public IVariableContext VarContext => _variableScopeManager;
 
+    /// <summary>
+    /// The variable's value as a query uses it: a <c>RELDATE</c> variable gives its resolved date.
+    /// <see cref="VarContext"/> returns the stored value unchanged.
+    /// </summary>
     public object? GetVariable(string name)
     {
         if (SystemVariableProvider.IsSystemVariable(name))
             return SystemVariableProvider.Resolve(name, this);
-        return VarContext.GetVariable(name);
+        return RelDateResolver.ResolveVariable(VarContext, name, VarContext.GetVariable(name), WeekStartDay);
     }
 
     public void SetVariable(string name, object? value) => VarContext.SetVariable(name, value);

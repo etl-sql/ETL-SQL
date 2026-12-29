@@ -24,7 +24,7 @@ namespace ETL_SQL.Tests.Statements
             var rows = (await ev.ExecuteQuery(Parse("SELECT b FROM #t;").Statements[0]).ToListAsync())
                 .SelectMany(b => b.Rows).ToList();
             Assert.Single(rows);
-            Assert.Equal(9m, rows[0]["b"]);
+            Assert.Equal(9, rows[0]["b"]);
         }
 
         [Fact]
@@ -39,7 +39,7 @@ namespace ETL_SQL.Tests.Statements
             var rows = (await ev.ExecuteQuery(Parse("SELECT x FROM v;").Statements[0]).ToListAsync())
                 .SelectMany(b => b.Rows).ToList();
             Assert.Single(rows);
-            Assert.Equal(3m, rows[0]["x"]);
+            Assert.Equal(3, rows[0]["x"]);
         }
 
         [Fact]

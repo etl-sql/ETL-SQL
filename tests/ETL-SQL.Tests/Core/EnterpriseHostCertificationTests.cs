@@ -19,7 +19,7 @@ public sealed class EnterpriseHostCertificationTests
     {
         { "Portal", "src/ETL-SQL.Portal/Program.cs", "builder.Configuration.AddEnterprisePolicy();", "builder.Services.AddEtlSqlEngine" },
         { "Orchestrator", "src/ETL-SQL.Orchestrator.Service/Program.cs", ".AddEnterprisePolicy();", "builder.Services.AddEtlSqlEngine" },
-        { "CLI and Report Builder", "src/ETL-SQL.App/App/DependencyInjectionSetup.cs", "builder.AddEnterprisePolicy();", "var configuration = builder.Build();" },
+        { "CLI and Report Builder", "src/ETL-SQL.App/App/DependencyInjectionSetup.cs", "builder.AddEnterprisePolicy();", "return builder.Build();" },
         { "TUI", "src/ETL-SQL.TUI/App/TuiDependencyInjectionSetup.cs", ".AddEnterprisePolicy()", ".Build();" },
         { "Report Player", "src/ETL-SQL.ReportPlayer/Program.cs", "builder.Configuration.AddEnterprisePolicy();", "builder.Services.AddEtlSqlEngine" },
         { "Language Server", "src/ETL-SQL.LanguageServer/Program.cs", ".AddEnterprisePolicy()", ".Build();" }

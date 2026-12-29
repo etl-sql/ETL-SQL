@@ -10,6 +10,8 @@ import { appendDetailStaticNote, attachDetailSurface } from './rt-detail.js';
 import { apiBase, getLastManifest, isWebMode, vscode } from './rt-state.js';
 import { isOfflineSnapshot } from './rt-views.js';
 import { renderManifest } from './report-runtime.js';
+import { canPaintRenderPlan, isPaintableRenderPlan, paintCartesianChart } from './rt-chart-painter.js';
+import type { ChartRenderPlan } from './rt-chart-painter.js';
 import type { ActionVisual } from './rt-actions.js';
 import type { DetailVisual, DetailManifest } from './rt-detail.js';
 
@@ -43,6 +45,7 @@ export interface ChartVisual extends ActionVisual {
     visualType?: string;
     title?: string;
     nativeSvg?: string;
+    renderPlan?: ChartRenderPlan;
     layout?: ChartLayout;
     interaction?: ChartInteraction;
     interactions?: Record<string, unknown>;
@@ -101,24 +104,48 @@ export function crossFilterActive(interaction: ChartInteraction): boolean {
 export function renderNativeSvg(container: HTMLElement, visual: ChartVisual, manifest: ChartManifest, pageTheme: string | null): void {
     const wrapper = document.createElement('div');
     wrapper.className = 'chart-wrapper native-chart-wrapper';
-    const svg = parseSafeSvg(visual.nativeSvg);
-    if (!svg) {
-        container.appendChild(noDataEl('Invalid native chart payload'));
-        return;
+    // The kill switch only applies when there is a server SVG to fall back to.
+    const useClientPainter = visual.nativeSvg
+        ? canPaintRenderPlan(visual.renderPlan)
+        : isPaintableRenderPlan(visual.renderPlan);
+    const isDark = pageTheme
+        ? pageTheme.toLowerCase().includes('dark')
+        : Boolean(visual.renderPlan?.dark);
+
+    let initialW = 0;
+    let initialH = 0;
+    if (useClientPainter && visual.renderPlan) {
+        container.appendChild(wrapper);
+        initialW = wrapper.clientWidth || container.clientWidth || 600;
+        initialH = wrapper.clientHeight || 260;
+        wrapper.appendChild(paintCartesianChart(visual.renderPlan, { width: initialW, height: initialH, isDark }));
+        wrapper.dataset.painter = '1to1';
+    } else {
+        const svg = parseSafeSvg(visual.nativeSvg);
+        if (!svg) {
+            container.appendChild(noDataEl('Invalid native chart payload'));
+            return;
+        }
+        wrapper.appendChild(document.importNode(svg, true));
+        if (visual.layout?.tier) wrapper.dataset.layoutTier = String(visual.layout.tier).toUpperCase();
+        container.appendChild(wrapper);
     }
-    wrapper.appendChild(document.importNode(svg, true));
-    if (visual.layout?.tier) wrapper.dataset.layoutTier = String(visual.layout.tier).toUpperCase();
-    container.appendChild(wrapper);
+
     attachNativeZoomSlider(container, wrapper, visual);
     attachNativeChartToolbox(container, wrapper, visual);
     attachProgressiveReveal(wrapper, visual);
-    observeNativeLayout(wrapper, visual);
 
     const clickActions = actionsFor(visual, 'ON_CLICK');
     const interaction = resolveInteraction(visual);
     const crossFilter = crossFilterActive(interaction);
     const mappingColumn = interaction.key;
     let activeRow: ChartRow | null = null;
+
+    if (useClientPainter && visual.renderPlan) {
+        observeClientPainterResize(wrapper, visual, visual.renderPlan, interaction, isDark, initialW, initialH);
+    } else {
+        observeNativeLayout(wrapper, visual);
+    }
 
     applyNativeHighlight(wrapper, visual, interaction);
 
@@ -279,6 +306,35 @@ function buildDataViewTable(visual: ChartVisual): HTMLTableElement {
     return table;
 }
 
+const VAR_PAINT_ATTRIBUTES = ['fill', 'stroke', 'stop-color', 'color'] as const;
+
+/**
+ * Copies the SVG with every `var(--…)` paint attribute replaced by its computed value. The
+ * painter colors marks through `--etl-chart-*` tokens set on the card; a serialized SVG is drawn
+ * outside the page, so unresolved tokens would fall back to the defaults instead of the colors
+ * the viewer sees.
+ */
+function resolveCssVariables(svg: SVGSVGElement): SVGSVGElement {
+    const copy = svg.cloneNode(true) as SVGSVGElement;
+    if (typeof getComputedStyle !== 'function') return copy;
+    const live = [svg, ...Array.from(svg.querySelectorAll('*'))];
+    const cloned = [copy, ...Array.from(copy.querySelectorAll('*'))];
+    live.forEach((element, index) => {
+        const target = cloned[index];
+        if (!target) return;
+        let computed: CSSStyleDeclaration | null = null;
+        for (const name of VAR_PAINT_ATTRIBUTES) {
+            if (!element.getAttribute(name)?.includes('var(')) continue;
+            computed ??= getComputedStyle(element);
+            const value = computed.getPropertyValue(name);
+            if (value) target.setAttribute(name, value);
+        }
+    });
+    const font = svg.style.fontFamily;
+    if (font.includes('var(')) copy.style.fontFamily = getComputedStyle(svg).fontFamily;
+    return copy;
+}
+
 /**
  * Rasterises the chart's SVG through a canvas and hands the viewer a PNG. The SVG is serialized
  * from the live DOM, so what downloads is what is on screen, including any zoom applied.
@@ -288,7 +344,7 @@ function saveChartImage(wrapper: HTMLElement, visual: ChartVisual): void {
     if (!svg) return;
     const width = Number(svg.getAttribute('width')) || svg.clientWidth || 600;
     const height = Number(svg.getAttribute('height')) || svg.clientHeight || 400;
-    const markup = new XMLSerializer().serializeToString(svg);
+    const markup = new XMLSerializer().serializeToString(resolveCssVariables(svg));
     const source = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
     const image = new Image();
     image.onload = () => {
@@ -693,11 +749,20 @@ function updateNativeVisualInPlace(card: HTMLElement, visual: ChartVisual): bool
     return true;
 }
 
+let _manifestGeneration = 0;
+
+export function cancelPendingNativeLayouts(): void {
+    _manifestGeneration++;
+    _nativeLayoutRequests.forEach(({ controller }) => controller.abort());
+    _nativeLayoutRequests.clear();
+}
+
 async function requestNativeLayout(visualName: string, tier: string): Promise<void> {
     const previous = _nativeLayoutRequests.get(visualName);
     if (previous?.tier === tier) return;
     if (previous) previous.controller.abort();
 
+    const generation = _manifestGeneration;
     const controller = new AbortController();
     _nativeLayoutRequests.set(visualName, { tier, controller });
     try {
@@ -709,7 +774,7 @@ async function requestNativeLayout(visualName: string, tier: string): Promise<vo
         });
         if (!response.ok) return;
         const payload = (await response.json()) as ChartManifest & { visualName?: string; nativeSvg?: string; layout?: ChartLayout };
-        if (_nativeLayoutRequests.get(visualName)?.controller !== controller) return;
+        if (generation !== _manifestGeneration || _nativeLayoutRequests.get(visualName)?.controller !== controller) return;
 
         const isPatch = typeof payload.nativeSvg === 'string' && !Array.isArray(payload.visuals);
         const newVisual: ChartVisual | null = isPatch
@@ -830,6 +895,73 @@ function applyNativeHighlight(wrapper: HTMLElement, visual: ChartVisual, interac
         mark.classList.toggle('cross-highlighted', selected);
         mark.classList.toggle('cross-dimmed', !selected);
     });
+}
+
+interface ClientPainterHost extends EtlSqlVisualHost {
+    _repaintClientPainter?: () => void;
+}
+
+function observeClientPainterResize(
+    wrapper: HTMLElement,
+    visual: ChartVisual,
+    plan: ChartRenderPlan,
+    interaction: ChartInteraction,
+    isDark: boolean,
+    initialW: number,
+    initialH: number
+): void {
+    let lastW = Math.round(initialW);
+    let lastH = Math.round(initialH);
+    let rafId = 0;
+
+    const repaint = (w: number, h: number) => {
+        if (w < 40 || h < 40) return;
+        // A resize repaint is the same data at a new size: replaying the entry fade on every
+        // frame of a window or split-pane drag makes the chart flash.
+        wrapper.classList.add('chart-swap-no-anim');
+        const nextSvg = paintCartesianChart(plan, { width: w, height: h, isDark });
+        const prevSvg = wrapper.querySelector('svg');
+        if (prevSvg) wrapper.replaceChild(nextSvg, prevSvg);
+        else wrapper.appendChild(nextSvg);
+        applyNativeHighlight(wrapper, visual, interaction);
+        wireNativeSvgInteractions(wrapper, nextSvg, visual);
+        const detailSurface = ((wrapper as EtlSqlVisualHost)._detailSurface) as { refresh?: () => void } | null | undefined;
+        detailSurface?.refresh?.();
+    };
+
+    // An explicit repaint (page switch, maximize, first mount) paints now. It cancels any frame the
+    // observer queued, which would otherwise repaint afterwards at the older size it captured.
+    const syncFromDom = () => {
+        const w = Math.round(wrapper.clientWidth);
+        const h = Math.round(wrapper.clientHeight);
+        if (w < 40 || h < 40 || (w === lastW && h === lastH)) return;
+        if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+        }
+        lastW = w;
+        lastH = h;
+        repaint(w, h);
+    };
+    ((wrapper as unknown) as ClientPainterHost)._repaintClientPainter = syncFromDom;
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(entries => {
+        const entry = entries[entries.length - 1];
+        const w = Math.round(entry?.contentRect?.width ?? wrapper.clientWidth);
+        const h = Math.round(entry?.contentRect?.height ?? wrapper.clientHeight);
+        if (w < 40 || h < 40 || (w === lastW && h === lastH)) return;
+        lastW = w;
+        lastH = h;
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+            rafId = 0;
+            // Paint the latest recorded size, not the one this callback saw.
+            repaint(lastW, lastH);
+        });
+    });
+    observer.observe(wrapper);
+    _nativeLayoutObservers.push(observer);
 }
 
 export function getNativeLayoutObservers(): ResizeObserver[] { return _nativeLayoutObservers; }

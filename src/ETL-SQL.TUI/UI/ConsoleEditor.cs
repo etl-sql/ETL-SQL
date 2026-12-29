@@ -11,6 +11,7 @@ using ETL_SQL.Core;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Formatting;
+using ETL_SQL.Core.Hosted;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Core.Services;
 using ETL_SQL.Data;
@@ -36,12 +37,12 @@ namespace ETL_SQL.TUI.UI
         internal readonly MetadataManager _metadata;
         internal readonly AutocompleteController _autocomplete;
         internal readonly InputHandler _input;
-        private readonly ILanguageService _languageService;
         private readonly Core.Functions.IFunctionRegistry? _functionRegistry;
         private readonly Core.Interfaces.ILanguageHelpRegistry? _helpRegistry;
         private readonly IServiceProvider? _serviceProvider;
         private readonly Linter _linter;
         private readonly PortalClient _portal = new();
+        internal TuiHostedExecutionController Hosted { get; }
         private readonly Dictionary<string, IDataSource> _connections;
         // Swapped (not mutated) so a background analysis can replace the set atomically while the
         // render thread enumerates the old one — see AnalyzeAsync / ScheduleLiveAnalysis.
@@ -74,6 +75,19 @@ namespace ETL_SQL.TUI.UI
         /// <summary>Requests cancellation of the running script, if any.</summary>
         public void CancelRun()
         {
+            if (IsRunning && Hosted.IsHosted)
+            {
+                if (Hosted.Coordinator.ActiveRun is not null)
+                {
+                    _renderer.ShowStatus("Requesting hosted run cancellation…");
+                    _ = Hosted.RequestStopAsync();
+                }
+                else
+                {
+                    _renderer.ShowStatus("Waiting for Portal to confirm the run before Stop is available…");
+                }
+                return;
+            }
             if (IsRunning) { _runCts?.Cancel(); _renderer.ShowStatus("Stopping execution…"); }
         }
 
@@ -129,7 +143,6 @@ namespace ETL_SQL.TUI.UI
             ILogger logger,
             Services.IClipboardService clipboard,
             Evaluator evaluator,
-            ILanguageService languageService,
             Core.Functions.IFunctionRegistry? functionRegistry = null,
             Core.Interfaces.ILanguageHelpRegistry? helpRegistry = null,
             IServiceProvider? serviceProvider = null)
@@ -150,11 +163,15 @@ namespace ETL_SQL.TUI.UI
             _renderer._sidebarPanel.SetMetadata(_metadata);
             _helpRegistry = helpRegistry;
             _functionRegistry = functionRegistry;
-            _languageService = languageService;
             _serviceProvider = serviceProvider;
             _linter = LinterFactory.CreateWithAllRules(_serviceProvider ?? Program.ServiceProvider);
             _autocomplete = new AutocompleteController(_buffer, _renderer, _metadata, _connections, _logger, helpRegistry);
             _input = new InputHandler(this, _buffer, _renderer, _autocomplete);
+            Hosted = new TuiHostedExecutionController(
+                (msg, color) => _evaluator.Log(msg, color),
+                msg => _renderer.ShowStatus(msg),
+                ShowChooser,
+                ShowPrompt);
             _tabs.Add(new TabState { FilePath = filePath });
 
             if (_logger is LoggerService ls)
@@ -172,7 +189,6 @@ namespace ETL_SQL.TUI.UI
                 Program.ServiceProvider.GetRequiredService<ILogger>(),
                 Program.ServiceProvider.GetRequiredService<Services.IClipboardService>(),
                 Program.ServiceProvider.GetRequiredService<Evaluator>(),
-                Program.ServiceProvider.GetRequiredService<ILanguageService>(),
                 Program.ServiceProvider.GetService<Core.Functions.IFunctionRegistry>(),
                 Program.ServiceProvider.GetService<Core.Interfaces.ILanguageHelpRegistry>(),
                 Program.ServiceProvider)
@@ -251,7 +267,12 @@ namespace ETL_SQL.TUI.UI
                 catch { }
 
                 // Silently restore the previous session (and offer crash recovery) before the loop.
-                try { await RestoreWorkspaceAsync(); } catch { }
+                try { await RestoreWorkspaceAsync(); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    // The editor still opens; say why the previous tabs did not come back.
+                    _renderer.ShowStatus($"Previous session not restored ({ex.GetType().Name}).");
+                }
 
                 _metadata.RefreshConnections(_buffer.GetText(), force: true);
 
@@ -283,6 +304,8 @@ namespace ETL_SQL.TUI.UI
             }
             finally
             {
+                // Best-effort revocation of any active hosted native session on clean exit.
+                try { await Hosted.DisposeAsync(); } catch { }
                 // Persist the final session and clear the crash sentinel — this is a clean exit.
                 try { _workspace.Save(CaptureSession()); _workspace.MarkCleanExit(Directory.GetCurrentDirectory()); } catch { }
 
@@ -466,6 +489,12 @@ namespace ETL_SQL.TUI.UI
 
         private async Task ExportReport(bool pdf)
         {
+            if (Hosted.IsHosted)
+            {
+                _renderer.ShowStatus("Switch to Local (Offline) to export reports.");
+                return;
+            }
+
             if (string.IsNullOrEmpty(_filePath) || _filePath == "untitled.etlsql")
             {
                 if (!await SaveScript()) { _renderer.ShowStatus("Save the report before exporting."); return; }
@@ -504,6 +533,7 @@ namespace ETL_SQL.TUI.UI
             }
             string full = Path.GetFullPath(_filePath);
             var cfg = PortalConfig.Load();
+            bool settingsSaved = true; // a failed save only means Publish asks again next time
 
             // 1. Portal URL (first-time setup; stored thereafter).
             string? url = cfg.Url;
@@ -512,7 +542,8 @@ namespace ETL_SQL.TUI.UI
                 url = await ShowPrompt("Portal URL (e.g. http://localhost:5001)", "");
                 if (string.IsNullOrWhiteSpace(url)) { _renderer.ShowStatus("Publish cancelled."); return; }
                 url = url.Trim().TrimEnd('/');
-                cfg.Url = url; cfg.Save();
+                cfg.Url = url;
+                settingsSaved &= cfg.Save();
             }
 
             // 2. Token (cached until expiry, else username/password login).
@@ -525,7 +556,8 @@ namespace ETL_SQL.TUI.UI
                 if (pass == null) return;
                 token = await _portal.LoginAsync(url, user, pass);
                 if (string.IsNullOrEmpty(token)) { await PublishError("Login failed — check the URL and credentials."); return; }
-                cfg.Token = token; cfg.Expiry = DateTime.UtcNow.AddMinutes(55); cfg.Save();
+                cfg.Token = token; cfg.Expiry = DateTime.UtcNow.AddMinutes(55);
+                settingsSaved &= cfg.Save();
             }
 
             _renderer.ShowStatus("Uploading to portal…");
@@ -541,7 +573,8 @@ namespace ETL_SQL.TUI.UI
             if (string.IsNullOrWhiteSpace(name)) return;
 
             // 5. Destination folder.
-            var folders = await _portal.GetFoldersAsync(url, token);
+            var (folders, folderError) = await _portal.GetFoldersAsync(url, token);
+            if (folderError != null) { await PublishError($"Could not list portal folders: {folderError}."); return; }
             if (folders.Count == 0) { await PublishError("No folders available. You need Manage permission on at least one folder."); return; }
             int pick = await ShowChooser("Destination folder", folders.ConvertAll(f => f.path));
             if (pick < 0) return;
@@ -554,12 +587,16 @@ namespace ETL_SQL.TUI.UI
             if (status == 200 || status == 201)
             {
                 _renderer.AddOutput(OutputKind.Portal, url);
-                _renderer.ShowStatus($"Published '{name.Trim()}' to the portal — see Output (F4).");
+                _renderer.ShowStatus(settingsSaved
+                    ? $"Published '{name.Trim()}' to the portal — see Output (F4)."
+                    : $"Published '{name.Trim()}' — see Output (F4). Portal settings could not be saved to {PortalConfig.ConfigPath}.");
             }
             else if (status == 401)
             {
-                cfg.Token = null; cfg.Save();
-                await PublishError("Session expired. Run Publish again to sign in.");
+                cfg.Token = null;
+                await PublishError(cfg.Save()
+                    ? "Session expired. Run Publish again to sign in."
+                    : $"Session expired, and the expired token could not be removed from {PortalConfig.ConfigPath}. Use Reset Portal Connection, then Publish.");
             }
             else if (status == 403)
                 await PublishError("Insufficient permissions on the selected folder.");
@@ -570,8 +607,10 @@ namespace ETL_SQL.TUI.UI
         /// <summary>Forgets the stored portal URL and token so Publish re-runs first-time setup.</summary>
         public void ResetPortalConnection()
         {
-            PortalConfig.Clear();
-            _renderer.ShowStatus("Portal connection reset — Publish will ask for the URL and login again.");
+            // A login left on disk after "reset" would be reused by the next Publish, so say so.
+            _renderer.ShowStatus(PortalConfig.Clear()
+                ? "Portal connection reset — Publish will ask for the URL and login again."
+                : $"Could not delete {PortalConfig.ConfigPath}; the stored portal login is still there.");
         }
 
         /// <summary>Rolls back every open transaction after confirming with the user; reports to Messages.</summary>
@@ -607,6 +646,28 @@ namespace ETL_SQL.TUI.UI
 
         private Task PublishError(string detail) =>
             ShowInfoOverlay("Publish failed", $"{detail}\n\nPress any key to close.", "");
+
+        public Task SelectHostedTarget() => RejectWhileRunning() ? Task.CompletedTask : Hosted.SelectTargetAsync();
+        public Task DisconnectHostedPortal() => RejectWhileRunning() ? Task.CompletedTask : Hosted.DisconnectAsync();
+
+        public async Task CheckPendingHostedSubmission()
+        {
+            if (RejectWhileRunning())
+                return;
+
+            var work = await Hosted.PreparePendingRecoveryAsync();
+            if (work is not null)
+                _ = StartHostedRun(work);
+        }
+
+        private bool RejectWhileRunning()
+        {
+            if (!IsRunning)
+                return false;
+
+            _renderer.ShowStatus("A run is already in progress — press Esc to stop it.");
+            return true;
+        }
 
         /// <summary>A modal, filterable single-choice list (reuses the palette overlay). Returns the chosen index or -1.</summary>
         private async Task<int> ShowChooser(string title, IReadOnlyList<string> items)
@@ -726,7 +787,7 @@ namespace ETL_SQL.TUI.UI
             var e = SelectedOutput();
             if (e == null) return Task.CompletedTask;
             if (e.IsUrl) ReportLauncher.OpenBrowser(e.Location);
-            else RevealInFileManager(e.Location);
+            else if (!RevealInFileManager(e.Location)) _renderer.ShowStatus($"Could not open the file manager for {e.Location}.");
             return Task.CompletedTask;
         }
 
@@ -739,7 +800,7 @@ namespace ETL_SQL.TUI.UI
             catch { _renderer.ShowStatus("Copy failed."); }
         }
 
-        private static void RevealInFileManager(string path)
+        private static bool RevealInFileManager(string path)
         {
             try
             {
@@ -747,8 +808,12 @@ namespace ETL_SQL.TUI.UI
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
                 else
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = System.IO.Path.GetDirectoryName(path) ?? path, UseShellExecute = true });
+                return true;
             }
-            catch { }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException)
+            {
+                return false;
+            }
         }
 
         public async Task HandleExit()
@@ -1500,11 +1565,27 @@ namespace ETL_SQL.TUI.UI
         }
 
         /// <summary>Starts executing the entire script (non-blocking). Returns the run task.</summary>
-        public Task RunScript() => StartRun(_buffer.GetText(), "Executing script…");
+        public Task RunScript() =>
+            Hosted.IsHosted ? StartHostedRunAsync(waitForCompletion: true) : StartRun(_buffer.GetText(), "Executing script…");
+
+        internal async Task HandleRunKeyAsync()
+        {
+            if (Hosted.IsHosted)
+                await StartHostedRunAsync(waitForCompletion: false);
+            else
+                _ = RunScript();
+        }
 
         /// <summary>Starts executing only the currently selected text (non-blocking).</summary>
         public Task RunSelectedText()
         {
+            if (Hosted.IsHosted)
+            {
+                const string msg = "Run Selection is unavailable for hosted execution. Hosted runs execute saved Portal pipeline revisions — press F5 or switch to Local (Offline).";
+                _evaluator.Log($"[HOSTED] {msg}", ConsoleColor.Yellow);
+                _renderer.ShowStatus(msg);
+                return Task.CompletedTask;
+            }
             var selectedText = _buffer.GetSelectedText();
             if (string.IsNullOrEmpty(selectedText))
             {
@@ -1517,8 +1598,57 @@ namespace ETL_SQL.TUI.UI
         /// <summary>Starts executing only the line at the current cursor position (non-blocking).</summary>
         public Task RunStatementAtCursor()
         {
+            if (Hosted.IsHosted)
+            {
+                const string msg = "Run Statement at Cursor is unavailable for hosted execution. Hosted runs execute saved Portal pipeline revisions — press F5 or switch to Local (Offline).";
+                _evaluator.Log($"[HOSTED] {msg}", ConsoleColor.Yellow);
+                _renderer.ShowStatus(msg);
+                return Task.CompletedTask;
+            }
             var currentLine = _buffer.Lines[_buffer.CursorLine];
             return StartRun(currentLine, $"Executing line {_buffer.CursorLine + 1}…");
+        }
+
+        private async Task StartHostedRunAsync(bool waitForCompletion)
+        {
+            if (RejectWhileRunning())
+                return;
+
+            var work = await Hosted.PrepareHostedRunAsync(_filePath, _isDirty);
+            if (work is null)
+                return;
+
+            var running = StartHostedRun(work);
+            if (waitForCompletion)
+                await running;
+        }
+
+        private Task StartHostedRun(Func<CancellationToken, Task<HostedRunOutcome>> work)
+        {
+            if (RejectWhileRunning())
+                return Task.CompletedTask;
+
+            _runCts?.Dispose();
+            _runCts = new System.Threading.CancellationTokenSource();
+            var ct = _runCts.Token;
+            _renderer.ExecutionRunning = true;
+            _renderer.ResultsVisible = false;
+            _renderer.PerformanceVisible = false;
+            _renderer.ActiveLowerTab = EditorFocus.ExecutionTree;
+
+            _runningTask = Task.Run(async () =>
+            {
+                try
+                {
+                    await work(ct);
+                }
+                finally
+                {
+                    _renderer.ExecutionRunning = false;
+                }
+            });
+
+            return _runningTask;
         }
 
         private async Task ExecuteSource(string source, System.Threading.CancellationToken ct = default)
@@ -1663,7 +1793,7 @@ namespace ETL_SQL.TUI.UI
             _evaluator.LastLexTimeMs = lexSw.ElapsedMilliseconds;
 
             var parseSw = System.Diagnostics.Stopwatch.StartNew();
-            var script = new Parser(tokens).Parse();
+            var script = new Parser(tokens, source).Parse();
             parseSw.Stop();
             _evaluator.LastParseTimeMs = parseSw.ElapsedMilliseconds;
 
@@ -1734,7 +1864,12 @@ namespace ETL_SQL.TUI.UI
                     _activeDiagnosticIndex = -1;
                 }
                 catch (OperationCanceledException) { }
-                catch { /* never let a background analysis crash the app */ }
+                catch (Exception ex)
+                {
+                    // Never let a background analysis crash the app, but leave a trace: without
+                    // it, missing markers look like a script with no problems.
+                    _logger.Debug($"Live analysis error: {ex.GetType().Name}");
+                }
                 finally
                 {
                     // Only the latest scheduled pass clears the wake flag (a cancelled earlier pass
@@ -2081,8 +2216,9 @@ namespace ETL_SQL.TUI.UI
             var ct = _sessionSaveCts.Token;
             _ = Task.Run(async () =>
             {
-                try { await Task.Delay(1500, ct); _workspace.Save(session); }
-                catch { }
+                try { await Task.Delay(1500, ct); }
+                catch (OperationCanceledException) { return; } // a newer edit scheduled its own save
+                _workspace.Save(session);
             });
         }
 
@@ -2277,15 +2413,17 @@ namespace ETL_SQL.TUI.UI
             string fullPath = Path.GetFullPath(filePath);
             for (int i = 0; i < _tabs.Count; i++)
             {
-                try
+                string tabPath;
+                try { tabPath = Path.GetFullPath(_tabs[i].FilePath); }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
                 {
-                    if (Path.GetFullPath(_tabs[i].FilePath) == fullPath)
-                    {
-                        LoadTabState(i);
-                        return;
-                    }
+                    continue; // an unsaved or malformed tab path cannot match a file on disk
                 }
-                catch { }
+                if (tabPath == fullPath)
+                {
+                    LoadTabState(i);
+                    return;
+                }
             }
 
             var tab = new TabState { FilePath = filePath };

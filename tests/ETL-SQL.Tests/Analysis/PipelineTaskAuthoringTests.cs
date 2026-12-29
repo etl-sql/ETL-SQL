@@ -197,6 +197,42 @@ public class PipelineTaskAuthoringTests
         Assert.Contains("FROM   dbo.Orders;", rebodied.Script, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The task editor sends an execution task's body back with every edit, a rename included, as
+    /// the host reported it: indentation and all. Sent back unchanged, it must not be rewritten.
+    /// </summary>
+    [Fact]
+    public void Update_RenamingWithTheReportedBodyChangesOnlyTheLabel()
+    {
+        var reported = _tasks.Read(Script).Single(task => task.Id == "load_orders").Body;
+
+        var renamed = _tasks.Update(Script, "load_orders", newId: "stage_orders", body: reported);
+
+        Assert.True(renamed.Applied, renamed.Error);
+        Assert.Equal(
+            Script.Replace("load_orders:", "stage_orders:", StringComparison.Ordinal),
+            renamed.Script);
+    }
+
+    /// <summary>
+    /// One line edited in the reported body keeps the author's indentation everywhere else. It used
+    /// to gain four more spaces on every line, because the reported body already carries its own.
+    /// </summary>
+    [Fact]
+    public void Update_AnEditedReportedBodyKeepsTheAuthorsIndentation()
+    {
+        var reported = _tasks.Read(Script).Single(task => task.Id == "load_orders").Body;
+        var edited = reported.Replace("FROM   dbo.Orders;", "FROM   dbo.Orders WITH (NOLOCK);", StringComparison.Ordinal);
+
+        var rebodied = _tasks.Update(Script, "load_orders", body: edited);
+
+        Assert.True(rebodied.Applied, rebodied.Error);
+        AssertParses(rebodied.Script);
+        Assert.Equal(
+            Script.Replace("FROM   dbo.Orders;", "FROM   dbo.Orders WITH (NOLOCK);", StringComparison.Ordinal).Replace("\r\n", "\n", StringComparison.Ordinal),
+            rebodied.Script.Replace("\r\n", "\n", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Update_RefusesToRenameAGotoTarget()
     {

@@ -18,6 +18,9 @@ public sealed class InstallerRegistryConfigurationSource(string baseDirectory, I
 
     public IConfigurationProvider Build(IConfigurationBuilder builder) => new Provider(baseDirectory, registry);
 
+    internal static bool IsInstallFolder(IConfigurationProvider provider, string key) =>
+        provider is Provider && key.Equals(SafeZoneKey, StringComparison.OrdinalIgnoreCase);
+
     private sealed class Provider(string baseDirectory, IInstallerRegistry registry) : ConfigurationProvider
     {
         public override void Load()

@@ -114,8 +114,12 @@ Jobs can be configured with a retry policy to handle transient failures (e.g., n
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `MAX_RETRIES` | `0` | Number of times to retry a failed job attempt. |
+| `MAX_RETRIES` | `0` | Number of times to retry an attempt that failed before its script started (for example, when the run could not be queued or its identity could not be resolved). |
 | `RETRY_DELAY` | `30` | Initial delay in seconds between retries. |
+
+**What is retried:** An attempt that started its script is **not** retried automatically, because some of its writes or sends may already have happened. Check what it did, then rerun the job yourself. If the Orchestrator stops while a job is running, the run is
+marked `INTERRUPTED` and that occurrence is not run again automatically; the job runs at its next
+scheduled time.
 
 **Exponential Backoff:**
 The scheduler employs an exponential backoff strategy. The delay doubles with each subsequent attempt: $delay \times 2^{(attempt-1)}$, capped at 1 hour.
@@ -132,10 +136,10 @@ SELECT * FROM eng.jobs;
 
 -- Or capture into a temp table for further processing
 SELECT * INTO #job_list FROM eng.jobs;
-SELECT * FROM #job_list WHERE IsEnabled = 1;
+SELECT name, next_run FROM #job_list ORDER BY next_run;
 ```
 
-**Result columns:** `Name`, `Interval`, `Unit`, `AtTime`, `LastRun`, `NextRun`, `IsEnabled`
+**Result columns:** `name`, `schedule`, `last_run`, `next_run`, `script`, `enabled`
 
 ## `eng.job_history` — View Execution History
 
@@ -146,32 +150,33 @@ Returns the execution log for all jobs or a specific job.
 SELECT * FROM eng.job_history;
 
 -- History for a specific job
-SELECT * FROM eng.job_history WHERE JobName = 'NightlyArchive';
+SELECT * FROM eng.job_history WHERE job_name = 'NightlyArchive';
 
 -- Capture for analysis
 SELECT * INTO #history FROM eng.job_history;
 SELECT
-    JobName,
-    StartTime,
-    EndTime,
-    Status,
-    RowsProcessed,
-    ErrorMessage
+    job_name,
+    start_time,
+    end_time,
+    status,
+    rows_processed,
+    error_message
 FROM #history
-WHERE Status = 'FAILURE'
-ORDER BY StartTime DESC;
+WHERE status = 'FAILURE'
+ORDER BY start_time DESC;
 ```
 
-**Result columns:** `Id`, `JobName`, `StartTime`, `EndTime`, `Status`, `ErrorMessage`, `RowsProcessed`
+**Result columns:** `id`, `job_name`, `start_time`, `end_time`, `status`, `rows_processed`, `rows_warned`, `rows_quarantined`,
+`failed_rule_counts`, `peak_ram_mb`, `cpu_time_s`, `error_message`
 
 Each run also records its data-quality outcomes, so quality can be trended alongside volume and
 duration:
 
 | Column | Contents |
 | :--- | :--- |
-| `RowsQuarantined` | Rows removed from output by an `EXPECT … ON FAILURE QUARANTINE` rule. |
-| `RowsWarned` | Rows that failed a `WARN` rule but still reached the target. |
-| `DataQualityFailures` | Compact per-rule failure counts (`column:rule=count;…`). Counts only — sample values are never persisted here. |
+| `rows_quarantined` | Rows removed from output by an `EXPECT … ON FAILURE QUARANTINE` rule. |
+| `rows_warned` | Rows that failed a `WARN` rule but still reached the target. |
+| `failed_rule_counts` | Compact per-rule failure counts (`column:rule=count;…`). Counts only — sample values are never persisted here. |
 
 These columns are added by an additive migration on both the SQLite and PostgreSQL providers, so an
 existing history table is upgraded in place and pre-existing rows read back with zeroes. They are
@@ -183,6 +188,11 @@ also what `ASSERT JOB … WITHIN … OF HISTORICAL` reads to build its baseline 
 restarted or the job was killed; reconciled from a stale `RUNNING` row). A failure digest should treat
 everything except `SUCCESS` and `RUNNING` as a problem.
 
+A `RUNNING` row becomes `INTERRUPTED` once it is older than `Orchestrator:MaxJobRuntimeHours`
+(default 24), at startup or during history maintenance. For a tenant job, the run is then metered
+as `Ambiguous` with no usage, because nothing about the lost run is known. If the run's own metering
+was recorded before it was lost, that record stands.
+
 ## `eng.host_metrics` — Host Utilization (Capacity Planning)
 
 Returns the host-utilization time series — per node, the last 24 hours of memory-load %, CPU %, and
@@ -193,20 +203,20 @@ pruned per `Orchestrator:HostMetricsRetentionDays` (default 14).
 ```sql
 -- All nodes, or filter to one node id
 SELECT * FROM eng.host_metrics;
-SELECT * FROM eng.host_metrics WHERE NodeId = 'app-server-01:1234:abcdef';
+SELECT * FROM eng.host_metrics WHERE node_id = 'app-server-01:1234:abcdef';
 
 -- Capacity check: lowest free disk and peak memory per node in the last 24h
 SELECT * INTO #hm FROM eng.host_metrics;
-SELECT NodeId,
-       MIN(StateDiskFreeMB) AS MinStateFreeMB,
-       MIN(SpillDiskFreeMB) AS MinSpillFreeMB,
-       MAX(MemoryLoadPercent) AS PeakMemPct
+SELECT node_id,
+       MIN(state_disk_free_mb) AS MinStateFreeMB,
+       MIN(spill_disk_free_mb) AS MinSpillFreeMB,
+       MAX(memory_load_percent) AS PeakMemPct
 FROM #hm
-GROUP BY NodeId;
+GROUP BY node_id;
 ```
 
-**Result columns:** `NodeId`, `CapturedAt`, `MemoryLoadPercent`, `ProcessCpuPercent`, `HostCpuPercent`
-(null until a whole-host CPU probe is enabled), `StateDiskFreeMB`, `SpillDiskFreeMB`
+**Result columns:** `node_id`, `captured_at`, `memory_load_percent`, `process_cpu_percent`, `host_cpu_percent`
+(null until a whole-host CPU probe is enabled), `state_disk_free_mb`, `spill_disk_free_mb`
 
 ## `DROP JOB` — Unschedule a Job
 

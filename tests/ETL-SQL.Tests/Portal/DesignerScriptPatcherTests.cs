@@ -9,6 +9,40 @@ namespace ETL_SQL.Tests.Portal;
 
 public class DesignerScriptPatcherTests
 {
+    /// <summary>
+    /// A clause's span ran to the next comma or closing parenthesis, so when the edited clause was
+    /// the statement's last, the line break before <c>)</c> went with it: renaming a table on the
+    /// canvas turned <c>TITLE = 'Price list'\n);</c> into <c>TITLE = 'Product prices');</c>. Only
+    /// the value may change. Found by the ST60 failure-and-repair journey.
+    /// </summary>
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void EditingTheLastClause_KeepsTheLineBreakBeforeTheClosingParenthesis(string lineEnding)
+    {
+        var script = string.Join(lineEnding,
+            "SELECT 'Widget' AS ProductName, 12.5 AS Price INTO #products;",
+            "",
+            "CREATE VISUAL price_list AS TABLE (",
+            "    SOURCE = #products,",
+            "    TITLE = 'Price list'",
+            ");",
+            "",
+            "CREATE PAGE [Main] AS DASHBOARD (",
+            "  LAYOUT (STRUCTURE = 'A', MAP ('A' = price_list))",
+            ");",
+            "");
+        var state = new ETL_SQL.Reporting.Authoring.DesignerScriptParsingService().Parse(script);
+        var page = state.Pages[0];
+        var renamed = state with
+        {
+            Pages = [page with { Visuals = [.. page.Visuals.Select(v => v.Name == "price_list" ? v with { Title = "Product prices" } : v)] }],
+        };
+
+        var patched = new ETL_SQL.Reporting.Authoring.DesignerScriptPatcher().Patch(script, renamed);
+
+        Assert.Equal(script.Replace("TITLE = 'Price list'", "TITLE = 'Product prices'", StringComparison.Ordinal), patched);
+    }
     private readonly DesignerScriptPatcher _patcher = new();
 
     [Fact]
@@ -46,6 +80,29 @@ public class DesignerScriptPatcherTests
 
         Assert.StartsWith("DECLARE @selected_region VARCHAR = 'All' INPUT;", patched, StringComparison.Ordinal);
         Assert.Contains(protectedSql, patched, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AddsParameterBeforeFilteredDataset_OnMinimalPaginatedScript()
+    {
+        const string original = """
+            CREATE PAGE [Main] AS PAGINATED (
+              LAYOUT (STRUCTURE = '.')
+            );
+            """;
+        var state = new DesignerStateDto(
+            [new DesignerPageDto("p1", "Main", "Paginated", [])],
+            [new DesignerDatasetDto("d1", "&filtered_products", "SELECT * FROM demo.Products WHERE (@category = 'All' OR Category = @category)")],
+            Parameters: [new DesignerParameterDto("@category", "VARCHAR", "'All'", IsInput: true)]);
+
+        var patched = _patcher.Patch(original, state);
+
+        var declareIndex = patched.IndexOf("DECLARE @category", StringComparison.Ordinal);
+        var datasetIndex = patched.IndexOf("CREATE DATASET &filtered_products", StringComparison.Ordinal);
+        var pageIndex = patched.IndexOf("CREATE PAGE [Main]", StringComparison.Ordinal);
+        Assert.True(declareIndex >= 0, $"Expected DECLARE @category in:{Environment.NewLine}{patched}");
+        Assert.True(datasetIndex > declareIndex, $"Expected CREATE DATASET after DECLARE in:{Environment.NewLine}{patched}");
+        Assert.True(pageIndex > datasetIndex, $"Expected CREATE PAGE after CREATE DATASET in:{Environment.NewLine}{patched}");
     }
 
     [Fact]
@@ -651,6 +708,85 @@ public class DesignerScriptPatcherTests
         Assert.True(actual.Formatting.Fields["MARGIN"].DataBar);
         Assert.Equal("#991b1b", Assert.Single(actual.Formatting.ConditionalRules!).FontColor);
         Assert.Equal(["#2563eb", "#dc2626"], actual.Formatting.Palette);
+    }
+
+    [Fact]
+    public void PatchPage_ExcludesContainerChildren_AndPreservesMultiRowColumnAlignment()
+    {
+        const string original = """
+            CREATE VISUAL KpiA AS CARD (
+                SOURCE = #kpis,
+                MAPPINGS (VALUE = Revenue)
+            );
+            CREATE VISUAL KpiB AS CARD (
+                SOURCE = #kpis,
+                MAPPINGS (VALUE = Qty)
+            );
+            CREATE CONTAINER KpiStrip AS BOX (
+                LAYOUT (
+                    STRUCTURE = 'A B',
+                    MAP ('A' = KpiA, 'B' = KpiB)
+                )
+            );
+            CREATE VISUAL BarChart AS BAR (
+                SOURCE = #sales,
+                MAPPINGS (X = Region, Y = Revenue)
+            );
+            CREATE VISUAL RegionSlicer AS SLICER (
+                SOURCE = #regions,
+                MAPPINGS (VALUE = Region)
+            );
+            CREATE VISUAL LineChart AS LINE (
+                SOURCE = #sales,
+                MAPPINGS (X = Period, Y = Revenue)
+            );
+            CREATE VISUAL DrillChart AS BAR (
+                SOURCE = #sales,
+                MAPPINGS (X = Category, Y = Revenue)
+            );
+            CREATE VISUAL DetailTable AS TABLE (
+                SOURCE = #sales
+            );
+            CREATE PAGE Overview AS DASHBOARD (
+                TITLE = 'Overview',
+                STRUCTURE = 'A A A / B B C / D F C / E E E',
+                MAP (
+                    'A' = KpiStrip,
+                    'B' = BarChart,
+                    'C' = RegionSlicer,
+                    'D' = LineChart,
+                    'F' = DrillChart,
+                    'E' = DetailTable
+                ),
+                OPTIONS (FIT = 'SCREEN', ROW_WEIGHTS = 'auto, 2, 2, 1.5')
+            );
+            """;
+
+        var parsed = new ETL_SQL.Core.Parser.Parser(new ETL_SQL.Core.Parser.Lexer(original).Tokenize(), original).Parse();
+        Assert.DoesNotContain(parsed.Diagnostics, d => d.Severity == ETL_SQL.Core.Common.DiagnosticSeverity.Error);
+
+        var parsedState = new ETL_SQL.Reporting.Authoring.DesignerScriptParsingService().Parse(original);
+        var page = Assert.Single(parsedState.Pages);
+        var line = page.Visuals.Single(v => v.Name == "LineChart");
+        var drill = page.Visuals.Single(v => v.Name == "DrillChart");
+        var swapped = page with
+        {
+            Visuals = page.Visuals.Select(v => v.Name switch
+            {
+                "LineChart" => v with { GridCol = drill.GridCol },
+                "DrillChart" => v with { GridCol = line.GridCol },
+                _ => v
+            }).ToList()
+        };
+
+        var patched = new ETL_SQL.Reporting.Authoring.DesignerScriptPatcher()
+            .Patch(original, parsedState with { Pages = [swapped] });
+
+        Assert.True(patched.Contains("STRUCTURE = 'A A A / B B C / E D C / F F F'", StringComparison.Ordinal), patched);
+        Assert.Contains("'A' = KpiStrip", patched, StringComparison.Ordinal);
+        Assert.DoesNotContain("= KpiA", patched.Split("CREATE PAGE Overview")[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("= KpiB", patched.Split("CREATE PAGE Overview")[1], StringComparison.Ordinal);
+        Assert.Contains("FIT = 'SCREEN'", patched, StringComparison.Ordinal);
     }
 
     private static DesignerStateDto State(params DesignerPageDto[] pages) =>

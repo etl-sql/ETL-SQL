@@ -32,6 +32,7 @@ SELECT CURRENT_TIMESTAMP() AS captured_at;
 ```
 
 ```sql
+CREATE TABLE #audit (event_name VARCHAR(50), captured_at DATETIME);
 INSERT INTO #audit (event_name, captured_at)
 VALUES ('load-started', CURRENT_TIMESTAMP);
 ```

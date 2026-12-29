@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Functions;
 
 namespace ETL_SQL.Engine.Functions
@@ -11,6 +12,7 @@ namespace ETL_SQL.Engine.Functions
     public class FunctionRegistry : IFunctionRegistry
     {
         private readonly Dictionary<string, string> _helpTexts = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, FunctionSignature?> _signatures = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Func<List<object?>, IExecutionContext, Task<object?>>> _functions = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
@@ -31,10 +33,17 @@ namespace ETL_SQL.Engine.Functions
             ["STR"] = 0,
             ["QUOTENAME"] = 0,
             ["TRANSLATE"] = 0,
+            ["REPEAT"] = 0,
+            ["REPLICATE"] = 0,
             ["PATINDEX"] = 0,
             ["STRING_ESCAPE"] = 0,
             ["LOG"] = 0,
             ["LOG10"] = 0,
+            ["LN"] = 0,
+            ["QUOTIENT"] = 0,
+            ["TRUNCATE"] = 0,
+            ["RANDOM_INT"] = 0,
+            ["RANDOM_DECIMAL"] = 0,
             ["ATAN2"] = 0,
             ["ROUND"] = 0,
             ["DATETIMEFROMPARTS"] = 0,
@@ -71,7 +80,11 @@ namespace ETL_SQL.Engine.Functions
         public void RegisterHelp(string name, string helpText)
         {
             _helpTexts[name] = helpText;
+            _signatures[name] = FunctionSignature.Parse(name, helpText);
         }
+
+        /// <summary>How many arguments the function takes, or null for an unknown function.</summary>
+        public FunctionSignature? GetSignature(string name) => _signatures.GetValueOrDefault(name);
 
         public string? GetHelp(string name)
         {
@@ -82,7 +95,19 @@ namespace ETL_SQL.Engine.Functions
         {
             if (_functions.TryGetValue(name, out var func))
             {
-                return await func(args, context);
+                // COMPAT_BREAK: 0.24.0 — an extra argument was ignored, and a missing one often gave NULL (#376).
+                if (_signatures.TryGetValue(name, out var signature) && signature?.Check(args.Count) is { } wrong)
+                    throw new ExecutionException(wrong);
+                try
+                {
+                    return await func(args, context);
+                }
+                catch (ArgumentOutOfRangeException ex) when (ex.ParamName == "index")
+                {
+                    // Implementations read args[n] directly, so a call that leaves one out ends here.
+                    throw new ExecutionException(
+                        $"{name.ToUpperInvariant()} is missing an argument: the call has {args.Count}.", ex);
+                }
             }
             return null;
         }

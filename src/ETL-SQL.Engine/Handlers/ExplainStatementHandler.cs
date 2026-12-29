@@ -5,8 +5,10 @@ using System.Threading.Tasks;
 using ETL_SQL.Analysis.Explain;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Planning;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -125,7 +127,17 @@ public class ExplainStatementHandler : IStatementHandler
         if (stmt.IntoTable != null)
         {
             var destination = await context.ResolveDataSourceAsync(stmt.IntoTable);
-            await destination.WriteBatches(new List<DataTable> { plan }.ToAsyncEnumerable());
+            using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.IntoTable, destination, stmt);
+            try
+            {
+                await DestinationReplacement.StoreResultAsync(context, stmt.IntoTable.TableName, destination, new[] { plan }.ToAsyncEnumerable());
+                WriteOutcomeTracker.Complete(writeScope, plan.Rows.Count, destination, context);
+            }
+            catch (Exception ex)
+            {
+                writeScope.Fail(plan.Rows.Count, ex.Message);
+                throw;
+            }
             context.Log($"Query plan stored in {stmt.IntoTable.TableName}.");
         }
         else
@@ -218,7 +230,9 @@ public class ExplainStatementHandler : IStatementHandler
             && stmt.OrderBy == null && stmt.Offset == null && stmt.LimitCount == null && stmt.TopCount == null
             && !stmt.IsDistinct && stmt.QualifyClause == null && stmt.Sample == null
             && !stmt.IsTopPercent && !stmt.GroupByAll && !stmt.OrderByAll
-            && !HasLateralColumnAlias(stmt.Columns);
+            && !HasLateralColumnAlias(stmt.Columns)
+            // #255: kept in step with SelectStatementHandler, which sends window functions to the row pipeline.
+            && !stmt.Columns.Any(column => ETL_SQL.Engine.Engines.WindowEngine.ContainsWindowFunction(column.Expression));
 
     private static bool HasLateralColumnAlias(IReadOnlyList<SelectColumn> columns)
     {

@@ -12,7 +12,10 @@ SELECT * FROM JSON_TABLE(json, row_path COLUMNS (...))
 
 - **json** - JSON string or expression.
 - **row_path** - JSONPath expression that selects rows.
-- **COLUMNS (...)** - Column projection list with names, types, and paths.
+- **COLUMNS (...)** - Column list. A column has one of these forms:
+  - `name type PATH path [DEFAULT value ON EMPTY] [DEFAULT value ON ERROR]` - the value at the path.
+  - `name type EXISTS PATH path` - `1` if the path exists, else `0`.
+  - `name FOR ORDINALITY` - the number of the row, from 1.
 
 ## Returns
 
@@ -20,7 +23,10 @@ Returns a table shaped by the `COLUMNS` clause.
 
 ## Null Behavior
 
-Returns no rows when `json` is `NULL` or `row_path` matches no rows.
+Returns no rows when `json` is `NULL` or not valid JSON, or when `row_path` matches no rows.
+
+A column is `NULL`, or its `DEFAULT ... ON EMPTY` value, when its path does not exist. It is `NULL`, or its
+`DEFAULT ... ON ERROR` value, when the value does not fit the type.
 
 ## Remarks
 

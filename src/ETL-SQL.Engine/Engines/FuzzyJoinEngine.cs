@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Functions;
 
@@ -46,7 +47,7 @@ internal class FuzzyJoinEngine(IExecutionContext context, ILogger logger)
         }
         else
         {
-            logger.WriteLine($"[yellow]FUZZY JOIN: no SIMILARITY column detected in ON expression — falling back to full nested-loop scan ({leftRows.Count} × {rightRows.Count}).[/]");
+            logger.WriteLine($"FUZZY JOIN: no SIMILARITY column detected in ON expression — falling back to full nested-loop scan ({leftRows.Count} × {rightRows.Count}).", ConsoleColor.Yellow);
         }
 
         var result = new List<Row>(leftRows.Count);
@@ -88,7 +89,7 @@ internal class FuzzyJoinEngine(IExecutionContext context, ILogger logger)
                 if (scoreExpr != null)
                 {
                     var scoreVal = await context.EvaluateValue(scoreExpr, combined);
-                    score = scoreVal == null ? 0m : Convert.ToDecimal(scoreVal);
+                    score = scoreVal == null ? 0m : NumberText.ToDecimal(scoreVal);
                 }
                 matches.Add((combined, score));
             }

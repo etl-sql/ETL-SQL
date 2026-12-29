@@ -183,10 +183,10 @@ namespace ETL_SQL.Tests.Engine
         public async Task TestConnectionProperty()
         {
             var sql = @"
-                CREATE CONNECTION test_conn AS FLATFILE(PATH='C:\temp\myfile.csv', PASSWORD='my_secret_password', USER='tester');
+                CREATE CONNECTION test_conn AS FLATFILE(PATH='C:\temp\myfile.csv', PASSWORD='my_secret_password', DELIMITER='PIPE');
                 SELECT 
                     CONNECTION_PROPERTY('test_conn', 'PATH') AS r1,
-                    CONNECTION_PROPERTY('test_conn', 'USER') AS r2,
+                    CONNECTION_PROPERTY('test_conn', 'DELIMITER') AS r2,
                     CONNECTION_PROPERTY('test_conn', 'PASSWORD') AS r3,
                     CONNECTION_PROPERTY('test_conn', 'INVALID') AS r4;
             ";
@@ -198,7 +198,7 @@ namespace ETL_SQL.Tests.Engine
             var row = result.Rows[0];
 
             Assert.Equal(@"C:\temp\myfile.csv", row["r1"]);
-            Assert.Equal("tester", row["r2"]);
+            Assert.Equal("PIPE", row["r2"]);
             Assert.Equal("********", row["r3"]);
             Assert.Null(row["r4"]);
         }

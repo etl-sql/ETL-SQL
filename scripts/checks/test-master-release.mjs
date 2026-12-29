@@ -130,6 +130,7 @@ try {
     const root = path.join(fixture, `${mode}-${host}`), caller = path.join(root, 'caller folder');
     mkdirSync(caller, { recursive: true });
     write(root, 'scripts/Master-Release.ps1', simulated);
+    write(root, '.node-version', readFileSync(new URL('../../.node-version', import.meta.url), 'utf8'));
     let helpers = readFileSync(new URL('../ReleaseOutput.Helpers.ps1', import.meta.url), 'utf8');
     // Fault only the native rename that restores the saved package; recovery remains authored code.
     if (mode === 'native-recovery-failure') helpers = helpers.replace('[IO.File]::Move($entry.Backup, $entry.Path)', 'throw "Synthetic native restore failure"');

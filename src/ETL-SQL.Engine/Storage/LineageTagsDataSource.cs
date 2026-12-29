@@ -5,6 +5,8 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Common;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Storage
@@ -14,7 +16,7 @@ namespace ETL_SQL.Engine.Storage
     /// Eliminates the need for JSON_VALUE gymnastics on the Metadata column of the LINEAGE table.
     /// Columns: TargetTable, TargetColumn, Operation, TagName, TagValue, Scope, Line, SourceFile.
     /// </summary>
-    public class LineageTagsDataSource : IDataSource
+    public class LineageTagsDataSource : IDataSource, IEngineLocalDataSource
     {
         private readonly ILineageTracker _tracker;
         private readonly List<string> _columns = new()
@@ -46,7 +48,7 @@ namespace ETL_SQL.Engine.Storage
             cancellationToken.ThrowIfCancellationRequested();
             var rows = new List<Row>();
 
-            foreach (var kv in _tracker.GlobalMetadata)
+            foreach (var kv in SecretRedactor.RedactValues(_tracker.GlobalMetadata))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var row = new Row();
@@ -70,6 +72,7 @@ namespace ETL_SQL.Engine.Storage
                 }
             }
 
+            var seen = new HashSet<(string Table, string? Column, string Key, string Value)>();
             foreach (var entry in _tracker.GetFullLineage())
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -77,9 +80,11 @@ namespace ETL_SQL.Engine.Storage
 
                 string scope = entry.TargetColumn != null ? "column" : "table";
 
-                foreach (var kv in entry.Metadata)
+                foreach (var kv in SecretRedactor.RedactValues(entry.Metadata))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (!seen.Add((entry.TargetTable.ToUpperInvariant(), entry.TargetColumn?.ToUpperInvariant(),
+                        kv.Key.ToUpperInvariant(), kv.Value))) continue;
                     var row = new Row();
                     row["target_table"] = entry.TargetTable;
                     row["target_column"] = entry.TargetColumn;

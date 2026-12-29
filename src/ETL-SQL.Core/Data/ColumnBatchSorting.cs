@@ -221,8 +221,8 @@ public static class ColumnBatchSortKernels
             {
                 var nullOrder = CompareNulls(column, left, right, key.NullsFirst, out var bothPresent);
                 if (!bothPresent) return nullOrder;
-                var leftBytes = utf8.GetUtf8Bytes(left);
-                var rightBytes = utf8.GetUtf8Bytes(right);
+                var leftBytes = ValueComparison.Comparable(utf8.GetUtf8Bytes(left));
+                var rightBytes = ValueComparison.Comparable(utf8.GetUtf8Bytes(right));
                 int order;
                 if (key.StringComparison == StringComparison.Ordinal && IsAscii(leftBytes) && IsAscii(rightBytes))
                     order = leftBytes.SequenceCompareTo(rightBytes);
@@ -283,8 +283,8 @@ public static class ColumnBatchSortKernels
         {
             if (stringComparison is not StringComparison.Ordinal and not StringComparison.OrdinalIgnoreCase)
                 throw new NotSupportedException("Native UTF-8 sorting supports ordinal collations only.");
-            var leftBytes = leftUtf8.GetUtf8Bytes(leftRow);
-            var rightBytes = rightUtf8.GetUtf8Bytes(rightRow);
+            var leftBytes = ValueComparison.Comparable(leftUtf8.GetUtf8Bytes(leftRow));
+            var rightBytes = ValueComparison.Comparable(rightUtf8.GetUtf8Bytes(rightRow));
             if (IsAscii(leftBytes) && IsAscii(rightBytes))
                 return stringComparison == StringComparison.Ordinal
                     ? leftBytes.SequenceCompareTo(rightBytes)

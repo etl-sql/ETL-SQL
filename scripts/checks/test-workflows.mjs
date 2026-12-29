@@ -338,6 +338,9 @@ exit ([int]$env:FIXTURE_EXIT)
   assert.match(nativeStep('Record candidate and native host'), /\. \.\/scripts\/ReleasePublish\.Helpers\.ps1/);
   assert.match(nativeStep('Record candidate and native host'), /publishReadyToRun = Get-ReleasePublishReadyToRun/);
   const publishStep = nativeStep('Build native ZIP and VSIX');
+  assert.doesNotMatch(nativeSource, /GITHUB_HEAD_REF/);
+  // The release collector requires the plain job name.
+  assert.match(nativeJob, /^    name: Native package \(\$\{\{ matrix\.rid \}\}\)\r?$/m);
   const assertJobBudget = (job, name, inactiveSteps = []) => {
     const budget = Number(job.match(/^    timeout-minutes: (\d+)/m)?.[1]);
     const inactiveMinutes = inactiveSteps.reduce((total, step) => total + Number(step.match(/^        timeout-minutes: (\d+)/m)[1]), 0);
@@ -372,13 +375,15 @@ exit ([int]$env:FIXTURE_EXIT)
       const receipt = path.join(directory, 'native-publish-receipt.json');
       const result = spawnSync('pwsh', ['-NoProfile', '-File', path.join(directory, 'native-publish.ps1')], {
         cwd: directory, encoding: 'utf8', windowsHide: true, timeout: 10000,
-        env: { ...process.env, PACKAGE_RID: rid, WORKFLOW_RECEIPT: receipt, FIXTURE_EXIT: String(exit) },
+        env: { ...process.env,
+          PACKAGE_RID: rid, WORKFLOW_RECEIPT: receipt, FIXTURE_EXIT: String(exit) },
       });
       assert.equal(result.error, undefined);
       assert.equal(result.status, exit === 0 ? 0 : 1, `${rid}/${exit}: ${result.stdout} ${result.stderr}`);
       const actual = JSON.parse(readFileSync(receipt, 'utf8'));
       assert.equal(actual.ScriptPath, rid === 'win-x64' ? 'scripts/Build-WindowsNativePackages.ps1' : 'scripts/publish-release.ps1');
-      assert.deepEqual(actual.ScriptArguments ?? [], rid === 'win-x64' ? [] : ['-Platforms', rid]);
+      const expectedArgs = rid === 'win-x64' ? [] : ['-Platforms', rid, '-IncludeStandaloneCli'];
+      assert.deepEqual(actual.ScriptArguments ?? [], expectedArgs);
       assert.equal(actual.TimeoutSeconds, 4500);
       assert.equal(actual.EvidenceDirectory, `artifacts/native-packages/${rid}/publish-process`);
       const output = readFileSync(path.join(directory, `artifacts/native-packages/${rid}/publish.log`), 'utf8');
@@ -557,6 +562,7 @@ exit ([int]$env:FIXTURE_EXIT)
   }
   assert.ok(debStep('Retain installation evidence').includes('release-validation/deb/preparation/*.log'));
   console.log('DEB preparation: bounded preflight/restore/sync/check commands retain both streams, stop on failures/timeouts and include preparation logs in installation evidence.');
+  assert.match(nativeStep('Verify checksums and launch the extracted CLI'), /check-package-programs\.mjs \(Join-Path \$expanded 'bin'\)[^]*?if \(\$LASTEXITCODE -ne 0\) \{ throw/);
   const dmgDirectory = path.join(directory, 'dmg-acceptance');
   mkdirSync(path.join(dmgDirectory, 'artifacts/native-packages/osx-x64'), { recursive: true });
   mkdirSync(path.join(dmgDirectory, 'release'));
@@ -573,7 +579,7 @@ function hdiutil {
   $args[0] | Add-Content -LiteralPath 'mount-actions.log'
   $global:LASTEXITCODE = if ($args[0] -eq 'detach') { [int]$env:FIXTURE_DETACH_EXIT } else { 0 }
 }
-function node { $global:LASTEXITCODE = [int]$env:FIXTURE_ASSETS_EXIT }
+function node { $global:LASTEXITCODE = [int]$(if ("$args" -like '*check-package-programs*') { $env:FIXTURE_PROGRAMS_EXIT } else { $env:FIXTURE_ASSETS_EXIT }) }
 ${dmgBody.replace(mountedCli, "(Join-Path $PWD 'fixture-cli.ps1')")}
 `);
   const dmgSummaryPath = path.join(dmgDirectory, 'artifacts/native-packages/osx-x64/certification.json');
@@ -585,6 +591,7 @@ ${dmgBody.replace(mountedCli, "(Join-Path $PWD 'fixture-cli.ps1')")}
     { name: 'empty-version', version: '', error: /exact candidate version/ },
     { name: 'launch-failure', cli: 7, error: /exit code 7/ },
     { name: 'asset-failure', assets: 8, error: /do not match inventory/ },
+    { name: 'program-failure', programs: 6, error: /program inside the mounted DMG does not start/ },
     { name: 'detach-failure', detach: 9, error: /hdiutil detach failed/ },
     { name: 'primary-and-detach-failure', cli: 7, detach: 9, error: /exit code 7/ },
     { name: 'wrong-summary-candidate', summaryCommit: 'b'.repeat(40), beforeMount: true, error: /exact candidate identity/ },
@@ -596,7 +603,8 @@ ${dmgBody.replace(mountedCli, "(Join-Path $PWD 'fixture-cli.ps1')")}
     const result = spawnSync('pwsh', ['-NoProfile', '-File', dmgHarness], {
       cwd: dmgDirectory, encoding: 'utf8', windowsHide: true, timeout: 10000,
       env: { ...process.env, PACKAGE_RID: 'osx-x64', CANDIDATE_SHA: scenario.candidate ?? dmgCommit, FIXTURE_CLI_VERSION: scenario.version ?? dmgVersion,
-        FIXTURE_CLI_EXIT: String(scenario.cli ?? 0), FIXTURE_ASSETS_EXIT: String(scenario.assets ?? 0), FIXTURE_DETACH_EXIT: String(scenario.detach ?? 0) },
+        FIXTURE_CLI_EXIT: String(scenario.cli ?? 0), FIXTURE_ASSETS_EXIT: String(scenario.assets ?? 0), FIXTURE_DETACH_EXIT: String(scenario.detach ?? 0),
+        FIXTURE_PROGRAMS_EXIT: String(scenario.programs ?? 0) },
     });
     assert.equal(result.error, undefined);
     assert.equal(result.status, scenario.passed ? 0 : 1, `${scenario.name}: ${result.stdout} ${result.stderr}`);

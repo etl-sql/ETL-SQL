@@ -63,7 +63,7 @@ public class PolicyDistributionController(
 
         if (!string.IsNullOrWhiteSpace(machine.ClientCertificateThumbprint))
         {
-            var certificate = await ResolveClientCertificateAsync(cancellationToken);
+            var certificate = await ResolveClientCertificateAsync(machineId, cancellationToken);
             if (certificate is null)
                 return await DenyAsync(machineId, "A TLS client certificate is required but was not presented.");
             if (!ThumbprintMatches(certificate, machine.ClientCertificateThumbprint))
@@ -93,8 +93,10 @@ public class PolicyDistributionController(
     }
 
     /// <summary>Prefers the TLS-negotiated certificate; falls back to a base64-DER forwarding header
-    /// only when an administrator has explicitly configured its name for a terminating proxy.</summary>
-    private async Task<X509Certificate2?> ResolveClientCertificateAsync(CancellationToken cancellationToken)
+    /// only when an administrator has configured its name for a terminating proxy, and only when the
+    /// request comes from one of <c>Portal:PolicyAuthority:TrustedProxies</c> (TODO CR05). A certificate
+    /// is public, so anyone else could send it.</summary>
+    private async Task<X509Certificate2?> ResolveClientCertificateAsync(string machineId, CancellationToken cancellationToken)
     {
         var tls = await HttpContext.Connection.GetClientCertificateAsync(cancellationToken);
         if (tls is not null)
@@ -105,6 +107,15 @@ public class PolicyDistributionController(
             || !Request.Headers.TryGetValue(headerName, out var forwarded)
             || string.IsNullOrWhiteSpace(forwarded))
             return null;
+        // COMPAT_BREAK: 0.24. The forwarded certificate needs Portal:PolicyAuthority:TrustedProxies.
+        var caller = HttpContext.Connection.RemoteIpAddress;
+        if (!IsTrustedProxy(caller))
+        {
+            await audit.LogAsync(null, "POLICY_CERT_HEADER_UNTRUSTED", "PolicyMachine", machineId,
+                $"Ignored the {headerName} header from {caller?.ToString() ?? "an unknown address"}: it is not in " +
+                "Portal:PolicyAuthority:TrustedProxies.", actorType: "machine", actorId: machineId);
+            return null;
+        }
         try
         {
             return X509CertificateLoader.LoadCertificate(Convert.FromBase64String(forwarded.ToString()));
@@ -113,6 +124,19 @@ public class PolicyDistributionController(
         {
             return null;
         }
+    }
+
+    private bool IsTrustedProxy(System.Net.IPAddress? caller)
+    {
+        if (caller is null) return false;
+        if (caller.IsIPv4MappedToIPv6) caller = caller.MapToIPv4();
+        foreach (var entry in configuration.GetSection("Portal:PolicyAuthority:TrustedProxies").Get<string[]>() ?? [])
+        {
+            if (System.Net.IPAddress.TryParse(entry?.Trim(), out var proxy)
+                && (proxy.IsIPv4MappedToIPv6 ? proxy.MapToIPv4() : proxy).Equals(caller))
+                return true;
+        }
+        return false;
     }
 
     private static bool ThumbprintMatches(X509Certificate2 certificate, string registered)

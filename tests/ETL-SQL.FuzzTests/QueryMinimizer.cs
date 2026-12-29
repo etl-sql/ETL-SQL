@@ -173,6 +173,9 @@ namespace ETL_SQL.FuzzTests
                 {
                     foreach (var sub in GetSubExpressions(rootExpr).ToList())
                     {
+                        // A literal is already as small as its replacement; swapping it is not progress.
+                        if (sub is LiteralExpression) continue;
+
                         var replacement = new LiteralExpression(1, TokenType.NUMBER);
                         var candidateRoot = ReplaceNode(rootExpr, sub, replacement);
                         if (candidateRoot == rootExpr) continue;

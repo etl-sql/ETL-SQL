@@ -1,0 +1,135 @@
+# CHAR(n) and NCHAR(n) have n characters. A shorter value gets spaces at the end (#463).
+
+query TT nosort
+SELECT '[' || CAST('ab' AS CHAR(4)) || ']', '[' || CAST('ab' AS NCHAR(3)) || ']'
+----
+[ab  ]
+[ab ]
+
+query TTT nosort
+SELECT '[' || CAST('' AS CHAR(2)) || ']', '[' || CAST(7 AS CHAR(3)) || ']', '[' || TRY_CAST(1.5 AS CHAR(5)) || ']'
+----
+[  ]
+[7  ]
+[1.5  ]
+
+# CAST cuts a longer value. NULL stays NULL, and CHAR without a length changes nothing
+query TTT nosort
+SELECT CAST('abcdef' AS CHAR(4)), CAST(NULL AS CHAR(4)), '[' || CAST('ab ' AS CHAR) || ']'
+----
+abcd
+NULL
+[ab ]
+
+# VARCHAR does not get spaces, and keeps those that a CHAR has
+query TT nosort
+SELECT '[' || CAST('ab' AS VARCHAR(4)) || ']', '[' || CAST(CAST('ab' AS CHAR(4)) AS VARCHAR(9)) || ']'
+----
+[ab]
+[ab  ]
+
+statement ok
+CREATE TABLE c(id INT, code CHAR(4) DEFAULT 'zz', n NCHAR(2))
+
+statement ok
+INSERT INTO c VALUES (1, 'ab', 'x'), (2, 'abcd', 'xy'), (3, NULL, NULL), (4, '', '')
+
+statement ok
+INSERT INTO c(id) VALUES (5)
+
+query ITT nosort
+SELECT id, '[' || code || ']', '[' || n || ']' FROM c ORDER BY id
+----
+1
+[ab  ]
+[x ]
+2
+[abcd]
+[xy]
+3
+NULL
+NULL
+4
+[    ]
+[  ]
+5
+[zz  ]
+NULL
+
+query I nosort
+SELECT id FROM c WHERE code = 'ab'
+----
+1
+
+query I nosort
+SELECT id FROM c WHERE code IN ('ab', 'zz') ORDER BY id
+----
+1
+5
+
+query I nosort
+SELECT id FROM c WHERE code LIKE '%b'
+----
+1
+
+query I nosort
+SELECT c.id FROM c JOIN (SELECT 'ab' AS k) x ON c.code = x.k
+----
+1
+
+# Only spaces are too many: they are cut. Other characters are an error
+statement ok
+INSERT INTO c VALUES (6, 'ef        ', 'x')
+
+query I nosort
+SELECT LENGTH(code) FROM c WHERE id = 6
+----
+4
+
+statement error 4 character column
+INSERT INTO c VALUES (7, 'abcde', 'x')
+
+statement ok
+UPDATE c SET code = 'q' WHERE id = 1
+
+query T nosort
+SELECT '[' || code || ']' FROM c WHERE id = 1
+----
+[q   ]
+
+statement ok
+MERGE INTO c AS t USING (SELECT 'q' AS code, 'r' AS n) AS s ON t.code = s.code WHEN MATCHED THEN UPDATE SET n = s.n
+
+query T nosort
+SELECT '[' || n || ']' FROM c WHERE id = 1
+----
+[r ]
+
+# A key finds the value without its spaces
+statement ok
+CREATE TABLE k(code CHAR(3) PRIMARY KEY)
+
+statement ok
+INSERT INTO k VALUES ('a'), ('b')
+
+statement error violat
+INSERT INTO k VALUES ('a  ')
+
+statement ok
+CREATE TABLE kc(code CHAR(3), FOREIGN KEY (code) REFERENCES k(code))
+
+statement ok
+INSERT INTO kc VALUES ('a')
+
+statement error Foreign key violation
+INSERT INTO kc VALUES ('c')
+
+query T nosort
+DECLARE @v CHAR(4) = 'ab'; SELECT '[' || @v || ']'
+----
+[ab  ]
+
+query T nosort
+DECLARE @v CHAR(4); SET @v = 'x'; SELECT '[' || @v || ']'
+----
+[x   ]

@@ -27,6 +27,51 @@ internal static class SchedulerObservability
     private static readonly Histogram<long> JobAttempts =
         Meter.CreateHistogram<long>("etlsql.orchestrator.scheduled_job.attempts");
 
+    // SA30 §2.1: metering delivery is visible to operators but never affects health or admission.
+    private static readonly Counter<long> MeteringAppendFailed =
+        Meter.CreateCounter<long>("etlsql.orchestrator.metering.append_failed");
+    private static readonly Counter<long> MeteringOutboxEnqueued =
+        Meter.CreateCounter<long>("etlsql.orchestrator.metering.outbox_enqueued");
+    private static readonly Counter<long> MeteringOutboxDelivered =
+        Meter.CreateCounter<long>("etlsql.orchestrator.metering.outbox_delivered");
+    private static readonly Counter<long> MeteringOutboxDropped =
+        Meter.CreateCounter<long>("etlsql.orchestrator.metering.outbox_dropped");
+    // The gauge reports the delivery the host wired last; a host runs one scheduler, so one outbox.
+    private static TenantMeteringDelivery? s_outboxOwner;
+
+    // The Meter keeps the gauge it creates and calls it on each collection, so nothing here needs a
+    // reference to it; creating it once with the class is enough.
+    static SchedulerObservability() =>
+        Meter.CreateObservableGauge("etlsql.orchestrator.metering.outbox_pending",
+            () => Volatile.Read(ref s_outboxOwner)?.LastKnownPending ?? 0);
+
+    public static void ObserveOutboxPending(TenantMeteringDelivery delivery) =>
+        Volatile.Write(ref s_outboxOwner, delivery);
+
+    public static void RecordMeteringAppendFailed(Core.Multitenancy.TenantMeteringSource source, string stage, Exception error) =>
+        MeteringAppendFailed.Add(1, new TagList
+        {
+            { "source", source.ToString() },
+            { "stage", stage },
+            { "error_type", error.GetType().Name }
+        });
+
+    public static void RecordMeteringOutboxEnqueued(Core.Multitenancy.TenantMeteringSource source) =>
+        MeteringOutboxEnqueued.Add(1, new TagList { { "source", source.ToString() } });
+
+    public static void RecordMeteringOutboxDelivered(Core.Multitenancy.TenantMeteringSource source) =>
+        MeteringOutboxDelivered.Add(1, new TagList { { "source", source.ToString() } });
+
+    /// <param name="tenantId">Whose events were dropped; set for capacity eviction, which takes from one tenant (SA36).</param>
+    public static void RecordMeteringDropped(Core.Multitenancy.TenantMeteringSource source, string reason, long count = 1,
+        string? tenantId = null)
+    {
+        var tags = new TagList { { "source", source.ToString() }, { "reason", reason } };
+        if (tenantId is not null)
+            tags.Add("tenant", tenantId);
+        MeteringOutboxDropped.Add(count, tags);
+    }
+
     public static Activity? StartScheduledJobActivity(long historyId, string scriptHash, int attempt)
     {
         var activity = ActivitySource.StartActivity("orchestrator.scheduled_job", ActivityKind.Internal);

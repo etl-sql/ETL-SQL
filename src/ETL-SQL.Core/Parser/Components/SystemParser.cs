@@ -139,8 +139,11 @@ public class SystemParser : ParserComponent
     {
         var startToken = _parser.Previous;
         var enabled = ParseOptionalEqualsOnOff($"SET {startToken.Value}");
+        // COMPAT_BREAK: 0.24 — ON is rejected while parsing, before the script runs any statement.
+        if (enabled)
+            throw new SyntaxException(SetShowPasswordStatement.RemovedMessage, startToken.Line, startToken.Column);
         Match(TokenType.SEMICOLON);
-        return new SetShowPasswordStatement(enabled);
+        return new SetShowPasswordStatement();
     }
 
     public Statement ParseSetAllowPlaintextSecrets()
@@ -232,7 +235,7 @@ public class SystemParser : ParserComponent
             {
                 var expr = ParseExpression();
                 if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
-                return new SetThresholdStatement(ThresholdType.MaxRecursiveDepth, expr) { Line = startToken.Line, Column = startToken.Column };
+                return new SetSecurityOverrideStatement(SecurityOverride.DeepRecursion, true, expr) { Line = startToken.Line, Column = startToken.Column };
             }
 
             if (startToken.Value == "ALLOW_RECURSIVE_LAYERS")
@@ -284,7 +287,6 @@ public class SystemParser : ParserComponent
             key = _parser.Current.Value.ToUpperInvariant();
             var keyToken = _parser.Current;
             Advance();
-            // COMPAT_BREAK: 0.19
             // Closed key set. An unrecognised key used to parse and then evaporate in the handler, so a
             // typo produced a report that looked configured and was not.
             if (!ReportMetadataKeys.IsKnown(key))
@@ -396,7 +398,13 @@ public class SystemParser : ParserComponent
             {
                 // Allow optional '='
             }
-            var password = Consume(TokenType.STRING_LITERAL, "Expected password string after USE PASSWORD").Value;
+            if (_parser.Current.Type == TokenType.VARIABLE)
+            {
+                var variable = Advance().Value;
+                if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
+                return new UsePasswordStatement(prompt: false) { VariableName = variable, Line = startToken.Line, Column = startToken.Column };
+            }
+            var password = Consume(TokenType.STRING_LITERAL, "Expected a password string or a protected variable after USE PASSWORD").Value;
             if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
             return new UsePasswordStatement(password) { Line = startToken.Line, Column = startToken.Column };
         }

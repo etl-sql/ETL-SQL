@@ -134,7 +134,8 @@ internal static class LocalStoreProtection
             return parsed;
         }
 
+        // The rejected text is not echoed: it comes from configuration that may hold other secrets.
         throw new InvalidOperationException(
-            $"Unknown protection scope '{rawScope}'. Supported values are 'LocalMachine' and 'CurrentUser'.");
+            "Unknown protection scope. Supported values are 'LocalMachine' and 'CurrentUser'.");
     }
 }

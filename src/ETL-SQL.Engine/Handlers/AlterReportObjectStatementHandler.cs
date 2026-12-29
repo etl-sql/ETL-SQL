@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Parser;
 
@@ -174,10 +175,16 @@ public class AlterReportObjectStatementHandler(ILogger logger) : IStatementHandl
                 .Authorize(context, resolvedPath, FileSystemAccessKind.Write, validateFileType: false)
                 .CanonicalPath;
 
+            if (context.IsWhatIf)
+            {
+                context.Log($"WHAT IF: Would write template file '{resolvedPath}'.", ConsoleColor.Yellow);
+                return;
+            }
+
             context.IncrementOperationCount(OperationType.FileSystem, resolvedPath);
             var jsonOptions = new JsonSerializerOptions { WriteIndented = true };
             string json = JsonSerializer.Serialize(template.Options, jsonOptions);
-            File.WriteAllText(resolvedPath, json);
+            MutationGuard.LocalFile("ALTER TEMPLATE", () => File.WriteAllText(resolvedPath, json));
         }
         catch (Exception ex)
         {

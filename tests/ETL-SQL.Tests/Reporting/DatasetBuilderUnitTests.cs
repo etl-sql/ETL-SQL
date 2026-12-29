@@ -19,7 +19,7 @@ namespace ETL_SQL.Tests.Reporting
                     {
                         new SelectColumn(new IdentifierExpression("*"))
                     },
-                    null, null, new System.Collections.Generic.List<JoinClause>(), null)
+                    null, null!, new System.Collections.Generic.List<JoinClause>(), null)
             };
 
         [Fact]

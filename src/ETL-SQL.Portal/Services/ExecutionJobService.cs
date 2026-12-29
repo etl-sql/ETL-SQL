@@ -1136,7 +1136,7 @@ public class ExecutionJobService : IHostedService, INodeLeaseLossHandler, IDispo
 
     private async Task PersistReportLineageAsync(ExecutionJob job, string scriptPath, ILineageTracker? tracker)
     {
-        var entries = tracker?.GetFullLineage().ToList();
+        var entries = tracker?.GetLineageToStore();
         if (entries is not { Count: > 0 }) return;
 
         using var scope = _scopeFactory.CreateScope();

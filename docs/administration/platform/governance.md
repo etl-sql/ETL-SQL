@@ -40,6 +40,14 @@ Governance__Secrets__VaultEndpoint=https://vault.example.com/etl-sql/secrets
 Governance__Secrets__VaultBearerToken=ENC:ENCRYPTED_TOKEN
 ```
 
+A script can name a secret directly (`PASSWORD=SECRET:name`) when you run it yourself without an
+identity. Under an identity, only an administrator can; everyone else references a `SHARED:` catalog
+connection, whose `SECRET:` references the catalog authorizes. An Orchestrator job always counts as
+running under an identity: a job without an owner is refused a direct `SECRET:` reference. Give it a
+catalog connection admitted for it (see
+[Entries without an access list in scheduled jobs](#entries-without-an-access-list-in-scheduled-jobs)),
+or assign it an owner and grant that owner a catalog connection.
+
 ### Managing OS secret store secrets from the CLI
 
 With `Governance:Secrets:Provider=OsSecretStore` configured, administrators manage named secrets
@@ -98,6 +106,35 @@ At execution the alias expands to the cataloged definition, `SECRET:` references
 the configured secret provider, and script-local options may add to but never override cataloged
 credential fields or catalog-owned sensitive fields. An unknown alias, a disabled entry, a connector type mismatch, or an
 unconfigured catalog fails connection creation with a clear error.
+
+#### Entries without an access list in scheduled jobs
+
+A local catalog entry with no owner, principals, groups or tenant is unrestricted when you run a
+script yourself. An Orchestrator job, in a worker process or inside the service, resolves such an
+entry only when the Orchestrator admits it for that run, set by `Governance:Connections:LegacyUnrestricted`:
+
+| Value | Scheduled jobs may use entries without an access list |
+|---|---|
+| `Deny` (default) | Never. The job fails and names the entry. |
+| `Listed` | Only entries granted for the job's tenant, as `Governance:Connections:LegacyUnrestrictedGrants:<n>:Alias` and `:Scope` (a tenant id, or `_unscoped` for jobs without a tenant). If any grant is incomplete, invalid or repeated, no entry is admitted. |
+| `SingleTenantOnly` | All of them, but only on a host declared as one trusted domain (below). Otherwise none. |
+
+The declaration is `Execution:TrustDomain=SingleTrusted` with
+`Execution:TrustDomainDeclaration:Custodian`, `:Scope` (the host's one tenant, or `_unscoped`) and
+`:ExpiresUtc` (an ISO-8601 time with `Z` or an offset). It holds only while it has not expired, the
+job runs in the declared scope, the host serves that one tenant (`Orchestrator:TenantId`), or no tenant
+at all with `Orchestrator:RequireFederatedIdentity=false`, and neither shared tenancy, SaaS
+administration, nor hardened sandbox execution is configured. The software checks these conditions;
+it cannot check that every script author is trusted, so the declaration is the operator's statement
+of that.
+
+The same declaration decides whether jobs may run **inside the service process**
+(`Jobs:UseProcessSpawning=false`, the default). A job there shares the service's memory,
+configuration and credentials, so it runs only when the declaration holds for its tenant partition
+when it starts. Otherwise it fails without starting, naming the reason. A host that serves more than
+one tenant can never hold the declaration: set `Jobs:UseProcessSpawning=true` there.
+
+The lasting fix is to give each entry an access list, which every job then follows.
 
 For multi-node deployments, set `Governance:ConnectionCatalog:Provider=Portal` on the Portal so
 entries live in the Portal database (endpoints and options are additionally encrypted at rest with

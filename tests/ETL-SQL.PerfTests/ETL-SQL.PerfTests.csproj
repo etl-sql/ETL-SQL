@@ -3,13 +3,14 @@
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <RootNamespace>ETL_SQL.PerfTests</RootNamespace>
-    <Nullable>disable</Nullable>
+    <Nullable>enable</Nullable>
     <AssemblyName>ETL-SQL.PerfTests</AssemblyName>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\TestSupport\TestTempRoot.cs" Link="TestSupport\TestTempRoot.cs" />
     <PackageReference Include="Serilog" />
     <PackageReference Include="Serilog.Sinks.File" />
     <PackageReference Include="Serilog.Sinks.XUnit" />

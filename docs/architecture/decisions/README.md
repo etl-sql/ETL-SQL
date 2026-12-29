@@ -4,6 +4,7 @@
 
 | Page | Description |
 | :--- | :--- |
+| [Native execution result sets](native-execution-result-sets.md) | Accepted v0.24.0 capture contract: the last result-producing rowset wins. |
 | [Portal RLS report viewing](portal-rls-report-viewing.md) | Reader identity and report row-level security evidence. |
 | [Studio execution scope evidence](studio-execution-scope-evidence.md) | Scope selection, cancellation, and bounded helper preview verification. |
 | [Studio failed recovery evidence](studio-failed-recovery-evidence.md) | Degraded editor, startup, and expired-session recovery verification. |
@@ -12,6 +13,10 @@
 | [Studio reader journey evidence](studio-reader-journey-evidence.md) | Reader and report navigation verification. |
 | [Studio sandbox submitter identity](studio-sandbox-submitter-identity.md) | Trusted submitter identity across the sandbox execution boundary. |
 | [Adaptive Execution Controller (v0.15.0 Phase 2) — Design](adaptive-execution-controller.md) | **Status:** Slice A implemented — advice is computed and recorded, and **no execution pipeline |
+| [Replacing a destination: all or nothing](all-or-none-destination-replacement.md) | Contract and delivery steps for #260; implemented for files and most databases, refused for Snowflake and BigQuery. |
+| [How connectors write: one contract](connector-write-contract.md) | Approved: connectors declare how they write, change rows by key, and refuse what they can't store. |
+| [Lineage names for connections](lineage-names.md) | Approved and implemented for v0.24.0: `LINEAGE_NAME` replaces the server and database in lineage, and the alias is the fallback. |
+| [One type catalog](type-catalog.md) | Approved direction: the engine defines each type once, the spill loses nothing, and connectors answer how they store it. |
 | [Alerting and Service Objectives](alerting-service-objectives.md) | This guide defines baseline service indicators, starter objectives, alert routing, and runbook |
 | [Authorship Is Not Permission](authorship-is-not-permission.md) | **Status:** decided and implemented for reports (v0.17.0) and datasets (v0.18.0). |
 | [Billion-Row Operator Certification (v0.15.0 Phase 4) — Design](billion-row-operator-certification.md) | **Status:** Candidate implementation complete for the v0.15.0 Phase 4 scope; 1B operator-run |
@@ -50,6 +55,10 @@
 | [Architecture Decision Record: Micro-Charts, Sparklines & HTML Template Embedding](micro-charts-and-html-embedding.md) | **Status:** Accepted. Sparkline and progress micro-charts inside CARD and TABLE cells. |
 | [Measured lean worker profile decision](measured-lean-worker-profile.md) | Accepted decision not to publish a dedicated worker artifact after measurement and trimming experiments. |
 | [Architecture Decision & Migration Ledger: Standard Visual Catalog Migration](standard-visual-migration-ledger.md) | Implemented; Phase 8 complete. Per-visual record of the standard catalog's migration onto PlotPlan. |
+| [REVEAL: send a protected value on purpose](reveal-protected-values.md) | Declined 2026-12-22. Why protected values have no explicit way out to a database or file, and what the block does not prevent. |
+| [Keeping credentials out of files saved in VS Code](vscode-credentials-in-saved-files.md) | Implemented 2026-12-22. Encrypts before the write when the password is known; what each kind of save puts on disk, and what remains. |
+| [Post-Quantum Cryptography Readiness Audit](post-quantum-readiness-audit.md) | Accepted 2026-12-03. Cryptographic inventory, classical defects, CNSA 2.0 gap and the ML-KEM/ML-DSA migration design behind CR01–CR15. |
+| [SECURITY.md Claim Ledger](security-md-claim-ledger.md) | 2026-12-03. Each factual claim in SECURITY.md, its source and its verdict (TODO CR07). |
 | [Verified Viewer Context for Gateway PostgreSQL Resources](verified-viewer-context.md) | Separates asserted application context from delegated authentication and defines the signed envelope and PostgreSQL installation contract. |
 | [Provider-Neutral Fault Certification](provider-neutral-fault-certification.md) | Provider-neutral fault certification scenarios and observations across local, Docker, and cloud adapters. |
 | [ETL-SQL Studio (Report Studio, Script Editor, and Pipeline Studio Architecture)](etl-sql-studio.md) | Flagship visual authoring environment combining Report Studio (WYSIWYG dashboard builder), Script Editor, and Pipeline Studio with live data snapshots. |
@@ -65,3 +74,8 @@
 | [New Chart Types Architectural Evaluation](new-chart-types-evaluation.md) | Architectural evaluation of candidate chart types: Polar coordinate bar/line, Calendar heatmap, Streamgraph, and Parallel coordinates. |
 | [Geographic Density Map Architectural Evaluation](geographic-density-map-evaluation.md) | Architectural evaluation of geographic density maps (MAP MODE = DENSITY) evaluating hexbin, 2D KDE contour, and raster approaches. |
 | [Framed Spill Encryption Format (`ETLSPL03`) and Compression Level Defaults](framed-spill-encryption-etlspl03.md) | Accepted wire specification for single-pass `AES-256-GCM` framed spill encryption (`ETLSPL03`) and `Fastest` vs `Optimal` encrypted compression benchmarks. |
+| [Hosted Client Sign-In and Execution Contract](hosted-client-sign-in-and-execution.md) | Proposed ST55 contract for browser-based client sign-in, hosted script execution, trust boundaries, lost-response recovery, and the ST56 VS Code acceptance fixture. |
+| [R15 — Guided Parameter Binding for Portal Paginated Reports](r15-guided-paginated-parameter-binding.md) | Sizing decision for eliminating the two editor rewrites in `StudioPaginatedJourneyTests`, with helper scope, estimate, and ordinary-author acceptance test. |
+| [SA01: Scheduled Sandbox Metering Semantics](sa01-scheduled-sandbox-metering-semantics.md) | End-to-end trace of scheduled sandbox attempt identity, status mapping, CPU/memory/spill counters, unavailable-counter behavior, and bounded pre-SA02/SA30 gap proposals. |
+| [SA06: Supported Shared SaaS Lifecycle Transitions](sa06-shared-lifecycle-transitions.md) | Decision naming one two-tenant SQLite fixture each for Shared upgrade, promotion, portable import, backup/restore and exit; the unsupported routes; the portable/host-owned boundary; the tenant-scoped import prerequisite (SA32); and SA07–SA11 estimates. |
+| [SA30: Metering Delivery Failure and Retry Policy](sa30-metering-delivery-failure-and-retry-policy.md) | Decision on observable ledger-outage telemetry, Orchestrator-owned SQLite outbox retry, 7d/100k retention bounds, deterministic `historyId == 0` identity, and SA04 estimate (3.0–3.5 days). Implemented by SA04. |

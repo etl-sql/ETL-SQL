@@ -193,6 +193,8 @@ Production portals require `Portal:Dataset:AtRestKey`, a base64 value decoding t
 | `Portal:Dataset:AtRestKeyVersion` | `v1` | Current encryption key version identifier. |
 | `Portal:Dataset:PreviousAtRestKeys` | `{}` | Map of older key versions to decrypt existing historical datasets during rotation. |
 | `Portal:Dataset:AllowMachineFallback` | `false` | Permits OS-level machine key fallbacks. Disable in multi-host HA clusters. |
+| `Portal:Dataset:SupersededFileRetentionMinutes` | `60` | Minutes a replaced dataset file is kept for running readers and online backups. Values under 5 are treated as 5. |
+| `Portal:Dataset:RefuseMachineBoundSnapshots` | `false` | Refuses a report snapshot protected with the machine key once `AtRestKey` or a key provider is set. When `false`, such a snapshot is re-encrypted under the configured key the first time it's read, with a warning. Turn it on once old snapshots are migrated. |
 | `Portal:Dataset:PreviewCacheMaxRows` | `250000` | Global row-weight budget for in-memory dataset preview cache entries. |
 
 New Enterprise deployments should use `Portal:KeyManagement`, which keeps resolved material outside appsettings, portable exports, job payloads, and execution images:

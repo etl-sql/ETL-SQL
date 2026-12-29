@@ -14,7 +14,7 @@ namespace ETL_SQL.Tests.Engine
         public void SecurityService_RespectsConfigOverrides()
         {
             // 1. Arrange: Create a configuration with custom limits
-            var inMemoryConfig = new Dictionary<string, string> {
+            var inMemoryConfig = new Dictionary<string, string?> {
                 {"Security:MaxFileOperationsPerScript", "500"},
                 {"Security:MaxRecursiveNestingDepth", "20"}
             };

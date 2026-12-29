@@ -17,7 +17,7 @@ namespace ETL_SQL.Connectors.Oracle
     /// Data source implementation for Oracle Database.
     /// Supports batch reading, bulk insertion, and raw SQL execution.
     /// </summary>
-    public class OracleDataSource : IDatabaseSource
+    public partial class OracleDataSource : IDatabaseSource, ICheckedReplacement, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -32,6 +32,7 @@ namespace ETL_SQL.Connectors.Oracle
         public bool SupportsSqlPushdown => true;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "ORACLE";
+        public WriteContract Writes => OracleConnector.Contract;
 
         public OracleDataSource(IExecutionContext context, string connectionString, string? tableName = null, Dictionary<string, string>? options = null)
         {
@@ -67,7 +68,7 @@ namespace ETL_SQL.Connectors.Oracle
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
                 conn.Dispose();
-                throw ConnectorExceptionWrapper.Wrap("Oracle", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("Oracle", ex, EffectiveCancellationToken(cancellationToken));
             }
         }
 
@@ -95,7 +96,8 @@ namespace ETL_SQL.Connectors.Oracle
             ConnectorExceptionWrapper.WrapAsync(
                 ReadBatchesCore(batchSize, cancellationToken),
                 "Oracle",
-                ShouldWrapProviderException);
+                ShouldWrapProviderException,
+                cancellationToken: EffectiveCancellationToken(cancellationToken));
 
         private async IAsyncEnumerable<DataTable> ReadBatchesCore(
             int batchSize,
@@ -106,7 +108,15 @@ namespace ETL_SQL.Connectors.Oracle
 
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             using var conn = await OpenConnectionAsync(effectiveCancellationToken);
-            using var cmd = CreateCommand($"SELECT * FROM {QuoteIdentifier(_tableName)}", conn);
+            await foreach (var batch in ReadRowsAsync(conn, batchSize, effectiveCancellationToken)) yield return batch;
+        }
+
+        private async IAsyncEnumerable<DataTable> ReadRowsAsync(
+            OracleConnection conn,
+            int batchSize,
+            [EnumeratorCancellation] CancellationToken effectiveCancellationToken)
+        {
+            using var cmd = CreateCommand($"SELECT * FROM {QuoteIdentifier(_tableName!)}", conn);
             using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
 
             var columns = new List<string>();
@@ -154,55 +164,22 @@ namespace ETL_SQL.Connectors.Oracle
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for Oracle data source write.");
 
-            if (!append) await TruncateAsync(effectiveCancellationToken);
+            if (!append)
+            {
+                await ReplaceRowsAsync(batches, null, effectiveCancellationToken);
+                return;
+            }
 
             try
             {
                 using var conn = await OpenConnectionAsync(effectiveCancellationToken);
 
-                using var bulkCopy = new OracleBulkCopy(conn);
-                bulkCopy.DestinationTableName = _tableName;
-
-                var isFirstBatch = true;
-                System.Data.DataTable? dt = null;
-
-                await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
-                {
-                    if (batch.Rows.Count == 0) continue;
-
-                    if (isFirstBatch)
-                    {
-                        dt = new System.Data.DataTable();
-                        foreach (var col in batch.ColumnNames)
-                        {
-                            dt.Columns.Add(col);
-                            bulkCopy.ColumnMappings.Add(col, col);
-                        }
-                        isFirstBatch = false;
-                    }
-
-                    dt!.Clear();
-                    foreach (var row in batch.Rows)
-                    {
-                        var dataRow = dt.NewRow();
-                        foreach (var col in batch.ColumnNames)
-                        {
-                            dataRow[col] = row.Columns.TryGetValue(col, out var val) && val != null
-                                ? (val is DateOnly dateOnly
-                                    ? dateOnly.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
-                                    : val)
-                                : DBNull.Value;
-                        }
-                        dt.Rows.Add(dataRow);
-                    }
-
-                    effectiveCancellationToken.ThrowIfCancellationRequested();
-                    bulkCopy.WriteToServer(dt);
-                }
+                // Without a transaction each batch commits as it is written.
+                await InsertRowsAsync(conn, QuoteIdentifier(_tableName), batches, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("Oracle", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("Oracle", ex, effectiveCancellationToken);
             }
         }
 
@@ -213,45 +190,80 @@ namespace ETL_SQL.Connectors.Oracle
             string sql,
             IEnumerable<object?>? parameters,
             CancellationToken cancellationToken) =>
+            ExecuteRawSql(sql, parameters, new RawSqlExecutionOptions(), cancellationToken);
+
+        public IAsyncEnumerable<DataTable> ExecuteRawSql(
+            string sql,
+            IEnumerable<object?>? parameters,
+            RawSqlExecutionOptions options,
+            CancellationToken cancellationToken = default) =>
             ConnectorExceptionWrapper.WrapAsync(
-                ExecuteRawSqlCore(sql, parameters, cancellationToken),
+                ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "Oracle",
-                ShouldWrapProviderException);
+                ShouldWrapProviderException,
+                cancellationToken: EffectiveCancellationToken(cancellationToken));
 
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string sql,
             IEnumerable<object?>? parameters = null,
+            int? timeoutSeconds = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             using var conn = await OpenConnectionAsync(effectiveCancellationToken);
 
-            // Oracle ODP.NET does not support multi-statement batches. Split on ';' and execute individually.
-            var statements = SplitOracleStatements(sql);
+            await using var output = await OracleServerOutput.StartAsync(conn, _context!, _options, timeoutSeconds ?? _commandTimeout, effectiveCancellationToken);
+
             var paramList = parameters?.ToList() ?? new List<object?>();
 
+            // Translate the markers across the whole block first, so bare ? markers keep counting
+            // from one statement to the next instead of restarting at :p0 in each.
+            if (paramList.Count > 0)
+                sql = ETL_SQL.Core.Common.ParameterUtility.ProcessParameters(
+                    sql, ":", ETL_SQL.Core.Common.SqlParameterDialect.Oracle, paramList.Count);
+
+            // Oracle ODP.NET does not support multi-statement batches. Split on ';' and execute individually.
+            var statements = SplitOracleStatements(sql);
+
+            // Each statement is its own result set, so a block's INTO takes
+            // the last SELECT instead of every statement's rows under the first one's columns.
+            int resultSetIndex = 0;
             foreach (var stmtSql in statements)
             {
-                using var cmd = CreateCommand(stmtSql, conn);
-                int paramCount = 0;
-                foreach (var param in paramList)
+                var usedParameters = ReferencedParameterIndexes(stmtSql, paramList.Count).ToList();
+                // ODP.NET takes the apostrophe in q'[it's]' for the end of the string, and then refuses the values (#495).
+                using var cmd = CreateCommand(
+                    usedParameters.Count == 0 ? stmtSql : ETL_SQL.Core.Common.ParameterUtility.OrdinaryOracleQuotes(stmtSql), conn);
+                if (timeoutSeconds.HasValue) cmd.CommandTimeout = timeoutSeconds.Value;
+                // Bound by name, so each statement gets only the values it names: ODP.NET rejects
+                // a command that carries a parameter its text does not use.
+                foreach (var index in usedParameters)
                 {
-                    var p = new OracleParameter($"p{paramCount++}", param ?? DBNull.Value);
+                    var param = paramList[index];
+                    var p = new OracleParameter($"p{index}", param ?? DBNull.Value);
                     if (param is DateTimeOffset)
                     {
                         p.OracleDbType = OracleDbType.TimeStampTZ;
                     }
                     cmd.Parameters.Add(p);
                 }
-                if (paramCount > 0)
-                    cmd.CommandText = ETL_SQL.Core.Common.ParameterUtility.ProcessParameters(cmd.CommandText, ":");
 
-                using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
+                OracleDataReader reader;
+                try
+                {
+                    reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
+                }
+                catch (OperationCanceledException ex) when (!effectiveCancellationToken.IsCancellationRequested)
+                {
+                    throw new ExecutionException(
+                        $"Oracle command timed out after {timeoutSeconds ?? _commandTimeout} second(s).", ex);
+                }
+                using var readerScope = reader;
                 var columns = new List<string>();
                 for (int i = 0; i < reader.FieldCount; i++)
                     columns.Add(reader.GetName(i));
 
-                var resultBatch = new DataTable();
+                var resultBatch = new DataTable { ResultSetIndex = resultSetIndex++ };
                 resultBatch.SetColumns(columns);
                 while (await reader.ReadAsync(effectiveCancellationToken))
                 {
@@ -261,35 +273,88 @@ namespace ETL_SQL.Connectors.Oracle
                     await resultBatch.AddRowAsync(row);
                 }
                 resultBatch.RowsAffected = (int)reader.RecordsAffected;
+                if (output != null) await output.LogAsync(effectiveCancellationToken);
                 yield return resultBatch;
             }
         }
 
-        private static IEnumerable<string> SplitOracleStatements(string sql)
+        private static readonly System.Text.RegularExpressions.Regex ParameterName = new(
+            @"\G(?<![\w:]):p(\d+)(?!\w)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// The :pN names a translated statement uses, each once, in first-use order. Text in strings, quoted
+        /// names and comments does not count (#495).
+        /// </summary>
+        internal static IEnumerable<int> ReferencedParameterIndexes(string statementSql, int parameterCount)
         {
-            // Split by semicolons outside string literals, skip empty segments.
-            var sb = new System.Text.StringBuilder();
-            bool inString = false;
-            for (int i = 0; i < sql.Length; i++)
+            if (parameterCount == 0) yield break;
+            var seen = new HashSet<int>();
+            for (int i = 0; i < statementSql.Length;)
+            {
+                int skipped = SkipNonCode(statementSql, i);
+                if (skipped > i)
+                {
+                    i = skipped;
+                    continue;
+                }
+                if (statementSql[i] == ':' && ParameterName.Match(statementSql, i) is { Success: true } name
+                    && int.TryParse(name.Groups[1].Value, out var index) && index < parameterCount && seen.Add(index))
+                    yield return index;
+                i++;
+            }
+        }
+
+        private static int SkipNonCode(string sql, int start) =>
+            ETL_SQL.Core.Common.ParameterUtility.SkipNonCode(sql, start, ETL_SQL.Core.Common.SqlParameterDialect.Oracle);
+
+        // A PL/SQL unit: an anonymous block, or CREATE [OR REPLACE] of a stored program unit.
+        private static readonly System.Text.RegularExpressions.Regex PlSqlUnitStart = new(
+            @"\G\s*(?:BEGIN\b|DECLARE\b|CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:NON)?EDITIONABLE\s+)?(?:PROCEDURE|FUNCTION|PACKAGE|TRIGGER|TYPE\s+BODY)\b)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        // The SQL*Plus terminator of a PL/SQL unit: a line holding only '/'.
+        private static readonly System.Text.RegularExpressions.Regex PlSqlTerminator = new(
+            @"^[ \t]*/[ \t]*\r?$", System.Text.RegularExpressions.RegexOptions.Multiline);
+
+        /// <summary>
+        /// Splits at semicolons outside strings, quoted names and comments. A part without code is left out. A
+        /// PL/SQL unit has semicolons of its own, so it runs whole to a line holding only '/', or to the end.
+        /// </summary>
+        internal static IEnumerable<string> SplitOracleStatements(string sql)
+        {
+            int start = 0;
+            bool hasCode = false;
+            for (int i = 0; i < sql.Length;)
             {
                 char c = sql[i];
-                if (c == '\'' && !inString) { inString = true; sb.Append(c); }
-                else if (c == '\'' && inString)
+                int skipped = SkipNonCode(sql, i);
+                if (skipped > i)
                 {
-                    sb.Append(c);
-                    if (i + 1 < sql.Length && sql[i + 1] == '\'') { sb.Append(sql[++i]); } // escaped ''
-                    else inString = false;
+                    // A comment is no code: a PL/SQL unit can still start after it.
+                    hasCode |= c is not ('-' or '/');
+                    i = skipped;
+                    continue;
                 }
-                else if (c == ';' && !inString)
+
+                if (!hasCode && !char.IsWhiteSpace(c) && PlSqlUnitStart.IsMatch(sql, i))
                 {
-                    var stmt = sb.ToString().Trim();
-                    if (!string.IsNullOrEmpty(stmt)) yield return stmt;
-                    sb.Clear();
+                    var terminator = PlSqlTerminator.Match(sql, i);
+                    yield return sql[start..(terminator.Success ? terminator.Index : sql.Length)].Trim();
+                    i = start = terminator.Success ? terminator.Index + terminator.Length : sql.Length;
+                    continue;
                 }
-                else sb.Append(c);
+
+                i++;
+                if (c != ';')
+                {
+                    hasCode |= !char.IsWhiteSpace(c);
+                    continue;
+                }
+                if (hasCode) yield return sql[start..(i - 1)].Trim();
+                hasCode = false;
+                start = i;
             }
-            var last = sb.ToString().Trim();
-            if (!string.IsNullOrEmpty(last)) yield return last;
+            if (hasCode) yield return sql[start..].Trim();
         }
 
         public Task<IEnumerable<string>> GetColumnsAsync()
@@ -323,7 +388,7 @@ namespace ETL_SQL.Connectors.Oracle
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("Oracle", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("Oracle", ex, effectiveCancellationToken);
             }
         }
 
@@ -349,7 +414,7 @@ namespace ETL_SQL.Connectors.Oracle
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("Oracle", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("Oracle", ex, effectiveCancellationToken);
             }
         }
 
@@ -373,7 +438,7 @@ namespace ETL_SQL.Connectors.Oracle
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                throw ConnectorExceptionWrapper.Wrap("Oracle", ex);
+                throw ConnectorExceptionWrapper.WrapOrCancel("Oracle", ex, effectiveCancellationToken);
             }
         }
 
@@ -416,6 +481,30 @@ namespace ETL_SQL.Connectors.Oracle
             await Task.CompletedTask;
         }
 
+        /// <summary>
+        /// Calls a stored procedure on its own connection, which commits as it ends: Oracle does not
+        /// take part in ETL-SQL transactions. OUT and IN OUT values come back with their types; a
+        /// procedure's rows reach ETL-SQL only through a REF CURSOR, which is not read.
+        /// </summary>
+        public async Task<ProcedureCallResult> ExecuteProcedureAsync(
+            string procedureName, IReadOnlyList<ProcedureArgument> arguments, CancellationToken cancellationToken)
+        {
+            StoredProcedureCall.ValidateName(procedureName);
+            var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
+            try
+            {
+                using var conn = await OpenConnectionAsync(effectiveCancellationToken);
+                await using var output = await OracleServerOutput.StartAsync(conn, _context!, _options, _commandTimeout, effectiveCancellationToken);
+                using var cmd = CreateCommand(procedureName, conn);
+                return await StoredProcedureCall.RunAsync(
+                    cmd, c => OracleCommandBuilder.DeriveParameters((OracleCommand)c), arguments, value => value, effectiveCancellationToken);
+            }
+            catch (Exception ex) when (ShouldWrapProviderException(ex))
+            {
+                throw ConnectorExceptionWrapper.WrapOrCancel("Oracle", ex, effectiveCancellationToken);
+            }
+        }
+
         private OracleCommand CreateCommand(string sql, OracleConnection conn)
         {
             var cmd = conn.CreateCommand();
@@ -442,15 +531,8 @@ namespace ETL_SQL.Connectors.Oracle
                     OracleTimeStampLTZ.GetLocalTimeZoneOffset());
             if (value is OracleTimeStamp timestamp) return timestamp.Value;
             if (value is OracleDate date) return date.Value;
-            var typeName = value.GetType().FullName;
-            if (typeName == "Oracle.ManagedDataAccess.Types.OracleDecimal")
-            {
-                return (decimal)(dynamic)value;
-            }
-            if (typeName == "Oracle.ManagedDataAccess.Types.OracleIntervalDS")
-            {
-                return (TimeSpan)(dynamic)value;
-            }
+            if (value is OracleDecimal oracleDecimal) return oracleDecimal.Value;
+            if (value is OracleIntervalDS intervalDs) return intervalDs.Value;
             return value;
         }
 

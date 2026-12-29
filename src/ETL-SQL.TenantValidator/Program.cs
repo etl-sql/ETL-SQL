@@ -15,14 +15,15 @@ internal static class Program
 internal static class TenantValidatorCommand
 {
     private static readonly string[] ValueOptions = ["--bundle", "--operator-key", "--recipient-key"];
-    private static readonly string[] SwitchOptions = ["--require-signature"];
+    private static readonly string[] SwitchOptions = ["--require-signature", "--allow-unsigned"];
 
     public static async Task<int> RunAsync(string[] args, TextWriter stdout, TextWriter stderr)
     {
         if (args.Length == 0 || args.Contains("--help", StringComparer.Ordinal))
         {
             stdout.WriteLine("Usage: etl-sql-tenant-validator --bundle PATH [--operator-key PATH] " +
-                             "[--require-signature] [--recipient-key PATH]\n" +
+                             "[--allow-unsigned] [--recipient-key PATH]\n" +
+                             "The operator signature is required unless --allow-unsigned is given.\n" +
                              "Set ETLSQL_TENANT_RECIPIENT_PASSPHRASE when the recipient key is protected.");
             return args.Length == 0 ? 2 : 0;
         }
@@ -31,9 +32,15 @@ internal static class TenantValidatorCommand
         {
             var options = Parse(args);
             var bundle = options.GetValueOrDefault("--bundle") ?? throw new ArgumentException("--bundle is required.");
+            // Same default as `etl-sql admin tenant validate` (TODO CR05).
+            var allowUnsigned = options.ContainsKey("--allow-unsigned");
+            if (allowUnsigned && options.ContainsKey("--require-signature"))
+                throw new ArgumentException("--allow-unsigned and --require-signature cannot be used together.");
+            if (allowUnsigned)
+                stderr.WriteLine("--allow-unsigned: the operator signature is not required. Nothing proves who made this bundle.");
             var result = await TenantBundleValidator.ValidateAsync(bundle, new TenantBundleValidator.Options(
                 OperatorPublicKeyFile: options.GetValueOrDefault("--operator-key"),
-                RequireSignature: options.ContainsKey("--require-signature"),
+                RequireSignature: !allowUnsigned,
                 RecipientPrivateKeyFile: options.GetValueOrDefault("--recipient-key"),
                 RecipientPassphrase: Environment.GetEnvironmentVariable("ETLSQL_TENANT_RECIPIENT_PASSPHRASE")));
             stdout.WriteLine(JsonSerializer.Serialize(new

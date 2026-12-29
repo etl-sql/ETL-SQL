@@ -946,11 +946,27 @@ enums classify source, workload, connector class, and status. Numeric fields cov
 bytes, sandbox CPU/peak-memory/I/O, Gateway traffic, storage, concurrency, and duration. There is no
 field for scripts, parameters, connector targets, resource/object names, row samples, secrets, or an
 authorization decision, and no execution policy consumes the ledger. Scheduled sandbox attempts now
-append rows/CPU/memory/spill-I/O evidence; the CLI completion envelope carries process peak-memory and
-CPU across the OCI boundary. A metering outage is logged after execution and cannot alter its result.
+append rows/CPU/memory/spill-I/O evidence; rows and spill-I/O come from the CLI completion
+envelope, while CPU and peak memory are host-measured from container cgroups (below). A metering outage is logged after execution and cannot alter its result;
+the event waits in a node-local outbox and is replayed with backoff under the same ledger identity
+([SA30](decisions/sa30-metering-delivery-failure-and-retry-policy.md)). An attempt with no history
+row is metered under the run id its sandbox ran with. An attempt whose Orchestrator died before
+its own metering ran is metered when its stale `RUNNING` row is reconciled to `INTERRUPTED`: an
+`Ambiguous` event under the attempt's own `history-{id}` with every measure, including the
+concurrency unit, at zero. If the attempt's real event reached the ledger first, the ledger's
+unique key keeps it, and the lost attempt can never be charged to a later run.
 Gateway and artifact-operation producers also append counts-only events with their connector
-classes. These paths do not certify physical-runtime measurements, interrupted attempts or
-delivery/replay behavior. The [SaaS backlog](../../ROADMAP.md#saas-operations--shared-lifecycle-metering-and-hosted-launch-evidence)
+classes. A real-runtime lane (`DockerSandboxMeteringEvidenceTests`, Standard tier) runs two tenants'
+sandboxed jobs at once through the scheduler, loses every ledger acknowledgement so each event is
+also outboxed, restarts the Orchestrator over the same files and replays the duplicates. Each tenant
+then holds exactly its own attempts, once each, with rows matching its own history, and neither the
+ledger nor the outbox contains script text or a value the script held. That is Standard (runc)
+evidence, not a hostile-tenant boundary result. Sandbox CPU and peak memory are not the engine's own
+report: the Orchestrator samples the running container's cgroup v2 counters about once a second
+through `docker exec` (SA31). Measuring fails closed: time at the end of a run that no read covered,
+beyond a 5-second grace period, is charged at the profile's CPU and memory limits, so blocking the
+reads cannot hide usage. A host without cgroup v2 therefore charges every run at its limits (see
+[SA01](decisions/sa01-scheduled-sandbox-metering-semantics.md)). The [SaaS backlog](../../ROADMAP.md#saas-operations--shared-lifecycle-metering-and-hosted-launch-evidence)
 tracks the remaining metering and hosted evidence.
 
 ## 15. Availability, Upgrade, and Recovery

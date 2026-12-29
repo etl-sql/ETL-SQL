@@ -38,7 +38,7 @@ ETL-SQL session clear <session-id>
 ## Performance is slower than expected
 
 1. Use `--perf` to identify which phase (Lex/Parse/Execute) takes the most time.
-2. Use `SET PROFILING ON` plus `eng.profile` inside the script to find slow statements.
+2. Query `eng.profile` inside the script (profiling is on by default) to find slow statements.
 3. Reduce `--batch-size` if you are hitting memory pressure (large rows); increase it for small rows with fast I/O.
 4. For cross-database `INSERT INTO ... SELECT FROM` pipelines, ensure the source connection implements SQL pushdown (`IDatabaseSource` with `SupportsSqlPushdown = true`) to avoid row-by-row transfer.
 

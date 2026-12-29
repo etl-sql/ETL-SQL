@@ -11,6 +11,7 @@ import {
 import * as cp from 'child_process';
 import { ResultsPanel } from './resultsPanel';
 import { ReplManager } from './ReplManager';
+import { stopOwnProcesses, trackProcess } from './ownProcesses';
 import { ConnectionsProvider, Connection } from './connectionsProvider';
 import { SidebarProvider } from './sidebarProvider';
 import { ReportPreviewPanel } from './reportPreviewPanel';
@@ -25,19 +26,22 @@ import * as logger from './logger';
 import { ensureExecutable } from './permissions';
 import { getTerminalCommand } from './terminalCommandBuilder';
 import { cleanupTempFiles } from './cleanupService';
-import { shadowCopyExecutable as shadowCopyToStorage, cleanupShadowDirectory as cleanupShadowStorage } from './shadowCopy';
+import { bundledBin, prepareSharedBin, releaseSharedBin, shadowCopyExecutable as shadowCopyToStorage, cleanupShadowDirectory as cleanupShadowStorage } from './shadowCopy';
 import { sanitizeVariableForClient, sanitizeVariablesForClient } from './clientSanitizer';
 import { ETL_DOCUMENT_SELECTOR, ETL_FILE_WATCH_GLOB } from './lspSelectors';
 import { generateScriptFromSpec } from './generateScriptFromSpec';
-import { consumePolicySave } from './saveGuard';
-import { replaceDocumentWithoutUndoHistory } from './documentWriter';
-import { analyzeSavePolicy, getSealPasswordRequirement, requiresRunPasswordPrompt } from './savePolicy';
+import { ScriptSealer } from './scriptSealer';
+import { requiresRunPasswordPrompt } from './savePolicy';
 import { registerWalkthroughCommands } from './walkthrough';
+import { HostedSessionManager } from './hosted/hostedSessionManager';
+import { HostedExecutionController } from './hosted/hostedExecutionController';
+import { HostedJobsTreeProvider, HostedTreeNode } from './hosted/hostedJobsTreeProvider';
 
 let client: LanguageClient;
 let outputChannel: vscode.OutputChannel;
 let connectionsProvider: ConnectionsProvider;
 let sidebarProvider: SidebarProvider;
+let hostedController: HostedExecutionController | undefined;
 let activeTerminals: vscode.Terminal[] = [];
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -100,6 +104,9 @@ export async function activate(context: vscode.ExtensionContext) {
     // Clean up temporary script files asynchronously on startup
     void cleanupTempFiles();
     void cleanupShadowDirectory(context);
+    if (os.platform() === 'win32') {
+        await prepareSharedBin(context.extensionPath, context.globalStorageUri.fsPath);
+    }
     
     const config = vscode.workspace.getConfiguration('etlsql');
     ReplManager.getInstance().setOutputChannel(outputChannel);
@@ -201,11 +208,49 @@ export async function activate(context: vscode.ExtensionContext) {
     ResultsPanel.setOnMessageReceived((msg: unknown) => {
         const typedMsg = msg as { type: string; level?: string; message?: string };
         if (typedMsg.type === 'cancel') {
-            ReplManager.getInstance().cancel();
+            if (hostedController?.isRunning()) {
+                void hostedController.stopHostedRun();
+            } else {
+                ReplManager.getInstance().cancel();
+            }
         } else if (typedMsg.type === 'log') {
             logger.logWebview('Results', typedMsg.message || '', (typedMsg.level as 'info' | 'warn' | 'error') || 'info');
         }
     });
+
+    // Hosted execution manager & status bar (always defaults to Local (Offline) on startup)
+    const hostedSessions = new HostedSessionManager({
+        openBrowser: url => vscode.env.openExternal(vscode.Uri.parse(url)),
+        log: msg => outputChannel.appendLine(msg)
+    });
+    const hostedExecution = new HostedExecutionController({
+        sessions: hostedSessions,
+        log: msg => outputChannel.appendLine(msg)
+    });
+    hostedController = hostedExecution;
+    const hostedJobsTree = new HostedJobsTreeProvider({
+        sessions: hostedSessions,
+        client: hostedExecution.client,
+        runSavedPipeline: (id, version, name) => hostedExecution.runSavedPipeline(id, version, name),
+        log: msg => outputChannel.appendLine(msg)
+    });
+    const hostedJobsView = vscode.window.createTreeView('etlsql-hosted-jobs', {
+        treeDataProvider: hostedJobsTree,
+        showCollapseAll: true
+    });
+    context.subscriptions.push(
+        hostedController,
+        hostedJobsTree,
+        hostedJobsView,
+        vscode.commands.registerCommand('etlsql.hosted.selectTarget', () => hostedController?.selectTarget()),
+        vscode.commands.registerCommand('etlsql.hosted.connect', (alias?: string) => hostedController?.connect(alias)),
+        vscode.commands.registerCommand('etlsql.hosted.disconnect', () => hostedController?.disconnect()),
+        vscode.commands.registerCommand('etlsql.hostedJobs.refresh', () => hostedJobsTree.refresh()),
+        vscode.commands.registerCommand('etlsql.hostedJobs.loadMore', (node?: HostedTreeNode) => hostedJobsTree.loadMore(node)),
+        vscode.commands.registerCommand('etlsql.hostedJobs.openInPortal', (node?: HostedTreeNode) => hostedJobsTree.openInPortal(node)),
+        vscode.commands.registerCommand('etlsql.hostedJobs.run', (node?: HostedTreeNode) => hostedJobsTree.runNode(node)),
+        vscode.commands.registerCommand('etlsql.hostedJobs.stop', (node?: HostedTreeNode) => hostedJobsTree.stopNode(node))
+    );
 
     let serverPath = (config.get<string>('server.path') || '').trim();
 
@@ -220,7 +265,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     if (!serverPath) {
         // 2. Try bundled path
-        const bundledServer = path.join(context.extensionPath, 'bin', os.platform() === 'win32' ? 'ETL-SQL-LSP.exe' : 'ETL-SQL-LSP');
+        const bundledServer = path.join(bundledBin(context.extensionPath), os.platform() === 'win32' ? 'ETL-SQL-LSP.exe' : 'ETL-SQL-LSP');
         if (await fileExists(bundledServer)) {
             serverPath = await shadowCopyExecutable(context, bundledServer);
             ensureExecutable(serverPath);
@@ -341,15 +386,19 @@ export async function activate(context: vscode.ExtensionContext) {
 
 
     context.subscriptions.push(vscode.commands.registerCommand('etlsql.runScript', () => {
-        runEtlSql(context);
+        return runEtlSql(context);
     }));
 
     context.subscriptions.push(vscode.commands.registerCommand('etlsql.runSelection', () => {
-        runEtlSql(context, true);
+        return runEtlSql(context, true);
     }));
 
-    context.subscriptions.push(vscode.commands.registerCommand('etlsql.stopScript', () => {
-        ReplManager.getInstance().cancel();
+    context.subscriptions.push(vscode.commands.registerCommand('etlsql.stopScript', async () => {
+        if (hostedController?.isRunning()) {
+            await hostedController.stopHostedRun();
+        } else {
+            ReplManager.getInstance().cancel();
+        }
     }));
 
     context.subscriptions.push(vscode.commands.registerCommand('etlsql.format', async () => {
@@ -476,51 +525,31 @@ export async function activate(context: vscode.ExtensionContext) {
     }));
 
     // Security: Secure Connections command (Quick Fix target)
+    const sealer = new ScriptSealer(async (text, password) => {
+        const response = await client.sendRequest('etlsql/encryptScript', { text, password }) as { encryptedText?: string };
+        if (!response?.encryptedText) {
+            throw new Error('The language server returned no text.');
+        }
+        return response.encryptedText;
+    });
+    const isScript = (document: vscode.TextDocument) => document.languageId === 'etlsql' || document.languageId === 'rptsql';
+
     context.subscriptions.push(vscode.commands.registerCommand('etlsql.secureConnection', async (uri: string) => {
-        const editor = vscode.window.visibleTextEditors.find(e => e.document.uri.toString() === uri) 
-                    || vscode.window.activeTextEditor;
-        
-        if (!editor || editor.document.uri.toString() !== uri) {
-            vscode.window.showErrorMessage("ETL-SQL: Target script is no longer active.");
+        const document = vscode.workspace.textDocuments.find(d => d.uri.toString() === uri);
+        if (!document) {
+            vscode.window.showErrorMessage("ETL-SQL: Target script is no longer open.");
             return;
         }
+        await sealer.afterSave(document);
+    }));
 
-        const text = editor.document.getText();
-        const { needsPassword, literalUsePassword } = getSealPasswordRequirement(text);
-        const password = needsPassword
-            ? literalUsePassword ?? await vscode.window.showInputBox({
-                password: true,
-                prompt: "Enter Master Password to encrypt connections in this script",
-                placeHolder: "Password"
-            })
-            : "";
-
-        if (needsPassword && !password) {
+    context.subscriptions.push(vscode.commands.registerCommand('etlsql.insertEncryptedValue', async () => {
+        const editor = vscode.window.activeTextEditor;
+        if (!editor || !isScript(editor.document)) {
+            vscode.window.showErrorMessage('ETL-SQL: Open a script first.');
             return;
         }
-
-        try {
-            const response = await client.sendRequest('etlsql/encryptScript', {
-                text: text,
-                password: password
-            }) as { encryptedText: string };
-
-            if (response && response.encryptedText && response.encryptedText !== text) {
-                const outcome = await replaceDocumentWithoutUndoHistory(editor, response.encryptedText);
-                if (outcome === 'failed') {
-                    vscode.window.showErrorMessage("ETL-SQL: Could not rewrite the script with the secured connections.");
-                } else if (outcome === 'reverted' || outcome === 'saved') {
-                    vscode.window.showInformationMessage("Script secrets secured and saved.");
-                } else if (outcome === 'unsaved') {
-                    vscode.window.showWarningMessage(
-                        "ETL-SQL: Connections were secured but the file could not be saved — save it before closing, or the plaintext on disk will remain."
-                    );
-                }
-            }
-        } catch (err: unknown) {
-            const message = err instanceof Error ? err.message : String(err);
-            vscode.window.showErrorMessage(`Failed to secure connections: ${message}`);
-        }
+        await sealer.insertEncryptedValue(editor);
     }));
 
     // Reporting Commands (Phase 3 & 4)
@@ -567,25 +596,29 @@ export async function activate(context: vscode.ExtensionContext) {
         await reportIssue(context);
     }));
 
-    context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(async (document) => {
-        if (document.languageId !== 'etlsql' && document.languageId !== 'rptsql') {
-            return;
-        }
-        // This save is the one the policy just performed — do not offer to apply it again.
-        if (consumePolicySave(document.uri.toString())) {
-            return;
-        }
-        const decision = analyzeSavePolicy(document.getText());
-        if (decision.action === 'warn-plaintext') {
-            vscode.window.showWarningMessage(
-                "ALLOW_PLAINTEXT_SECRETS is ON. Plaintext secrets may remain in this file and should not be committed."
-            );
-            return;
-        }
-        if (decision.action === 'auto-seal') {
-            await vscode.commands.executeCommand('etlsql.secureConnection', document.uri.toString());
-        }
-    }));
+    context.subscriptions.push(
+        vscode.workspace.onWillSaveTextDocument(event => {
+            if (isScript(event.document)) {
+                event.waitUntil(sealer.beforeSave(event.document, event.reason));
+            }
+        }),
+        vscode.workspace.onDidSaveTextDocument(async document => {
+            if (isScript(document)) {
+                await sealer.afterSave(document);
+            }
+        }),
+        vscode.workspace.onDidCloseTextDocument(document => sealer.forget(document)));
+
+    if (context.extensionMode === vscode.ExtensionMode.Test) {
+        return {
+            getHostedController: () => hostedController,
+            getHostedJobsTree: () => hostedJobsTree,
+            getHostedJobsView: () => hostedJobsView,
+            onDidResultsDelivered: ResultsPanel.onDidDeliverMessage,
+            hasLoadedResultsUi: () => ResultsPanel.hasLoadedUiHtml()
+        };
+    }
+    return undefined;
 }
 
 function syncConnectionsToLsp() {
@@ -602,6 +635,15 @@ async function runEtlSql(context: vscode.ExtensionContext, selectionOnly: boolea
     const editor = vscode.window.activeTextEditor;
     if (!editor) {
         vscode.window.showInformationMessage("Please open an ETL-SQL script to run.");
+        return;
+    }
+
+    if (hostedController?.isHostedTarget()) {
+        if (selectionOnly) {
+            hostedController.handleRunSelectionUnavailable();
+            return;
+        }
+        await hostedController.runHostedScript(editor);
         return;
     }
 
@@ -735,7 +777,7 @@ export async function getExecutablePath(context: vscode.ExtensionContext, config
     }
 
     // 2. Try bundled path
-    const bundledPath = path.join(context.extensionPath, 'bin', os.platform() === 'win32' ? 'ETL-SQL.exe' : 'ETL-SQL');
+    const bundledPath = path.join(bundledBin(context.extensionPath), os.platform() === 'win32' ? 'ETL-SQL.exe' : 'ETL-SQL');
     if (await fileExists(bundledPath)) {
         const shadowPath = await shadowCopyExecutable(context, bundledPath);
         ensureExecutable(shadowPath);
@@ -767,42 +809,15 @@ function getSessionId(document: vscode.TextDocument): string {
     return `vs_${hash}`;
 }
 
-function forceKillProcesses() {
-    // Pass arguments as an array via execFileSync (no shell), so the OS username taken from the
-    // environment (USERNAME / USER / LOGNAME) can never be interpreted as part of the command even
-    // if it contains shell metacharacters. Each kill is run and its non-zero exit ignored
-    // independently (pkill/taskkill exit non-zero when nothing matches), preserving the previous
-    // "|| true" semantics without a shell.
-    const tryExec = (file: string, args: string[]) => {
-        try {
-            cp.execFileSync(file, args, { stdio: 'ignore' });
-        } catch {
-            // Ignore errors (e.g. no matching processes are running)
-        }
-    };
-
-    if (os.platform() === 'win32') {
-        const username = process.env.USERNAME;
-        const targets = ['/IM', 'ETL-SQL.exe', '/IM', 'ETL-SQL-LSP.exe', '/IM', 'ETL-SQL-Report.exe', '/IM', 'ETL-SQL-Player.exe'];
-        tryExec('taskkill', username
-            ? ['/F', '/FI', `USERNAME eq ${username}`, ...targets]
-            : ['/F', ...targets]);
-    } else {
-        const user = process.env.USER || process.env.LOGNAME;
-        const daemonPattern = 'ETL-SQL-LSP|ETL-SQL-Report|ETL-SQL-Player';
-        if (user) {
-            tryExec('pkill', ['-9', '-u', user, '-f', daemonPattern]);
-            tryExec('pkill', ['-9', '-u', user, '-x', 'ETL-SQL']);
-        } else {
-            tryExec('pkill', ['-9', '-f', daemonPattern]);
-            tryExec('pkill', ['-9', '-x', 'ETL-SQL']);
-        }
-    }
-}
-
 export async function deactivate(): Promise<void> {
-    // Force kill processes immediately to unlock files for VS Code's installer
-    forceKillProcesses();
+    try {
+        await hostedController?.disconnectOnShutdown();
+    } catch (err) {
+        outputChannel?.appendLine(`[Extension] Error disconnecting hosted session: ${err}`);
+    }
+
+    // First, because VS Code gives the extension only a short time to stop.
+    stopOwnProcesses();
 
     try {
         await ReplManager.getInstance().stopAsync();
@@ -826,6 +841,7 @@ export async function deactivate(): Promise<void> {
             outputChannel?.appendLine(`[Extension] Error stopping LSP client: ${err}`);
         }
     }
+    await releaseSharedBin();
 }
 
 async function findInPath(command: string): Promise<string | undefined> {
@@ -890,7 +906,7 @@ function getReportExecutablePath(context: vscode.ExtensionContext): { exe: strin
 
     // 1. Try bundled path
     const ext = os.platform() === 'win32' ? '.exe' : '';
-    const bundledPath = path.join(context.extensionPath, 'bin', `ETL-SQL-Report${ext}`);
+    const bundledPath = path.join(bundledBin(context.extensionPath), `ETL-SQL-Report${ext}`);
     if (fs.existsSync(bundledPath)) {
         ensureExecutable(bundledPath);
         return { exe: bundledPath, baseArgs: [] };
@@ -996,7 +1012,7 @@ async function handleExport(context: vscode.ExtensionContext, format: string, la
             cancellable: false
         }, async () => {
             return new Promise<void>((resolve, reject) => {
-                cp.execFile(reportExe.exe, args, { shell: false }, (err, stdout, stderr) => {
+                trackProcess(cp.execFile(reportExe.exe, args, { shell: false }, (err, stdout, stderr) => {
                     if (err) {
                         vscode.window.showErrorMessage(`Export failed: ${stderr || err.message}`);
                         reject(err);
@@ -1004,7 +1020,7 @@ async function handleExport(context: vscode.ExtensionContext, format: string, la
                         vscode.window.showInformationMessage(`Export successful: ${uri.fsPath}`);
                         resolve();
                     }
-                });
+                }));
             });
         });
     }

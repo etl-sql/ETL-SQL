@@ -26,7 +26,8 @@ namespace ETL_SQL.Tests.Connectors
             var stmt = parser.ParseStatement();
 
             await evaluator.EvaluateStatement(stmt);
-            return evaluator.LastResult;
+            Assert.NotNull(evaluator.LastResult);
+            return evaluator.LastResult!;
         }
 
         [Fact]
@@ -36,7 +37,8 @@ namespace ETL_SQL.Tests.Connectors
             var result = await ExecuteSelect(sql);
 
             Assert.Single(result.Rows);
-            string json = result.Rows[0].Columns.Values.First().ToString();
+            string? json = result.Rows[0].Columns.Values.First()?.ToString();
+            Assert.NotNull(json);
             Assert.DoesNotContain("[", json);
             Assert.DoesNotContain("]", json);
             Assert.Contains("\"Id\": {", json);
@@ -50,7 +52,8 @@ namespace ETL_SQL.Tests.Connectors
             var result = await ExecuteSelect(sql);
 
             Assert.Single(result.Rows);
-            string xml = result.Rows[0].Columns.Values.First().ToString();
+            string? xml = result.Rows[0].Columns.Values.First()?.ToString();
+            Assert.NotNull(xml);
             Assert.Contains("<Id>1</Id>", xml);
             Assert.Contains("<Name>Test</Name>", xml);
             Assert.DoesNotContain("Id=\"1\"", xml);
@@ -63,7 +66,8 @@ namespace ETL_SQL.Tests.Connectors
             var result = await ExecuteSelect(sql);
 
             Assert.Single(result.Rows);
-            string xml = result.Rows[0].Columns.Values.First().ToString();
+            string? xml = result.Rows[0].Columns.Values.First()?.ToString();
+            Assert.NotNull(xml);
             Assert.Contains("Id=\"1\"", xml);
             Assert.Contains("Name=\"Test\"", xml);
             Assert.DoesNotContain("<Id>", xml);
@@ -76,7 +80,8 @@ namespace ETL_SQL.Tests.Connectors
             var result = await ExecuteSelect(sql);
 
             Assert.Single(result.Rows);
-            string xml = result.Rows[0].Columns.Values.First().ToString();
+            string? xml = result.Rows[0].Columns.Values.First()?.ToString();
+            Assert.NotNull(xml);
             Assert.Contains("<User>", xml);
             Assert.Contains("<Id>1</Id>", xml);
             Assert.Contains("<Name>Alice</Name>", xml);
@@ -90,7 +95,8 @@ namespace ETL_SQL.Tests.Connectors
             var result = await ExecuteSelect(sql);
 
             Assert.Single(result.Rows);
-            string xml = result.Rows[0].Columns.Values.First().ToString();
+            string? xml = result.Rows[0].Columns.Values.First()?.ToString();
+            Assert.NotNull(xml);
             Assert.Contains("xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"", xml);
             Assert.Contains("<Name xsi:nil=\"true\" />", xml);
         }

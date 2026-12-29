@@ -42,7 +42,7 @@ build or publish, including builds started from an IDE. `Directory.Build.targets
 prepared SHA-256 manifest without invoking Node. Missing assets, changed sources, and newly added
 sources fail with the preparation command before the product can ship an incomplete asset set.
 
-The supported preparation toolchain is Node.js 22.x, npm 10.x, and the exact TypeScript version in
+The supported preparation toolchain is Node.js 26.x, npm 11.x, and the exact TypeScript version in
 `scripts/typecheck/package.json` and its lockfile (currently 6.0.3). Restore enforces the Node/npm
 engines. Sync, standalone compilation, and the watcher verify Node and the restored compiler's
 version, lock metadata, and loaded implementation before writing assets. A missing, mismatched, or
@@ -73,7 +73,7 @@ current source assets; assembled packages need their separate build and runtime 
 
 ### Runtime module and offline bundle ownership
 
-The Portal, Orchestrator service, and sandbox-worker Dockerfiles prepare assets in a Node.js 22
+The Portal, Orchestrator service, and sandbox-worker Dockerfiles prepare assets in a Node.js 26
 build stage. That stage restores the pinned compiler, includes the complete browser source and
 generator inputs, and runs preparation followed by read-only verification. The .NET stage receives
 those inputs and outputs together so its freshness checks use the same prepared tree. Final images
@@ -85,7 +85,11 @@ with raw canonical files from `Resources/Shared/`.
 
 `report-runtime.js` and the sibling `rt-*.js` files are ES modules generated from their matching
 `Resources/TypeScript/` sources. Keep part imports
-as single-line named imports with no aliases, and export declarations directly. The entry's
+as single-line named imports with no aliases, and export declarations directly: no `export { ... }`
+lists, no `export default`, no re-exports and no dynamic `import()` of a sibling part. The offline
+bundle's line-based transform depends on this style. A webview that loads the runtime as a module
+needs `${webview.cspSource}` in `script-src` as well as the nonce, because a nonce does not carry over
+to modules fetched by `import`; without it the preview fails with only a CSP violation. The entry's
 hoisted `renderManifest` participates in the rendering cycle; do not call across that cycle at
 module initialization time.
 

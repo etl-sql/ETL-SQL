@@ -1,6 +1,6 @@
 # ETL-SQL Orchestrator Architecture & Engineering Reference
 
-**Applies to ETL-SQL 0.23.1**
+**Applies to ETL-SQL 0.24.0**
 
 This document describes the internal mechanics of the `ETL-SQL.Orchestrator` project — the layer responsible for scheduling, executing, tracking, and governing ETL-SQL scripts in both interactive (TUI/IDE) and unattended (background job) contexts. It is the primary reference for engineers who need to understand how scripts move from a `CREATE JOB` statement to a completed run entry in `eng.job_history`.
 
@@ -162,7 +162,7 @@ Zero-Trust security guardrails can be overridden using session-scoped `SET` stat
 | `SET ALLOW_FILE_TYPE_ACCESS = ON` | Allows non-standard file extensions in `FLATFILE` connectors |
 | `SET ALLOW_FILE_TYPE_ACCESS = '.ext'` | Whitelists a specific file extension for the session |
 | `SET ALLOW_FILE_OPERATIONS = n` | Overrides the runaway file-operation count limit (default 100) |
-| `SET ALLOW_RECURSIVE_LAYERS = n` | Overrides the `RUN SCRIPT` recursion nesting depth limit (default 5) |
+| `SET ALLOW_RECURSIVE_LAYERS = n` | Limits directory traversal. Increases require approved safe zones for the script and local directory. |
 
 > [!CAUTION]
 > These overrides bypass safety boundaries. They must only be used in scripts stored in `ApprovedSafeZones`. See `SecurityService.cs` for zone management.
@@ -360,7 +360,7 @@ catalog pipeline ([Portal routes](portal.md#studio-pipeline-runs)).
 | POST | `/api/job-runs/{historyId}/cancel` | `MANAGE`, or `EXECUTE` and being the submitter | Signal that run to stop. `202` is an accepted request, not an outcome |
 
 `SchedulerService.RunRevisionAsync` reuses the scheduled path: the start guard, capacity check,
-execution lease, throttle, history and metering. It differs from a trigger in seven ways:
+execution lease, throttle, history and metering. It differs from a trigger in these ways:
 
 - The stored job definition is never changed. The submitted text runs; the stored script stays.
 - The hash recorded on the run is the hash of the submitted text. The stored hash policy is skipped.
@@ -370,6 +370,10 @@ execution lease, throttle, history and metering. It differs from a trigger in se
 - Only a run slot, a job named `PIPELINE:<id>`, accepts submitted text. Any other name answers
   `403 not_a_run_slot` before the job is looked up, so `EXECUTE` on an operator's hash-pinned job
   still means "start the pinned script".
+- Saved job state decides which rows later runs load, so `EXECUTE` alone does not reach it with own text. The run may
+  use it if the caller holds `MANAGE` on the job, or if the text is exactly the script that the job stores. Otherwise
+  `WATERMARK`, `GET_JOB_STATE`, `SET_JOB_STATE` and `eng.job_state` fail the run. The decision is made at submission
+  and travels with the job ID to the engine, also in one-shot and warm workers. Sandbox runs have no saved state.
 - On a node that executes jobs in the sandbox, the request carries the caller's identity in a
   read-only envelope ([design](decisions/studio-sandbox-submitter-identity.md)). A sandbox executor
   that does not advertise identity support refuses with `501 sandbox_identity_unsupported`, since
@@ -463,6 +467,7 @@ Used when `ProcessJobExecutorOptions.UseProcessSpawning = false` (the default).
 
 ```
 ScriptExecutorAdapter.ExecuteTextAsync(script):
+  0. refuses the run unless the host is a verified single trust domain for its partition
   1. new ExecutionSession(serviceProvider, cliContext, logger)
   2. session.ExecuteAsync(script) → ExecutionResult
   3. maps to ScriptExecutionResult:
@@ -472,6 +477,13 @@ ScriptExecutorAdapter.ExecuteTextAsync(script):
 ```
 
 **Characteristics:** lowest overhead; shares the orchestrator process heap; connections and engine state are isolated per DI scope.
+
+**Eligibility:** a run inside the service shares the service's memory, configuration and credentials, so it is
+allowed only for trusted local use. Every run is checked when it starts: the host must be declared one
+trusted domain (`Execution:TrustDomain=SingleTrusted`), verified for that run's tenant partition (see
+[Entries without an access list in scheduled jobs](../administration/platform/governance.md#entries-without-an-access-list-in-scheduled-jobs)).
+Otherwise the run fails without starting. The check is in the adapter itself, so every host that
+selects it (the Orchestrator service, the Portal without a remote Orchestrator, the TUI) is covered.
 
 ### 5.2 `ProcessJobExecutor` — out-of-process (optional)
 
@@ -492,7 +504,56 @@ ProcessJobExecutor.ExecuteTextAsync(script):
 
 **Characteristics:** full memory isolation; orphaned child processes are tracked by `ChildProcessTracker` and killed on Orchestrator restart; supports jobs compiled against a different engine version.
 
-### 5.3 Choosing between adapters
+### 5.3 What a hosted worker asks its parent
+
+A hosted worker has no orchestration store. It asks its parent over a service channel instead, one request at a time.
+No production path starts such a worker yet.
+
+| Requests | Worker side | What the parent decides |
+|---|---|---|
+| Create, alter, drop, enable, disable and start jobs | `IJobLifecycle` | Permission, owner and tenant, by the same rules as a local statement |
+| Read jobs, runs, job state and data-quality records | `IJobHistoryStore` | Tenant. A job's options and people are not sent |
+| Read published bundles | `IBundleStore` | Tenant, and one newest version for the whole run |
+| Save and read lineage | `ILineageCatalogStore` | Tenant, and the job, script and time that saved lineage is filed under |
+| Compare with earlier runs; keep alert memory and quarantine records | `IJobMetricsProvider` | Tenant. A run changes only its own job's records |
+| Look up a shared connection | `IConnectionCatalogProvider` | The entry's access list, and whether the host admits entries without one. The answer holds references to secrets, not their values, and not who else may use the entry |
+| Get a secret | `ISecretProvider` | Whether a shared connection that the run has looked up refers to it and is still open to the run. This is checked for every request. An administrator's run may ask for any secret |
+
+The parent uses the identity it admitted the run for. A request that names a tenant, or has any other field it should not
+have, is refused. A run starts only with an identity: the job's owner, or the submitter of a submitted revision. A job
+without an owner is refused, whoever starts it, until an administrator assigns one (`admin orchestrator set-owner` or
+`adopt`). A host that has no owners, and is verified as one trusted domain, can name one service principal for such jobs
+in `Execution:OwnerlessJobIdentity`, for example `service:jobs`. It never is an administrator.
+
+Secret values are not kept in the parent's record of requests. Host metrics, `KILL JOB`, schedules, notifications and Portal subscriptions are refused in such a worker.
+
+`ColdJobDispatcher` starts a job in such a worker. No command, schedule or endpoint uses it yet. For each start it:
+
+1. holds the job's lease, and renews it until the run ends;
+2. admits the job's stored script, and refuses the start if the job is edited meanwhile;
+3. reads the scripts that it includes once, and refuses the start if one cannot be read. The worker runs those texts and no others;
+4. decides the identity, as above;
+5. writes the script and the identity into a protected folder for the attempt, and launches one worker once;
+6. records the result and the new job state together, or holds the job if a failed run may have had an effect;
+7. deletes the script and the identity when the worker has ended. The run's audit stays until it is imported.
+
+A start that is refused after step 2 leaves a closed attempt with the reason. If no worker was reached, the start is
+tried again while the job's `MaxRetries` lasts. After a host stop, the next due start continues an interrupted one. The job's own
+`TimeoutSeconds` limits the run. An operator's cancellation is recorded first and then stops the worker.
+
+A report job has an empty script, and a worker's assignment cannot carry one. Such a job is refused and not tried again.
+
+A script that belongs to no job runs the same way as its caller, but only once: a start that reached no worker is not tried
+again. It has no job state, and cannot write alert memory or quarantine records. If it fails after it may have had an
+effect, only that run is held.
+
+A held job does not run again until an operator has said how the held run ended, every worker of that run is known to be
+gone, and the job is released. `HoldOperations` does this within the operator's own tenant. It needs the permission
+`dispatch.reconcile`. Vouching that a worker is gone needs `dispatch.reconcile.attest` as well, and is refused while the
+host sees the worker or the run still holds its lease. Each change keeps the operator's name and reason, and is a security
+event. No command or endpoint offers it yet.
+
+### 5.4 Choosing between adapters
 
 | Scenario | Recommended adapter |
 |---|---|
@@ -677,7 +738,7 @@ RUN SCRIPT 'C:\ETL\Transforms\normalize.etlsql' WITH (@region = @region_var);
      c. context.PopScope()
 ```
 
-**Recursion limit:** The evaluator enforces `MaxRecursiveDepth` (default 5). Scripts that call themselves (directly or transitively) beyond this depth receive a `SecurityException`. The `SET ALLOW_RECURSIVE_LAYERS = n` statement overrides this for approved safe-zone scripts.
+**Recursion limit:** The evaluator enforces `MaxRecursiveDepth` (default 5). Scripts that call themselves (directly or transitively) beyond this depth receive a `SecurityException`. `SET ALLOW_RECURSIVE_LAYERS` applies only to directory traversal.
 
 **Scope isolation:** Variables declared inside the sub-script (without explicit `OUTPUT`) are invisible to the caller after it returns. Only parameters and explicitly `OUTPUT`-marked variables are returned.
 
@@ -792,13 +853,13 @@ All Orchestrator configuration is bound from `appsettings.json` in the host appl
 
 **Cause:** A chain of `RUN SCRIPT` calls has exceeded 5 levels of nesting.
 
-**Fix:** Use `SET ALLOW_RECURSIVE_LAYERS = n;` in the script if the recursion is intentional and the script is stored in an approved safe zone. Otherwise, refactor the script into a flat structure using `#temp` tables to pass data between logical steps.
+**Fix:** Reduce the nesting depth or refactor the script into a flat structure using `#temp` tables to pass data between logical steps.
 
 ### 12.5 `PARALLEL` branches produce non-deterministic `#temp` table results
 
 **Cause:** Two branches are writing to the same `#temp` table concurrently. The `Fork()` mechanism shares `#temp` table references, not copies.
 
-**Fix:** Give each parallel branch its own uniquely-named `#temp` table. Merge results after the `PARALLEL` block using a `SELECT ... UNION ALL ...` or `INSERT INTO #merged SELECT * FROM #branch1; INSERT INTO #merged SELECT * FROM #branch2;` pattern.
+**Fix:** Give each parallel branch its own uniquely-named `#temp` table. Merge results after the `PARALLEL` block using a `SELECT ... UNION ALL ...` or `SELECT * INTO #merged FROM #branch1; INSERT INTO #merged SELECT * FROM #branch2;` pattern.
 
 ---
 

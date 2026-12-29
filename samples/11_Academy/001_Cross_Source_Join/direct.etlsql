@@ -1,0 +1,10 @@
+SET INTERACTIVE_MODE ON;
+
+CREATE CONNECTION demo AS MOCKDB();
+CREATE CONNECTION regions AS FLATFILE(PATH = 'customer_regions.csv', HEADER = ON);
+
+SELECT u.UserID AS customer_id, u.UserName AS customer_name, r.region
+FROM demo.Users AS u
+LEFT JOIN regions.FILE AS r ON u.UserID = r.customer_id
+WHERE u.UserID BETWEEN 101 AND 103
+ORDER BY u.UserID;

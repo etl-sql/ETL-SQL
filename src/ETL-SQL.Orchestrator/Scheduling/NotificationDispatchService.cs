@@ -123,6 +123,8 @@ public sealed class NotificationDispatchService(
             return NotificationDispatchResult.Skip(notification.Name, "Notification is disabled.");
         }
 
+        // An unattended hosted run: statement-level retries need positive evidence of no effect (RG10).
+        using var hostedRun = ETL_SQL.Core.Execution.Effects.HostedExecution.Enter();
         using var scope = serviceProvider.CreateScope();
         var connectionCatalog = scope.ServiceProvider.GetService<IConnectionCatalogProvider>();
         if (connectionCatalog is null)

@@ -23,7 +23,7 @@ namespace ETL_SQL.Orchestrator.Storage
     /// the same logic runs on SQLite (default) and PostgreSQL (Practical HA). The SQLite entry point is
     /// <see cref="SQLiteJobHistoryStore"/>.
     /// </summary>
-    public partial class RelationalJobHistoryStore : IJobHistoryStore, ITenantJobEvidenceStore, IJobScheduleQueryStore, IJobCatalogStore, IOrchestratorAuthorizationStore, IBundleStore, ITenantBundleStore, ILineageCatalogStore, ITenantLineageCatalogStore, INodeRegistryStore, IWriteEpochStore, IClusterLockStore, IHostMetricsStore, ISharedTenantLifecycleStore, ETL_SQL.Core.Portability.ITenantCutoverStateStore
+    public partial class RelationalJobHistoryStore : IJobHistoryStore, ITenantJobEvidenceStore, IJobScheduleQueryStore, IJobCatalogStore, IOrchestratorAuthorizationStore, IBundleStore, ITenantBundleStore, ILineageCatalogStore, ITenantLineageCatalogStore, INodeRegistryStore, IWriteEpochStore, IClusterLockStore, IHostMetricsStore, ISharedTenantLifecycleStore, ETL_SQL.Core.Portability.ITenantCutoverStateStore, ETL_SQL.Core.Portability.ITenantImportLineageStore
     {
         private readonly IOrchestratorStoreDialect _dialect;
         private bool _initialized;
@@ -31,6 +31,7 @@ namespace ETL_SQL.Orchestrator.Storage
 
         public RelationalJobHistoryStore(IOrchestratorStoreDialect dialect)
         {
+            ETL_SQL.Core.Data.OrchestrationStoreGuard.ThrowIfDenied(GetType());
             _dialect = dialect;
         }
 
@@ -99,6 +100,7 @@ namespace ETL_SQL.Orchestrator.Storage
                     created_by TEXT,
                     modified_by TEXT,
                     tenant_id TEXT NOT NULL DEFAULT '',
+                    state_revision BIGINT NOT NULL DEFAULT 0,
                     UNIQUE (tenant_id, name)
                 );";
 
@@ -194,7 +196,8 @@ namespace ETL_SQL.Orchestrator.Storage
                     rows_warned INTEGER DEFAULT 0,
                     data_quality_failures TEXT,
                     session_id TEXT,
-                    checkpoint_label TEXT
+                    checkpoint_label TEXT,
+                    rows_validated BIGINT
                 );";
                     // The index over (TenantId, JobId) is created after the column migrations rather
                     // than here: CREATE TABLE IF NOT EXISTS leaves an existing table alone, so on a
@@ -211,6 +214,19 @@ namespace ETL_SQL.Orchestrator.Storage
                     null_rows INTEGER NOT NULL,
                     max_timestamp_utc TEXT,
                     PRIMARY KEY (job_history_id, target_table, column_name)
+                );";
+
+                    var createTargetWriteMetricsTable = @"
+                CREATE TABLE IF NOT EXISTS job_target_write_metrics (
+                    job_history_id INTEGER NOT NULL,
+                    tenant_id TEXT NOT NULL DEFAULT '',
+                    target_key TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    target_kind TEXT NOT NULL,
+                    rows_written BIGINT,
+                    rows_quarantined BIGINT,
+                    is_replay_run INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (job_history_id, target_key)
                 );";
 
                     var createDataQualityFailuresTable = @"
@@ -324,6 +340,20 @@ namespace ETL_SQL.Orchestrator.Storage
                     operation_id TEXT NOT NULL,
                     job_name TEXT COLLATE NOCASE NOT NULL,
                     PRIMARY KEY (tenant_id, operation_id, job_name)
+                );
+                CREATE TABLE IF NOT EXISTS tenant_portability_applied_points (
+                    tenant_id TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    bundle_id TEXT NOT NULL,
+                    source_tenant TEXT NOT NULL,
+                    export_mode TEXT NOT NULL,
+                    base_digest TEXT,
+                    consistency_digest TEXT NOT NULL,
+                    is_final INTEGER NOT NULL,
+                    state TEXT NOT NULL,
+                    recorded_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, sequence),
+                    UNIQUE (tenant_id, consistency_digest)
                 );";
 
                     // Bundle identity is (TenantId, BundleName, Version). Without the tenant, one
@@ -502,6 +532,7 @@ namespace ETL_SQL.Orchestrator.Storage
                 );";
 
                     var schema = createJobsTable + createCatalogTables + createObjectAclTable + createHistoryTable + createColumnMetricsTable
+                        + createTargetWriteMetricsTable
                         + createDataQualityFailuresTable + createStatementMetricsTable + createBundleTables
                         + createLineageHistoryTable + createNodesTable + createWriteEpochsTable + createClusterLocksTable + createRunCancelTable + createJobStateTable
                         + createHostMetricsTable + createRollupTables + createTenantUsageTable
@@ -540,6 +571,8 @@ namespace ETL_SQL.Orchestrator.Storage
                     command.CommandText = schema;
                     await command.ExecuteNonQueryAsync();
                     await EnsureToolApprovalColumnAsync(connection);
+                    await EnsureStateRevisionColumnAsync(connection);
+                    await EnsureRowsValidatedColumnAsync(connection);
 
                     await ExecuteOptionalSqlAsync(
                         connection,
@@ -577,6 +610,46 @@ namespace ETL_SQL.Orchestrator.Storage
             {
                 // SQLite peers may both discover an older schema. Accept the other peer's migration.
                 if (!(await _dialect.GetColumnNamesAsync(connection, "jobs")).Contains("tool_approved_version"))
+                    throw;
+            }
+        }
+
+        /// <summary>
+        /// The job-state revision: every write to a job's state advances it, and a hosted attempt's state
+        /// commit requires the revision it was dispatched with. Existing stores gain it at 0.
+        /// </summary>
+        private async Task EnsureStateRevisionColumnAsync(DbConnection connection)
+        {
+            var columns = await _dialect.GetColumnNamesAsync(connection, "jobs");
+            if (columns.Contains("state_revision")) return;
+            try
+            {
+                await ExecuteOptionalSqlAsync(connection, "ALTER TABLE jobs ADD COLUMN state_revision BIGINT NOT NULL DEFAULT 0;");
+            }
+            catch (DbException)
+            {
+                // SQLite peers may both discover an older schema. Accept the other peer's migration.
+                if (!(await _dialect.GetColumnNamesAsync(connection, "jobs")).Contains("state_revision"))
+                    throw;
+            }
+        }
+
+        /// <summary>
+        /// The validated-row count behind a run's quarantine and warn percentages. Nullable on purpose:
+        /// a run stored before the column existed has an unknown count, not zero.
+        /// </summary>
+        private async Task EnsureRowsValidatedColumnAsync(DbConnection connection)
+        {
+            var columns = await _dialect.GetColumnNamesAsync(connection, "job_history");
+            if (columns.Contains("rows_validated")) return;
+            try
+            {
+                await ExecuteOptionalSqlAsync(connection, "ALTER TABLE job_history ADD COLUMN rows_validated BIGINT;");
+            }
+            catch (DbException)
+            {
+                // SQLite peers may both discover an older schema. Accept the other peer's migration.
+                if (!(await _dialect.GetColumnNamesAsync(connection, "job_history")).Contains("rows_validated"))
                     throw;
             }
         }
@@ -1285,26 +1358,7 @@ namespace ETL_SQL.Orchestrator.Storage
                 command1.AddParam("@id", jobId);
                 await command1.ExecuteNonQueryAsync();
 
-                var sqlMetrics = "DELETE FROM job_column_metrics WHERE job_history_id IN (SELECT id FROM job_history WHERE job_id = @id);";
-                using var commandMetrics = connection.CreateCommand();
-                commandMetrics.CommandText = sqlMetrics;
-                commandMetrics.Transaction = transaction;
-                commandMetrics.AddParam("@id", jobId);
-                await commandMetrics.ExecuteNonQueryAsync();
-
-                var sqlFailures = "DELETE FROM job_data_quality_failures WHERE job_history_id IN (SELECT id FROM job_history WHERE job_id = @id);";
-                using var commandFailures = connection.CreateCommand();
-                commandFailures.CommandText = sqlFailures;
-                commandFailures.Transaction = transaction;
-                commandFailures.AddParam("@id", jobId);
-                await commandFailures.ExecuteNonQueryAsync();
-
-                var sqlStatements = "DELETE FROM job_statement_metrics WHERE job_history_id IN (SELECT id FROM job_history WHERE job_id = @id);";
-                using var commandStatements = connection.CreateCommand();
-                commandStatements.CommandText = sqlStatements;
-                commandStatements.Transaction = transaction;
-                commandStatements.AddParam("@id", jobId);
-                await commandStatements.ExecuteNonQueryAsync();
+                await DeleteRunDetailsAsync(connection, transaction, jobId);
 
                 var sql2 = "DELETE FROM job_history WHERE job_id = @id;";
                 using var command2 = connection.CreateCommand();
@@ -1323,6 +1377,18 @@ namespace ETL_SQL.Orchestrator.Storage
             {
                 await transaction.RollbackAsync();
                 throw;
+            }
+        }
+
+        private static async Task DeleteRunDetailsAsync(DbConnection connection, DbTransaction transaction, string jobId)
+        {
+            foreach (var table in RunDetailTables.All)
+            {
+                using var command = connection.CreateCommand();
+                command.CommandText = $"DELETE FROM {table} WHERE job_history_id IN (SELECT id FROM job_history WHERE job_id = @id);";
+                command.Transaction = transaction;
+                command.AddParam("@id", jobId);
+                await command.ExecuteNonQueryAsync();
             }
         }
 
@@ -1345,23 +1411,7 @@ namespace ETL_SQL.Orchestrator.Storage
                 return false;
             }
 
-            using var deleteMetrics = connection.CreateCommand();
-            deleteMetrics.Transaction = transaction;
-            deleteMetrics.CommandText = "DELETE FROM job_column_metrics WHERE job_history_id IN (SELECT id FROM job_history WHERE job_id = @id);";
-            deleteMetrics.AddParam("@id", jobId);
-            await deleteMetrics.ExecuteNonQueryAsync();
-
-            using var deleteFailures = connection.CreateCommand();
-            deleteFailures.Transaction = transaction;
-            deleteFailures.CommandText = "DELETE FROM job_data_quality_failures WHERE job_history_id IN (SELECT id FROM job_history WHERE job_id = @id);";
-            deleteFailures.AddParam("@id", jobId);
-            await deleteFailures.ExecuteNonQueryAsync();
-
-            using var deleteStatements = connection.CreateCommand();
-            deleteStatements.Transaction = transaction;
-            deleteStatements.CommandText = "DELETE FROM job_statement_metrics WHERE job_history_id IN (SELECT id FROM job_history WHERE job_id = @id);";
-            deleteStatements.AddParam("@id", jobId);
-            await deleteStatements.ExecuteNonQueryAsync();
+            await DeleteRunDetailsAsync(connection, transaction, jobId);
 
             using var deleteHistory = connection.CreateCommand();
             deleteHistory.Transaction = transaction;
@@ -1438,13 +1488,13 @@ namespace ETL_SQL.Orchestrator.Storage
             return Convert.ToInt64((await command.ExecuteScalarAsync())!);
         }
 
-        public async Task LogJobEndAsync(long entryId, string status, string? errorMessage = null, long rowsProcessed = 0, long peakMemoryBytes = 0, double cpuTimeSeconds = 0, string? scriptHashAtRunTime = null, bool? hashMatched = null, long rowsQuarantined = 0, long rowsWarned = 0, string? dataQualityFailures = null)
+        public async Task LogJobEndAsync(long entryId, string status, string? errorMessage = null, long rowsProcessed = 0, long peakMemoryBytes = 0, double cpuTimeSeconds = 0, string? scriptHashAtRunTime = null, bool? hashMatched = null, long rowsQuarantined = 0, long rowsWarned = 0, string? dataQualityFailures = null, long? rowsValidated = null)
         {
             await EnsureInitializedAsync();
             using var connection = _dialect.CreateConnection();
             await connection.OpenAsync();
 
-            var sql = "UPDATE job_history SET end_time = @end, status = @status, error_message = @err, rows_processed = @rows, peak_memory_bytes = @mem, cpu_time_seconds = @cpu, script_hash_at_run_time = @hash, hash_matched = @matched, rows_quarantined = @quarantined, rows_warned = @warned, data_quality_failures = @dqfail WHERE id = @id;";
+            var sql = "UPDATE job_history SET end_time = @end, status = @status, error_message = @err, rows_processed = @rows, peak_memory_bytes = @mem, cpu_time_seconds = @cpu, script_hash_at_run_time = @hash, hash_matched = @matched, rows_quarantined = @quarantined, rows_warned = @warned, data_quality_failures = @dqfail, rows_validated = @validated WHERE id = @id;";
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.AddParam("@id", entryId);
@@ -1459,6 +1509,7 @@ namespace ETL_SQL.Orchestrator.Storage
             command.AddParam("@quarantined", rowsQuarantined);
             command.AddParam("@warned", rowsWarned);
             command.AddParam("@dqfail", (object?)dataQualityFailures ?? DBNull.Value);
+            command.AddParam("@validated", (object?)rowsValidated ?? DBNull.Value);
 
             await command.ExecuteNonQueryAsync();
         }
@@ -1487,7 +1538,7 @@ namespace ETL_SQL.Orchestrator.Storage
                 existing.CommandText = @"
                     SELECT id FROM job_history
                     WHERE tenant_id = @tenant AND job_name = @name COLLATE NOCASE AND start_time = @start
-                      AND ((end_time IS NULL AND @end IS NULL) OR end_time = @end)
+                      AND ((end_time IS NULL AND CAST(@end AS TEXT) IS NULL) OR end_time = @end)
                     ORDER BY id LIMIT 1;";
                 existing.AddParam("@tenant", TenantKey(entry.TenantId));
                 existing.AddParam("@name", entry.JobName);
@@ -1502,10 +1553,10 @@ namespace ETL_SQL.Orchestrator.Storage
                 INSERT INTO job_history
                     (job_id, tenant_id, job_name, start_time, end_time, status, error_message, rows_processed,
                      peak_memory_bytes, cpu_time_seconds, script_hash_at_run_time, hash_matched,
-                     rows_quarantined, rows_warned, data_quality_failures, session_id, checkpoint_label)
+                     rows_quarantined, rows_warned, data_quality_failures, session_id, checkpoint_label, rows_validated)
                 VALUES
                     (@jobId, @tenant, @name, @start, @end, @status, @error, @rows,
-                     @memory, @cpu, @hash, @matched, @quarantined, @warned, @failures, @session, @checkpoint)", "id");
+                     @memory, @cpu, @hash, @matched, @quarantined, @warned, @failures, @session, @checkpoint, @validated)", "id");
             using var insert = connection.CreateCommand();
             insert.CommandText = sql;
             // The run keeps its tenant and job. Without them an imported run is invisible to every
@@ -1527,6 +1578,7 @@ namespace ETL_SQL.Orchestrator.Storage
             insert.AddParam("@failures", (object?)entry.DataQualityFailures ?? DBNull.Value);
             insert.AddParam("@session", (object?)entry.SessionId ?? DBNull.Value);
             insert.AddParam("@checkpoint", (object?)entry.CheckpointLabel ?? DBNull.Value);
+            insert.AddParam("@validated", (object?)entry.RowsValidated ?? DBNull.Value);
             return Convert.ToInt64((await insert.ExecuteScalarAsync())!);
         }
 
@@ -1560,6 +1612,44 @@ namespace ETL_SQL.Orchestrator.Storage
                 command.AddParam("@maxTimestamp", metric.MaxTimestampUtc.HasValue
                     ? metric.MaxTimestampUtc.Value.ToUniversalTime().ToString("O")
                     : DBNull.Value);
+                await command.ExecuteNonQueryAsync();
+            }
+        }
+
+        public async Task SaveJobTargetWriteMetricsAsync(
+            long entryId, IEnumerable<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric> metrics)
+        {
+            var rows = metrics.Where(m => m.RowsWritten.HasValue || m.RowsQuarantined.HasValue).ToList();
+            if (rows.Count == 0) return;
+
+            await EnsureInitializedAsync();
+            using var connection = _dialect.CreateConnection();
+            await connection.OpenAsync();
+
+            foreach (var metric in rows)
+            {
+                using var command = connection.CreateCommand();
+                command.CommandText = @"
+                    INSERT INTO job_target_write_metrics (
+                        job_history_id, tenant_id, target_key, display_name, target_kind,
+                        rows_written, rows_quarantined, is_replay_run)
+                    VALUES (
+                        @historyId, COALESCE((SELECT tenant_id FROM job_history WHERE id = @historyId), ''),
+                        @targetKey, @displayName, @targetKind,
+                        @rowsWritten, @rowsQuarantined, @isReplayRun)
+                    ON CONFLICT (job_history_id, target_key) DO UPDATE SET
+                        display_name = excluded.display_name,
+                        target_kind = excluded.target_kind,
+                        rows_written = excluded.rows_written,
+                        rows_quarantined = excluded.rows_quarantined,
+                        is_replay_run = excluded.is_replay_run;";
+                command.AddParam("@historyId", entryId);
+                command.AddParam("@targetKey", metric.TargetKey);
+                command.AddParam("@displayName", metric.DisplayName);
+                command.AddParam("@targetKind", metric.TargetKind);
+                command.AddParam("@rowsWritten", (object?)metric.RowsWritten ?? DBNull.Value);
+                command.AddParam("@rowsQuarantined", (object?)metric.RowsQuarantined ?? DBNull.Value);
+                command.AddParam("@isReplayRun", metric.IsReplayRun ? 1 : 0);
                 await command.ExecuteNonQueryAsync();
             }
         }
@@ -1655,7 +1745,7 @@ namespace ETL_SQL.Orchestrator.Storage
                        peak_memory_bytes, cpu_time_seconds, duration_ms, recorded_at_utc
                 FROM tenant_usage_records
                 WHERE tenant_id = @tenant
-                  AND (@fromUtc IS NULL OR recorded_at_utc >= @fromUtc)
+                  AND (CAST(@fromUtc AS TEXT) IS NULL OR recorded_at_utc >= @fromUtc)
                 ORDER BY recorded_at_utc DESC, id DESC
                 LIMIT @limit;";
             command.AddParam("@tenant", tenant);
@@ -1796,13 +1886,19 @@ namespace ETL_SQL.Orchestrator.Storage
             }
         }
 
-        public async Task<IReadOnlyList<JobStatementMetric>> GetStatementMetricsAsync(int limit = 1000)
+        public Task<IReadOnlyList<JobStatementMetric>> GetStatementMetricsAsync(int limit = 1000) => GetStatementMetricsCoreAsync(null, limit);
+
+        /// <summary>The same, of exactly one tenant; null is the scope of jobs without a tenant.</summary>
+        internal Task<IReadOnlyList<JobStatementMetric>> GetStatementMetricsOfTenantAsync(string? tenantId, int limit) => GetStatementMetricsCoreAsync(TenantKey(tenantId), limit);
+
+        /// <param name="tenantKey">The stored tenant, or null for every tenant.</param>
+        private async Task<IReadOnlyList<JobStatementMetric>> GetStatementMetricsCoreAsync(string? tenantKey, int limit)
         {
             await EnsureInitializedAsync();
             using var connection = _dialect.CreateConnection();
             await connection.OpenAsync();
             using var command = connection.CreateCommand();
-            command.CommandText = @"
+            command.CommandText = $@"
                 SELECT h.id, h.job_name, h.start_time, h.end_time, h.status,
                        m.ordinal, m.statement, m.duration_ms, m.rows_processed, m.cpu_time_ms,
                        m.spilled_bytes, m.spill_read_bytes, m.partitions, m.queue_wait_ms, m.lock_wait_ms,
@@ -1810,8 +1906,10 @@ namespace ETL_SQL.Orchestrator.Storage
                        m.dq_validation_ms, m.failed
                 FROM job_statement_metrics m
                 INNER JOIN job_history h ON h.id = m.job_history_id
+                {(tenantKey is null ? "" : "WHERE h.tenant_id = @tenant")}
                 ORDER BY h.start_time DESC, h.id DESC, m.ordinal
                 LIMIT @limit;";
+            if (tenantKey is not null) command.AddParam("@tenant", tenantKey);
             command.AddParam("@limit", Math.Clamp(limit, 1, 10000));
 
             var results = new List<JobStatementMetric>();
@@ -1847,19 +1945,27 @@ namespace ETL_SQL.Orchestrator.Storage
             return results;
         }
 
-        public async Task<IReadOnlyList<JobDataQualityFailure>> GetDataQualityFailuresAsync(int limit = 1000)
+        public Task<IReadOnlyList<JobDataQualityFailure>> GetDataQualityFailuresAsync(int limit = 1000) => GetDataQualityFailuresCoreAsync(null, limit);
+
+        /// <summary>The same, of exactly one tenant; null is the scope of jobs without a tenant.</summary>
+        internal Task<IReadOnlyList<JobDataQualityFailure>> GetDataQualityFailuresOfTenantAsync(string? tenantId, int limit) => GetDataQualityFailuresCoreAsync(TenantKey(tenantId), limit);
+
+        /// <param name="tenantKey">The stored tenant, or null for every tenant.</param>
+        private async Task<IReadOnlyList<JobDataQualityFailure>> GetDataQualityFailuresCoreAsync(string? tenantKey, int limit)
         {
             await EnsureInitializedAsync();
             using var connection = _dialect.CreateConnection();
             await connection.OpenAsync();
             using var command = connection.CreateCommand();
-            command.CommandText = @"
+            command.CommandText = $@"
                 SELECT h.id, h.job_name, h.start_time, h.end_time, h.status,
-                       f.target_table, f.column_name, f.rule_text, f.action, f.failure_count, f.owner
+                       f.target_table, f.column_name, f.rule_text, f.action, f.failure_count, f.owner, h.tenant_id, h.job_id
                 FROM job_data_quality_failures f
                 INNER JOIN job_history h ON h.id = f.job_history_id
+                {(tenantKey is null ? "" : "WHERE h.tenant_id = @tenant")}
                 ORDER BY h.start_time DESC, h.id DESC, f.target_table, f.column_name, f.rule_text, f.action
                 LIMIT @limit;";
+            if (tenantKey is not null) command.AddParam("@tenant", tenantKey);
             command.AddParam("@limit", Math.Clamp(limit, 1, 10000));
 
             var results = new List<JobDataQualityFailure>();
@@ -1871,7 +1977,12 @@ namespace ETL_SQL.Orchestrator.Storage
                     reader.IsDBNull(3) ? null : DateTime.Parse(reader.GetString(3)), reader.GetString(4),
                     reader.IsDBNull(5) || string.IsNullOrEmpty(reader.GetString(5)) ? null : reader.GetString(5),
                     reader.GetString(6), reader.GetString(7),
-                    reader.GetString(8), reader.GetInt64(9), reader.IsDBNull(10) ? null : reader.GetString(10)));
+                    reader.GetString(8), reader.GetInt64(9),
+                    reader.IsDBNull(10) ? null : reader.GetString(10),
+                    reader.IsDBNull(11) ? null : reader.GetString(11))
+                {
+                    JobId = JobId.From(ReadOptionalString(reader, "job_id"))
+                });
             }
             return results;
         }
@@ -1944,20 +2055,29 @@ namespace ETL_SQL.Orchestrator.Storage
             return results;
         }
 
-        public async Task<IReadOnlyList<JobDataQualityStatus>> GetDataQualityStatusesAsync(int limit = 1000)
+        public Task<IReadOnlyList<JobDataQualityStatus>> GetDataQualityStatusesAsync(int limit = 1000) => GetDataQualityStatusesCoreAsync(null, limit);
+
+        /// <summary>The same, of exactly one tenant; null is the scope of jobs without a tenant.</summary>
+        internal Task<IReadOnlyList<JobDataQualityStatus>> GetDataQualityStatusesOfTenantAsync(string? tenantId, int limit) => GetDataQualityStatusesCoreAsync(TenantKey(tenantId), limit);
+
+        /// <param name="tenantKey">The stored tenant, or null for every tenant.</param>
+        private async Task<IReadOnlyList<JobDataQualityStatus>> GetDataQualityStatusesCoreAsync(string? tenantKey, int limit)
         {
             await EnsureInitializedAsync();
             using var connection = _dialect.CreateConnection();
             await connection.OpenAsync();
             using var command = connection.CreateCommand();
-            command.CommandText = @"
+            command.CommandText = $@"
                 SELECT h.id, h.job_name, h.start_time, h.end_time, h.status,
                        h.rows_processed, h.rows_warned, h.rows_quarantined, h.error_message,
                        (SELECT COUNT(*) FROM job_data_quality_failures f WHERE f.job_history_id = h.id) AS FailedRuleCount,
-                       (SELECT MAX(m.max_timestamp_utc) FROM job_column_metrics m WHERE m.job_history_id = h.id) AS FreshestValueUtc
+                       (SELECT MAX(m.max_timestamp_utc) FROM job_column_metrics m WHERE m.job_history_id = h.id) AS FreshestValueUtc,
+                       h.tenant_id, h.job_id
                 FROM job_history h
+                {(tenantKey is null ? "" : "WHERE h.tenant_id = @tenant")}
                 ORDER BY h.start_time DESC, h.id DESC
                 LIMIT @limit;";
+            if (tenantKey is not null) command.AddParam("@tenant", tenantKey);
             command.AddParam("@limit", Math.Clamp(limit, 1, 10000));
 
             var results = new List<JobDataQualityStatus>();
@@ -1970,9 +2090,25 @@ namespace ETL_SQL.Orchestrator.Storage
                     DateTime.Parse(reader.GetString(2)), reader.IsDBNull(3) ? null : DateTime.Parse(reader.GetString(3)),
                     reader.GetString(4), reader.GetInt64(5), ReadInt64(reader, 6), ReadInt64(reader, 7),
                     Convert.ToInt32(reader.GetValue(9)), freshest, freshest.HasValue ? "OBSERVED" : "NOT_TRACKED",
-                    reader.IsDBNull(8) ? null : SecretRedactor.Redact(reader.GetString(8))));
+                    reader.IsDBNull(8) ? null : SecretRedactor.Redact(reader.GetString(8)),
+                    reader.IsDBNull(11) ? null : reader.GetString(11))
+                {
+                    JobId = JobId.From(ReadOptionalString(reader, "job_id"))
+                });
             }
             return results;
+        }
+
+        public async Task<IReadOnlyList<JobDataQualityFailure>> GetDataQualityFailuresAsync(TenantContext tenant, int limit = 1000)
+        {
+            RequireRuntimeTenant(tenant);
+            return await GetDataQualityFailuresCoreAsync(tenant.Tenant.Value, limit);
+        }
+
+        public async Task<IReadOnlyList<JobDataQualityStatus>> GetDataQualityStatusesAsync(TenantContext tenant, int limit = 1000)
+        {
+            RequireRuntimeTenant(tenant);
+            return await GetDataQualityStatusesCoreAsync(tenant.Tenant.Value, limit);
         }
 
         private static long ReadInt64(DbDataReader reader, int ordinal) =>
@@ -1994,7 +2130,7 @@ namespace ETL_SQL.Orchestrator.Storage
                   AND h.end_time IS NOT NULL
                   AND (UPPER(h.status) = 'SUCCESS' OR UPPER(h.status) = 'COMPLETED')
                   AND m.column_name = @column COLLATE NOCASE
-                  AND (@target IS NULL OR m.target_table = @target COLLATE NOCASE)
+                  AND (CAST(@target AS TEXT) IS NULL OR m.target_table = @target COLLATE NOCASE)
                 ORDER BY h.end_time DESC, h.start_time DESC, h.id DESC
                 LIMIT @limit;";
             command.AddParam("@job", jobIdRef.Require());
@@ -2016,72 +2152,134 @@ namespace ETL_SQL.Orchestrator.Storage
             return results;
         }
 
+        public async Task<IReadOnlyList<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>> GetRecentTargetWriteMetricsAsync(
+            JobId jobIdRef, string targetKey, int limit = 100)
+        {
+            await EnsureInitializedAsync();
+            using var connection = _dialect.CreateConnection();
+            await connection.OpenAsync();
+
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+                SELECT m.target_key, m.display_name, m.target_kind, m.rows_written, m.rows_quarantined, m.is_replay_run
+                FROM job_target_write_metrics m
+                INNER JOIN job_history h ON h.id = m.job_history_id
+                WHERE h.job_id = @job
+                  AND h.end_time IS NOT NULL
+                  AND (UPPER(h.status) = 'SUCCESS' OR UPPER(h.status) = 'COMPLETED')
+                  AND m.is_replay_run = 0
+                  AND m.target_key = @targetKey
+                ORDER BY h.end_time DESC, h.start_time DESC, h.id DESC
+                LIMIT @limit;";
+            command.AddParam("@job", jobIdRef.Require());
+            command.AddParam("@targetKey", targetKey);
+            command.AddParam("@limit", limit);
+
+            var results = new List<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>();
+            using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                results.Add(new ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric(
+                    reader.GetString(0),
+                    reader.GetString(1),
+                    reader.GetString(2),
+                    reader.IsDBNull(3) ? null : Convert.ToInt64(reader.GetValue(3)),
+                    reader.IsDBNull(4) ? null : Convert.ToInt64(reader.GetValue(4)),
+                    Convert.ToInt32(reader.GetValue(5)) != 0));
+            }
+            return results;
+        }
+
+        private async Task<bool> HasDispatchProtectionTablesAsync(System.Data.Common.DbConnection connection)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = connection is Microsoft.Data.Sqlite.SqliteConnection
+                ? "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('dispatch_attempts', 'legacy_holds');"
+                : "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name IN ('dispatch_attempts', 'legacy_holds');";
+            var count = Convert.ToInt64(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
+            return count == 2;
+        }
+
         public async Task<int> PruneHistoryAsync(TimeSpan maxAge)
         {
             await EnsureInitializedAsync();
             using var connection = _dialect.CreateConnection();
             await connection.OpenAsync();
 
+            // When durable dispatch tables are present, skip ticketed/protected history rows so
+            // the first protected row cannot block pruning of unrelated legacy history rows.
+            var hasDispatchTables = await HasDispatchProtectionTablesAsync(connection);
+            var unprotectedClause = hasDispatchTables
+                ? " AND NOT EXISTS (SELECT 1 FROM dispatch_attempts a WHERE a.history_id = job_history.id) " +
+                  "AND NOT EXISTS (SELECT 1 FROM legacy_holds l WHERE l.source_history_id = job_history.id)"
+                : string.Empty;
+
             // StartTime is stored as a round-trip ("O") timestamp; a same-format cutoff compares
             // correctly. RUNNING rows (in-flight jobs) are preserved regardless of age.
             var cutoff = DateTime.Now.Subtract(maxAge).ToString("O");
-            using (var deleteMetrics = connection.CreateCommand())
+            // The details are the bulk of what a run stores, so they go with its history row. Left behind, they would grow
+            // without bound.
+            foreach (var table in RunDetailTables.All)
             {
-                deleteMetrics.CommandText = @"
-                    DELETE FROM job_column_metrics
+                using var deleteDetails = connection.CreateCommand();
+                deleteDetails.CommandText = $@"
+                    DELETE FROM {table}
                     WHERE job_history_id IN (
-                        SELECT id FROM job_history WHERE status <> 'RUNNING' AND start_time < @cutoff
+                        SELECT id FROM job_history WHERE status <> 'RUNNING' AND start_time < @cutoff{unprotectedClause}
                     );";
-                deleteMetrics.AddParam("@cutoff", cutoff);
-                await deleteMetrics.ExecuteNonQueryAsync();
-            }
-
-            using (var deleteFailures = connection.CreateCommand())
-            {
-                deleteFailures.CommandText = @"
-                    DELETE FROM job_data_quality_failures
-                    WHERE job_history_id IN (
-                        SELECT id FROM job_history WHERE status <> 'RUNNING' AND start_time < @cutoff
-                    );";
-                deleteFailures.AddParam("@cutoff", cutoff);
-                await deleteFailures.ExecuteNonQueryAsync();
-            }
-
-            using (var deleteStatements = connection.CreateCommand())
-            {
-                // Statement detail is the bulk of a run's rows, so it must go with the history row
-                // it belongs to. Orphaning it here is how the flight recorder would grow without
-                // bound on a 200-jobs-a-day estate.
-                deleteStatements.CommandText = @"
-                    DELETE FROM job_statement_metrics
-                    WHERE job_history_id IN (
-                        SELECT id FROM job_history WHERE status <> 'RUNNING' AND start_time < @cutoff
-                    );";
-                deleteStatements.AddParam("@cutoff", cutoff);
-                await deleteStatements.ExecuteNonQueryAsync();
+                deleteDetails.AddParam("@cutoff", cutoff);
+                await deleteDetails.ExecuteNonQueryAsync();
             }
 
             using var command = connection.CreateCommand();
-            command.CommandText = "DELETE FROM job_history WHERE status <> 'RUNNING' AND start_time < @cutoff;";
+            command.CommandText = $"DELETE FROM job_history WHERE status <> 'RUNNING' AND start_time < @cutoff{unprotectedClause};";
             command.AddParam("@cutoff", cutoff);
             return await command.ExecuteNonQueryAsync();
         }
 
-        public async Task<int> ReconcileStaleRunningAsync(TimeSpan maxRuntime)
+        public async Task<IReadOnlyList<InterruptedJobRun>> ReconcileStaleRunningAsync(TimeSpan maxRuntime)
         {
             await EnsureInitializedAsync();
             using var connection = _dialect.CreateConnection();
             await connection.OpenAsync();
 
             var now = DateTime.Now;
-            using var command = connection.CreateCommand();
-            command.CommandText =
-                "UPDATE job_history SET status = 'INTERRUPTED', end_time = @end, " +
-                "error_message = 'No completion recorded within the maximum job runtime; the orchestrator likely restarted or the job was killed.' " +
-                "WHERE status = 'RUNNING' AND start_time < @cutoff;";
-            command.AddParam("@end", now.ToString("O"));
-            command.AddParam("@cutoff", now.Subtract(maxRuntime).ToString("O"));
-            return await command.ExecuteNonQueryAsync();
+            // RETURNING names exactly the rows this statement changed, so when several nodes
+            // reconcile at once each lost run is reported to one of them only.
+            var claimed = new List<(long Id, string TenantId, string JobId)>();
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    "UPDATE job_history SET status = 'INTERRUPTED', end_time = @end, " +
+                    "error_message = 'No completion recorded within the maximum job runtime; the orchestrator likely restarted or the job was killed.' " +
+                    "WHERE status = 'RUNNING' AND start_time < @cutoff " +
+                    "RETURNING id, tenant_id, job_id;";
+                command.AddParam("@end", now.ToString("O"));
+                command.AddParam("@cutoff", now.Subtract(maxRuntime).ToString("O"));
+                using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                    claimed.Add((
+                        Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture),
+                        reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                        reader.IsDBNull(2) ? string.Empty : reader.GetString(2)));
+            }
+
+            var runs = new List<InterruptedJobRun>(claimed.Count);
+            foreach (var (id, tenantId, jobId) in claimed)
+            {
+                JobTargetKind? jobType = null;
+                if (!string.IsNullOrEmpty(jobId))
+                {
+                    using var lookup = connection.CreateCommand();
+                    lookup.CommandText = "SELECT job_type FROM jobs WHERE id = @id;";
+                    lookup.AddParam("@id", jobId);
+                    if (await lookup.ExecuteScalarAsync() is string raw
+                        && Enum.TryParse<JobTargetKind>(raw, ignoreCase: true, out var parsed))
+                        jobType = parsed;
+                }
+                runs.Add(new InterruptedJobRun(id, tenantId, jobType));
+            }
+            return runs;
         }
 
         // ── Host utilization time series (IHostMetricsStore) ─────────────────────────
@@ -2313,6 +2511,23 @@ namespace ETL_SQL.Orchestrator.Storage
             return entries;
         }
 
+        /// <summary>The latest runs of one tenant; null is the scope of jobs without a tenant.</summary>
+        internal async Task<IEnumerable<JobHistoryEntry>> GetHistoryOfTenantAsync(string? tenantId, int limit)
+        {
+            await EnsureInitializedAsync();
+            using var connection = _dialect.CreateConnection();
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT * FROM job_history WHERE tenant_id = @tenant ORDER BY start_time DESC LIMIT @limit;";
+            command.AddParam("@tenant", TenantKey(tenantId));
+            command.AddParam("@limit", Math.Clamp(limit, 1, 1000));
+
+            var entries = new List<JobHistoryEntry>();
+            using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) entries.Add(ReadHistoryEntry(reader));
+            return entries;
+        }
+
         public async Task<IEnumerable<JobHistoryEntry>> GetHistoryForNameAsync(
             string? tenantId, string jobName, int limit = 100)
         {
@@ -2401,7 +2616,8 @@ namespace ETL_SQL.Orchestrator.Storage
             ReadOptionalString(reader, "session_id"),
             ReadOptionalString(reader, "checkpoint_label"),
             JobId.From(ReadOptionalString(reader, "job_id")),
-            ReadOptionalString(reader, "tenant_id") is { Length: > 0 } tenant ? tenant : null);
+            ReadOptionalString(reader, "tenant_id") is { Length: > 0 } tenant ? tenant : null,
+            ReadNullableInt64(reader, "rows_validated"));
 
         private static DateTime? ReadOptionalDateTime(DbDataReader reader, string columnName)
         {
@@ -2429,6 +2645,12 @@ namespace ETL_SQL.Orchestrator.Storage
             return ordinal < 0 || reader.IsDBNull(ordinal) ? 0 : reader.GetInt64(ordinal);
         }
 
+        private static long? ReadNullableInt64(DbDataReader reader, string columnName)
+        {
+            int ordinal = TryGetOrdinal(reader, columnName);
+            return ordinal < 0 || reader.IsDBNull(ordinal) ? null : reader.GetInt64(ordinal);
+        }
+
         private static string? ReadOptionalString(DbDataReader reader, string columnName)
         {
             int ordinal = TryGetOrdinal(reader, columnName);
@@ -2447,15 +2669,8 @@ namespace ETL_SQL.Orchestrator.Storage
         public Task<string?> GetJobStateAsync(JobId jobIdRef, string key) =>
             ReadStateAsync(jobIdRef.Require(), key);
 
-        public async Task SetJobStateAsync(JobId jobIdRef, string key, string? value)
-        {
-            var jobId = jobIdRef.Require();
-            await EnsureInitializedAsync();
-            using var connection = _dialect.CreateConnection();
-            await connection.OpenAsync();
-
-            await WriteStateAsync(jobId, key, value);
-        }
+        public Task SetJobStateAsync(JobId jobIdRef, string key, string? value) =>
+            WriteStateAsync(jobIdRef.Require(), key, value, advanceJobRevision: true);
 
         /// <summary>
         /// Reserved namespace for host-scoped markers in the job-state table. A job identity is a GUID
@@ -2467,7 +2682,7 @@ namespace ETL_SQL.Orchestrator.Storage
             ReadStateAsync(HostStateKey(scope), key);
 
         public Task SetHostStateAsync(string scope, string key, string? value) =>
-            WriteStateAsync(HostStateKey(scope), key, value);
+            WriteStateAsync(HostStateKey(scope), key, value, advanceJobRevision: false);
 
         private async Task<string?> ReadStateAsync(string owner, string key)
         {
@@ -2484,28 +2699,53 @@ namespace ETL_SQL.Orchestrator.Storage
             return result == null || result == DBNull.Value ? null : (string?)result;
         }
 
-        private async Task WriteStateAsync(string owner, string key, string? value)
+        /// <summary>
+        /// Writes one state value. A job's write also advances its <c>state_revision</c> in the same transaction (record
+        /// 09 §6.3), so a hosted attempt dispatched before it can never commit over it.
+        /// </summary>
+        private async Task WriteStateAsync(string owner, string key, string? value, bool advanceJobRevision)
         {
             await EnsureInitializedAsync();
             using var connection = _dialect.CreateConnection();
             await connection.OpenAsync();
+            using var transaction = connection.BeginTransaction();
 
-            using var command = connection.CreateCommand();
-            command.CommandText = @"
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = @"
                 INSERT INTO job_state (job_id, state_key, state_value, updated_at)
                 VALUES (@jobId, @key, @value, @updatedAt)
                 ON CONFLICT (job_id, state_key)
                 DO UPDATE SET state_value = EXCLUDED.state_value, updated_at = EXCLUDED.updated_at;";
+                command.AddParam("@jobId", owner);
+                command.AddParam("@key", key);
+                command.AddParam("@value", (object?)value ?? DBNull.Value);
+                command.AddParam("@updatedAt", DateTime.UtcNow.ToString("o"));
+                await command.ExecuteNonQueryAsync();
+            }
 
-            command.AddParam("@jobId", owner);
-            command.AddParam("@key", key);
-            command.AddParam("@value", (object?)value ?? DBNull.Value);
-            command.AddParam("@updatedAt", DateTime.UtcNow.ToString("o"));
+            if (advanceJobRevision)
+            {
+                using var advance = connection.CreateCommand();
+                advance.Transaction = transaction;
+                advance.CommandText = "UPDATE jobs SET state_revision = state_revision + 1 WHERE id = @jobId;";
+                advance.AddParam("@jobId", owner);
+                await advance.ExecuteNonQueryAsync();
+            }
 
-            await command.ExecuteNonQueryAsync();
+            await transaction.CommitAsync();
         }
 
-        public async Task<IReadOnlyList<JobStateEntry>> GetJobStatesAsync(JobId jobIdRef = default, int limit = 1000)
+        public Task<IReadOnlyList<JobStateEntry>> GetJobStatesAsync(JobId jobIdRef = default, int limit = 1000) =>
+            GetJobStatesCoreAsync(null, jobIdRef, limit);
+
+        /// <summary>The same, of exactly one tenant; null is the scope of jobs without a tenant.</summary>
+        internal Task<IReadOnlyList<JobStateEntry>> GetJobStatesOfTenantAsync(string? tenantId, JobId jobIdRef, int limit) =>
+            GetJobStatesCoreAsync(TenantKey(tenantId), jobIdRef, limit);
+
+        /// <param name="tenantKey">The stored tenant, or null for every tenant.</param>
+        private async Task<IReadOnlyList<JobStateEntry>> GetJobStatesCoreAsync(string? tenantKey, JobId jobIdRef, int limit)
         {
             var jobId = jobIdRef.IsAssigned ? jobIdRef.Value : null;
             await EnsureInitializedAsync();
@@ -2521,7 +2761,10 @@ namespace ETL_SQL.Orchestrator.Storage
                 SELECT j.name, s.state_key, s.state_value, s.updated_at
                 FROM job_state s
                 INNER JOIN jobs j ON j.id = s.job_id ";
-            if (!string.IsNullOrEmpty(jobId)) { sql += "WHERE s.job_id = @job "; command.AddParam("@job", jobId); }
+            var conditions = new List<string>();
+            if (!string.IsNullOrEmpty(jobId)) { conditions.Add("s.job_id = @job"); command.AddParam("@job", jobId); }
+            if (tenantKey is not null) { conditions.Add("j.tenant_id = @tenant"); command.AddParam("@tenant", tenantKey); }
+            if (conditions.Count > 0) sql += "WHERE " + string.Join(" AND ", conditions) + " ";
             sql += "ORDER BY j.name, s.state_key LIMIT @limit;";
             command.CommandText = sql;
             command.AddParam("@limit", limit);
@@ -2537,9 +2780,10 @@ namespace ETL_SQL.Orchestrator.Storage
             return results;
         }
 
-        private static IReadOnlyList<LineageEntry> BuildBundleLineage(BundlePublishRequest request, BundleVersionInfo version)
+        private static (IReadOnlyList<LineageEntry> Entries, IReadOnlyList<string> Skipped) BuildBundleLineage(BundlePublishRequest request, BundleVersionInfo version)
         {
             var entries = new List<LineageEntry>();
+            var skipped = new List<string>();
             foreach (var file in request.Files.Where(IsScriptFile))
             {
                 var virtualPath = NormalizeVirtualPath(file.VirtualPath);
@@ -2553,7 +2797,7 @@ namespace ETL_SQL.Orchestrator.Storage
                     tracker.GlobalMetadata["bundle_path"] = virtualPath;
                     new LineageAnalyzer(tracker).Analyze(script);
 
-                    foreach (var entry in tracker.GetFullLineage())
+                    foreach (var entry in tracker.GetLineageToStore())
                     {
                         entry.SourceFile = virtualPath;
                         entry.Metadata["bundle"] = version.BundleName;
@@ -2562,13 +2806,14 @@ namespace ETL_SQL.Orchestrator.Storage
                         entries.Add(entry);
                     }
                 }
-                catch
+                catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    // Bundle content has already been accepted by the publish path. Lineage is best-effort.
+                    // The bundle is accepted either way; the publisher is told which file has no lineage.
+                    skipped.Add($"{virtualPath} ({ex.GetType().Name})");
                 }
             }
 
-            return entries;
+            return (entries, skipped);
         }
 
         private static bool IsScriptFile(BundlePublishFile file) =>
@@ -2661,13 +2906,13 @@ namespace ETL_SQL.Orchestrator.Storage
                     cmd.AddParam("@sources", JsonSerializer.Serialize(entry.SourceTables));
                     cmd.AddParam("@srcCols", JsonSerializer.Serialize(entry.SourceColumns));
                     cmd.AddParam("@op", entry.Operation);
-                    cmd.AddParam("@tags", JsonSerializer.Serialize(entry.Metadata));
+                    cmd.AddParam("@tags", JsonSerializer.Serialize(SecretRedactor.RedactValues(entry.Metadata)));
                     cmd.AddParam("@file", (object?)entry.SourceFile ?? DBNull.Value);
                     cmd.AddParam("@line", entry.Line);
                     cmd.AddParam("@tkind", entry.TransformationKind == ETL_SQL.Core.TransformationKind.Unknown ? (object)DBNull.Value : entry.TransformationKind.ToString());
-                    cmd.AddParam("@texpr", (object?)entry.TransformationExpression ?? DBNull.Value);
+                    cmd.AddParam("@texpr", (object?)SecretRedactor.Redact(entry.TransformationExpression) ?? DBNull.Value);
                     cmd.AddParam("@fns", JsonSerializer.Serialize(entry.FunctionsApplied ?? (IReadOnlyList<string>)System.Array.Empty<string>()));
-                    cmd.AddParam("@derived", (object?)entry.DerivedFromDescriptions ?? DBNull.Value);
+                    cmd.AddParam("@derived", (object?)SecretRedactor.Redact(entry.DerivedFromDescriptions) ?? DBNull.Value);
                     await cmd.ExecuteNonQueryAsync();
                 }
                 await transaction.CommitAsync();
@@ -2701,7 +2946,7 @@ namespace ETL_SQL.Orchestrator.Storage
                        source_tables, operation, tags, source_file, line,
                        source_columns, transformation_kind, transformation_expression, functions_applied, derived_from_descriptions, tenant_id
                 FROM lineage_history
-                WHERE (@tenant IS NULL OR tenant_id = @tenant) AND target_table = @table COLLATE NOCASE
+                WHERE (CAST(@tenant AS TEXT) IS NULL OR tenant_id = @tenant) AND target_table = @table COLLATE NOCASE
                 ORDER BY run_at DESC, id DESC
                 LIMIT @limit;";
             cmd.AddParam("@table", tableName);
@@ -2752,7 +2997,7 @@ namespace ETL_SQL.Orchestrator.Storage
                         PARTITION BY target_table COLLATE NOCASE
                         ORDER BY run_at DESC, id DESC) AS _rn
                     FROM lineage_history
-                    WHERE (@tenant IS NULL OR tenant_id = @tenant)
+                    WHERE (CAST(@tenant AS TEXT) IS NULL OR tenant_id = @tenant)
                       AND target_table COLLATE NOCASE IN ({string.Join(", ", paramNames)})
                 )
                 WHERE _rn <= @limit
@@ -2777,22 +3022,22 @@ namespace ETL_SQL.Orchestrator.Storage
             using var connection = _dialect.CreateConnection();
             await connection.OpenAsync();
             using var cmd = connection.CreateCommand();
-            // Tags is stored as a JSON object. Use LIKE to find the key; refine with value if provided.
-            var pattern = tagValue == null
-                ? $"%\"{tagKey}\"%"
-                : $"%\"{tagKey}\":\"{tagValue}\"%";
+            // Tags is stored as a JSON object. The query finds the key only. Versions before 0.24 stored the
+            // values unmasked, so the value is compared with what is shown, before the limit: neither the rows
+            // nor their number may depend on the hidden text.
+            var key = JsonSerializer.Serialize(tagKey).Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
             cmd.CommandText = @"
                 SELECT id, run_at, job_name, script_path, target_table, target_column,
                        source_tables, operation, tags, source_file, line,
                        source_columns, transformation_kind, transformation_expression, functions_applied, derived_from_descriptions, tenant_id
                 FROM lineage_history
-                WHERE (@tenant IS NULL OR tenant_id = @tenant) AND tags LIKE @pattern
-                ORDER BY run_at DESC, id DESC
-                LIMIT @limit;";
-            cmd.AddParam("@pattern", pattern);
+                WHERE (CAST(@tenant AS TEXT) IS NULL OR tenant_id = @tenant) AND tags LIKE @pattern ESCAPE '\'
+                ORDER BY run_at DESC, id DESC;";
+            cmd.AddParam("@pattern", $"%{key}:%");
             cmd.AddParam("@tenant", (object?)tenantId ?? DBNull.Value);
-            cmd.AddParam("@limit", limit);
-            return await ReadLineageHistoryAsync(cmd);
+            return await ReadLineageHistoryAsync(cmd, limit, tags => tags.Any(tag =>
+                tag.Key.Equals(tagKey, StringComparison.OrdinalIgnoreCase)
+                && (tagValue == null || string.Equals(tag.Value, tagValue, StringComparison.OrdinalIgnoreCase))));
         }
 
         public async Task<IEnumerable<LineageMissingMetadataEntry>> GetMissingMetadataAsync(
@@ -2825,7 +3070,7 @@ namespace ETL_SQL.Orchestrator.Storage
                        source_tables, operation, tags, source_file, line,
                        source_columns, transformation_kind, transformation_expression, functions_applied, derived_from_descriptions, tenant_id
                 FROM lineage_history
-                WHERE (@tenant IS NULL OR tenant_id = @tenant)
+                WHERE (CAST(@tenant AS TEXT) IS NULL OR tenant_id = @tenant)
                 ORDER BY run_at DESC, id DESC
                 LIMIT @scanLimit;";
             cmd.AddParam("@scanLimit", Math.Max(limit * 20, limit));
@@ -2882,7 +3127,7 @@ namespace ETL_SQL.Orchestrator.Storage
                        source_tables, operation, tags, source_file, line,
                        source_columns, transformation_kind, transformation_expression, functions_applied, derived_from_descriptions, tenant_id
                 FROM lineage_history
-                WHERE (@tenant IS NULL OR tenant_id = @tenant)
+                WHERE (CAST(@tenant AS TEXT) IS NULL OR tenant_id = @tenant)
                 ORDER BY run_at DESC, id DESC
                 LIMIT @limit;";
             cmd.AddParam("@limit", Math.Clamp(limit, 1, 10000));
@@ -2912,7 +3157,7 @@ namespace ETL_SQL.Orchestrator.Storage
                        source_tables, operation, tags, source_file, line,
                        source_columns, transformation_kind, transformation_expression, functions_applied, derived_from_descriptions, tenant_id
                 FROM lineage_history
-                WHERE (@tenant IS NULL OR tenant_id = @tenant) AND job_name = @jobName COLLATE NOCASE
+                WHERE (CAST(@tenant AS TEXT) IS NULL OR tenant_id = @tenant) AND job_name = @jobName COLLATE NOCASE
                 ORDER BY run_at DESC, id DESC
                 LIMIT @limit;";
             cmd.AddParam("@jobName", jobName);
@@ -2943,7 +3188,7 @@ namespace ETL_SQL.Orchestrator.Storage
                        source_tables, operation, tags, source_file, line,
                        source_columns, transformation_kind, transformation_expression, functions_applied, derived_from_descriptions, tenant_id
                 FROM lineage_history
-                WHERE (@tenant IS NULL OR tenant_id = @tenant) AND source_tables LIKE @pattern
+                WHERE (CAST(@tenant AS TEXT) IS NULL OR tenant_id = @tenant) AND source_tables LIKE @pattern
                 ORDER BY run_at DESC, id DESC
                 LIMIT @scanLimit;";
             cmd.AddParam("@pattern", $"%\"{sourceName}\"%");
@@ -2978,7 +3223,7 @@ namespace ETL_SQL.Orchestrator.Storage
                        source_tables, operation, tags, source_file, line,
                        source_columns, transformation_kind, transformation_expression, functions_applied, derived_from_descriptions, tenant_id
                 FROM lineage_history
-                WHERE (@tenant IS NULL OR tenant_id = @tenant)
+                WHERE (CAST(@tenant AS TEXT) IS NULL OR tenant_id = @tenant)
                   AND (source_file = @sourceFile COLLATE NOCASE
                    OR script_path = @sourceFile COLLATE NOCASE)
                 ORDER BY run_at DESC, id DESC
@@ -2989,14 +3234,21 @@ namespace ETL_SQL.Orchestrator.Storage
             return await ReadLineageHistoryAsync(cmd);
         }
 
-        private static async Task<IEnumerable<LineageHistoryEntry>> ReadLineageHistoryAsync(DbCommand cmd)
+        /// <summary>
+        /// Every query of the stored lineage reads its rows here. Versions before 0.24 stored formulas and descriptions as the
+        /// script had them, so they are masked again. <paramref name="matches"/> sees the tags as they are shown, and
+        /// reading stops at <paramref name="limit"/> rows that pass it.
+        /// </summary>
+        private static async Task<IEnumerable<LineageHistoryEntry>> ReadLineageHistoryAsync(
+            DbCommand cmd, int limit = int.MaxValue, Func<Dictionary<string, string>, bool>? matches = null)
         {
             var results = new List<LineageHistoryEntry>();
             using var reader = await cmd.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
+            while (results.Count < limit && await reader.ReadAsync())
             {
+                var tags = SecretRedactor.RedactValues(JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(8)) ?? new Dictionary<string, string>());
+                if (matches != null && !matches(tags)) continue;
                 var sourceTables = JsonSerializer.Deserialize<List<string>>(reader.GetString(6)) ?? new List<string>();
-                var tags = JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(8)) ?? new Dictionary<string, string>();
                 var sourceColumns = reader.IsDBNull(11) ? new List<string>() : (JsonSerializer.Deserialize<List<string>>(reader.GetString(11)) ?? new List<string>());
                 var functions = reader.IsDBNull(14) ? new List<string>() : (JsonSerializer.Deserialize<List<string>>(reader.GetString(14)) ?? new List<string>());
                 results.Add(new LineageHistoryEntry(
@@ -3013,9 +3265,9 @@ namespace ETL_SQL.Orchestrator.Storage
                     reader.IsDBNull(10) ? 0 : reader.GetInt32(10),
                     sourceColumns,
                     reader.IsDBNull(12) ? null : reader.GetString(12),
-                    reader.IsDBNull(13) ? null : reader.GetString(13),
+                    reader.IsDBNull(13) ? null : SecretRedactor.Redact(reader.GetString(13)),
                     functions,
-                    reader.IsDBNull(15) ? null : reader.GetString(15),
+                    reader.IsDBNull(15) ? null : SecretRedactor.Redact(reader.GetString(15)),
                     reader.GetString(16)
                 ));
             }

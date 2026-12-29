@@ -5749,10 +5749,4 @@ public class ReportParser : ParserComponent
             Match(TokenType.COMMA);
         }
     }
-
-    private void ParseStyleBody(Dictionary<string, string> styles)
-    {
-        var dummyPalette = ImmutableArray<string>.Empty;
-        ParseStyleBody(styles, ref dummyPalette);
-    }
 }

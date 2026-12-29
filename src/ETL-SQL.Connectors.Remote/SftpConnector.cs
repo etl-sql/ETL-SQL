@@ -9,14 +9,18 @@ using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Diagnostics;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using Renci.SshNet;
 using Renci.SshNet.Common;
 
 namespace ETL_SQL.Connectors
 {
-    public class SftpConnector : IRemoteFileSystem, IDataSource, IConnector, IConnectionDiagnosticAuthProbe
+    public class SftpConnector : IRemoteFileSystem, IDataSource, IConnector, IConnectionDiagnosticAuthProbe, IEffectKindDeclaring
     {
+        /// <summary>Its writes and remote file changes are recorded at the mutation interfaces as this kind (route SFTP).</summary>
+        public EffectKind WriteEffectKind => EffectKind.RemoteFileTransfer;
+
         private SftpClient? _client;
         private int _disposed;
         private readonly string? _host;
@@ -25,10 +29,10 @@ namespace ETL_SQL.Connectors
         private readonly string? _password;
         private readonly string? _keyFilePath;
         private readonly string? _passphrase;
-        private readonly int _timeoutSeconds = 30;
         private readonly string? _hostKeyFingerprint;
         private readonly bool _allowUnpinnedHostKey;
         private readonly bool _atomicUpload;
+        private readonly SftpAlgorithmPolicy _algorithms = new();
         private readonly Dictionary<string, string>? _options;
         private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
@@ -50,14 +54,7 @@ namespace ETL_SQL.Connectors
 
         public SftpConnector(string host, int port, string username, string? password = null, string? keyFilePath = null, string? passphrase = null, int timeoutSeconds = 30)
              : this(null!, host, port, username, password, keyFilePath, passphrase, timeoutSeconds,
-                   (h, u, p, k, pp) =>
-                   {
-                       var info = !string.IsNullOrEmpty(k)
-                           ? new Renci.SshNet.ConnectionInfo(h, port, u, new PrivateKeyAuthenticationMethod(u, new PrivateKeyFile(k, pp)))
-                           : new Renci.SshNet.ConnectionInfo(h, port, u, new PasswordAuthenticationMethod(u, p ?? ""));
-                       info.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
-                       return new SftpClient(info);
-                   })
+                   (h, u, p, k, pp) => CreateClient(h, port, u, p, k, pp, timeoutSeconds, new SftpAlgorithmPolicy()))
         {
             _logger = NullLogger.Instance;
         }
@@ -68,16 +65,16 @@ namespace ETL_SQL.Connectors
         }
 
         public SftpConnector(IExecutionContext context, string host, int port, string username, string? password = null, string? keyFilePath = null, string? passphrase = null, int timeoutSeconds = 30, string? hostKeyFingerprint = null, bool atomicUpload = false, bool allowUnpinnedHostKey = false)
-            : this(context, host, port, username, password, keyFilePath, passphrase, timeoutSeconds,
-                  (h, u, p, k, pp) =>
-                  {
-                      var info = !string.IsNullOrEmpty(k)
-                          ? new Renci.SshNet.ConnectionInfo(h, port, u, new PrivateKeyAuthenticationMethod(u, new PrivateKeyFile(k, pp)))
-                          : new Renci.SshNet.ConnectionInfo(h, port, u, new PasswordAuthenticationMethod(u, p ?? ""));
-                      info.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
-                      return new SftpClient(info);
-                  },
+            : this(context, host, port, username, password, keyFilePath, passphrase, timeoutSeconds, new SftpAlgorithmPolicy(),
                   hostKeyFingerprint, atomicUpload, allowUnpinnedHostKey)
+        {
+        }
+
+        internal SftpConnector(IExecutionContext? context, string host, int port, string username, string? password, string? keyFilePath, string? passphrase, int timeoutSeconds,
+            SftpAlgorithmPolicy algorithms, string? hostKeyFingerprint = null, bool atomicUpload = false, bool allowUnpinnedHostKey = false)
+            : this(context, host, port, username, password, keyFilePath, passphrase, timeoutSeconds,
+                  (h, u, p, k, pp) => CreateClient(h, port, u, p, k, pp, timeoutSeconds, algorithms),
+                  hostKeyFingerprint, atomicUpload, allowUnpinnedHostKey, algorithms)
         {
         }
 
@@ -95,8 +92,9 @@ namespace ETL_SQL.Connectors
 
         internal SftpConnector(IExecutionContext? context, string host, int port, string username, string? password, string? keyFilePath, string? passphrase, int timeoutSeconds,
             Func<string, string, string?, string?, string?, SftpClient> clientFactory,
-            string? hostKeyFingerprint = null, bool atomicUpload = false, bool allowUnpinnedHostKey = false)
+            string? hostKeyFingerprint = null, bool atomicUpload = false, bool allowUnpinnedHostKey = false, SftpAlgorithmPolicy? algorithms = null)
         {
+            _algorithms = algorithms ?? new SftpAlgorithmPolicy();
             _context = context;
             _host = host;
             _port = port;
@@ -104,11 +102,10 @@ namespace ETL_SQL.Connectors
             _password = password;
             _keyFilePath = (string.IsNullOrEmpty(keyFilePath) || context == null) ? keyFilePath : context.ResolvePath(keyFilePath);
             _passphrase = passphrase;
-            _timeoutSeconds = timeoutSeconds;
             _hostKeyFingerprint = string.IsNullOrWhiteSpace(hostKeyFingerprint) ? null : hostKeyFingerprint.Trim();
             _allowUnpinnedHostKey = allowUnpinnedHostKey;
             _atomicUpload = atomicUpload;
-            _options = BuildOptions(host, port, username, password, _keyFilePath, passphrase, timeoutSeconds, hostKeyFingerprint, atomicUpload, allowUnpinnedHostKey);
+            _options = BuildOptions(host, port, username, password, _keyFilePath, passphrase, timeoutSeconds, hostKeyFingerprint, atomicUpload, allowUnpinnedHostKey, _algorithms);
             _logger = context?.Logger ?? NullLogger.Instance;
             _clientFactory = (h, u, p, k, pp) => Task.Run(() => clientFactory(h, u, p, k, pp));
 
@@ -140,6 +137,8 @@ namespace ETL_SQL.Connectors
         public string Path => _port == 22 ? $"sftp://{_host}" : $"sftp://{_host}:{_port}";
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "SFTP";
+        public WriteContract Writes => WriteContract.ReadOnly;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.ReadOnly;
 
         public async Task<string> GetVersionAsync(IExecutionContext context, string connectionString)
         {
@@ -161,6 +160,8 @@ namespace ETL_SQL.Connectors
             ["TIMEOUT_SECONDS"] = new[] { "Connection timeout in seconds (default 30)" },
             ["HOST_KEY_FINGERPRINT"] = new[] { "Pinned server host-key fingerprint (SHA256:base64 or MD5 hex). Required unless ALLOW_UNPINNED_HOST_KEY is set: a mismatched or unpinned host key rejects the connection (MITM protection)." },
             ["ALLOW_UNPINNED_HOST_KEY"] = new[] { "true", "false" },
+            ["LEGACY_ALGORITHMS"] = new[] { "ON", "OFF" },
+            ["REQUIRE_PQ_KEX"] = new[] { "ON", "OFF" },
             ["ATOMIC_UPLOAD"] = new[] { "ON/OFF (default OFF): upload to a collision-safe sibling stage and publish with the server POSIX rename extension. Existing targets are never deleted first; unsupported servers fail without changing the target." }
         };
         public Dictionary<string, string[]> GetOptionValues() => new();
@@ -189,6 +190,9 @@ namespace ETL_SQL.Connectors
             }
 
             string? hostKeyFingerprint = options?.GetValueOrDefault("HOST_KEY_FINGERPRINT");
+            if (IsLegacyFingerprintPin(hostKeyFingerprint))
+                context.Logger.Warning(
+                    "SFTP HOST_KEY_FINGERPRINT uses MD5. It still matches, but pin the SHA-256 fingerprint instead (ssh-keygen -lf shows SHA256:...).");
             bool atomicUpload = options != null
                 && options.TryGetValue("ATOMIC_UPLOAD", out var atomicStr)
                 && (atomicStr.Equals("ON", StringComparison.OrdinalIgnoreCase)
@@ -196,6 +200,10 @@ namespace ETL_SQL.Connectors
             bool allowUnpinnedHostKey = options != null
                 && options.TryGetValue("ALLOW_UNPINNED_HOST_KEY", out var allowUnpinnedStr)
                 && ConnectorOptionValues.IsTrue(allowUnpinnedStr);
+
+            var algorithms = SftpAlgorithmPolicy.FromOptions(options);
+            if (algorithms.Legacy)
+                context.Logger.Warning("SFTP LEGACY_ALGORITHMS is ON: this connection may use SHA-1 and CBC algorithms.");
 
             // A catalog connection may carry its host only in the HOST option.
             string target = string.IsNullOrWhiteSpace(connectionString)
@@ -221,7 +229,7 @@ namespace ETL_SQL.Connectors
                 }
             }
 
-            return new SftpConnector(context, host, port, user, pass, keyFile, passphrase, timeoutSeconds, hostKeyFingerprint, atomicUpload, allowUnpinnedHostKey);
+            return new SftpConnector(context, host, port, user, pass, keyFile, passphrase, timeoutSeconds, algorithms, hostKeyFingerprint, atomicUpload, allowUnpinnedHostKey);
         }
 
         public Task<IEnumerable<string>> GetTablesAsync(IExecutionContext context, string connectionString) => throw new NotSupportedException("Use IDataSource.GetTablesAsync instead.");
@@ -240,10 +248,39 @@ namespace ETL_SQL.Connectors
                 // Verify the server host key before the connection is trusted. Idempotent subscribe.
                 client.HostKeyReceived -= OnHostKeyReceived;
                 client.HostKeyReceived += OnHostKeyReceived;
-                await Task.Run(client.Connect);
+                try
+                {
+                    await Task.Run(client.Connect);
+                }
+                catch (SshConnectionException ex) when (IsNegotiationFailure(ex))
+                {
+                    throw new SshConnectionException($"{_algorithms.NegotiationHint} ({ex.Message})", ex.DisconnectReason, ex);
+                }
+                var info = client.ConnectionInfo;
+                NegotiatedAlgorithms = $"key exchange {info.CurrentKeyExchangeAlgorithm}, host key {info.CurrentHostKeyAlgorithm}, "
+                    + $"encryption {info.CurrentClientEncryption}/{info.CurrentServerEncryption}, "
+                    + $"integrity {info.CurrentClientHmacAlgorithm}/{info.CurrentServerHmacAlgorithm}";
+                _logger.Debug("SFTP connection to {Host} negotiated {Algorithms}.", _host ?? "", NegotiatedAlgorithms);
             }
 
             return client;
+        }
+
+        /// <summary>What the open connection agreed with its server; null before it connects.</summary>
+        internal string? NegotiatedAlgorithms { get; private set; }
+
+        private static bool IsNegotiationFailure(SshConnectionException ex) =>
+            ex.DisconnectReason == Renci.SshNet.Messages.Transport.DisconnectReason.KeyExchangeFailed;
+
+        private static SftpClient CreateClient(
+            string host, int port, string user, string? password, string? keyFile, string? passphrase, int timeoutSeconds, SftpAlgorithmPolicy algorithms)
+        {
+            AuthenticationMethod auth = !string.IsNullOrWhiteSpace(keyFile)
+                ? new PrivateKeyAuthenticationMethod(user, algorithms.Restrict(new PrivateKeyFile(keyFile, passphrase)))
+                : new PasswordAuthenticationMethod(user, password ?? string.Empty);
+            var info = new Renci.SshNet.ConnectionInfo(host, port, user, auth) { Timeout = TimeSpan.FromSeconds(timeoutSeconds) };
+            algorithms.ApplyTo(info);
+            return new SftpClient(info);
         }
 
         /// <summary>
@@ -305,8 +342,8 @@ namespace ETL_SQL.Connectors
         /// </summary>
         internal static HostKeyDecision EvaluateHostKey(string? pin, bool allowUnpinned, string? actualSha256, byte[]? actualMd5)
         {
-            // COMPAT_BREAK: 0.17 — an unpinned host key used to be trusted with only a warning.
-            // It is now rejected unless ALLOW_UNPINNED_HOST_KEY opts out explicitly.
+            // An unpinned host key is rejected unless ALLOW_UNPINNED_HOST_KEY opts out explicitly
+            // (before v0.17 it was trusted with only a warning).
             if (string.IsNullOrWhiteSpace(pin))
                 return allowUnpinned ? HostKeyDecision.UnpinnedAllowed : HostKeyDecision.RejectedUnpinned;
 
@@ -321,6 +358,20 @@ namespace ETL_SQL.Connectors
         /// shown by ssh-keygen), tolerates SHA256 base64 padding, and matches MD5 hex ignoring case and
         /// separators. Internal for unit testing without a live SSH server.
         /// </summary>
+        /// <summary>
+        /// True for an MD5 host-key pin: <c>MD5:</c>, or a bare value of 16 hex bytes (TODO CR02 audit
+        /// note). It still matches; the caller warns.
+        /// </summary>
+        internal static bool IsLegacyFingerprintPin(string? pin)
+        {
+            if (string.IsNullOrWhiteSpace(pin)) return false;
+            var trimmed = pin.Trim();
+            if (trimmed.StartsWith("MD5:", StringComparison.OrdinalIgnoreCase)) return true;
+            if (trimmed.StartsWith("SHA256:", StringComparison.OrdinalIgnoreCase)) return false;
+            var hex = trimmed.Replace(":", "").Replace("-", "");
+            return hex.Length == 32 && hex.All(Uri.IsHexDigit);
+        }
+
         internal static bool FingerprintMatches(string? pin, string? actualSha256, byte[]? actualMd5)
         {
             if (string.IsNullOrWhiteSpace(pin)) return false;
@@ -533,7 +584,10 @@ namespace ETL_SQL.Connectors
             }
         }
 
-        public async Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true)
+        public Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true) =>
+            DownloadFileAsync(remotePath, localPath, overwrite, CancellationToken.None);
+
+        public async Task DownloadFileAsync(string remotePath, string localPath, bool overwrite, CancellationToken cancellationToken)
         {
             try
             {
@@ -543,11 +597,12 @@ namespace ETL_SQL.Connectors
                     throw new ExecutionException($"Local file already exists: {localPath}");
                 }
 
-                await RunClientOperationAsync(client =>
+                await RunClientOperationAsync(async client =>
                 {
-                    using var fileStream = File.Open(localPath, overwrite ? FileMode.Create : FileMode.CreateNew);
-                    client.DownloadFile(remotePath, fileStream);
-                });
+                    await using var fileStream = new FileStream(localPath,
+                        overwrite ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true);
+                    await client.DownloadFileAsync(remotePath, fileStream, cancellationToken);
+                }, cancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -805,6 +860,21 @@ namespace ETL_SQL.Connectors
                 ];
             }
 
+            SftpAlgorithmPolicy algorithms;
+            try
+            {
+                algorithms = SftpAlgorithmPolicy.FromOptions(options);
+            }
+            catch (ExecutionException ex)
+            {
+                return
+                [
+                    new DiagnosticStep("KEY_EXCHANGE", DiagnosticStatus.Failed, ex.Message, "Correct the option's value."),
+                    new DiagnosticStep("AUTH", DiagnosticStatus.Skipped,
+                        "SFTP authentication was not attempted because an option is invalid.",
+                        "Correct the option before testing credentials.")
+                ];
+            }
             string? observedSha256 = null;
             byte[]? observedMd5 = null;
             var hostKeyMismatch = false;
@@ -812,7 +882,8 @@ namespace ETL_SQL.Connectors
 
             try
             {
-                using var client = CreateDiagnosticClient(endpoint.Host, endpoint.Port, user, password, keyFile, passphrase, context.ProbeTimeoutSeconds);
+                using var client = CreateClient(endpoint.Host, endpoint.Port, user, password, keyFile, passphrase,
+                    context.ProbeTimeoutSeconds > 0 ? context.ProbeTimeoutSeconds : 5, algorithms);
                 client.HostKeyReceived += (_, e) =>
                 {
                     hostKeyObserved = true;
@@ -841,6 +912,18 @@ namespace ETL_SQL.Connectors
                         "Fix the host-key pin before testing credentials.")
                 ];
             }
+            catch (SshConnectionException ex) when (IsNegotiationFailure(ex))
+            {
+                return
+                [
+                    new DiagnosticStep("KEY_EXCHANGE", DiagnosticStatus.Failed,
+                        "The SFTP server and ETL-SQL could not agree on SSH algorithms.",
+                        algorithms.NegotiationHint),
+                    new DiagnosticStep("AUTH", DiagnosticStatus.Skipped,
+                        "SFTP authentication was not attempted because no algorithms were agreed.",
+                        "Fix the algorithm mismatch before testing credentials.")
+                ];
+            }
             catch (Exception ex) when (ex is SshAuthenticationException or SshConnectionException or SshException
                                           or SocketException or TimeoutException or InvalidOperationException
                                           or System.IO.IOException)
@@ -860,25 +943,6 @@ namespace ETL_SQL.Connectors
                 BuildHostKeyStep(pin, hostKeyObserved, observedSha256, observedMd5),
                 new DiagnosticStep("AUTH", DiagnosticStatus.Ok, "SFTP authentication succeeded.")
             ];
-        }
-
-        private static SftpClient CreateDiagnosticClient(
-            string host,
-            int port,
-            string user,
-            string? password,
-            string? keyFile,
-            string? passphrase,
-            int timeoutSeconds)
-        {
-            AuthenticationMethod auth = !string.IsNullOrWhiteSpace(keyFile)
-                ? new PrivateKeyAuthenticationMethod(user, new PrivateKeyFile(keyFile, passphrase))
-                : new PasswordAuthenticationMethod(user, password ?? string.Empty);
-            var info = new Renci.SshNet.ConnectionInfo(host, port, user, auth)
-            {
-                Timeout = TimeSpan.FromSeconds(timeoutSeconds > 0 ? timeoutSeconds : 5)
-            };
-            return new SftpClient(info);
         }
 
         private static DiagnosticStep BuildHostKeyStep(string? pin, bool observed, string? sha256, byte[]? md5)
@@ -952,7 +1016,8 @@ namespace ETL_SQL.Connectors
             int timeoutSeconds,
             string? hostKeyFingerprint,
             bool atomicUpload,
-            bool allowUnpinnedHostKey)
+            bool allowUnpinnedHostKey,
+            SftpAlgorithmPolicy algorithms)
         {
             var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -961,7 +1026,9 @@ namespace ETL_SQL.Connectors
                 ["USER"] = username,
                 ["TIMEOUT_SECONDS"] = timeoutSeconds.ToString(),
                 ["ATOMIC_UPLOAD"] = atomicUpload.ToString(),
-                ["ALLOW_UNPINNED_HOST_KEY"] = allowUnpinnedHostKey.ToString()
+                ["ALLOW_UNPINNED_HOST_KEY"] = allowUnpinnedHostKey.ToString(),
+                ["LEGACY_ALGORITHMS"] = algorithms.Legacy.ToString(),
+                ["REQUIRE_PQ_KEX"] = algorithms.RequirePostQuantum.ToString()
             };
             if (!string.IsNullOrEmpty(password)) options["PASSWORD"] = password;
             if (!string.IsNullOrEmpty(keyFilePath)) options["KEYFILE"] = keyFilePath;

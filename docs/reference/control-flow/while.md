@@ -18,6 +18,7 @@ END;
 ## Execution Rules & Control Statements
 
 - **Pre-Condition Evaluation**: The condition is evaluated at the start of each iteration.
+- **Numbers**: A number that is not 0 is true, as in `IF`. NULL is not true.
 - **`BREAK`**: Exits the loop immediately, jumping to the statement after `END`.
 - **`CONTINUE`**: Skips all remaining statements in the current cycle and re-evaluates the loop condition.
 - **Loop Choice**: Use `WHILE` for dynamic polling, chunked batching, or retry loops with backoff; use `FOREACH` when iterating over fixed tables, files, or `LIST` collections.

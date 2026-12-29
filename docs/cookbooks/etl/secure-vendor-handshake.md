@@ -19,10 +19,11 @@ BEGIN TRY
     -- 2. Post-Processing (Archive & Secure)
     -- Note: WITH() options use = for assignment
     COMPRESS FILE 'C:\Exports\monthly_ledger.csv' TO 'C:\Exports\ledger.zip' WITH(OVERWRITE=ON);
-    ENCRYPT FILE  'C:\Exports\ledger.zip' TO 'C:\Exports\ledger.zip.enc' PASSWORD('MasterSecret2026') WITH(OVERWRITE=ON);
+    -- The vendor's public key: only the vendor can open the file, and no password is shared
+    ENCRYPT FILE  'C:\Exports\ledger.zip' TO 'C:\Exports\ledger.zip.pgp' PGP_KEY 'C:\Keys\vendor_public.asc' WITH(OVERWRITE=ON);
 
     -- 3. Transmit
-    SEND FILE 'C:\Exports\ledger.zip.enc' TO '/inbox/incoming/' AT sftp_vendor;
+    SEND FILE 'C:\Exports\ledger.zip.pgp' TO '/inbox/incoming/' AT sftp_vendor;
 
     -- 4. Local Cleanup
     DELETE FILE 'C:\Exports\monthly_ledger.csv';

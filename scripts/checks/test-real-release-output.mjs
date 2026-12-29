@@ -1,6 +1,7 @@
 // Release collectors replayed on real recorded output (TODO W4). Each fixture under
 // fixtures/real-release holds the GitHub API responses a collector read for a real candidate, and the
-// evidence file the real release run kept. The current collector must reproduce that file exactly.
+// evidence file the real release run kept. The native replay also tests the new required CLI against the older archive.
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -173,6 +174,24 @@ const replay = responses => endpoint => {
           ? collectCertifiedWindows(recorded.repository, recorded.sha, recorded.version, opts)
           : collectCertifiedNative(recorded.repository, recorded.sha, recorded.version, platform, opts);
       };
+      // The original v0.23 archive predates the required CLI. A current release must reject it.
+      await assert.rejects(collect(), /ETL-SQL-CLI/);
+      // Extend this replay in memory only. Check the original digests before deriving the new ones.
+      const digest = value => createHash('sha256').update(value).digest('hex');
+      const evidenceDigest = () => digest(JSON.stringify(['certification.json', 'packaged-webview.json', 'cli-version.log',
+        'publish.log', 'packaged-assets.log', 'vsix-acceptance.log', 'dotnet-info.log', ...(platform === 'osx-x64' ? ['dmg-acceptance.log'] : [])]
+        .map(name => data.evidenceLogHashes[name] ?? digest(data.evidenceFiles[name]))));
+      assert.equal(digest(data.manifestText), data.expected.manifestSha256);
+      assert.equal(evidenceDigest(), data.expected.evidenceSha256);
+      const cliName = `ETL-SQL-CLI-v${recorded.version}-${platform}.zip`;
+      data.packageHashes[cliName] = digest('synthetic CLI');
+      data.manifestText = JSON.stringify({ ...JSON.parse(data.manifestText), packages: data.packageHashes });
+      data.evidenceFiles['certification.json'] = data.evidenceFiles['certification.json']
+        .replace(data.expected.manifestSha256, digest(data.manifestText));
+      data.expected.manifestSha256 = digest(data.manifestText);
+      data.expected.evidenceSha256 = evidenceDigest();
+      data.selectionRaw = JSON.stringify(data.expected);
+      stageNativeArtifact(root, platform, platform, data);
       const actual = await collect();
       assert.deepEqual(actual, data.expected);
       assert.deepEqual(await collect({ expectedSelection: data.expected }), data.expected);
@@ -312,4 +331,4 @@ const replay = responses => endpoint => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-console.log('Real release output: hosted CI/CodeQL, Release Evidence (0a1507282), DEB/MSI/origin (cd6870b93), native Windows/macOS (osx-arm64, osx-x64) and draft-manifest (906128b33) reproduced exactly from their recorded GitHub outputs.');
+console.log('Real release output: hosted CI/CodeQL, Release Evidence (0a1507282), DEB/MSI/origin (cd6870b93), and draft-manifest (906128b33) replayed. Native Windows/macOS rejected the original missing CLI and passed with a synthetic CLI added.');

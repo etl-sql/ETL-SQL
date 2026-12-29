@@ -40,12 +40,12 @@ public sealed class ScriptExecutorAdapterSessionIsolationTests : IAsyncDisposabl
     {
         var sessionRoot = Path.Combine(_root, "sessions");
         Directory.CreateDirectory(sessionRoot);
-        await using var provider = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider(new Dictionary<string, string?>
+        await using var provider = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider(ETL_SQL.TestSupport.TrustedLocalHost.Declared(new Dictionary<string, string?>
         {
             ["Orchestrator:DatabasePath"] = Path.Combine(_root, "orch.db"),
             ["Session:Root"] = sessionRoot,
             ["Session:PersistenceDefault"] = "false",
-        });
+        }));
 
         var sharedContext = provider.GetRequiredService<CliContext>();
         var originalSessionId = sharedContext.SessionId;

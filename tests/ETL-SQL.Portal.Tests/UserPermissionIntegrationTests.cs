@@ -23,7 +23,6 @@ using Xunit;
 namespace ETL_SQL.Portal.Tests
 {
     [Trait("Category", "Portal")]
-    [Trait("CompatBreak", "0.10")]
     public class UserPermissionIntegrationTests : IClassFixture<PortalWebFactory>
     {
         private readonly HttpClient _client;

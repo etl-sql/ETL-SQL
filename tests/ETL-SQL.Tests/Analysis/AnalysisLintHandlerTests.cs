@@ -138,7 +138,7 @@ namespace ETL_SQL.Tests.Analysis.Analysis
 
             // Each unfiltered DELETE and UPDATE is both fully materializing and unsafe.
             Assert.Equal(
-                new[] { "FullyMaterializingDml/Warning", "FullyMaterializingDml/Warning", "SafeDeleteUpdate/Error", "SafeDeleteUpdate/Error" },
+                new[] { "SafeDeleteUpdate/Error", "SafeDeleteUpdate/Error", "WriteBehavior/Warning", "WriteBehavior/Warning" },
                 eval.LastResult!.Rows.Select(r => $"{r["Rule"]}/{r["Severity"]}").OrderBy(s => s, StringComparer.Ordinal));
         }
 

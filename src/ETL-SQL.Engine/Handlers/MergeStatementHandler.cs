@@ -5,7 +5,9 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -26,35 +28,43 @@ public class MergeStatementHandler : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (MergeStatement)statement;
+        WatermarkManager.Refuse("MERGE", stmt.TargetTable, stmt.SourceTable);
 
 
         string targetConnName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;
         _logger.Debug("Merging into {TargetConnName}", targetConnName);
         if (context.VarContext.TryGetView(targetConnName, out _))
             throw new ExecutionException($"View {targetConnName} is read-only and cannot be used as a MERGE target.");
-        context.LineageTracker.Record(targetConnName, stmt.GetSourceTables(), "MERGE", line: stmt.Line, column: stmt.Column);
+        if (stmt.TargetTable.ConnectionName == null && targetConnName.StartsWith('#') && !context.DataContext.Connections.ContainsKey(targetConnName))
+            throw new ExecutionException($"Unknown MERGE target '{targetConnName}'. Nothing has created it; check the spelling, or create it first.", null, stmt.Line, stmt.Column);
+        context.LineageTracker.Record(stmt.TargetTable.FullyQualifiedName, stmt.GetSourceTables(), "MERGE", line: stmt.Line, column: stmt.Column);
 
         var targetSource = await context.ResolveDataSourceAsync(stmt.TargetTable);
         var sourceSource = await context.ResolveReadSourceAsync(stmt.SourceTable);
 
         if (targetSource == null) throw new ExecutionException($"Unknown target connection: {targetConnName}");
         if (sourceSource == null) throw new ExecutionException($"Unknown source connection: {stmt.SourceTable.ToSql()}");
+        foreach (MergeActionClause clause in stmt.MatchedClauses.Concat<MergeActionClause>(stmt.NotMatchedClauses))
+        {
+            await InsertTarget.RequireColumnsAsync(clause.InsertColumns, targetSource, $"the INSERT of MERGE INTO {targetConnName}", stmt, context);
+            await InsertTarget.RequireColumnsAsync(
+                clause.UpdateAssignments?.Select(a => a.ColumnName).ToList(), targetSource, $"the UPDATE of MERGE INTO {targetConnName}", stmt, context);
+        }
         if (stmt.Output != null) await OutputClauseHelper.ValidateNamesAsync(stmt.Output, context, await targetSource.GetColumnsAsync(context.CancellationToken));
 
         // Record column-level lineage for MERGE actions
-        var sTable = stmt.SourceTable.Alias ?? stmt.SourceTable.TableName;
         foreach (var clause in stmt.MatchedClauses)
         {
             if (clause.ActionType == MergeActionType.UPDATE)
             {
                 foreach (var a in clause.UpdateAssignments!)
                 {
-                    var srcTables = a.Value.GetSourceTables().Select(s => s.Equals("S", StringComparison.OrdinalIgnoreCase) || s.Equals(stmt.SourceTable.Alias, StringComparison.OrdinalIgnoreCase) ? sTable : s).ToList();
+                    var srcTables = a.Value.GetSourceTables().Select(stmt.ResolveLineageTable).ToList();
                     var srcCols = a.Value.GetSourceColumns();
                     var inherited = context.LineageTracker.InheritMetadata(srcTables, srcCols, out var derived);
 
                     context.LineageTracker.Record(
-                        targetConnName,
+                        stmt.TargetTable.FullyQualifiedName,
                         srcTables,
                         "MERGE UPDATE",
                         targetColumn: a.ColumnName,
@@ -75,12 +85,12 @@ public class MergeStatementHandler : IStatementHandler
                 for (int i = 0; i < colNames.Count && i < clause.InsertValues!.Count; i++)
                 {
                     var val = clause.InsertValues[i];
-                    var srcTables = val.GetSourceTables().Select(s => s.Equals("S", StringComparison.OrdinalIgnoreCase) || s.Equals(stmt.SourceTable.Alias, StringComparison.OrdinalIgnoreCase) ? sTable : s).ToList();
+                    var srcTables = val.GetSourceTables().Select(stmt.ResolveLineageTable).ToList();
                     var srcCols = val.GetSourceColumns();
                     var inherited = context.LineageTracker.InheritMetadata(srcTables, srcCols, out var derived);
 
                     context.LineageTracker.Record(
-                        targetConnName,
+                        stmt.TargetTable.FullyQualifiedName,
                         srcTables,
                         "MERGE INSERT",
                         targetColumn: colNames[i],
@@ -93,29 +103,41 @@ public class MergeStatementHandler : IStatementHandler
             }
         }
 
-        // Strategy 1: SQL Pushdown (Same connection, MSSQL)
+        // Strategy 1: the database runs the statement itself (same connection)
         if (targetSource is IDatabaseSource targetSql && sourceSource is IDatabaseSource sourceSql &&
-            targetSql.Dialect == "MSSQL" && targetSql.Dialect == sourceSql.Dialect &&
+            targetSql.Writes.Native.HasFlag(NativeChanges.Merge) && targetSql.Dialect == sourceSql.Dialect &&
             string.Equals(targetSql.Path, sourceSql.Path, StringComparison.OrdinalIgnoreCase))
         {
-            _logger.Debug("Strategy: Remote SQL MERGE Pushdown (MSSQL)");
+            OutputClauseHelper.RefuseInDatabase(stmt.Output, "MERGE", stmt.TargetTable, stmt);
+            _logger.Debug("Strategy: Remote SQL MERGE Pushdown ({Dialect})", targetSql.Dialect);
             var compiled = context.CompileQuery(stmt, targetSql.Dialect);
             if (context.IsWhatIf)
             {
+                WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, null, "dry-run count not supported for pushed-down MERGE", stmt);
                 _logger.WriteLine($"WHAT IF: Would execute remote SQL pushdown merge on {targetConnName}:\n{compiled.ToEscapedSql(targetSql.Dialect)}", ConsoleColor.Yellow);
             }
             else
             {
-                await foreach (var batch in targetSql.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values))
+                long affected = 0;
+                await foreach (var batch in MutationGuard.Statement(targetSql, () => targetSql.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values)))
                 {
-                    if (batch.RowsAffected >= 0) context.Telemetry.RowsProcessed += batch.RowsAffected;
+                    if (batch.RowsAffected >= 0)
+                    {
+                        context.Telemetry.RowsProcessed += batch.RowsAffected;
+                        affected += batch.RowsAffected;
+                    }
                 }
+                // PO D-4 / V-33: pushed-down MERGE does not separate inserts from updates/deletes.
+                WriteOutcomeTracker.RecordUnknown(
+                    context, stmt.TargetTable, targetSql, affected,
+                    "MERGE insert count not reported by the connector", stmt);
             }
             return;
         }
 
         // Strategy 2: In-Memory / Heterogeneous Merge
         _logger.Debug("Strategy: In-Memory Engine MERGE");
+        DestinationReplacement.EnsureAllowed(targetSource, WriteAction.Merge);
         await PerformInMemoryMerge(stmt, targetSource, sourceSource, context);
     }
 
@@ -123,42 +145,59 @@ public class MergeStatementHandler : IStatementHandler
     /// <remarks>Optimized with O(S+T) hash-join for equality conditions.</remarks>
     private async Task PerformInMemoryMerge(MergeStatement stmt, IDataSource target, IDataSource source, IExecutionContext context)
     {
+        // COMPAT_BREAK: 0.24 — a table without an alias was T or S (#464).
+        var tAlias = stmt.TargetTable.Alias ?? stmt.TargetTable.TableName;
+        var sAlias = stmt.SourceTable.Alias ?? stmt.SourceTable.TableName;
+        // With one name for both, ON x.id = x.id compares a column with itself and every row matches.
+        if (string.Equals(tAlias, sAlias, StringComparison.OrdinalIgnoreCase))
+            throw new ExecutionException($"The target and the source of MERGE have the same name '{tAlias}'. Give each its own alias, such as AS t and AS s.", null, stmt.Line, stmt.Column);
+
+        foreach (var clause in stmt.NotMatchedClauses.Where(c => c.ActionType == MergeActionType.INSERT))
+        {
+            var columns = clause.InsertColumns is { Count: > 0 } listed ? listed
+                : OmittedColumns.Receiving(target, (await target.GetColumnsAsync(context.CancellationToken)).ToList(), clause.InsertValues!.Count);
+            OmittedColumns.RequireSameCount(clause.InsertValues!.Count, columns.Count, $"MERGE INTO {stmt.TargetTable.TableName}", clause.InsertColumns is { Count: > 0 }, stmt);
+        }
+
         using var mergeLease = context.MemoryArbiter.AcquireLease();
         var operatorBudget = (long)context.EffectiveOperatorMemoryGrantMB * 1024 * 1024;
         long retainedBytes = 0;
         var sourceRows = await ReadBoundedRows(source, "source");
-        var targetRows = await ReadBoundedRows(target, "target");
-        if (context.IsWhatIf)
+        var baseline = new RewriteBaseline();
+        var targetRows = await ReadBoundedRows(target, "target", DestinationReplacement.ChecksRewrites(target) && !context.IsWhatIf ? baseline : null);
+        // The rows of a temp table are read in place, and adding one to the new table can change it.
+        if (target is InMemoryDataSource && !context.IsWhatIf)
         {
             targetRows = targetRows.Select(row => row.Clone()).ToList();
         }
-
-        var tAlias = stmt.TargetTable.Alias ?? "T";
-        var sAlias = stmt.SourceTable.Alias ?? "S";
 
         // Optimization: Detect equality conditions for O(S+T) join
         var (isEquality, targetCols, sourceCols) = TryExtractEqualityJoin(stmt.OnCondition, tAlias, sAlias);
 
         int processedCount = 0;
         var matchedTargetRows = new HashSet<Row>();
-        var rowsToDelete = new HashSet<Row>();
+        // The new values of a target row, or null when it is deleted. They are applied after all rows are matched, so
+        // that every source row is matched against the target as it was.
+        var changes = new Dictionary<Row, Row?>();
         var rowsToAdd = new List<Row>();
         var outputRows = new List<MergeOutputRow>();
 
         if (isEquality)
         {
             _logger.Debug("Optimizing merge with O(S+T) Hash Join on columns: [{Columns}]", string.Join(", ", targetCols!));
-            var targetIndex = new Dictionary<CompositeKey, List<Row>>();
+            // COMPAT_BREAK: 0.24 — the keys had to be exactly the same, so 'AB' was left out when 'ab' matched (#466).
+            // Equal values have the same hash, and the ON condition decides about each row that has it.
+            var targetIndex = new Dictionary<int, List<Row>>();
             foreach (var tr in targetRows)
             {
-                var key = new CompositeKey(targetCols!.Select(c => tr[c]).ToArray());
+                var key = KeyHash(tr, targetCols!);
                 if (!targetIndex.TryGetValue(key, out var list)) targetIndex[key] = list = new List<Row>();
                 list.Add(tr);
             }
 
             foreach (var sRow in sourceRows)
             {
-                var sKey = new CompositeKey(sourceCols!.Select(c => sRow[c]).ToArray());
+                var sKey = KeyHash(sRow, sourceCols!);
                 var examined = new HashSet<Row>();
                 var rowMatched = false;
                 if (targetIndex.TryGetValue(sKey, out var tMatches))
@@ -171,15 +210,13 @@ public class MergeStatementHandler : IStatementHandler
                         {
                             rowMatched = true;
                             matchedTargetRows.Add(tRow);
-                            await HandleMatched(stmt, combinedRow, tRow, rowsToDelete, outputRows, context, () => processedCount++);
+                            await HandleMatched(stmt, combinedRow, tRow, changes, outputRows, context, () => processedCount++);
                         }
                     }
                 }
 
-                // CompositeKey is intentionally type-strict, while SQL equality is soft across
-                // compatible connector representations (for example CSV "2" and engine decimal
-                // 2). A strict hash miss must not become NOT MATCHED and silently insert a duplicate.
-                // Probe the remaining target rows with the authoritative expression evaluator.
+                // Some values are equal without the same hash, such as a TIME and its text. A miss here must not
+                // become NOT MATCHED and insert a second row, so the other target rows are compared too.
                 if (!rowMatched)
                 {
                     foreach (var tRow in targetRows)
@@ -190,7 +227,7 @@ public class MergeStatementHandler : IStatementHandler
 
                         rowMatched = true;
                         matchedTargetRows.Add(tRow);
-                        await HandleMatched(stmt, combinedRow, tRow, rowsToDelete, outputRows, context, () => processedCount++);
+                        await HandleMatched(stmt, combinedRow, tRow, changes, outputRows, context, () => processedCount++);
                     }
                 }
 
@@ -213,7 +250,7 @@ public class MergeStatementHandler : IStatementHandler
                     {
                         rowMatched = true;
                         matchedTargetRows.Add(tRow);
-                        await HandleMatched(stmt, combinedRow, tRow, rowsToDelete, outputRows, context, () => processedCount++);
+                        await HandleMatched(stmt, combinedRow, tRow, changes, outputRows, context, () => processedCount++);
                     }
                 }
                 if (!rowMatched)
@@ -235,16 +272,14 @@ public class MergeStatementHandler : IStatementHandler
                     {
                         if (clause.ActionType == MergeActionType.DELETE)
                         {
-                            var oldRow = tRow.Clone();
-                            rowsToDelete.Add(tRow);
-                            outputRows.Add(new MergeOutputRow(null, oldRow, "DELETE"));
+                            changes.Add(tRow, null);
+                            outputRows.Add(new MergeOutputRow(null, tRow, "DELETE"));
                         }
                         else if (clause.ActionType == MergeActionType.UPDATE)
                         {
-                            var oldRow = tRow.Clone();
-                            foreach (var a in clause.UpdateAssignments!)
-                                tRow[a.ColumnName] = await context.EvaluateValue(a.Value, tEvalRow);
-                            outputRows.Add(new MergeOutputRow(tRow.Clone(), oldRow, "UPDATE"));
+                            var newRow = await Updated(clause.UpdateAssignments!, tRow, tEvalRow, context);
+                            changes.Add(tRow, newRow);
+                            outputRows.Add(new MergeOutputRow(newRow.Clone(), tRow.Clone(), "UPDATE"));
                         }
                         processedCount++;
                         break;
@@ -256,25 +291,27 @@ public class MergeStatementHandler : IStatementHandler
         // Apply Mutations
         if (context.IsWhatIf)
         {
+            WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, rowsToAdd.Count, statement: stmt);
             _logger.WriteLine($"WHAT IF: Would perform in-memory merge on {target.GetType().Name}. Actions: {processedCount}.", ConsoleColor.Yellow);
         }
         else
         {
-            foreach (var r in rowsToDelete) targetRows.Remove(r);
-            targetRows.AddRange(rowsToAdd);
+            var finalRows = targetRows.Select(row => changes.TryGetValue(row, out var changed) ? changed : row).OfType<Row>().Concat(rowsToAdd);
 
-            // Restore replaces the resident batches only and keeps rows already spilled to disk.
-            // MERGE read every row, spilled ones included, so writing the result back through
-            // Restore kept each spilled row twice (its old copy on disk and its merged copy).
-            if (target is InMemoryDataSource mem && mem.SpillChunkCount == 0)
+            _logger.Debug("Finalizing MERGE by overwriting {TargetType}", target.GetType().Name);
+            var finalBatch = await CreateDataTable(finalRows, await target.GetColumnsAsync(context.CancellationToken));
+            // PO D-4: initial ROWS_WRITTEN counts inserted rows only (rowsToAdd.Count), not updates or deletes.
+            using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, target, stmt);
+            try
             {
-                mem.Restore(new List<DataTable> { await CreateDataTable(targetRows, await target.GetColumnsAsync(context.CancellationToken)) });
+                await DestinationReplacement.RewriteAsync(
+                    context, stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName, target, stmt.TargetTable, baseline, new[] { finalBatch }.ToAsyncEnumerable());
+                WriteOutcomeTracker.Complete(writeScope, rowsToAdd.Count, target, context);
             }
-            else
+            catch (Exception ex)
             {
-                _logger.Debug("Finalizing MERGE by overwriting {TargetType}", target.GetType().Name);
-                var finalBatch = await CreateDataTable(targetRows, await target.GetColumnsAsync(context.CancellationToken));
-                await target.WriteBatches(new[] { finalBatch }.ToAsyncEnumerable());
+                writeScope.Fail(rowsToAdd.Count, ex.Message);
+                throw;
             }
         }
 
@@ -285,11 +322,12 @@ public class MergeStatementHandler : IStatementHandler
             await OutputClauseHelper.ProcessAsync(stmt.Output, context, outputRows.Select(r => (r.Deleted, r.Inserted, (string?)r.Action)));
         }
 
-        async Task<List<Row>> ReadBoundedRows(IDataSource dataSource, string side)
+        async Task<List<Row>> ReadBoundedRows(IDataSource dataSource, string side, RewriteBaseline? observer = null)
         {
             var rows = new List<Row>();
             await foreach (var batch in dataSource.ReadBatches(context.EffectiveBatchSize))
             {
+                observer?.Add(batch);
                 foreach (var row in batch.Rows)
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();
@@ -312,30 +350,41 @@ public class MergeStatementHandler : IStatementHandler
         }
     }
 
-    private async Task HandleMatched(MergeStatement stmt, Row combinedRow, Row tRow, HashSet<Row> rowsToDelete, List<MergeOutputRow> outputRows, IExecutionContext context, Action onAction)
+    private async Task HandleMatched(MergeStatement stmt, Row combinedRow, Row tRow, Dictionary<Row, Row?> changes, List<MergeOutputRow> outputRows, IExecutionContext context, Action onAction)
     {
         foreach (var clause in stmt.MatchedClauses)
         {
             if (clause.Condition == null || await context.EvaluateCondition(clause.Condition, combinedRow))
             {
+                // COMPAT_BREAK: 0.24 — the last source row used to win, so the result depended on their order (#377).
+                if (changes.ContainsKey(tRow))
+                    throw new ExecutionException(
+                        "MERGE would change the same target row more than once, because several source rows match it. " +
+                        "Make the source rows unique for the ON condition, for example with QUALIFY ROW_NUMBER() OVER (...) = 1.");
+
                 if (clause.ActionType == MergeActionType.UPDATE)
                 {
-                    var oldRow = tRow.Clone();
-                    foreach (var a in clause.UpdateAssignments!)
-                        tRow[a.ColumnName] = await context.EvaluateValue(a.Value, combinedRow);
-
-                    outputRows.Add(new MergeOutputRow(tRow.Clone(), oldRow, "UPDATE"));
+                    var newRow = await Updated(clause.UpdateAssignments!, tRow, combinedRow, context);
+                    changes.Add(tRow, newRow);
+                    outputRows.Add(new MergeOutputRow(newRow.Clone(), tRow.Clone(), "UPDATE"));
                 }
                 else if (clause.ActionType == MergeActionType.DELETE)
                 {
-                    var oldRow = tRow.Clone();
-                    rowsToDelete.Add(tRow);
-                    outputRows.Add(new MergeOutputRow(null, oldRow, "DELETE"));
+                    changes.Add(tRow, null);
+                    outputRows.Add(new MergeOutputRow(null, tRow, "DELETE"));
                 }
                 onAction();
                 break;
             }
         }
+    }
+
+    private static async Task<Row> Updated(IEnumerable<Assignment> assignments, Row row, Row evaluationRow, IExecutionContext context)
+    {
+        var updated = row.Clone();
+        foreach (var assignment in assignments)
+            updated[assignment.ColumnName] = await context.EvaluateOperand(assignment.Value, evaluationRow);
+        return updated;
     }
 
     private async Task HandleNotMatched(MergeStatement stmt, Row sRow, string sAlias, IDataSource target, List<Row> rowsToAdd, List<MergeOutputRow> outputRows, IExecutionContext context, Action onAction)
@@ -348,8 +397,10 @@ public class MergeStatementHandler : IStatementHandler
                 var newRow = new Row();
                 var targetCols = (await target.GetColumnsAsync(context.CancellationToken)).ToList();
                 var colNames = (clause.InsertColumns != null && clause.InsertColumns.Count > 0) ? clause.InsertColumns : targetCols;
-                for (int i = 0; i < colNames.Count && i < clause.InsertValues!.Count; i++)
-                    newRow[colNames[i]] = await context.EvaluateValue(clause.InsertValues[i], sEvalRow);
+                var given = clause.InsertColumns is { Count: > 0 } ? colNames : OmittedColumns.Receiving(target, colNames, clause.InsertValues!.Count);
+                for (int i = 0; i < given.Count; i++)
+                    newRow[given[i]] = await context.EvaluateOperand(clause.InsertValues![i], sEvalRow);
+                if (OmittedColumns.Of(target, given) is { } omitted) await omitted.FillAsync(newRow, context);
 
                 rowsToAdd.Add(newRow);
                 outputRows.Add(new MergeOutputRow(newRow.Clone(), null, "INSERT"));
@@ -359,6 +410,13 @@ public class MergeStatementHandler : IStatementHandler
         }
     }
 
+
+    private static int KeyHash(Row row, List<string> columns)
+    {
+        var hash = new HashCode();
+        foreach (var column in columns) hash.Add(CanonicalEqualityComparer.Instance.GetHashCode(row[column]));
+        return hash.ToHashCode();
+    }
 
     private record MergeOutputRow(Row? Inserted, Row? Deleted, string Action);
 
@@ -432,7 +490,7 @@ public class MergeStatementHandler : IStatementHandler
     }
 
     /// <summary>Helper to create a DataTable from a list of rows and column names.</summary>
-    private async Task<DataTable> CreateDataTable(List<Row> rows, IEnumerable<string> columns)
+    private async Task<DataTable> CreateDataTable(IEnumerable<Row> rows, IEnumerable<string> columns)
     {
         var dt = new DataTable();
         dt.SetColumns(columns);

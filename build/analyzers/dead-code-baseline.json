@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "total": 0,
+  "counts": {
+    "IDE0051": 0,
+    "IDE0052": 0,
+    "CA1812": 0
+  },
+  "findings": []
+}

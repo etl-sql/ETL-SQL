@@ -43,10 +43,11 @@ const fullPrResults = {
   'portal-browser-journey': 'success',
   'portal-browser-gate': 'success',
   'studio-performance-budgets': 'success',
+  'docker-images': 'success',
   'engine-certification': 'success',
 };
 const fullPr = run({ lanes: manifest.lanes, results: fullPrResults });
-assert.equal(fullPr.verifiedJobs.length, 8);
+assert.equal(fullPr.verifiedJobs.length, 9);
 
 // 4. Full push / release certification: push-only lanes must also pass.
 const fullPushResults = {

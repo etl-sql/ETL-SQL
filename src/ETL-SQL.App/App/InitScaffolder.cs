@@ -42,7 +42,7 @@ namespace ETL_SQL.App
             logger.WriteLine("Next steps:", ConsoleColor.Cyan);
             logger.WriteLine("  1. Run your first script:   etl-sql run hello.etlsql", ConsoleColor.Gray);
             logger.WriteLine("  2. Verify your environment: etl-sql admin doctor", ConsoleColor.Gray);
-            logger.WriteLine("  3. Read the User Manual:    Docs/User_Manual.md", ConsoleColor.Gray);
+            logger.WriteLine("  3. Read Getting Started:   docs/guides/onboarding/getting-started.md", ConsoleColor.Gray);
 
             return 0;
         }
@@ -123,16 +123,16 @@ namespace ETL_SQL.App
             -- MOCKDB is a built-in in-memory sample connector, so this script needs no external
             -- database. Replace it with a real CREATE CONNECTION when you are ready.
 
-            CREATE CONNECTION sample AS MOCKDB();
+            CREATE CONNECTION demo AS MOCKDB();
 
-            -- Select a few rows from the sample 'Users' table and preview them.
+            -- Select a few rows from the demo 'Users' table and preview them.
             SELECT UserID, UserName, Email
-            FROM sample.Users
+            FROM demo.Users
             WHERE UserID <= 5;
 
             -- Next: try writing results to a file, e.g.
-            --   SELECT UserID, UserName, Email FROM sample.Users INTO 'users.csv';
-            -- See Docs/User_Manual.md for connectors, transforms, and reporting.
+            --   SELECT UserID, UserName, Email FROM demo.Users INTO 'users.csv';
+            -- See docs/guides/onboarding/getting-started.md for connectors, transforms, and reporting.
             """;
         }
     }

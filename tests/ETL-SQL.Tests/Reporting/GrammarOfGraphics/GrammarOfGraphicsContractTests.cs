@@ -61,7 +61,6 @@ public sealed class GrammarOfGraphicsContractTests
     }
 
     [Fact]
-    [Trait("CompatBreak", "0.19")]
     public void PlotPlanVersionTwo_MustBeRegeneratedAfterTooltipRemoval()
     {
         var json = ChartContractSerializer.Serialize(GrammarOfGraphicsContractFixtures.PlotPlan())

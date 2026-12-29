@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Engines;
@@ -14,25 +15,38 @@ public class WindowEngine
 {
     private readonly IExecutionContext _context;
     private readonly AggregateEngine _aggregateEngine;
-    private readonly ILogger _logger;
 
-    public WindowEngine(IExecutionContext context, AggregateEngine aggregateEngine, ILogger logger)
+    public WindowEngine(IExecutionContext context, AggregateEngine aggregateEngine)
     {
         _context = context;
         _aggregateEngine = aggregateEngine;
-        _logger = logger;
+    }
+
+    /// <summary>The different window functions of a query, for memory and for disk.</summary>
+    // COMPAT_BREAK: 0.24 — a rank without ORDER BY ran for a table on disk and for an empty one.
+    internal static List<FunctionCallExpression> CallsOf(SelectStatement stmt)
+    {
+        var calls = stmt.Columns
+            .Where(c => ContainsWindowFunction(c.Expression))
+            .SelectMany(c => CollectWindowCalls(c.Expression))
+            .Concat(CollectWindowCalls(stmt.QualifyClause))
+            .Concat((stmt.OrderBy ?? []).SelectMany(item => CollectWindowCalls(item.Expression)))
+            .GroupBy(f => f.ToSql().ToUpperInvariant())
+            .Select(g => g.First())
+            .ToList();
+        foreach (var call in calls)
+        {
+            var name = call.FunctionName.ToUpperInvariant();
+            if (name is "RANK" or "DENSE_RANK" or "PERCENT_RANK" or "CUME_DIST" && call.Window?.OrderBy is not { Count: > 0 })
+                throw new ExecutionException($"{name}() requires an ORDER BY clause in the OVER window.");
+        }
+        return calls;
     }
 
     /// <summary>Calculates and appends window function results to the result set based on partitioning and ordering.</summary>
     public async Task<List<Row>> ApplyWindowFunctions(List<Row> allBufferedRows, SelectStatement stmt)
     {
-        var windowFunctionCalls = stmt.Columns
-            .Where(c => ContainsWindowFunction(c.Expression))
-            .SelectMany(c => CollectWindowCalls(c.Expression))
-            .Concat(CollectWindowCalls(stmt.QualifyClause))
-            .GroupBy(f => f.ToSql().ToUpperInvariant())
-            .Select(g => g.First())
-            .ToList();
+        var windowFunctionCalls = CallsOf(stmt);
         if (windowFunctionCalls.Count == 0) return allBufferedRows;
 
         foreach (var f in windowFunctionCalls)
@@ -92,6 +106,7 @@ public class WindowEngine
                     partitions[pKey] = partitionRows;
                 }
 
+                var nonNulls = f.IgnoreNulls ? await NonNullValues(f, partitionRows) : null;
                 int currentRank = 1;
                 int currentDenseRank = 1;
 
@@ -117,28 +132,23 @@ public class WindowEngine
                     }
 
                     object? winVal = null;
-                    switch (name)
+                    switch (nonNulls == null ? name : "IGNORE NULLS")
                     {
+                        case "IGNORE NULLS":
+                            winVal = await ValueIgnoringNulls(f, name, i, partitionRows, nonNulls!);
+                            break;
                         case "ROW_NUMBER": winVal = (decimal)(i + 1); break;
                         case "RANK":
-                            if (window.OrderBy == null || window.OrderBy.Count == 0)
-                                throw new ExecutionException("RANK() requires an ORDER BY clause in the OVER window.");
                             winVal = (decimal)currentRank;
                             break;
                         case "DENSE_RANK":
-                            if (window.OrderBy == null || window.OrderBy.Count == 0)
-                                throw new ExecutionException("DENSE_RANK() requires an ORDER BY clause in the OVER window.");
                             winVal = (decimal)currentDenseRank;
                             break;
                         case "PERCENT_RANK":
-                            if (window.OrderBy == null || window.OrderBy.Count == 0)
-                                throw new ExecutionException("PERCENT_RANK() requires an ORDER BY clause in the OVER window.");
                             winVal = partitionRows.Count <= 1 ? 0m
                                 : (decimal)(currentRank - 1) / (partitionRows.Count - 1);
                             break;
                         case "CUME_DIST":
-                            if (window.OrderBy == null || window.OrderBy.Count == 0)
-                                throw new ExecutionException("CUME_DIST() requires an ORDER BY clause in the OVER window.");
                             {
                                 // Find the last row in the current peer group (same sort values)
                                 int peerEnd = i;
@@ -269,25 +279,7 @@ public class WindowEngine
     /// </summary>
     public bool IsWindowFunction(Expression expr) => ContainsWindowFunction(expr);
 
-    public static bool ContainsWindowFunction(Expression? expr)
-    {
-        if (expr == null) return false;
-        if (expr is FunctionCallExpression fc)
-        {
-            if (fc.Window != null) return true;
-            return fc.Arguments.Any(ContainsWindowFunction) || ContainsWindowFunction(fc.Filter);
-        }
-        if (expr is BinaryExpression b) return ContainsWindowFunction(b.Left) || ContainsWindowFunction(b.Right);
-        if (expr is UnaryExpression u) return ContainsWindowFunction(u.Expression);
-        if (expr is CaseExpression c)
-            return c.WhenClauses.Any(w => ContainsWindowFunction(w.Condition) || ContainsWindowFunction(w.Result))
-                || ContainsWindowFunction(c.ElseResult);
-        if (expr is IsNullExpression isn) return ContainsWindowFunction(isn.Expression);
-        if (expr is IsDistinctFromExpression idf) return ContainsWindowFunction(idf.Left) || ContainsWindowFunction(idf.Right);
-        if (expr is InExpression inx) return ContainsWindowFunction(inx.Left) || ContainsWindowFunction(inx.Right);
-        if (expr is LikeExpression lk) return ContainsWindowFunction(lk.Left) || ContainsWindowFunction(lk.Pattern);
-        return false;
-    }
+    public static bool ContainsWindowFunction(Expression? expr) => CollectWindowCalls(expr).Count > 0;
 
     public static List<FunctionCallExpression> CollectWindowCalls(Expression? expr)
     {
@@ -311,13 +303,22 @@ public class WindowEngine
         if (expr is CaseExpression c)
         {
             foreach (var w in c.WhenClauses) { CollectWindowCallsInner(w.Condition, result); CollectWindowCallsInner(w.Result, result); }
+            CollectWindowCallsInner(c.InputExpression, result);
             CollectWindowCallsInner(c.ElseResult, result);
             return;
         }
+        if (expr is ListExpression list) { foreach (var item in list.Items) CollectWindowCallsInner(item, result); return; }
+        if (expr is AtTimeZoneExpression zone) { CollectWindowCallsInner(zone.Left, result); return; }
         if (expr is IsNullExpression isn) { CollectWindowCallsInner(isn.Expression, result); return; }
         if (expr is IsDistinctFromExpression idf) { CollectWindowCallsInner(idf.Left, result); CollectWindowCallsInner(idf.Right, result); return; }
         if (expr is InExpression inx) { CollectWindowCallsInner(inx.Left, result); CollectWindowCallsInner(inx.Right, result); return; }
         if (expr is LikeExpression lk) { CollectWindowCallsInner(lk.Left, result); CollectWindowCallsInner(lk.Pattern, result); return; }
+        if (expr is BetweenExpression bt)
+        {
+            CollectWindowCallsInner(bt.Left, result);
+            CollectWindowCallsInner(bt.Start, result);
+            CollectWindowCallsInner(bt.End, result);
+        }
     }
 
     private async Task<List<Row>> ResolveFrameRows(int currentIndex, List<Row> partitionRows, WindowClause window)
@@ -333,14 +334,98 @@ public class WindowEngine
         var filtered = new List<Row>(frameRows.Count);
         foreach (var row in frameRows)
         {
-            bool isCurrent = ReferenceEquals(row, currentRow);
-            bool isPeer = await ArePeers(currentRow, row, window.OrderBy);
-            if (exclusion == WindowFrameExclusion.CurrentRow && isCurrent) continue;
-            if (exclusion == WindowFrameExclusion.Group && isPeer) continue;
-            if (exclusion == WindowFrameExclusion.Ties && isPeer && !isCurrent) continue;
-            filtered.Add(row);
+            if (!await IsExcluded(row, currentRow, exclusion, window.OrderBy)) filtered.Add(row);
         }
         return filtered;
+    }
+
+    private async Task<bool> IsExcluded(Row row, Row currentRow, WindowFrameExclusion exclusion, List<OrderByClause> orderBy)
+    {
+        if (exclusion == WindowFrameExclusion.NoOthers) return false;
+        bool isCurrent = ReferenceEquals(row, currentRow);
+        if (exclusion == WindowFrameExclusion.CurrentRow) return isCurrent;
+        bool isPeer = await ArePeers(currentRow, row, orderBy);
+        return isPeer && (exclusion == WindowFrameExclusion.Group || !isCurrent);
+    }
+
+    /// <summary>The rows of the partition, by position, for which the first argument is not <c>NULL</c>.</summary>
+    private async Task<List<(int Index, object Value)>> NonNullValues(FunctionCallExpression f, List<Row> partitionRows)
+    {
+        if (f.Arguments.Count == 0)
+            throw new ExecutionException($"{f.FunctionName.ToUpperInvariant()} requires an input expression.", null, f.Line, f.Column);
+        var values = new List<(int Index, object Value)>();
+        for (int i = 0; i < partitionRows.Count; i++)
+        {
+            if (await _context.EvaluateValue(f.Arguments[0], partitionRows[i]) is { } value and not DBNull)
+                values.Add((i, value));
+        }
+        return values;
+    }
+
+    /// <summary>FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG and LEAD with <c>IGNORE NULLS</c>.</summary>
+    private async Task<object?> ValueIgnoringNulls(
+        FunctionCallExpression f, string name, int current, List<Row> partitionRows, List<(int Index, object Value)> nonNulls)
+    {
+        var window = f.Window!;
+        var row = partitionRows[current];
+        if (name is "LAG" or "LEAD")
+        {
+            int offset = f.Arguments.Count >= 2 ? Convert.ToInt32(await _context.EvaluateValue(f.Arguments[1], row)) : 1;
+            if (offset == 0) return await _context.EvaluateValue(f.Arguments[0], row);
+            long step = name == "LAG" ? -(long)offset : offset;
+            long target = step < 0 ? FirstAtOrAfter(nonNulls, current) + step : FirstAtOrAfter(nonNulls, current + 1) + step - 1;
+            if (target >= 0 && target < nonNulls.Count) return nonNulls[(int)target].Value;
+            return f.Arguments.Count >= 3 ? await _context.EvaluateValue(f.Arguments[2], row) : null;
+        }
+
+        int nth = 1;
+        if (name == "NTH_VALUE")
+        {
+            if (f.Arguments.Count < 2) return null;
+            nth = Convert.ToInt32(await _context.EvaluateValue(f.Arguments[1], row));
+            if (nth < 1) return null;
+        }
+
+        var (start, end) = (0, partitionRows.Count - 1);
+        if (window.Frame != null)
+        {
+            (start, end) = await ResolveFrameRange(current, partitionRows, window);
+        }
+        else if (window.OrderBy is { Count: > 0 })
+        {
+            // A window built without the parser has no frame: apply the default.
+            end = current;
+            while (end + 1 < partitionRows.Count && await ArePeers(row, partitionRows[end + 1], window.OrderBy)) end++;
+        }
+        if (end < start) return null;
+
+        int first = FirstAtOrAfter(nonNulls, start);
+        int last = FirstAtOrAfter(nonNulls, end + 1) - 1;
+        var exclusion = window.Frame?.Exclusion ?? WindowFrameExclusion.NoOthers;
+        bool backward = name == "LAST_VALUE";
+        for (int k = backward ? last : first; k >= first && k <= last; k += backward ? -1 : 1)
+        {
+            if (exclusion == WindowFrameExclusion.NoOthers)
+            {
+                k += nth - 1;
+                return k <= last ? nonNulls[k].Value : null;
+            }
+            if (!await IsExcluded(partitionRows[nonNulls[k].Index], row, exclusion, window.OrderBy) && --nth == 0)
+                return nonNulls[k].Value;
+        }
+        return null;
+    }
+
+    private static int FirstAtOrAfter(List<(int Index, object Value)> nonNulls, int index)
+    {
+        int low = 0, high = nonNulls.Count;
+        while (low < high)
+        {
+            int middle = low + (high - low) / 2;
+            if (nonNulls[middle].Index < index) low = middle + 1;
+            else high = middle;
+        }
+        return low;
     }
 
     private async Task<(int Start, int End)> ResolveFrameRange(int currentIndex, List<Row> partitionRows, WindowClause window)
@@ -364,99 +449,88 @@ public class WindowEngine
             end = frame.EndBound.HasValue
                 ? await ResolveGroupBound(frame.EndBound.Value, frame.EndValue, currentGroup, groups.Count, startBound: false)
                 : currentGroup;
-            start = groups[Math.Max(0, Math.Min(groups.Count - 1, start))].Start;
-            end = groups[Math.Max(0, Math.Min(groups.Count - 1, end))].End;
+            // A frame before the first group or after the last one has no rows (#367).
+            if (start >= groups.Count || end < 0 || end < start) return NoRows;
+            start = groups[Math.Max(0, start)].Start;
+            end = groups[Math.Min(groups.Count - 1, end)].End;
         }
         else // RANGE
         {
-            bool isDefaultRange = frame.StartBound == WindowFrameBoundType.UNBOUNDED_PRECEDING &&
-                (!frame.EndBound.HasValue || frame.EndBound == WindowFrameBoundType.CURRENT_ROW);
-
-            async Task<decimal?> RangeKey(Row r)
+            var current = partitionRows[currentIndex];
+            var hasOffset = IsOffset(frame.StartBound) || frame.EndBound is { } endBound && IsOffset(endBound);
+            var currentKey = hasOffset ? await RangeKey(window, current) : null;
+            if (currentKey is { } key)
             {
-                if (window.OrderBy == null || window.OrderBy.Count != 1) return null;
-                var v = await _context.EvaluateValue(window.OrderBy[0].Expression, r);
-                if (v == null || v == DBNull.Value) return null;
-                try { return Convert.ToDecimal(v, System.Globalization.CultureInfo.InvariantCulture); }
-                catch { return null; }
-            }
-
-            decimal? curKey = isDefaultRange ? null : await RangeKey(partitionRows[currentIndex]);
-
-            if (isDefaultRange)
-            {
-                // Default frame: UNBOUNDED PRECEDING .. CURRENT ROW (inclusive of the current peer group).
-                start = 0;
-                end = currentIndex;
-                while (end + 1 < partitionRows.Count && await ArePeers(partitionRows[currentIndex], partitionRows[end + 1], window.OrderBy))
-                    end++;
-            }
-            else if (curKey.HasValue)
-            {
-                // Value-based RANGE: bounds are offsets in ORDER BY value space (numeric keys).
-                bool desc = window.OrderBy![0].Descending;
-                decimal cur = curKey.Value;
-
-                async Task<decimal> Offset(Expression? e)
-                {
-                    if (e == null) return 0m;
-                    var v = await _context.EvaluateValue(e, partitionRows[currentIndex]);
-                    return Convert.ToDecimal(v, System.Globalization.CultureInfo.InvariantCulture);
-                }
-                async Task<decimal> BoundVal(WindowFrameBoundType b, Expression? v) => b switch
-                {
-                    WindowFrameBoundType.UNBOUNDED_PRECEDING => decimal.MinValue,
-                    WindowFrameBoundType.UNBOUNDED_FOLLOWING => decimal.MaxValue,
-                    WindowFrameBoundType.CURRENT_ROW => cur,
-                    WindowFrameBoundType.PRECEDING => cur + (desc ? await Offset(v) : -await Offset(v)),
-                    WindowFrameBoundType.FOLLOWING => cur + (desc ? -await Offset(v) : await Offset(v)),
-                    _ => cur
-                };
-
-                decimal a = await BoundVal(frame.StartBound, frame.StartValue);
-                decimal b2 = frame.EndBound.HasValue ? await BoundVal(frame.EndBound.Value, frame.EndValue) : cur;
-                decimal lo = Math.Min(a, b2), hi = Math.Max(a, b2);
-
-                int s = -1, e = -1;
-                for (int i = 0; i < partitionRows.Count; i++)
-                {
-                    var k = await RangeKey(partitionRows[i]);
-                    if (k.HasValue && k.Value >= lo && k.Value <= hi)
-                    {
-                        if (s == -1) s = i;
-                        e = i;
-                    }
-                }
-                start = s == -1 ? currentIndex : s;
-                end = e == -1 ? currentIndex : e;
-                // An unbounded end is the end of the partition, whatever the keys there are: the
-                // rows with a NULL key belong to it.
-                if (frame.StartBound == WindowFrameBoundType.UNBOUNDED_PRECEDING) start = 0;
-                if (frame.EndBound == WindowFrameBoundType.UNBOUNDED_FOLLOWING) end = partitionRows.Count - 1;
-            }
-            else if (window.OrderBy is { Count: 1 }
-                && await _context.EvaluateValue(window.OrderBy[0].Expression, partitionRows[currentIndex]) is null or DBNull)
-            {
-                // A NULL key has no offset: its frame is the rows that share the NULL, and an
-                // unbounded end still reaches the end of the partition.
-                start = currentIndex;
-                while (start > 0 && await ArePeers(partitionRows[currentIndex], partitionRows[start - 1], window.OrderBy))
-                    start--;
-                end = currentIndex;
-                while (end + 1 < partitionRows.Count && await ArePeers(partitionRows[currentIndex], partitionRows[end + 1], window.OrderBy))
-                    end++;
-                if (frame.StartBound == WindowFrameBoundType.UNBOUNDED_PRECEDING) start = 0;
-                if (frame.EndBound == WindowFrameBoundType.UNBOUNDED_FOLLOWING) end = partitionRows.Count - 1;
+                (start, end) = await ResolveValueRange(partitionRows, window, key, current);
             }
             else
             {
-                // Non-numeric ORDER BY key with explicit offsets: fall back to the whole partition.
-                start = 0;
-                end = partitionRows.Count - 1;
+                // Without an offset, a bound is the current row with its peers, or an end of the partition. A NULL key
+                // has no distance to another key, so the same is true for it.
+                bool toCurrentStart = frame.StartBound != WindowFrameBoundType.UNBOUNDED_PRECEDING;
+                bool toCurrentEnd = frame.EndBound != WindowFrameBoundType.UNBOUNDED_FOLLOWING;
+                start = toCurrentStart ? currentIndex : 0;
+                while (toCurrentStart && start > 0 && await ArePeers(current, partitionRows[start - 1], window.OrderBy)) start--;
+                end = toCurrentEnd ? currentIndex : partitionRows.Count - 1;
+                while (toCurrentEnd && end + 1 < partitionRows.Count && await ArePeers(current, partitionRows[end + 1], window.OrderBy)) end++;
             }
         }
 
         return (Math.Max(0, start), Math.Min(partitionRows.Count - 1, end));
+    }
+
+    private static readonly (int Start, int End) NoRows = (0, -1);
+
+    private static bool IsOffset(WindowFrameBoundType bound) => bound is WindowFrameBoundType.PRECEDING or WindowFrameBoundType.FOLLOWING;
+
+    /// <summary>The number that RANGE offsets are added to. <c>NULL</c> for a NULL key.</summary>
+    private async Task<decimal?> RangeKey(WindowClause window, Row row)
+    {
+        if (window.OrderBy is not { Count: 1 })
+            throw new ExecutionException("RANGE with an offset needs exactly one ORDER BY column.", null, window.Line, window.Column);
+        var value = await _context.EvaluateValue(window.OrderBy[0].Expression, row);
+        if (value is null or DBNull) return null;
+        try
+        {
+            return NumberText.ToDecimal(value);
+        }
+        catch (Exception ex) when (ex is InvalidCastException or FormatException or OverflowException)
+        {
+            // Before #367, the frame was the whole partition.
+            throw new ExecutionException("RANGE with an offset needs a numeric ORDER BY column. Use ROWS, or order by a number.", ex, null, window.Line, window.Column);
+        }
+    }
+
+    /// <summary>The rows whose key is between two distances from the key of the current row.</summary>
+    private async Task<(int Start, int End)> ResolveValueRange(List<Row> rows, WindowClause window, decimal current, Row currentRow)
+    {
+        var frame = window.Frame!;
+        // In descending order, a following row has a smaller key. With the sign, keys always go up.
+        var sign = window.OrderBy![0].Descending ? -1 : 1;
+        async Task<decimal> Bound(WindowFrameBoundType bound, Expression? value)
+        {
+            if (!IsOffset(bound)) return current * sign;
+            var offset = Convert.ToDecimal(await _context.EvaluateValue(value, currentRow), System.Globalization.CultureInfo.InvariantCulture);
+            return current * sign + (bound == WindowFrameBoundType.PRECEDING ? -offset : offset);
+        }
+
+        var from = await Bound(frame.StartBound, frame.StartValue);
+        var to = await Bound(frame.EndBound ?? WindowFrameBoundType.CURRENT_ROW, frame.EndValue);
+
+        // The rows with a NULL key are together at one end, and only an unbounded end reaches them.
+        int firstKey = -1, lastKey = -1, start = -1, end = -1;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (await RangeKey(window, rows[i]) is not { } key) continue;
+            if (firstKey < 0) firstKey = i;
+            lastKey = i;
+            if (start < 0 && key * sign >= from) start = i;
+            if (key * sign <= to) end = i;
+        }
+        if (start < 0) start = lastKey + 1;
+        if (end < 0) end = firstKey - 1;
+        return (frame.StartBound == WindowFrameBoundType.UNBOUNDED_PRECEDING ? 0 : start,
+            frame.EndBound == WindowFrameBoundType.UNBOUNDED_FOLLOWING ? rows.Count - 1 : end);
     }
 
     private async Task<int> ResolveGroupBound(WindowFrameBoundType bound, Expression? value, int currentGroup, int groupCount, bool startBound)

@@ -10,13 +10,7 @@ namespace ETL_SQL.Engine.Handlers;
 /// </summary>
 public class PrintStatementHandler : IStatementHandler
 {
-    private readonly ILogger _logger;
     public Type SupportedStatementType => typeof(PrintStatement);
-
-    public PrintStatementHandler(ILogger logger)
-    {
-        _logger = logger;
-    }
 
     /// <summary>Executes the PRINT statement, evaluating and concatenating all provided arguments.</summary>
     public async Task Execute(Statement statement, IExecutionContext context)
@@ -27,16 +21,8 @@ public class PrintStatementHandler : IStatementHandler
         foreach (var arg in stmt.Arguments)
         {
             var val = await context.EvaluateValue(arg, new Row());
+            // A protected value, or one derived from it, gives the mask. No option turns that off.
             string strVal = val?.ToString() ?? "NULL";
-
-            // Security: Mask sensitive variables if SHOW_PASSWORD is OFF
-            if (!context.ShowPassword && arg is VariableExpression varExpr)
-            {
-                if (context.VarContext.TryGetVariableMetadata(varExpr.Name, out var meta) && (meta.IsSensitive || meta.IsSecret))
-                {
-                    strVal = "*******";
-                }
-            }
 
             values.Add(strVal);
         }

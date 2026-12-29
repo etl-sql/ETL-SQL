@@ -60,15 +60,12 @@ public sealed class OrchestratorJobChannelIdentityTests
         });
         Assert.False(string.IsNullOrWhiteSpace(jobId));
 
-        JobStatusResponse? status = null;
-        for (var attempt = 0; attempt < 80; attempt++)
-        {
-            status = await channel.GetStatusAsync(jobId);
-            if (status.Status is JobRunStatus.Completed or JobRunStatus.Failed) break;
-            await Task.Delay(25);
-        }
+        var status = await ETL_SQL.TestSupport.LoadAwareWait.UntilAsync(
+            "the submitted job to finish",
+            _ => channel.GetStatusAsync(jobId),
+            current => current.Status is JobRunStatus.Completed or JobRunStatus.Failed,
+            TimeSpan.FromSeconds(20));
 
-        Assert.NotNull(status);
         Assert.Equal(JobRunStatus.Completed, status.Status);
     }
 

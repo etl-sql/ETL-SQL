@@ -2,6 +2,22 @@ namespace ETL_SQL.Reporting.Semantics;
 
 public static class ChartContractVersions
 {
+    public const int ConnectedLineBandNudgeChartSpecVersion = 17;
+    public const string ConnectedLineBandNudgeChartSpecSchema = "https://etl-sql.org/schemas/reporting/chart-spec/v17";
+    public const int ConnectedLineBandNudgePlotPlanVersion = 20;
+    public const string ConnectedLineBandNudgePlotPlanSchema = "https://etl-sql.org/schemas/reporting/plot-plan/v20";
+    public const int ConnectedAreaRibbonEmNudgeChartSpecVersion = 16;
+    public const string ConnectedAreaRibbonEmNudgeChartSpecSchema = "https://etl-sql.org/schemas/reporting/chart-spec/v16";
+    public const int ConnectedAreaRibbonEmNudgePlotPlanVersion = 19;
+    public const string ConnectedAreaRibbonEmNudgePlotPlanSchema = "https://etl-sql.org/schemas/reporting/plot-plan/v19";
+    public const int ConnectedAreaZeroEmNudgeChartSpecVersion = 15;
+    public const string ConnectedAreaZeroEmNudgeChartSpecSchema = "https://etl-sql.org/schemas/reporting/chart-spec/v15";
+    public const int ConnectedAreaZeroEmNudgePlotPlanVersion = 18;
+    public const string ConnectedAreaZeroEmNudgePlotPlanSchema = "https://etl-sql.org/schemas/reporting/plot-plan/v18";
+    public const int ConnectedLineEmNudgeChartSpecVersion = 14;
+    public const string ConnectedLineEmNudgeChartSpecSchema = "https://etl-sql.org/schemas/reporting/chart-spec/v14";
+    public const int ConnectedLineEmNudgePlotPlanVersion = 17;
+    public const string ConnectedLineEmNudgePlotPlanSchema = "https://etl-sql.org/schemas/reporting/plot-plan/v17";
     public const int TransposedConfidenceChartSpecVersion = 13;
     public const string TransposedConfidenceChartSpecSchema = "https://etl-sql.org/schemas/reporting/chart-spec/v13";
     public const int TransposedConfidencePlotPlanVersion = 16;
@@ -50,7 +66,7 @@ public static class ChartContractVersions
     public const string ScaledRibbonPlotPlanSchema = "https://etl-sql.org/schemas/reporting/plot-plan/v6";
     public const int ConnectPlotPlanVersion = 7;
     public const string ConnectPlotPlanSchema = "https://etl-sql.org/schemas/reporting/plot-plan/v7";
-    // COMPAT_BREAK: 0.19 — PlotPlan v3 removes the redundant per-datum tooltip string.
+    // PlotPlan v3 removes the redundant per-datum tooltip string.
     public const int PlotPlanCurrent = 3;
     // Radial plans need an envelope older renderers reject; existing plans retain v3.
     public const int RadialPlotPlanVersion = 4;

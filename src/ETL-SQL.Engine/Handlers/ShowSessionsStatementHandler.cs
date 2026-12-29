@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
 
@@ -70,11 +71,6 @@ public class ShowSessionsStatementHandler : IStatementHandler
 
     private async Task WriteToTempTable(string tableName, DataTable table, IExecutionContext context)
     {
-        if (!context.Connections.ContainsKey(tableName))
-        {
-            context.Connections[tableName] = new InMemoryDataSource();
-        }
-        var destination = await context.ResolveDataSourceAsync(new TableReference(tableName));
-        await destination.WriteBatches(new[] { table }.ToAsyncEnumerable());
+        await DestinationReplacement.StoreResultAsync(context, tableName, table);
     }
 }

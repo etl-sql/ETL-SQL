@@ -43,6 +43,11 @@ public sealed class DockerStandardSandboxLifecycleTests : DockerSandboxLifecycle
     public Task StandardDifferentTenantsNeverShareAWorkspaceSessionOrKeyPath() =>
         VerifyDifferentTenantsNeverShareAWorkspaceSessionOrKeyPath();
 
+    /// <summary>runc exposes the counters that gVisor hides, so both metering forms are checked.</summary>
+    [DockerStandardSandboxFact]
+    public Task StandardCpuCeilingIsAppliedAndMeteringIsRecorded() =>
+        VerifyCpuCeilingIsAppliedAndMeteringIsRecorded();
+
     [DockerStandardSandboxFact]
     public Task StandardCancellingTenantCodeRemovesTheRuntimeAndItsWritableState() =>
         VerifyCancellingTenantCodeRemovesTheRuntimeAndItsWritableState();

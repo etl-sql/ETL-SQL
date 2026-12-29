@@ -265,6 +265,92 @@ namespace ETL_SQL.Tests.Core.Quality
             Assert.Equal("QUARANTINE_PERCENT >= 0.01", stmt.Predicates[3].Describe());
         }
 
+        [Fact]
+        public void Parses_WriteMetrics_WithFullyQualifiedAndQuotedTargets()
+        {
+            var stmt = ParseAssertJob(@"
+                ASSERT JOB daily_orders (
+                    ROWS_WRITTEN(#out) = 8,
+                    ROWS_WRITTEN(pg.public.orders) >= 1000,
+                    ROWS_WRITTEN(""dw"".""Sales Orders"") WITHIN 2 SIGMA OF HISTORICAL,
+                    ROWS_QUARANTINED(dw.sales.fact_orders) <= 50
+                ) ON FAILURE THROW;");
+
+            Assert.Collection(stmt.Predicates,
+                p =>
+                {
+                    Assert.Equal(JobMetricKind.RowsWritten, p.Metric);
+                    Assert.Equal("#out", p.TargetReference!.FullyQualifiedName);
+                    Assert.Equal(CompareOp.Equal, p.Op);
+                    Assert.Equal(8m, p.Bound);
+                },
+                p =>
+                {
+                    Assert.Equal(JobMetricKind.RowsWritten, p.Metric);
+                    Assert.Equal("pg", p.TargetReference!.ConnectionName);
+                    Assert.Equal("public", p.TargetReference.SchemaName);
+                    Assert.Equal("orders", p.TargetReference.TableName);
+                    Assert.Equal(CompareOp.GreaterOrEqual, p.Op);
+                    Assert.Equal(1000m, p.Bound);
+                },
+                p =>
+                {
+                    Assert.Equal(JobMetricKind.RowsWritten, p.Metric);
+                    Assert.Equal("dw", p.TargetReference!.ConnectionName);
+                    Assert.Equal("Sales Orders", p.TargetReference.TableName);
+                    Assert.True(p.IsHistorical);
+                    Assert.True(p.UsesSigma);
+                    Assert.Equal(2m, p.Tolerance);
+                },
+                p =>
+                {
+                    Assert.Equal(JobMetricKind.RowsQuarantined, p.Metric);
+                    Assert.Equal("dw", p.TargetReference!.ConnectionName);
+                    Assert.Equal("sales", p.TargetReference.SchemaName);
+                    Assert.Equal("fact_orders", p.TargetReference.TableName);
+                    Assert.Equal(CompareOp.LessOrEqual, p.Op);
+                    Assert.Equal(50m, p.Bound);
+                });
+        }
+
+        [Fact]
+        public void WriteMetrics_RoundTripThroughToSql()
+        {
+            var sql = "ASSERT JOB j (ROWS_WRITTEN(pg.public.orders) >= 10, ROWS_QUARANTINED(#dest) = 0);";
+            var stmt = ParseAssertJob(sql);
+            var formatted = stmt.ToSql();
+            var reparsed = ParseAssertJob(formatted);
+
+            Assert.Equal(2, reparsed.Predicates.Count);
+            Assert.Equal(JobMetricKind.RowsWritten, reparsed.Predicates[0].Metric);
+            Assert.Equal("pg.public.orders", reparsed.Predicates[0].TargetReference!.FullyQualifiedName);
+            Assert.Equal(JobMetricKind.RowsQuarantined, reparsed.Predicates[1].Metric);
+            Assert.Equal("#dest", reparsed.Predicates[1].TargetReference!.FullyQualifiedName);
+        }
+
+        [Fact]
+        public void WriteMetricNames_RemainContextualOutsideAssertJob()
+        {
+            var script = Parse("SELECT ROWS_WRITTEN, ROWS_QUARANTINED FROM #src;");
+            var select = Assert.IsType<SelectStatement>(script.Statements[0]);
+            Assert.Equal(2, select.Columns.Count);
+        }
+
+        [Theory]
+        [InlineData("ASSERT JOB j (ROWS_WRITTEN(#out) >= -1);")]
+        [InlineData("ASSERT JOB j (ROWS_WRITTEN(#out) = 1.5);")]
+        [InlineData("ASSERT JOB j (ROWS_QUARANTINED(#out) < -2);")]
+        [InlineData("ASSERT JOB j (ROWS_QUARANTINED(#out) <= 0.25);")]
+        [InlineData("ASSERT JOB j (ROWS_WRITTEN((SELECT 1)) > 0);")]
+        [InlineData("ASSERT JOB j (ROWS_WRITTEN(@tbl) > 0);")]
+        [InlineData("ASSERT JOB j (ROWS_WRITTEN('orders') > 0);")]
+        [InlineData("ASSERT JOB j (ROWS_WRITTEN(*) > 0);")]
+        [InlineData("ASSERT JOB j (ROWS_WRITTEN(func(1)) > 0);")]
+        public void WriteMetrics_RejectInvalidBoundsAndTargetExpressions(string sql)
+        {
+            Assert.Throws<SyntaxException>(() => ParseAssertJob(sql));
+        }
+
         private static AssertJobStatement ParseAssertJob(string sql) =>
             Assert.IsType<AssertJobStatement>(Parse(sql).Statements[0]);
 

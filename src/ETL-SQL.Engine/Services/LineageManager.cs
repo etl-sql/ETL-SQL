@@ -12,7 +12,7 @@ public class LineageManager(ILineageTracker tracker)
 
     public void RecordSelectIntoLineage(Statement statement, TableReference intoTable, IExecutionContext context)
     {
-        string intoName = intoTable.ConnectionName ?? intoTable.TableName;
+        string intoName = intoTable.FullyQualifiedName;
 
         if (statement is SelectStatement select)
         {
@@ -20,16 +20,16 @@ public class LineageManager(ILineageTracker tracker)
             if (select.FromTable != null)
             {
                 var fromTable = (select.FromTable.Alias ?? select.FromTable.TableName);
-                aliases[fromTable] = select.FromTable.TableName;
+                aliases[fromTable] = select.FromTable.FullyQualifiedName;
                 if (select.FromTable.Metadata?.Any() == true)
-                    _tracker.Record(select.FromTable.TableName, new[] { select.FromTable.TableName }, "TABLE_TAGS", metadata: select.FromTable.Metadata, line: select.FromTable.Line, column: select.FromTable.Column);
+                    _tracker.Record(select.FromTable.FullyQualifiedName, new[] { select.FromTable.FullyQualifiedName }, "TABLE_TAGS", metadata: select.FromTable.Metadata, line: select.FromTable.Line, column: select.FromTable.Column);
             }
             foreach (var j in select.Joins)
             {
                 var joinTable = (j.Table.Alias ?? j.Table.TableName);
-                aliases[joinTable] = j.Table.TableName;
+                aliases[joinTable] = j.Table.FullyQualifiedName;
                 if (j.Table.Metadata?.Any() == true)
-                    _tracker.Record(j.Table.TableName, new[] { j.Table.TableName }, "TABLE_TAGS", metadata: j.Table.Metadata, line: j.Table.Line, column: j.Table.Column);
+                    _tracker.Record(j.Table.FullyQualifiedName, new[] { j.Table.FullyQualifiedName }, "TABLE_TAGS", metadata: j.Table.Metadata, line: j.Table.Line, column: j.Table.Column);
             }
 
             foreach (var col in select.Columns)
@@ -69,8 +69,8 @@ public class LineageManager(ILineageTracker tracker)
                     sourceColumns: sourceCols,
                     metadata: recordedMetadata,
                     derivedFromDescriptions: col.DerivedFromDescriptions,
-                    line: select.Line,
-                    column: select.Column);
+                    line: col.Line,
+                    column: col.Column);
             }
         }
         else if (statement is SetOperationStatement setOp)

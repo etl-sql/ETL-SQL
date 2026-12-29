@@ -214,13 +214,17 @@ namespace ETL_SQL.Orchestrator.Service
             }).WithName("applySharedTenantLifecycle");
 
             // ── Ad-hoc job execution (authenticated — see ApiKeyDenied) ──────────
-            app.MapPost("/jobs", (HttpContext ctx, IConfiguration cfg, JobSubmitRequest request, IServiceScopeFactory scopeFactory, ILogger<Program> logger) =>
+            app.MapPost("/jobs", async (HttpContext ctx, IConfiguration cfg, JobSubmitRequest request, IServiceScopeFactory scopeFactory, ILogger<Program> logger) =>
             {
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 if (AdHocExecutionDenied(ctx, cfg)) return Results.StatusCode(StatusCodes.Status403Forbidden);
                 EvictStaleAdHocJobs();
 
                 var caller = RequestCaller(ctx);
+                var executionIdentity = ToExecutionIdentity(caller);
+                if (await DispatchCutoverEndpoints.TryRouteAdHocAsync(ctx, request.ScriptText, request.Label, executionIdentity, ctx.RequestAborted) is { } cutoverResult)
+                    return cutoverResult;
+
                 // The id is the only handle to the run, so it is the whole GUID: eight hex digits
                 // could be guessed by another caller on a shared host.
                 var jobId = Guid.NewGuid().ToString("N");
@@ -230,7 +234,7 @@ namespace ETL_SQL.Orchestrator.Service
 
                 logger.LogInformation("Job {JobId} submitted by {Actor} (label={Label})", jobId,
                     caller.AuditActor, ETL_SQL.Core.Common.LogSanitizer.Clean(request.Label));
-                _ = RunJobAsync(entry, request, ToExecutionIdentity(caller), scopeFactory, logger, cts.Token)
+                _ = RunJobAsync(entry, request, executionIdentity, scopeFactory, logger, cts.Token)
                     .ContinueWith(t =>
                     {
                         if (t.IsFaulted)
@@ -573,7 +577,7 @@ namespace ETL_SQL.Orchestrator.Service
 
             app.MapGet("/api/scheduled-jobs/{name}/history", async (HttpContext ctx, string name,
                 IJobHistoryStore store, OrchestratorObjectAuthorizationService authorization,
-                IConfiguration cfg, int limit = 50) =>
+                IConfiguration cfg, SchedulerService scheduler, int limit = 50) =>
             {
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 var unescaped = Uri.UnescapeDataString(name);
@@ -584,7 +588,18 @@ namespace ETL_SQL.Orchestrator.Service
                         OrchestratorObjectPermission.Read, job.CreatedBy, ctx.RequestAborted))
                     return Results.StatusCode(StatusCodes.Status403Forbidden);
                 var history = await store.GetHistoryAsync(job.Id, Math.Clamp(limit, 1, 1000));
-                return Results.Ok(history);
+                if (!RequiresVerifiedCaller(ctx))
+                    return Results.Ok(history);
+
+                var caller = RequestCaller(ctx);
+                var runs = new List<JobHistoryEntry>();
+                foreach (var run in history)
+                {
+                    var canCancel = !IsTerminalRunStatus(run)
+                        && await CanCancelRunAsync(ctx, scheduler, authorization, caller, job, run.Id);
+                    runs.Add(run with { CanCancel = canCancel });
+                }
+                return Results.Ok(runs);
             }).WithName("getScheduledJobHistory");
 
             app.MapPost("/api/job-runs/{historyId:long}/resume", async (HttpContext ctx, long historyId,
@@ -593,17 +608,28 @@ namespace ETL_SQL.Orchestrator.Service
                 IConfiguration cfg, ILogger<Program> logger) =>
             {
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
+                var requestTenant = RequestTenant(ctx, cfg);
                 var history = await store.GetHistoryEntryAsync(historyId);
-                if (history is null) return Results.NotFound(new { Error = $"Run '{historyId}' not found." });
-                var job = await store.GetJobAsync(RequestTenant(ctx, cfg), history.JobName);
-                if (job is null) return Results.NotFound(new { Error = $"Job '{history.JobName}' not found." });
+                if (history is null || !history.JobId.IsAssigned
+                    || !string.Equals(history.TenantId, requestTenant, StringComparison.Ordinal))
+                    return Results.NotFound(new { Error = $"Run '{historyId}' not found." });
+
+                var job = await store.GetJobByIdAsync(history.JobId);
+                if (job is null || job.Id != history.JobId
+                    || !string.Equals(job.TenantId, requestTenant, StringComparison.Ordinal))
+                    return Results.NotFound(new { Error = $"Job '{history.JobName}' not found." });
+
                 var caller = RequestCaller(ctx);
                 if (!await authorization.CanAsync(
                         caller, OrchestratorObjectKind.Job, job.Id, job.TenantId,
                         OrchestratorObjectPermission.Execute, job.CreatedBy, ctx.RequestAborted))
                     return Results.StatusCode(StatusCodes.Status403Forbidden);
 
-                var result = await scheduler.ResumeJobAsync(historyId);
+                var resumeIdentity = caller.SubjectType.Equals("service", StringComparison.OrdinalIgnoreCase) &&
+                                     caller.SubjectId.Equals("legacy-api-key", StringComparison.OrdinalIgnoreCase)
+                    ? null
+                    : ToExecutionIdentity(caller);
+                var result = await scheduler.ResumeJobAsync(historyId, resumeIdentity, requestTenant, job.Id);
                 if (result.Status == ResumeTriggerStatus.RunNotFound)
                     return Results.NotFound(new { Error = result.Reason });
                 if (result.Status == ResumeTriggerStatus.JobNotFound)
@@ -636,12 +662,17 @@ namespace ETL_SQL.Orchestrator.Service
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 var tenant = RequestTenant(ctx, cfg);
                 var caller = RequestCaller(ctx);
+                var tenantEvidence = store as ITenantJobEvidenceStore;
+                var tenantCtx = ResolveEvidenceTenantOrNull(ctx, cfg);
                 return Results.Ok(await ReadVisiblePrefixAsync(
-                    async take => (IReadOnlyList<JobHistoryEntry>)(string.IsNullOrWhiteSpace(jobName)
-                        ? await store.GetHistoryAsync(limit: take)
-                        : await store.GetHistoryForNameAsync(tenant, jobName, take)).ToList(),
+                    async take => (IReadOnlyList<JobHistoryEntry>)(tenantEvidence is not null && tenantCtx is not null
+                        ? await tenantEvidence.GetHistoryAsync(tenantCtx, jobName, take)
+                        : string.IsNullOrWhiteSpace(jobName)
+                            ? await store.GetHistoryAsync(limit: take)
+                            : await store.GetHistoryForNameAsync(tenant, jobName, take)).ToList(),
                     rows => FilterReadableJobRowsAsync(
-                        rows, row => row.JobName, caller, tenant, store, authorization, ctx.RequestAborted),
+                        rows, row => row.JobName, caller, tenant, store, authorization, ctx.RequestAborted,
+                        rowTenantId: row => row.TenantId, rowJobId: row => row.JobId),
                     Math.Clamp(limit, 1, 1000)));
             }).WithName("getAllJobHistory");
 
@@ -652,11 +683,16 @@ namespace ETL_SQL.Orchestrator.Service
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 var tenant = RequestTenant(ctx, cfg);
                 var caller = RequestCaller(ctx);
+                var tenantEvidence = store as ITenantJobEvidenceStore;
+                var tenantCtx = ResolveEvidenceTenantOrNull(ctx, cfg);
                 return Results.Ok(await ReadVisiblePrefixAsync(
-                    store.GetDataQualityStatusesAsync,
+                    take => tenantEvidence is not null && tenantCtx is not null
+                        ? tenantEvidence.GetDataQualityStatusesAsync(tenantCtx, take)
+                        : store.GetDataQualityStatusesAsync(take),
                     rows => FilterReadableJobRowsAsync(
                         rows.Where(row => !string.IsNullOrWhiteSpace(row.JobName)).ToList(),
-                        row => row.JobName!, caller, tenant, store, authorization, ctx.RequestAborted),
+                        row => row.JobName!, caller, tenant, store, authorization, ctx.RequestAborted,
+                        rowTenantId: row => row.TenantId, rowJobId: row => row.JobId),
                     Math.Clamp(limit, 1, 10000)));
             }).WithName("getDataQualityStatus");
 
@@ -667,10 +703,15 @@ namespace ETL_SQL.Orchestrator.Service
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 var tenant = RequestTenant(ctx, cfg);
                 var caller = RequestCaller(ctx);
+                var tenantEvidence = store as ITenantJobEvidenceStore;
+                var tenantCtx = ResolveEvidenceTenantOrNull(ctx, cfg);
                 return Results.Ok(await ReadVisiblePrefixAsync(
-                    store.GetDataQualityFailuresAsync,
+                    take => tenantEvidence is not null && tenantCtx is not null
+                        ? tenantEvidence.GetDataQualityFailuresAsync(tenantCtx, take)
+                        : store.GetDataQualityFailuresAsync(take),
                     rows => FilterReadableJobRowsAsync(
-                        rows, row => row.JobName, caller, tenant, store, authorization, ctx.RequestAborted),
+                        rows, row => row.JobName, caller, tenant, store, authorization, ctx.RequestAborted,
+                        rowTenantId: row => row.TenantId, rowJobId: row => row.JobId),
                     Math.Clamp(limit, 1, 10000)));
             }).WithName("getDataQualityFailures");
 
@@ -1409,53 +1450,27 @@ namespace ETL_SQL.Orchestrator.Service
             }).WithName("dispatchNotification");
 
             app.MapGet("/api/admin/connections", async (HttpContext ctx, IServiceProvider services,
-                IConfiguration cfg, CancellationToken ct) =>
+                IConfiguration cfg, ILogger<Program> logger, CancellationToken ct) =>
             {
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 if (ConnectionAdministrationDenied(ctx, cfg)) return Results.StatusCode(StatusCodes.Status403Forbidden);
                 if (services.GetService<IConnectionCatalogProvider>() is not IWritableConnectionCatalogProvider writable)
                     return Results.NotFound(new { Error = "No writable connection catalog is configured." });
 
-                var aliases = await writable.ListAsync(ct);
-                var entries = new List<ConnectionCatalogEntryResponse>();
-                foreach (var alias in aliases)
-                {
-                    var status = await writable.GetStatusAsync(alias, ct);
-                    SharedConnectionDefinition? definition = null;
-                    if (status != SecretLifecycleStatus.NotFound)
-                    {
-                        try { definition = await writable.GetDefinitionAsync(alias, ct); }
-                        catch { }
-                    }
-
-                    entries.Add(ToConnectionCatalogEntry(alias, status, definition));
-                }
+                var entries = await ReadConnectionCatalogEntriesAsync(writable, logger, ct);
 
                 return Results.Ok(entries);
             }).WithName("listAdminConnections");
 
             app.MapGet("/api/admin/connections/export", async (HttpContext ctx, IServiceProvider services,
-                IConfiguration cfg, CancellationToken ct) =>
+                IConfiguration cfg, ILogger<Program> logger, CancellationToken ct) =>
             {
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 if (ConnectionAdministrationDenied(ctx, cfg)) return Results.StatusCode(StatusCodes.Status403Forbidden);
                 if (services.GetService<IConnectionCatalogProvider>() is not IWritableConnectionCatalogProvider writable)
                     return Results.NotFound(new { Error = "No writable connection catalog is configured." });
 
-                var aliases = await writable.ListAsync(ct);
-                var entries = new List<ConnectionCatalogEntryResponse>();
-                foreach (var alias in aliases)
-                {
-                    var status = await writable.GetStatusAsync(alias, ct);
-                    SharedConnectionDefinition? definition = null;
-                    if (status != SecretLifecycleStatus.NotFound)
-                    {
-                        try { definition = await writable.GetDefinitionAsync(alias, ct); }
-                        catch { }
-                    }
-
-                    entries.Add(ToConnectionCatalogEntry(alias, status, definition));
-                }
+                var entries = await ReadConnectionCatalogEntriesAsync(writable, logger, ct);
 
                 EmitConnectionAudit(RequestActor(ctx), "SHARED_CONNECTION_EXPORT", null, $"Count={entries.Count}");
                 return Results.Ok(entries);
@@ -1720,10 +1735,13 @@ namespace ETL_SQL.Orchestrator.Service
                 if (await writable.GetStatusAsync(decodedAlias, ct) == SecretLifecycleStatus.NotFound)
                     return Results.NotFound(new { Error = $"Connection '{decodedAlias}' was not found." });
 
+                var requestTenant = RequestTenant(ctx, cfg);
                 var reference = $"SHARED:{decodedAlias}";
                 var consumers = new List<ImpactConsumerResponse>();
                 foreach (var job in await store.GetAllJobsAsync())
                 {
+                    if (!string.IsNullOrWhiteSpace(requestTenant) && !CanAccessJobTenant(job, requestTenant))
+                        continue;
                     var content = File.Exists(job.Script)
                         ? await ReadBoundedAsync(job.Script, ct)
                         : job.Script;
@@ -1837,6 +1855,8 @@ namespace ETL_SQL.Orchestrator.Service
                                       caller.SubjectId.Equals("legacy-api-key", StringComparison.OrdinalIgnoreCase)
                     ? null
                     : ToExecutionIdentity(caller);
+                if (await DispatchCutoverEndpoints.TryRouteTriggerAsync(ctx, job.Id.Value, ToExecutionIdentity(caller), ctx.RequestAborted) is { } cutoverTrigger)
+                    return cutoverTrigger;
                 var triggerResult = await scheduler.TriggerJobWithOverridesAsync(job.Id, overrides, triggerIdentity);
                 if (triggerResult == ManualTriggerResult.JobNotFound)
                     return Results.NotFound(new { Error = $"Job '{name}' not found." });
@@ -1883,6 +1903,8 @@ namespace ETL_SQL.Orchestrator.Service
                         caller, OrchestratorObjectKind.Job, job.Id, job.TenantId,
                         OrchestratorObjectPermission.Manage, job.CreatedBy, ctx.RequestAborted))
                     return Results.StatusCode(StatusCodes.Status403Forbidden);
+                if (await DispatchCutoverEndpoints.TryRouteCancelAsync(ctx, job.Id.Value, ToExecutionIdentity(caller), ctx.RequestAborted) is { } cutoverCancel)
+                    return cutoverCancel;
                 var history = await store.GetHistoryAsync(job.Id, 10);
                 var running = history.FirstOrDefault(h => h.Status == "RUNNING" && h.EndTime == null);
                 if (running == null)
@@ -2361,9 +2383,10 @@ namespace ETL_SQL.Orchestrator.Service
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 var caller = RequestCaller(ctx);
                 // Stopping the scheduler halts every tenant's jobs on this host, so where callers
-                // carry an identity it takes an administrator. In legacy mode the API key is the
-                // only identity there is, and holding it is the authorization.
-                if (!OrchestratorAuthorizationMode.IsLegacy(cfg) && !IsObjectAdministrator(caller))
+                // carry an identity it takes a host-level administrator (never a tenant-scoped Admin
+                // on a shared Orchestrator). In legacy mode the API key is the only identity there
+                // is, and holding it is the authorization.
+                if (!IsHostAdministrator(ctx, cfg))
                     return Results.StatusCode(StatusCodes.Status403Forbidden);
                 EmitObjectMutationAudit(
                     caller,
@@ -2512,7 +2535,7 @@ namespace ETL_SQL.Orchestrator.Service
             return actor.Length <= 192 ? actor : actor[..192];
         }
 
-        private static ExecutionIdentity ToExecutionIdentity(OrchestratorCaller caller) => new()
+        internal static ExecutionIdentity ToExecutionIdentity(OrchestratorCaller caller) => new()
         {
             EffectiveUser = caller.PrincipalKey,
             RealUser = caller.AuditActor,
@@ -2609,6 +2632,21 @@ namespace ETL_SQL.Orchestrator.Service
             }
         }
 
+        private static TenantContext? ResolveEvidenceTenantOrNull(
+            HttpContext context,
+            IConfiguration configuration)
+        {
+            if (!TryResolveRequestTenant(context, configuration, out var resolvedTenantId))
+                return null;
+
+            var callerTenant = RequestCaller(context).TenantId;
+            if (!string.IsNullOrWhiteSpace(callerTenant))
+                return TenantContext.FromVerifiedCredential(callerTenant);
+            if (!string.IsNullOrWhiteSpace(resolvedTenantId))
+                return TenantContext.FromHostConfiguration(resolvedTenantId);
+            return null;
+        }
+
         private static async Task<IReadOnlyList<T>> FilterReadableJobRowsAsync<T>(
             IReadOnlyList<T> rows,
             Func<T, string> jobName,
@@ -2616,22 +2654,36 @@ namespace ETL_SQL.Orchestrator.Service
             string? tenantId,
             IJobHistoryStore jobs,
             OrchestratorObjectAuthorizationService authorization,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            Func<T, string?>? rowTenantId = null,
+            Func<T, JobId>? rowJobId = null)
         {
-            var access = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            var access = new Dictionary<string, (bool CanRead, JobId JobId)>(StringComparer.OrdinalIgnoreCase);
             var visible = new List<T>();
             foreach (var row in rows)
             {
+                if (rowTenantId is not null
+                    && !OrchestratorObjectAuthorizationService.TenantsMatch(tenantId, rowTenantId(row)))
+                    continue;
+
                 var name = jobName(row);
-                if (!access.TryGetValue(name, out var canRead))
+                if (!access.TryGetValue(name, out var cached))
                 {
                     var job = await jobs.GetJobAsync(tenantId, name);
-                    canRead = job is not null && await authorization.CanAsync(
+                    var canRead = job is not null && await authorization.CanAsync(
                         caller, OrchestratorObjectKind.Job, job.Id, job.TenantId,
                         OrchestratorObjectPermission.Read, job.CreatedBy, cancellationToken);
-                    access[name] = canRead;
+                    cached = (canRead, job?.Id ?? default);
+                    access[name] = cached;
                 }
-                if (canRead) visible.Add(row);
+                if (!cached.CanRead) continue;
+                if (rowJobId is not null)
+                {
+                    var actualJobId = rowJobId(row);
+                    if (actualJobId.IsAssigned && cached.JobId.IsAssigned && actualJobId != cached.JobId)
+                        continue;
+                }
+                visible.Add(row);
             }
             return visible;
         }
@@ -2766,12 +2818,22 @@ namespace ETL_SQL.Orchestrator.Service
         /// wherever callers carry an identity. In legacy mode the API key is the only identity there
         /// is, and holding it is the authorization — as for <c>/management/stop</c>.
         /// </summary>
-        private static bool ConnectionAdministrationDenied(HttpContext ctx, IConfiguration cfg)
+        private static bool IsTenantScopedOnSharedHost(OrchestratorCaller caller, IConfiguration cfg) =>
+            !string.IsNullOrWhiteSpace(caller.TenantId)
+            && string.IsNullOrWhiteSpace(cfg["Orchestrator:TenantId"]);
+
+        private static bool IsHostAdministrator(HttpContext ctx, IConfiguration cfg)
         {
-            if (OrchestratorAuthorizationMode.IsLegacy(cfg)) return false;
+            if (OrchestratorAuthorizationMode.IsLegacy(cfg)) return true;
             var caller = RequestCaller(ctx);
-            return !IsObjectAdministrator(caller) && !caller.IsInRole("PortalSystem");
+            if (caller.IsInRole("PortalSystem")) return true;
+            // COMPAT_BREAK: 0.24 — any Portal admin used to administer a host with no Orchestrator:TenantId.
+            if (IsTenantScopedOnSharedHost(caller, cfg)) return false;
+            return IsObjectAdministrator(caller);
         }
+
+        private static bool ConnectionAdministrationDenied(HttpContext ctx, IConfiguration cfg) =>
+            !IsHostAdministrator(ctx, cfg);
 
         // Roles that see Orchestrator state but never run anything through it.
         private static readonly string[] ReadOnlyRoles = ["OrchestratorViewer", "FleetReader", "StewardshipViewer"];
@@ -2782,7 +2844,7 @@ namespace ETL_SQL.Orchestrator.Service
         /// executions here as themselves. A caller with no role, or only read-only roles, cannot.
         /// The engine still refuses each statement the caller's policy does not allow.
         /// </summary>
-        private static bool AdHocExecutionDenied(HttpContext ctx, IConfiguration cfg)
+        internal static bool AdHocExecutionDenied(HttpContext ctx, IConfiguration cfg)
         {
             if (OrchestratorAuthorizationMode.IsLegacy(cfg)) return false;
             var caller = RequestCaller(ctx);
@@ -2964,7 +3026,10 @@ namespace ETL_SQL.Orchestrator.Service
             });
         }
 
-        private static bool ApiKeyDenied(HttpContext ctx, IConfiguration cfg)
+        private static bool RequiresVerifiedCaller(HttpContext ctx) =>
+            ctx.Request.Headers.ContainsKey(OrchestratorIdentityAssertion.RequireVerifiedCallerHeader);
+
+        internal static bool ApiKeyDenied(HttpContext ctx, IConfiguration cfg)
         {
             InitializeCache(cfg);
             ctx.Request.Headers.TryGetValue("X-Orchestrator-Key", out var provided);
@@ -2980,6 +3045,8 @@ namespace ETL_SQL.Orchestrator.Service
             var signingSecret = cfg["Orchestrator:IdentitySigningSecret"];
             if (!OrchestratorAuthorizationMode.RequiresFederatedIdentity(cfg))
             {
+                if (RequiresVerifiedCaller(ctx)) return false;
+
                 // The one place a legacy-mode request is recognised as such, and so the place to notice
                 // that it came through a proxy — which is how a "loopback, therefore Solo" guess turns
                 // out to have a whole organization behind it.
@@ -3271,6 +3338,8 @@ namespace ETL_SQL.Orchestrator.Service
             try
             {
                 activity = OrchestratorObservability.StartAdHocJobActivity(entry.JobId, entry.CorrelationId);
+                // An unattended hosted run: statement-level retries need positive evidence of no effect (RG10).
+                using var hostedRun = ETL_SQL.Core.Execution.Effects.HostedExecution.Enter();
                 using var scope = scopeFactory.CreateScope();
                 var executor = scope.ServiceProvider.GetRequiredService<IScriptExecutor>();
                 var result = await executor.ExecuteTextAsync(
@@ -3605,7 +3674,8 @@ namespace ETL_SQL.Orchestrator.Service
             IReadOnlyCollection<string>? AllowedGroups = null,
             string? TenantId = null,
             bool RequireAcl = false,
-            GatewayResourceBinding? Gateway = null
+            GatewayResourceBinding? Gateway = null,
+            string? ReadError = null
         );
 
         private sealed record ImpactConsumerResponse(
@@ -3619,6 +3689,36 @@ namespace ETL_SQL.Orchestrator.Service
             string Reference,
             int ConsumerCount,
             IReadOnlyList<ImpactConsumerResponse> Consumers);
+
+        /// <summary>
+        /// Lists every catalog entry. An entry whose definition cannot be read (corrupt, or protected
+        /// under another node's key) is still listed, with <c>ReadError</c> naming the failure, so a
+        /// list or export never presents it as an empty, healthy connection.
+        /// </summary>
+        private static async Task<List<ConnectionCatalogEntryResponse>> ReadConnectionCatalogEntriesAsync(
+            IWritableConnectionCatalogProvider writable, ILogger logger, CancellationToken ct)
+        {
+            var entries = new List<ConnectionCatalogEntryResponse>();
+            foreach (var alias in await writable.ListAsync(ct))
+            {
+                var status = await writable.GetStatusAsync(alias, ct);
+                SharedConnectionDefinition? definition = null;
+                string? readError = null;
+                if (status != SecretLifecycleStatus.NotFound)
+                {
+                    try { definition = await writable.GetDefinitionAsync(alias, ct); }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        // The type only: a decrypt or parse message can quote protected content.
+                        readError = ex.GetType().Name;
+                        logger.LogWarning("Shared connection {Alias} could not be read: {ErrorType}", alias, readError);
+                    }
+                }
+
+                entries.Add(ToConnectionCatalogEntry(alias, status, definition) with { ReadError = readError });
+            }
+            return entries;
+        }
 
         private static ConnectionCatalogEntryResponse ToConnectionCatalogEntry(
             string alias,

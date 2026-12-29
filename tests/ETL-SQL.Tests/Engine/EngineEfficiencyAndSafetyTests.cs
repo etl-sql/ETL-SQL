@@ -64,7 +64,7 @@ namespace ETL_SQL.Tests
             Directory.CreateDirectory(tempDir);
             try
             {
-                var sessions = new SessionStateManager(logger, _security, _config, new SqliteSessionMetadataStoreFactory(), tempDir);
+                var sessions = new SessionStateManager(logger, _config, new SqliteSessionMetadataStoreFactory(), tempDir);
 
                 // Act & Assert
                 var ex = await Assert.ThrowsAsync<ExecutionException>(() =>
@@ -141,7 +141,7 @@ SELECT * FROM #collision ORDER BY id;"));
             tracker.Setup(t => t.GlobalMetadata).Returns(new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase));
 
             var docker = new Mock<IDockerManager>();
-            var sessions = new Mock<SessionStateManager>(l, _security, _config, new SqliteSessionMetadataStoreFactory(), null);
+            var sessions = new Mock<SessionStateManager>(l, _config, new SqliteSessionMetadataStoreFactory(), null!);
             var pushdown = new Mock<ExecutePushdownStatementHandler>(l);
 
             var handlers = new List<IStatementHandler>
@@ -152,7 +152,7 @@ SELECT * FROM #collision ORDER BY id;"));
                 new SetVariableStatementHandler(l),
                 new DeclareStatementHandler(l),
                 new WhileStatementHandler(l),
-                new PrintStatementHandler(l),
+                new PrintStatementHandler(),
                 new SetThresholdStatementHandler(),
                 new CreateTableStatementHandler(l),
                 new BlockStatementHandler()

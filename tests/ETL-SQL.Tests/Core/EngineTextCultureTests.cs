@@ -149,6 +149,59 @@ public sealed class EngineTextCultureTests
     public async Task AColumnNamedDateFormatStillParses() =>
         Assert.Equal("x", await EvalUnder("en-US", "SELECT DateFormat FROM (SELECT 'x' AS DateFormat) t"));
 
+    // A German host reported 999,995 for the value 999.995 that the script wrote.
+    [Theory]
+    [InlineData("SELECT CAST(999.995 AS DECIMAL(5,2));", "'999.995'")]
+    [InlineData("DECLARE @d DECIMAL(5,2) = 1234.5;", "'1234.5'")]
+    [InlineData("CREATE TABLE #t (v INT(1,+)); INSERT INTO #t VALUES (-1.0);", "'-1")]
+    [InlineData("CREATE TABLE #t (v DECIMAL(5,2) UNIQUE); INSERT INTO #t VALUES (1.25), (1.25);", "(value: 1.25)")]
+    [InlineData("CREATE TABLE #t (v DATETIME UNIQUE); INSERT INTO #t VALUES ('2024-01-08 09:30:05'), ('2024-01-08 09:30:05');", "(value: 2024-01-08 09:30:05)")]
+    [InlineData("CREATE TABLE #a (v DECIMAL(5,3)); INSERT INTO #a VALUES (1.001); CREATE TABLE #b (v DECIMAL(5,3)); INSERT INTO #b VALUES (1.002); ASSERT TABLE #a MATCHES #b;", "actual=1.001, expected=1.002")]
+    [InlineData("SELECT RANDOM_DECIMAL(2.5, 1.5);", "2.5 is greater than the upper bound 1.5")]
+    [InlineData("GENERATE 3 ROWS INTO #g WITH (SEED = 1.5) AS (id = 'SEQUENCE(1,1)');", "not '1.5'")]
+    public async Task AnErrorShowsAValueAsTheScriptWritesIt(string script, string expected)
+    {
+        foreach (var culture in new[] { "en-US", "de-DE" })
+        {
+            var previous = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            try
+            {
+                var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+                var error = await Assert.ThrowsAnyAsync<Exception>(async () =>
+                    await evaluator.Evaluate(new Parser(new Lexer(script).Tokenize()).Parse()));
+                Assert.Contains(expected, error.Message);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = previous;
+            }
+        }
+    }
+
+    // A German host wrote TOLERANCE = 0,01, which is not valid SQL.
+    [Theory]
+    [InlineData("ASSERT TABLE a MATCHES b WITH (TOLERANCE = 0.01);", "TOLERANCE = 0.01")]
+    [InlineData("SELECT * FROM t USING SAMPLE 2.5 PERCENT;", "SAMPLE 2.5 PERCENT")]
+    [InlineData("CREATE ALERT a FOR REPORT 'r' WHEN VISUAL v > 0.5;", "> 0.5")]
+    [InlineData("CREATE PAGE p AS PAGINATED (STRUCTURE = 'A', MAP ('A' = v), PAGE_LAYOUT (MARGINS = (0.5, 0.25, 0.5, 0.25)));", "MARGINS = (0.5, 0.25, 0.5, 0.25)")]
+    [InlineData("ASSERT JOB j (ROW_COUNT WITHIN 0.2 OF HISTORICAL, NULL_PERCENT(c) <= 0.5);", "WITHIN 0.2 OF HISTORICAL")]
+    public void AStatementWrittenBackAsSqlKeepsThePoint(string script, string expected)
+    {
+        var previous = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+        try
+        {
+            var sql = new Parser(new Lexer(script).Tokenize()).Parse().Statements[0].ToSql();
+            Assert.Contains(expected, sql);
+            Assert.Equal(sql, new Parser(new Lexer(sql).Tokenize()).Parse().Statements[0].ToSql());
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
     // A German host read '8. Januar 2024' as a date while every other host refused it.
     [Theory]
     [MemberData(nameof(Cultures))]

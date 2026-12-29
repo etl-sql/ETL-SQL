@@ -46,7 +46,7 @@ Aliases: `REST`, `HTTP`
 | `ERROR_MODE` | Error policy: `FAIL_FAST` or `CONTINUE` (default: `FAIL_FAST`) | No |
 | `RETRY_COUNT` | Number of attempts to retry transient failures (default: `0`) | No |
 | `RETRY_BACKOFF_MS` | Delay before retry in milliseconds (default: `500`) | No |
-| `RETRY_STATUS` | Status codes triggering retries (default: `408,429,500,502,503,504`) | No |
+| `RETRY_STATUS` | Status codes triggering retries (default: `408,429,500,502,503,504`). On scheduled, triggered and other unattended Orchestrator runs, a write without `IDEMPOTENCY_KEY_COLUMN` is resent only after `408` or `429`, never after another status or a transport failure. | No |
 | `IDEMPOTENCY_KEY_COLUMN` | Row column to use as idempotency key header | No |
 | `IDEMPOTENCY_HEADER` | Header name for idempotency key (default: `Idempotency-Key`) | No |
 | `URL_TEMPLATE` | Dynamic URL template containing `${column_name}` placeholders | No |

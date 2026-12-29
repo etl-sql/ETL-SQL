@@ -185,9 +185,14 @@ public sealed class ScheduledJobActivitySchedulerTests : IAsyncLifetime
     private static Mock<IJobHistoryStore> ActivityStoreMock()
     {
         var mock = new Mock<IJobHistoryStore>();
+        // The job is still due when the scheduler re-reads it under the lease (RG10).
+        mock.Setup(s => s.GetJobByIdAsync(It.IsAny<JobId>()))
+            .ReturnsAsync((JobId id) => new JobDefinition("due", "SELECT 1;", 1, "HOUR", null, null, null, true));
         mock.As<IScheduledJobActivityStore>();
         mock.Setup(s => s.AcquireJobLeaseAsync(It.IsAny<JobId>(), It.IsAny<string>(), It.IsAny<TimeSpan>())).ReturnsAsync(1L);
         mock.Setup(s => s.LogJobStartAsync(It.IsAny<JobId>())).ReturnsAsync(1L);
+        // The occurrence is recorded before the script starts (RG10); an unrecorded one never starts.
+        mock.Setup(s => s.TryUpdateJobLastRunFencedAsync(It.IsAny<JobId>(), It.IsAny<DateTime>(), It.IsAny<DateTime?>(), It.IsAny<long>())).ReturnsAsync(true);
         return mock;
     }
 

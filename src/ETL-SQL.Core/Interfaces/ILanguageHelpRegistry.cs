@@ -11,4 +11,10 @@ public interface ILanguageHelpRegistry
     string? GetHelp(string topic, string? subTopic = null);
     IEnumerable<string> GetTopics();
     IEnumerable<string> GetSubTopics(string topic);
+
+    /// <summary>
+    /// Returns only the exact top-level page for <paramref name="topic"/> (statement, keyword,
+    /// operation or category index), without searching sub-topics of other categories.
+    /// </summary>
+    string? GetTopLevelHelp(string topic) => GetHelp(topic);
 }

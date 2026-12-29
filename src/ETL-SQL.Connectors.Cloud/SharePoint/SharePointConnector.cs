@@ -13,13 +13,17 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Connectors
 {
-    public class SharePointConnector : IRemoteFileSystem, IDataSource, IConnector
+    public class SharePointConnector : IRemoteFileSystem, IDataSource, IConnector, IEffectKindDeclaring
     {
+        /// <summary>Its writes and remote file changes are recorded at the mutation interfaces as this kind (route SHAREPOINT).</summary>
+        public EffectKind WriteEffectKind => EffectKind.CloudWrite;
+
         private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
         private readonly HttpClient _httpClient;
@@ -39,6 +43,8 @@ namespace ETL_SQL.Connectors
         public string Path => _siteUrl;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "SHAREPOINT";
+        public WriteContract Writes => WriteContract.ReadOnly;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.ReadOnly;
 
         public SharePointConnector()
         {
@@ -423,11 +429,14 @@ namespace ETL_SQL.Connectors
         }
 
         public Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true) =>
-            Guard(() => DownloadFileCoreAsync(remotePath, localPath, overwrite));
+            DownloadFileAsync(remotePath, localPath, overwrite, _context?.CancellationToken ?? default);
 
-        private async Task DownloadFileCoreAsync(string remotePath, string localPath, bool overwrite)
+        public Task DownloadFileAsync(string remotePath, string localPath, bool overwrite, CancellationToken cancellationToken) =>
+            Guard(() => DownloadFileCoreAsync(remotePath, localPath, overwrite, cancellationToken));
+
+        private async Task DownloadFileCoreAsync(string remotePath, string localPath, bool overwrite, CancellationToken cancellationToken)
         {
-            await AuthenticateAsync();
+            await AuthenticateAsync(cancellationToken);
 
             if (!overwrite && File.Exists(localPath))
             {
@@ -436,14 +445,15 @@ namespace ETL_SQL.Connectors
 
             string relativeUrl = GetServerRelativeUrl(remotePath);
             string requestUrl = $"{_siteUrl.TrimEnd('/')}/_api/web/GetFileByServerRelativeUrl('{ODataPath(relativeUrl)}')/$value";
-            using var response = await _httpClient.GetAsync(requestUrl);
+            using var response = await _httpClient.GetAsync(requestUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 throw new ExecutionException($"Failed to download file from SharePoint: {response.StatusCode}");
             }
 
-            using var destStream = File.Create(localPath);
-            await response.Content.CopyToAsync(destStream);
+            await using var destStream = new FileStream(localPath,
+                overwrite ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true);
+            await response.Content.CopyToAsync(destStream, cancellationToken);
         }
 
         public Task DeleteFileAsync(string remotePath) => Guard(() => DeleteFileCoreAsync(remotePath));

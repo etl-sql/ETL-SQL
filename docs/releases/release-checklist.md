@@ -92,6 +92,16 @@ those rehearsals do not need to be repeated for each release and do not certify 
 > The Marketplace trusted publisher is `publish-marketplace.yml`; it covers both the dispatch and
 > the call from Release.
 >
+> **Publish to Open VSX** (`publish-openvsx.yml`) is separate and never blocks a release. After the
+> GitHub Release is published, start it from `main` with the tag. With **publish** off it checks each
+> VSIX's provenance, identity, platform and size. With it on, it waits for the owner to approve the
+> `open-vsx` environment, uploads the same files and confirms that Open VSX serves them.
+> Set up once, in this order: create the `open-vsx` environment with the owner as required reviewer
+> and deployment limited to `main` (GitHub creates a missing environment without any approval);
+> publish the first version by hand with a token; add this repository, workflow and environment as the
+> extension's trusted publisher on open-vsx.org; revoke the token. Then run the workflow with
+> **publish** on for that same version: it skips the upload and checks the files.
+>
 > Since v0.22.0 the local pre-release gate (`Test-PreRelease.ps1`) is an optional developer tool.
 > Release drivers no longer read its state, and no workstation run is part of the release. The
 > checks that used to run only there (EBNF, SLT, 10M-row spill, Smoke and Standard scale) run in
@@ -192,7 +202,7 @@ candidate; missing artifacts or changed package bytes must pass verification bef
 Each upload step has a ten-minute deadline. Windows has a twenty-minute job budget; macOS has
 twenty-five minutes to include staging the accepted files from their native artifact trees.
 
-Replace `x.y.z` with the target version (current target: **0.23.1**) throughout.
+Replace `x.y.z` with the target version (current target: **0.24.0**) throughout.
 
 ---
 
@@ -335,8 +345,10 @@ API details: [workflow runs](https://docs.github.com/en/rest/actions/workflow-ru
       `main` lacked, and only checking showed newer suites covered the same behaviour.
 - [ ] Working tree is clean or only contains intended release changes (`git status`).
 - [ ] You are on the release branch (e.g., `release/vx.y.z`), with all version features merged in.
-- [ ] `ROADMAP.md` items for this release are either done or explicitly deferred.
-- [ ] `TODO.md` active-release items are closed or moved to `ROADMAP.md`.
+- [ ] Every open issue on the release milestone and every release-blocking item on the GitHub Project
+      is closed with its acceptance and verification met, or explicitly deferred to a later milestone
+      (see [work management](../../AGENTS.md#work-management--github-issues-and-the-project)). Shipped
+      items have `changelog.d/` fragments and a second-agent review.
 - [ ] Deployment-profile portability review is complete using
       [`Deployment_Profile_Standards.md`](../architecture/standards/deployment-profile-standards.md):
       canonical scripts/reports/rules/tags/assertions remain portable, smallest-safe profiles were
@@ -346,6 +358,15 @@ API details: [workflow runs](https://docs.github.com/en/rest/actions/workflow-ru
 - [ ] The exact release-candidate commit is recorded. Certification from a dirty worktree, another
       commit, another topology, or an earlier release is development/history evidence—not release
       evidence.
+- [ ] **Regenerate the repository hygiene ledger for owner review** (before candidate freeze):
+      ```powershell
+      node scripts/repo-inventory.mjs
+      node scripts/check-repo-hygiene.mjs
+      ```
+      Review [`repository-hygiene-ledger.md`](../architecture/roadmaps/repository-hygiene-ledger.md)
+      for any newly added rows, `Review` or `Delete candidate` items, and dead-code/knip baseline
+      trends; record owner calls in the **Decision** column (rerunning the generator preserves them)
+      and open GitHub issues for decided removals.
 - [ ] No `SECRET:` / API keys / connection strings committed (`git diff vLAST..HEAD`).
 - [ ] **Reserve release capacity before freezing metadata.** If Dependabot schedules must be paused,
       do that before candidate cut. Do not make a schedule-only commit during certification.
@@ -473,8 +494,9 @@ This routing does not establish a new hosted elapsed time until measured after r
 Hosted Windows packaging shares the **Publish Windows payload** job in the full MSI workflow.
 It publishes the eight Windows hosts once and retains the file inventory, source SHA, version,
 build options and hashes. MSI packaging consumes that artifact directly. Windows native packaging
-waits for the completed producer, then packages the same binaries into ZIP and VSIX; it does not
-wait for installed Portal tests. Start full MSI certification on the same candidate ref when
+waits for the completed producer, then packages the same binaries into the ZIP. The VSIX builds its
+own four tools from the same commit because they share one .NET runtime. Packaging does not wait
+for installed Portal tests. Start full MSI certification on the same candidate ref when
 dispatching native certification manually. A missing or failed producer stops the consumer with
 an inspection message; it never falls back to publishing the applications again.
 
@@ -1101,7 +1123,7 @@ unversioned `certification-results/` and `coverage/report/` trees are never atta
 - [ ] `docs/guides/onboarding/migration-guide.md` baseline lines reflect x.y.z (Set-Version updates these — confirm).
 - [ ] Open a fresh `## [Unreleased]` section in `CHANGELOG.md`.
 - [ ] **Re-enable Dependabot.** Restore any commented-out or paused Dependabot schedules in `.github/dependabot.yml`.
-- [ ] Move any deferred work back to `ROADMAP.md` / `TODO.md`.
+- [ ] Move deferred issues to a later milestone or the Backlog on the GitHub Project.
 - [ ] Announce / update any deployment runbooks if operational behavior changed.
 - [ ] **Clean up branches merged this release** so they don't accumulate release over release.
       Run only after the release branch's PR is merged to `main` (so "merged into `main`" is a safe

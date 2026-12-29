@@ -32,5 +32,5 @@ If you have found a bug in the engine, parser, CLI, TUI, or Portal:
 If you want to suggest a new connector, visual type, or syntax improvement:
 
 1. Search the GitHub **Issues** and **Discussions** to see if a similar feature has been proposed.
-2. Look at [ROADMAP.md](ROADMAP.md) to check if the feature is already in the release pipeline.
+2. Look at the open [issues](https://github.com/etl-sql/ETL-SQL/issues) and [ROADMAP.md](ROADMAP.md) to check if the feature is already planned.
 3. Open a **Feature Request** issue detailing your use case and proposed syntax.

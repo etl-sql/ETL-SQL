@@ -1,7 +1,7 @@
 # MYSQL
 
 Native connector for MySQL and MariaDB databases using the MySqlConnector driver. Supports full SQL
-pushdown, schema introspection, high-throughput bulk inserts via `MySqlBulkCopy`, transactions,
+pushdown, schema introspection, parameterized inserts and optional bulk loading, transactions,
 connection pooling, and SSL.
 
 Aliases: `MARIADB`
@@ -15,7 +15,7 @@ Aliases: `MARIADB`
 | `USER` / `UID` | Login username | Yes (structured) |
 | `PASSWORD` | Login password | Yes (structured) |
 | `PORT` | Listening port (default: `3306`) | No |
-| `SSL_MODE` | TLS mode: `None`, `Preferred`, `Required`, `VerifyCA`, `VerifyFull` (default: `Preferred`) | No |
+| `SSL_MODE` | TLS mode: `None`, `Disabled`, `Preferred`, `Required`, `VerifyCA`, `VerifyFull` (default: `Preferred`) | No |
 | `ALLOW_PUBLIC_KEY_RETRIEVAL` | Allow RSA public key retrieval from server (`TRUE`/`FALSE`, default: `FALSE`) | No |
 | `ALLOW_USER_VARIABLES` | Allow user-defined variables like `@var` inside queries (`TRUE`/`FALSE`, default: `FALSE`) | No |
 | `TIMEOUT_SECONDS` | Command timeout in seconds (default: `30`) | No |
@@ -35,7 +35,7 @@ Aliases: `MARIADB`
 
 MySQL supports standard user authentication and SSL:
 - **Standard Authentication**: Set `USER` (or `UID`) and `PASSWORD` options (supports `'ENC:...'`, `'SECRET:...'`, or `'${ENV}'` with `Security:AllowedEnvVars`).
-- **SSL / TLS**: Set `SSL_MODE` (`None`, `Preferred`, `Required`, `VerifyCA`, `VerifyFull`).
+- **SSL / TLS**: Set `SSL_MODE` (`None`, `Disabled`, `Preferred`, `Required`, `VerifyCA`, `VerifyFull`). Case, `-` and `_` don't matter. A value that isn't one of these fails the connection and lists the valid ones. Before 0.24 it was ignored and the driver default was used. `None`, `Disabled` and `Preferred` don't check the server's certificate, and the linter notes them. Use `VerifyFull` for anything that crosses a network you don't control.
 
 ## Examples
 
@@ -64,11 +64,31 @@ server.
 The keywords `TOP`, `ROWNUM`, and `PERCENT` are excluded. The T-SQL 2-argument `ISNULL` function is
 excluded (use MySQL's `IFNULL` or `COALESCE`).
 
+## Warnings
+
+A MySQL warning, such as `Truncated incorrect INTEGER value`, appears in the output of the run and in the job history.
+This covers `EXECUTE` blocks, procedure calls and queries that ETL-SQL sends to the server as a whole:
+
+```text
+MySQL warning 1292: Truncated incorrect INTEGER value: '***'
+```
+
+- MySQL keeps the warnings of the last statement only. To see them for each statement, use one `EXECUTE` block for each.
+- At most 20 warnings are shown, followed by the number of the others.
+- Notes, such as `Unknown table` from `DROP TABLE IF EXISTS`, are not shown.
+- Values in the text are masked, because more people can read the output of a run than the table. To see them, put
+  `SHOW WARNINGS;` as the last statement in the `EXECUTE` block.
+
 ## Write Path & Transactions
 
-- **Bulk / write path** — Cross-source `INSERT INTO` and `COPY INTO` write through `MySqlBulkCopy` (`WriteToServerAsync`, using `TIMEOUT_SECONDS` as `BulkCopyTimeout`). Same-connection `INSERT INTO ... SELECT` pushes down as native MySQL SQL. `COPY INTO ... APPEND=FALSE` runs `TRUNCATE TABLE` first.
-- **`MERGE` behavior** — Engine-emulated. `MERGE` against a `MYSQL` target evaluates in bounded engine memory and rewrites the target via `TRUNCATE TABLE` + `MySqlBulkCopy`. For large tables, load `#delta` into a staging table on the same MySQL connection and run native `INSERT INTO target ... SELECT ... FROM stage ON DUPLICATE KEY UPDATE ...` inside `EXECUTE mysql_db BEGIN ... END`.
-- **Transactions** — Full `ITransactionalDataSource` support. `BEGIN TRANSACTION` enlists `MySqlBulkCopy`, pushed-down DML, and `EXECUTE ... BEGIN ... END` on the same `MySqlTransaction` (note that MySQL `TRUNCATE TABLE` causes an implicit commit on the server).
+- **Writes** — Cross-source writes use batched, parameterized `INSERT` by default. Same-connection queries can use native MySQL pushdown.
+- **Bulk loading** — `MySqlBulkCopy` requires explicit `AllowLoadLocalInfile=true` in the connection string, server `local_infile` enabled and either a loopback IP address or `SslMode=VerifyFull`. ETL-SQL never enables these settings. If the server capability is unavailable or access to the variable is denied, a healthy connection uses parameterized inserts.
+- **LOCAL INFILE security** — Leave local loading disabled unless you trust the server and need bulk loading. A compromised server can request files readable by the client process. Verify the identity of remote servers and keep client file permissions narrow. See [MySQL security considerations for LOAD DATA LOCAL](https://dev.mysql.com/doc/refman/8.0/en/load-data-local-security.html).
+- **Write failures** — The connector chooses the route before clearing a table and never retries a failed batch through another route. If you see `MYSQL_WRITE_PARTIAL`, inspect the destination and transaction before retrying. Earlier batches may have been written.
+- **Replacement** — Statements such as `SELECT … INTO` save the result first, then run `DELETE` and the inserts in one transaction, so a failure or cancellation keeps the previous rows (`MYSQL_REPLACE_FAILED`). `DELETE` runs the table's delete triggers and does not restart `AUTO_INCREMENT`; run `TRUNCATE TABLE` first if you need that. The login needs the `DELETE` privilege. Inside `BEGIN TRANSACTION`, `ROLLBACK` also brings the previous rows back. The connector refuses the replacement (`MYSQL_REPLACE_TRANSACTION`) when an earlier `CREATE TABLE` or similar statement already committed the transaction. A table whose storage engine has no transactions, such as MyISAM, is refused (`MYSQL_REPLACE_UNSAFE`), also for `MERGE`. Convert it to InnoDB, or use `TRUNCATE TABLE` and then `INSERT INTO`. See [Transactional writes](../files/transactional-writes.md).
+- **Deadlocks** — MySQL rolls back the whole transaction when it ends a deadlock. Later statements in the script's transaction then fail until `ROLLBACK`.
+- **`MERGE` behavior** — Engine-emulated. `MERGE` against a `MYSQL` target evaluates in bounded engine memory and rewrites the target through the replacement path. For large tables, load `#delta` into a staging table on the same MySQL connection and run native `INSERT INTO target ... SELECT ... FROM stage ON DUPLICATE KEY UPDATE ...` inside `EXECUTE mysql_db BEGIN ... END`.
+- **Transactions** — Full `ITransactionalDataSource` support. `BEGIN TRANSACTION` enlists parameterized appends, bulk appends, pushed-down DML, and `EXECUTE ... BEGIN ... END` on the same `MySqlTransaction` (note that MySQL `TRUNCATE TABLE` and other DDL, such as `CREATE TABLE` or `DROP TABLE` in an `EXECUTE` block, cause an implicit commit on the server, so `ROLLBACK` cannot undo what ran before them).
 - **`WHAT_IF` behavior** — Under `SET WHAT_IF ON`, `WriteBatches` and `TruncateAsync` are no-ops. Pushed-down DML and `EXECUTE` blocks log the compiled SQL without executing it.
 - **Idempotent-load pattern** — Load `#delta` into a staging table via `INSERT INTO mysql_db.stage_items SELECT * FROM #delta`, then run `INSERT ... ON DUPLICATE KEY UPDATE` inside `EXECUTE mysql_db BEGIN ... END` within a `BEGIN TRANSACTION ... COMMIT` block (using `DELETE FROM stage_items` rather than `TRUNCATE` if you need rollback across the whole unit).
 

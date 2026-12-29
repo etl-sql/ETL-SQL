@@ -5,6 +5,7 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Dialects;
+using ETL_SQL.Engine.Engines;
 
 namespace ETL_SQL.Engine.Services;
 /// <summary>
@@ -35,7 +36,7 @@ public class QueryCompiler(Evaluator evaluator)
     {
         if (!SystemVariableProvider.IsSystemVariable(name) && !_evaluator.ContainsVariable(name))
             throw EvaluationUtils.UnknownVariable(name);
-        return _evaluator.GetVariable(name);
+        return ProtectionBoundary.ForNative(_evaluator.GetVariable(name));
     }
 
     private string CompileExpressionInternal(Expression e, ISqlDialect dialect)
@@ -84,10 +85,7 @@ public class QueryCompiler(Evaluator evaluator)
             };
             return $"({CompileExpressionInternal(bin.Left, dialect)} {op} {CompileExpressionInternal(bin.Right, dialect)})";
         }
-        if (e is FunctionCallExpression f)
-        {
-            return dialect.RewriteFunctionCall(f.FunctionName, f.Arguments, arg => CompileExpressionInternal(arg, dialect));
-        }
+        if (e is FunctionCallExpression f) return CompileFunction(f, dialect);
         if (e is VariableExpression v)
         {
             var val = DeclaredVariable(v.Name);
@@ -111,6 +109,22 @@ public class QueryCompiler(Evaluator evaluator)
         return e?.ToSql() ?? "";
     }
 
+    // COMPAT_BREAK: 0.24 — DISTINCT, FILTER, WITHIN GROUP and OVER were left out, so the database returned other values (#533).
+    private string CompileFunction(FunctionCallExpression f, ISqlDialect dialect)
+    {
+        if (f.Window != null) throw CannotSend("OVER");
+        if (f.WithinGroupOrderBy is { Count: > 0 }) throw CannotSend("WITHIN GROUP");
+        if (f.Filter != null && !dialect.SupportsFilter) throw CannotSend("FILTER");
+
+        // Every database has DISTINCT for these. The engine runs its other aggregates. An unknown one is the database's own.
+        if (f.IsDistinct && AggregateEngine.IsAggregateFunction(f) && f.FunctionName.ToUpperInvariant() is not ("COUNT" or "SUM" or "AVG" or "MIN" or "MAX"))
+            throw CannotSend($"{f.FunctionName.ToUpperInvariant()} with DISTINCT");
+
+        var sql = dialect.RewriteFunctionCall(f.FunctionName, f.Arguments, argument =>
+            (f.IsDistinct && ReferenceEquals(argument, f.Arguments[0]) ? "DISTINCT " : "") + CompileExpressionInternal(argument, dialect));
+        return f.Filter == null ? sql : $"{sql} FILTER (WHERE {CompileExpressionInternal(f.Filter, dialect)})";
+    }
+
     /// <summary>
     /// Compiles a full SELECT or MERGE statement back into a provider-specific SQL string.
     /// </summary>
@@ -123,17 +137,51 @@ public class QueryCompiler(Evaluator evaluator)
         return new CompiledSql(sql, _currentParams);
     }
 
+    private static NotSupportedException CannotSend(string clause) =>
+        new($"{clause} cannot be sent to the database. The engine has to run it.");
+
+    /// <summary>
+    /// Refuses a query with a clause that this compiler does not write. Leaving the clause out would return other rows
+    /// without notice (#359). The pushdown check reads the refusal as "run it in the engine".
+    /// </summary>
+    private static void RequireSendable(SelectStatement sel)
+    {
+        if (sel.Columns.Any(ETL_SQL.Core.Quality.ColumnExpectProjection.HasRules)) throw CannotSend("EXPECT");
+        if (sel.QualifyClause != null) throw CannotSend("QUALIFY");
+        if (sel.WindowDefinitions is { Count: > 0 }) throw CannotSend("WINDOW");
+        if (sel.GroupingSet != null) throw CannotSend("GROUPING SETS, ROLLUP or CUBE");
+        if (sel.GroupByAll || sel.OrderByAll) throw CannotSend("GROUP BY ALL or ORDER BY ALL");
+        if (sel.Sample != null) throw CannotSend("SAMPLE");
+        if (sel.Joins?.Any(join => join.HasSharedColumns) == true) throw CannotSend("JOIN with USING or NATURAL");
+    }
+
+    /// <summary>TOP and LIMIT in the form that the dialect has: SQL Server takes TOP, the others LIMIT.</summary>
+    private static (Expression? Top, Expression? Limit) RowLimit(SelectStatement sel, ISqlDialect dialect)
+    {
+        var (top, limit) = (sel.TopCount, sel.LimitCount);
+        if (sel.WithTies && top == null && (sel.Offset != null || !dialect.SupportsTop)) throw CannotSend("FETCH ... WITH TIES");
+        if (dialect.SupportsTop)
+        {
+            if (sel.Offset == null && top == null) return (limit, null);
+            if (sel.Offset != null && (top != null || sel.OrderBy is not { Count: > 0 }) || top != null && limit != null)
+                throw CannotSend("This combination of TOP, LIMIT, OFFSET and ORDER BY");
+            return (top, limit);
+        }
+        if (top != null && (sel.IsTopPercent || sel.WithTies || limit != null)) throw CannotSend("TOP with PERCENT, WITH TIES or LIMIT");
+        limit ??= top;
+        if ((limit != null || sel.Offset != null) && !dialect.SupportsLimit) throw CannotSend("LIMIT or OFFSET");
+        return (null, limit);
+    }
+
     private string CompileQueryInternal(Statement s, ISqlDialect dialect)
     {
         if (s is SelectStatement sel)
         {
+            RequireSendable(sel);
+            var (top, limitCount) = RowLimit(sel, dialect);
             var selectParts = new List<string>();
-            if (sel.TopCount != null && dialect.SupportsTop)
-            {
-                selectParts.Add(dialect.FormatTop(CompileExpressionInternal(sel.TopCount, dialect), sel.IsTopPercent, sel.WithTies));
-            }
-
             if (sel.IsDistinct) selectParts.Add("DISTINCT");
+            if (top != null) selectParts.Add(dialect.FormatTop(CompileExpressionInternal(top, dialect), sel.IsTopPercent, sel.WithTies));
 
             var cols = (sel.Columns.Count == 1 && sel.Columns[0].Expression is IdentifierExpression id && id.Name == "*")
                 ? "*"
@@ -178,13 +226,22 @@ public class QueryCompiler(Evaluator evaluator)
             }
 
             string? offset = sel.Offset != null ? CompileExpressionInternal(sel.Offset, dialect) : null;
-            string? limit = sel.LimitCount != null ? CompileExpressionInternal(sel.LimitCount, dialect) : null;
+            string? limit = limitCount != null ? CompileExpressionInternal(limitCount, dialect) : null;
             sql += dialect.FormatOffsetLimit(offset, limit);
 
             return sql;
         }
         if (s is SetOperationStatement setOp)
         {
+            if (setOp.ByName) throw CannotSend("UNION BY NAME");
+            if (setOp.Operation is SetOpType.EXCEPT_ALL or SetOpType.INTERSECT_ALL) throw CannotSend("EXCEPT ALL or INTERSECT ALL");
+            // Without parentheses, which not every database allows here, these clauses and nested parts would apply to
+            // other rows than in the engine.
+            if (setOp.Tail != null || HasRowLimitOrOrder(setOp.Left) || HasRowLimitOrOrder(setOp.Right))
+                throw CannotSend("ORDER BY, LIMIT, OFFSET or TOP with a set operation");
+            if (setOp.Right is SetOperationStatement
+                || setOp.Left is SetOperationStatement inner && (setOp.Operation == SetOpType.INTERSECT) != (inner.Operation == SetOpType.INTERSECT))
+                throw CannotSend("This combination of set operations");
             string op = setOp.Operation switch
             {
                 SetOpType.UNION => "UNION",
@@ -202,9 +259,14 @@ public class QueryCompiler(Evaluator evaluator)
         return s.ToSql();
     }
 
+    private static bool HasRowLimitOrOrder(Statement query) =>
+        query is SelectStatement { OrderBy.Count: > 0 } or SelectStatement { TopCount: not null }
+            or SelectStatement { LimitCount: not null } or SelectStatement { Offset: not null };
+
     private string CompileTableReferenceInternal(TableReference t, ISqlDialect dialect)
     {
         if (t == null) return "";
+        if (t.TableOperators.Count > 0) throw CannotSend("PIVOT, UNPIVOT or MATCH_RECOGNIZE");
         string sql;
         if (t.Subquery != null)
         {
@@ -230,14 +292,16 @@ public class QueryCompiler(Evaluator evaluator)
     private string CompileMergeInternal(MergeStatement m, ISqlDialect dialect)
     {
         var targetTable = _evaluator.GetSqlTableName(m.TargetTable, dialect.Name);
-        var sql = $"MERGE INTO {targetTable}{dialect.FormatTableAlias("T")}";
+        // The conditions name the tables as the script does, by the alias or else by the table name.
+        string NameOf(TableReference table) =>
+            dialect.FormatTableAlias(_evaluator.GetSqlTableName(new TableReference(table.TableName.Split('.')[^1]), dialect.Name));
+        var sql = $"MERGE INTO {targetTable}{(m.TargetTable.Alias is { } alias ? dialect.FormatTableAlias(alias) : NameOf(m.TargetTable))}";
 
         sql += $" USING {CompileTableReferenceInternal(m.SourceTable, dialect)}";
 
-        // If the source table reference didn't have an alias, we explicitly add one for the ON clause (S and T are standard)
         if (m.SourceTable.Alias == null)
         {
-            sql += dialect.FormatTableAlias("S");
+            sql += string.IsNullOrEmpty(m.SourceTable.TableName) ? dialect.FormatTableAlias("S") : NameOf(m.SourceTable);
         }
 
         sql += $" ON {CompileExpressionInternal(m.OnCondition, dialect)}";

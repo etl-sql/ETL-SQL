@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
 
@@ -13,6 +14,9 @@ namespace ETL_SQL.Engine.Services;
 public class VariableScopeManager : IVariableContext
 {
     private readonly object _lock = new();
+
+    /// <summary>Says which variables hold a protected value although their own declaration does not say so.</summary>
+    internal Func<string, VariableMetadata, bool>? ProtectedByRun { get; set; }
     private IDictionary<string, object?> _variables = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
     private IDictionary<string, VariableMetadata> _variableMetadata = new Dictionary<string, VariableMetadata>(StringComparer.OrdinalIgnoreCase);
     private readonly Stack<IDictionary<string, object?>> _scopeStack = new();
@@ -74,15 +78,27 @@ public class VariableScopeManager : IVariableContext
         lock (_lock)
         {
             // Search from top of stack down (local shadowing)
+            using var metas = _metadataStack.GetEnumerator();
             foreach (var scope in _scopeStack)
             {
-                if (scope.TryGetValue(name, out var val)) return val;
+                metas.MoveNext();
+                if (scope.TryGetValue(name, out var val)) return AsRead(name, val, metas.Current);
             }
             // Fall back to global session variables
-            if (_variables.TryGetValue(name, out var gval)) return gval;
+            if (_variables.TryGetValue(name, out var gval)) return AsRead(name, gval, _variableMetadata);
             return null;
         }
     }
+
+    /// <summary>
+    /// A variable that is declared protected, or is an input nobody has classified yet, gives out a
+    /// protected value however it was stored. Any other variable gives out what it holds, which is still
+    /// protected when a protected value was assigned to it.
+    /// </summary>
+    private static object? AsRead(string name, object? value, IDictionary<string, VariableMetadata> metadata) =>
+        value is not null and not ProtectedValue && metadata.TryGetValue(name, out var meta) && meta.ShouldMaskDisplay
+            ? ProtectedValue.Protect(value)
+            : value;
 
     /// <summary>Finds metadata in the scope <see cref="GetVariable"/> reads from: innermost local scope first, then global.</summary>
     public bool TryGetVariableMetadata(string name,
@@ -133,10 +149,42 @@ public class VariableScopeManager : IVariableContext
     {
         lock (_lock)
         {
+            metadata ??= new VariableMetadata { IsDeclared = true };
             CurrentVariables[name] = value;
-            CurrentMetadata[name] = metadata ?? new VariableMetadata { IsDeclared = true };
+            CurrentMetadata[name] = !metadata.IsProtected && ProtectedByRun?.Invoke(name, metadata) == true ? AsProtected(metadata) : metadata;
         }
     }
+
+    /// <inheritdoc/>
+    public void MarkProtected(string name)
+    {
+        lock (_lock)
+        {
+            // Replace the entry rather than changing the object: a forked session shares its parent's
+            // metadata objects.
+            var scopes = _scopeStack.ToArray();
+            var metas = _metadataStack.ToArray();
+            for (int i = 0; i < scopes.Length; i++)
+            {
+                if (!scopes[i].ContainsKey(name)) continue;
+                metas[i][name] = AsProtected(metas[i].TryGetValue(name, out var local) ? local : null);
+                return;
+            }
+            if (_variables.ContainsKey(name))
+                _variableMetadata[name] = AsProtected(_variableMetadata.TryGetValue(name, out var global) ? global : null);
+        }
+    }
+
+    private static VariableMetadata AsProtected(VariableMetadata? m) => new()
+    {
+        IsSensitive = true,
+        IsSecret = m?.IsSecret ?? false,
+        IsInput = m?.IsInput ?? false,
+        IsOutput = m?.IsOutput ?? false,
+        IsRequired = m?.IsRequired ?? false,
+        IsDeclared = m?.IsDeclared ?? true,
+        DataType = m?.DataType
+    };
 
     /// <summary>Filters and returns variables from the current scope that match a predicate based on their metadata.</summary>
     public IDictionary<string, (object? Value, VariableMetadata Metadata)> GetVariablesWithMetadata(Func<VariableMetadata, bool>? predicate = null)
@@ -153,7 +201,7 @@ public class VariableScopeManager : IVariableContext
                 {
                     if (currentVars.TryGetValue(kvp.Key, out var val))
                     {
-                        results[kvp.Key] = (val, kvp.Value);
+                        results[kvp.Key] = (AsRead(kvp.Key, val, currentMeta), kvp.Value);
                     }
                 }
             }
@@ -248,8 +296,17 @@ public class VariableScopeManager : IVariableContext
     {
         lock (_lock)
         {
-            return (new Dictionary<string, object?>(_variables, StringComparer.OrdinalIgnoreCase),
-                    new Dictionary<string, VariableMetadata>(_variableMetadata, StringComparer.OrdinalIgnoreCase));
+            var values = new Dictionary<string, object?>(_variables, StringComparer.OrdinalIgnoreCase);
+            var metadata = new Dictionary<string, VariableMetadata>(_variableMetadata, StringComparer.OrdinalIgnoreCase);
+            // The caller seals the values whose metadata is protected. A variable that merely holds a
+            // protected value is saved the same way, so it comes back protected.
+            foreach (var (name, value) in _variables)
+            {
+                if (value is not ProtectedValue) continue;
+                values[name] = ProtectedValue.Reveal(value, RevealCapability.SealedPersistence);
+                metadata[name] = AsProtected(metadata.GetValueOrDefault(name));
+            }
+            return (values, metadata);
         }
     }
 
@@ -265,16 +322,21 @@ public class VariableScopeManager : IVariableContext
         }
     }
 
-    /// <summary>Purges values of variables flagged as SECRET to reclaim security-sensitive memory.</summary>
+    /// <summary>
+    /// Clears the values of protected variables (ENCRYPTED and its aliases SECRET and SENSITIVE,
+    /// or the PASSWORD modifier), and of inputs no script declared, when the session ends.
+    /// </summary>
     public void PurgeSecretVariables()
     {
         lock (_lock)
         {
             // Purge globals
             var globalSecretKeys = _variableMetadata
-                .Where(kv => kv.Value.IsSecret)
+                .Where(kv => kv.Value.ShouldMaskDisplay)
                 .Select(kv => kv.Key)
                 .ToList();
+
+            globalSecretKeys.AddRange(_variables.Where(kv => kv.Value is ProtectedValue).Select(kv => kv.Key).ToList());
 
             foreach (var key in globalSecretKeys)
             {
@@ -289,7 +351,8 @@ public class VariableScopeManager : IVariableContext
             {
                 var scope = scopeList[i];
                 var meta = metaList[i];
-                var localSecrets = meta.Where(kv => kv.Value.IsSecret).Select(kv => kv.Key).ToList();
+                var localSecrets = meta.Where(kv => kv.Value.ShouldMaskDisplay).Select(kv => kv.Key).ToList();
+                localSecrets.AddRange(scope.Where(kv => kv.Value is ProtectedValue).Select(kv => kv.Key).ToList());
                 foreach (var key in localSecrets)
                 {
                     scope[key] = null;

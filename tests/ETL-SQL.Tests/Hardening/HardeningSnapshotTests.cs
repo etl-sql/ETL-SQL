@@ -103,7 +103,8 @@ namespace ETL_SQL.Tests.Hardening
 
             // Verify original exists
             var loaded = await store.LoadAsync(snapshotPath);
-            Assert.Equal("Original", loaded.Source);
+            Assert.NotNull(loaded);
+            Assert.Equal("Original", loaded!.Source);
 
             // Simulate a crashed write by leaving a corrupt file at the old fixed .tmp path.
             // Each SaveAsync now uses a unique GUID-based temp path, so the corrupt file
@@ -113,14 +114,16 @@ namespace ETL_SQL.Tests.Hardening
 
             // Load should still return Original because the corrupt tmp file isn't the real file
             loaded = await store.LoadAsync(snapshotPath);
-            Assert.Equal("Original", loaded.Source);
+            Assert.NotNull(loaded);
+            Assert.Equal("Original", loaded!.Source);
 
             // A new save succeeds and leaves the original intact until the atomic move.
             var newManifest = new ReportManifest { Source = "New", BuiltAt = DateTime.UtcNow };
             await store.SaveAsync(newManifest, snapshotPath);
 
             loaded = await store.LoadAsync(snapshotPath);
-            Assert.Equal("New", loaded.Source);
+            Assert.NotNull(loaded);
+            Assert.Equal("New", loaded!.Source);
 
             // The corrupt file from the simulated crash is NOT cleaned by SaveAsync (it uses a
             // unique temp path now). CleanupOrphanedSnapshots handles leftover temp files.

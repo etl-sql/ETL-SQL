@@ -1,4 +1,5 @@
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Services;
@@ -25,7 +26,7 @@ internal static class TempTableStorageRouter
 
         try
         {
-            await rowStore.WriteBatches(columnar.ReadBatches(context.EffectiveBatchSize));
+            await MutationGuard.WriteBatches(rowStore, columnar.ReadBatches(context.EffectiveBatchSize));
             if (!context.Connections.TryGetValue(connectionName, out var current) || !ReferenceEquals(current, source))
                 throw new ExecutionException($"Temporary table {connectionName} changed while its storage was being downgraded.");
         }

@@ -1060,4 +1060,99 @@ public class OrchestratorController(
         await audit.LogAsync(CurrentUserId, "OrchestratorServiceStopRequested", "OrchestratorService", "orchestrator", null);
         return Ok(new { Message = "Stop signal sent. Service will restart if managed by OS supervisor." });
     }
+
+    // ── Default-off durable dispatch operator routes ──────────────────────────
+
+    [HttpGet("dispatch/health")]
+    public Task<IActionResult> GetDispatchHealth(CancellationToken ct = default) =>
+        RelayAsync(() => proxy.GetDispatchHealthAsync(ct));
+
+    [HttpGet("dispatch/holds")]
+    public Task<IActionResult> ListDispatchHolds(
+        [FromQuery] string? jobId = null, [FromQuery] string? reason = null, [FromQuery] int? limit = null,
+        CancellationToken ct = default) =>
+        RelayAsync(() => proxy.ListDispatchHoldsAsync(jobId, reason, limit, ct));
+
+    [HttpGet("dispatch/holds/{holdId}")]
+    public Task<IActionResult> GetDispatchHold(string holdId, CancellationToken ct = default) =>
+        RelayAsync(() => proxy.GetDispatchHoldAsync(holdId, ct));
+
+    [HttpPost("dispatch/holds/{holdId}/settle")]
+    [Authorize(Roles = "Admin")]
+    public Task<IActionResult> SettleDispatchHold(
+        string holdId, [FromBody] PortalDispatchHoldSettleRequest req, CancellationToken ct = default) =>
+        RelayAsync(
+            () => proxy.SettleDispatchHoldAsync(holdId, req, ct),
+            () => audit.LogAsync(CurrentUserId, "DispatchHoldSettled", "DispatchHold", holdId, $"Disposition={req.Disposition};Op={req.OperationId}"));
+
+    [HttpPost("dispatch/holds/{holdId}/attest")]
+    [Authorize(Roles = "Admin")]
+    public Task<IActionResult> AttestDispatchHold(
+        string holdId, [FromBody] PortalDispatchHoldAttestRequest req, CancellationToken ct = default) =>
+        RelayAsync(
+            () => proxy.AttestDispatchHoldAsync(holdId, req, ct),
+            () => audit.LogAsync(CurrentUserId, "DispatchHoldAttested", "DispatchHold", holdId, $"Producer={req.ProducerId};Part={req.Part};Op={req.OperationId}"));
+
+    [HttpPost("dispatch/holds/release")]
+    [Authorize(Roles = "Admin")]
+    public Task<IActionResult> ReleaseDispatchHolds(
+        [FromBody] PortalDispatchHoldReleaseRequest req, CancellationToken ct = default) =>
+        RelayAsync(
+            () => proxy.ReleaseDispatchHoldsAsync(req, ct),
+            () => audit.LogAsync(CurrentUserId, "DispatchHoldsReleased", "Job", req.JobId, $"Count={req.HoldIds.Length};Op={req.OperationId}"));
+
+    [HttpGet("dispatch/deliveries/held")]
+    public Task<IActionResult> ListHeldDispatchDeliveries(
+        [FromQuery] string? consumerId = null, [FromQuery] int? limit = null, CancellationToken ct = default) =>
+        RelayAsync(() => proxy.ListHeldDispatchDeliveriesAsync(consumerId, limit, ct));
+
+    [HttpPost("dispatch/deliveries/held/settle")]
+    [Authorize(Roles = "Admin")]
+    public Task<IActionResult> SettleHeldDispatchDelivery(
+        [FromBody] PortalDispatchHeldDeliverySettleRequest req, CancellationToken ct = default) =>
+        RelayAsync(
+            () => proxy.SettleHeldDispatchDeliveryAsync(req, ct),
+            () => audit.LogAsync(CurrentUserId, "DispatchDeliverySettled", "CompletionDelivery", req.CompletionId, $"Consumer={req.ConsumerId};Resolution={req.Resolution};Op={req.OperationId}"));
+
+    [HttpPost("dispatch/deliveries/held/attest-sender-lost")]
+    [Authorize(Roles = "Admin")]
+    public Task<IActionResult> AttestDispatchDeliverySenderLost(
+        [FromBody] PortalDispatchHeldDeliveryAttestSenderLostRequest req, CancellationToken ct = default) =>
+        RelayAsync(
+            () => proxy.AttestDispatchDeliverySenderLostAsync(req, ct),
+            () => audit.LogAsync(CurrentUserId, "DispatchDeliverySenderLostAttested", "CompletionDelivery", req.CompletionId, $"Consumer={req.ConsumerId};Op={req.OperationId}"));
+
+    [HttpGet("dispatch/admin/liveness")]
+    [Authorize(Roles = "Admin")]
+    public Task<IActionResult> ListDispatchLiveness(CancellationToken ct = default) =>
+        RelayAsync(() => proxy.ListDispatchLivenessAsync(ct));
+
+    [HttpPost("dispatch/admin/liveness/clear")]
+    [Authorize(Roles = "Admin")]
+    public Task<IActionResult> ClearDispatchLiveness(
+        [FromBody] PortalDispatchLivenessClearRequest req, CancellationToken ct = default) =>
+        RelayAsync(
+            () => proxy.ClearDispatchLivenessAsync(req, ct),
+            () => audit.LogAsync(CurrentUserId, "DispatchLivenessCleared", "WorkerLiveness", req.AttemptIdOrFileName, $"Op={req.OperationId}"));
+
+    [HttpGet("dispatch/admin/recovery")]
+    [Authorize(Roles = "Admin")]
+    public Task<IActionResult> GetDispatchRecovery(CancellationToken ct = default) =>
+        RelayAsync(() => proxy.GetDispatchRecoveryAsync(ct));
+
+    [HttpPost("dispatch/admin/quarantine/release")]
+    [Authorize(Roles = "Admin")]
+    public Task<IActionResult> ReleaseDispatchQuarantine(
+        [FromBody] PortalDispatchQuarantineReleaseRequest req, CancellationToken ct = default) =>
+        RelayAsync(
+            () => proxy.ReleaseDispatchQuarantineAsync(req, ct),
+            () => audit.LogAsync(CurrentUserId, "DispatchQuarantineReleased", req.ScopeKind, req.ScopeId, $"Reason={req.Reason}"));
 }
+
+public sealed record PortalDispatchHoldSettleRequest(string Disposition, string Reason, string OperationId);
+public sealed record PortalDispatchHoldAttestRequest(string ProducerId, string Part, string Reason, string Acknowledgement, string OperationId);
+public sealed record PortalDispatchHoldReleaseRequest(string JobId, string[] HoldIds, string Reason, string OperationId);
+public sealed record PortalDispatchHeldDeliverySettleRequest(string ConsumerId, string CompletionId, string Resolution, string Reason, string OperationId);
+public sealed record PortalDispatchHeldDeliveryAttestSenderLostRequest(string ConsumerId, string CompletionId, string Reason, string OperationId);
+public sealed record PortalDispatchLivenessClearRequest(string AttemptIdOrFileName, string Reason, string OperationId);
+public sealed record PortalDispatchQuarantineReleaseRequest(string ScopeKind, string ScopeId, string Reason);

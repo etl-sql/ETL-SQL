@@ -357,7 +357,7 @@ public class StatementParser
             return new NoOpStatement();
         }
 
-        throw new SyntaxException($"Unexpected token type {_parser.Current.Type} ('{_parser.Current.Value}') at start of statement", _parser.Current.Line, _parser.Current.Column);
+        throw _parser.Unexpected($"Unexpected token type {_parser.Current.Type} ('{_parser.Current.Value}') at start of statement");
     }
 
     private Statement ParseSetDispatch()
@@ -713,7 +713,7 @@ public class StatementParser
         var previous = TokenType.BEGIN;
         while (depth > 0 && _parser.Current.Type != TokenType.EOF)
         {
-            depth += Parser.RawBlockDepthDelta(previous, _parser.Current.Type);
+            depth += Parser.RawBlockDepthDelta(previous, _parser.Current, _parser.Peek);
             if (depth == 0) break;
             previous = _parser.Current.Type;
 
@@ -843,17 +843,5 @@ public class StatementParser
         }
 
         return PortalParser.ParseRevoke(t);
-    }
-
-    private static bool IsContextualKeyword(TokenType type)
-    {
-        if (type <= TokenType.DECLARE || type == TokenType.BEGIN || type == TokenType.END ||
-            type == TokenType.COMMIT || type == TokenType.ROLLBACK || type == TokenType.TRANSACTION ||
-            type == TokenType.IF || type == TokenType.WHILE || type == TokenType.TRY || type == TokenType.CATCH)
-            return false;
-
-        if (type >= TokenType.VISUAL && type <= TokenType.ICON_SET) return true;
-
-        return type < TokenType.STAR;
     }
 }

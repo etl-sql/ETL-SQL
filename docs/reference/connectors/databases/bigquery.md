@@ -50,7 +50,7 @@ QUALIFY ROW_NUMBER() OVER (PARTITION BY region ORDER BY total DESC) = 1
 LIMIT  100;
 
 -- Three-part table name (project.dataset.table)
-SELECT * FROM bq.`myproject.staging.raw_events` LIMIT 1000;
+SELECT * FROM bq.myproject.staging.raw_events LIMIT 1000;
 
 -- Stage rows in an engine temp table
 SELECT * INTO #events FROM bq.events WHERE event_date >= '2024-01-01';
@@ -60,7 +60,7 @@ SELECT * INTO #events FROM bq.events WHERE event_date >= '2024-01-01';
 
 | Feature | Notes |
 | :--- | :--- |
-| Identifiers | Backtick-quoted: `` `project.dataset.table` `` |
+| Identifiers | Backtick-quoted in a native block (`EXECUTE bq BEGIN ... END`): `` `project.dataset.table` ``. In ETL-SQL, write `[name]` or `"name"`. |
 | `QUALIFY` | Filter on window functions without a sub-query |
 | `SAFE_CAST` | Type cast returning `NULL` on failure (instead of error) |
 | `COUNTIF(cond)` | Conditional aggregate — equivalent to `COUNT(CASE WHEN cond THEN 1 END)` |
@@ -75,8 +75,9 @@ and `CURRENT_DATETIME()` respectively.
 
 ## Write Path & Transactions
 
-- **Bulk / write path** — Cross-source `INSERT INTO` and `COPY INTO` use BigQuery streaming inserts (`BigQueryClient.InsertRowsAsync`), assigning a per-row `insertId` (`{batchId}-{ordinal}`) for best-effort deduplication and serializing engine `decimal` values as invariant numeric strings. SDK transport retries are disabled (`NumTries = 1`) so an ambiguous response fails rather than replaying partial writes. Same-connection `INSERT INTO ... SELECT` pushes down as Standard SQL. `COPY INTO ... APPEND=FALSE` runs `TRUNCATE TABLE` first.
-- **`MERGE` behavior** — Engine-emulated. `MERGE` against a `BIGQUERY` target evaluates in bounded engine memory and rewrites the target via `TRUNCATE TABLE` + streaming inserts. For large tables, load `#delta` into a BigQuery staging table and run BigQuery's native `MERGE` inside `EXECUTE bq BEGIN ... END`.
+- **Bulk / write path** — Cross-source `INSERT INTO` uses BigQuery streaming inserts (`BigQueryClient.InsertRowsAsync`), assigning a per-row `insertId` (`{batchId}-{ordinal}`) for best-effort deduplication and serializing engine `decimal` values as invariant numeric strings. SDK transport retries are disabled (`NumTries = 1`) so an ambiguous response fails rather than replaying partial writes. Same-connection `INSERT INTO ... SELECT` pushes down as Standard SQL. When the engine replaces a table's contents instead of appending, it runs `TRUNCATE TABLE` first. ETL-SQL has no `COPY INTO` statement: to reload a table, run `TRUNCATE TABLE` and then `INSERT INTO`.
+- **`MERGE` behavior** — Refused with `REPLACE_UNSAFE`: the engine would have to empty the table and write every row back. Load `#delta` into a BigQuery staging table and run BigQuery's native `MERGE` inside `EXECUTE bq BEGIN ... END`.
+- **Replacement** — `SELECT … INTO` a BigQuery table and the other statements that replace a table are refused with `REPLACE_UNSAFE`, because a failure could lose the old rows. Use `TRUNCATE TABLE` and then `INSERT INTO` if the table may be empty after a failure. See [Transactional writes](../files/transactional-writes.md).
 - **Transactions** — **Not supported** (`BigQueryDataSource` does not implement `ITransactionalDataSource`). Every DML statement is auto-committed; `BEGIN TRANSACTION` / `COMMIT` / `ROLLBACK` has no effect on BigQuery.
 - **`WHAT_IF` behavior** — Under `SET WHAT_IF ON`, `WriteBatches` and `TruncateAsync` return without calling BigQuery. Pushed-down DML and `EXECUTE` blocks log the compiled SQL without executing it.
 - **Idempotent-load pattern** — Write `#delta` into a dated or run-scoped staging table (or truncate and reload a dedicated staging table), reconcile on error if a streaming insert fails, then run an atomic native BigQuery `MERGE` (or partition replace) inside `EXECUTE bq BEGIN ... END`.

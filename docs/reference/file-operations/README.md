@@ -13,7 +13,7 @@
 | [SSH_KEY_PAIR](create-ssh-key-pair.md) | Generates an RSA or ECDSA SSH key pair and writes the private and public key files to the specified path. |
 | [DIRECTORY Operations](directory.md) | File-system directory management commands. These operate on the local or UNC file system without requiring a CREATE CONNECTION. |
 | [DOCKER Operations](docker.md) | Start, stop, pause, resume, and close Docker containers. Use these to spin up sidecar services for a script run and tear them down when done. |
-| [ENCRYPT / DECRYPT FILE](encrypt-file.md) | Encrypts or decrypts a local file with a password, an SSH RSA key or a PGP key, or every file in a directory tree with a password. |
+| [ENCRYPT / DECRYPT FILE](encrypt-file.md) | Encrypts or decrypts a local file with a password or a PGP key, as standard OpenPGP, or every file in a directory tree with a password. |
 | [SIGN FILE / VERIFY FILE SIGNATURE](sign-file.md) | Creates or verifies a detached OpenPGP signature (`.sig`) for a local file without encrypting it. |
 | [FILE Operations](file.md) | File-level management commands for copying, moving, renaming, deleting, compressing, encrypting, and decrypting individual files. |
 | [MERGE FILES](merge-files.md) | Concatenates multiple files (supports wildcards or array inputs) into a single destination file. |

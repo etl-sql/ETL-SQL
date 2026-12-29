@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Formatting;
 
 namespace ETL_SQL.Engine.Services;
 /// <summary>
@@ -12,6 +13,9 @@ namespace ETL_SQL.Engine.Services;
 public class ExecutionMetricsReporter(IExecutionContext context)
 {
     private readonly IExecutionContext _context = context;
+
+    private bool IsProtectedVariable(string name) =>
+        _context.VarContext.TryGetVariableMetadata(name, out var meta) && meta.IsProtected;
 
     private long _lastMemoryUsage;
     private long _lastSpilledBytes;
@@ -54,7 +58,7 @@ public class ExecutionMetricsReporter(IExecutionContext context)
         _lastSubqMisses = _context.Telemetry.SubqueryCacheMisses;
         _lastSubqSpilledBytes = _context.Telemetry.SubquerySpilledBytes;
         _lastPartitionsCount = _context.Telemetry.PartitionsCount;
-        _startRows = _context.Telemetry.RowsProcessed;
+        _startRows = _context.Telemetry.RowsProcessed - _context.Telemetry.RowsSkipped;
         _lastQueueWaitMs = _context.Telemetry.QueueWaitMs;
         _lastLockWaitMs = _context.Telemetry.LockWaitMs;
         _lastDqValidationTicks = _context.Telemetry.DataQualityValidationTicks;
@@ -90,14 +94,16 @@ public class ExecutionMetricsReporter(IExecutionContext context)
         if (!_context.Telemetry.IsProfiling) return;
 
         var currentMemory = GC.GetTotalMemory(false);
-        var rowsProcessed = _context.Telemetry.RowsProcessed - _startRows;
+        var rowsProcessed = _context.Telemetry.RowsProcessed - _context.Telemetry.RowsSkipped - _startRows;
 
         // Note: We still update the context's LastStatementRowsProcessed so @@ROWCOUNT works
         _context.Telemetry.LastStatementRowsProcessed = rowsProcessed;
 
         _context.Telemetry.ProfileMetrics.Add(new ExecutionMetrics
         {
-            Sql = s.ToSql(),
+            // Protected DECLARE, SET and USE PASSWORD values never reach SHOW PROFILE, eng.profile,
+            // the --json/--perf packets or the REPL/TUI performance views.
+            Sql = StatementDiagnosticFormatter.Format(s, IsProtectedVariable),
             DurationMs = ms,
             MemoryDeltaBytes = currentMemory - _lastMemoryUsage,
             RowsProcessed = rowsProcessed,

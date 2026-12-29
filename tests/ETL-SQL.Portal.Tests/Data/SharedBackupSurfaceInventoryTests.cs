@@ -49,7 +49,7 @@ public class SharedBackupSurfaceInventoryTests
         var tables = new[] {
             "throttle_slots", "sandbox_admissions", "sandbox_admission_pools", "sandbox_admission_tenant_capacity",
             "tenant_metering_ledger", "jobs", "schedules", "notifications", "job_schedules", "job_notifications",
-            "orchestrator_object_acls", "job_history", "job_column_metrics", "job_data_quality_failures", "job_statement_metrics",
+            "orchestrator_object_acls", "job_history", "job_column_metrics", "job_data_quality_failures", "job_statement_metrics", "job_target_write_metrics",
             "tenant_usage_records", "shared_tenant_control_planes", "shared_tenant_lifecycle_operations",
             "shared_tenant_lifecycle_fenced_jobs", "tenant_portability_cutovers", "tenant_portability_fenced_jobs",
             "bundle_versions", "bundle_files", "bundle_dependencies",
@@ -128,6 +128,53 @@ public class SharedBackupSurfaceInventoryTests
         foreach (var surface in nonRestorable)
         {
             Assert.Equal(SurfaceRestoreDisposition.Exclude, surface.RestoreDisposition);
+        }
+    }
+
+    [Fact]
+    public void TheMeteringLedgerIsHostOwned()
+    {
+        // SA06 §4: metering records the work this host ran. It is never backed up or restored into
+        // another host, where it could be billed again, and deleting the tenant keeps it.
+        var ledger = SharedBackupSurfaceInventory.Surfaces.Single(s => s.PhysicalName == "tenant_metering_ledger");
+
+        Assert.Equal(SurfaceBackupDisposition.Excluded, ledger.BackupDisposition);
+        Assert.Equal(SurfaceRestoreDisposition.Exclude, ledger.RestoreDisposition);
+        Assert.Equal(SurfaceDeletionDisposition.Retain, ledger.DeletionDisposition);
+    }
+
+    [Fact]
+    public async Task DeletingASharedTenantKeepsItsMeteringLedger()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"etlsql-ledger-retain-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new SQLiteJobHistoryStore(path);
+            await store.InitializeAsync();
+            var tenant = ETL_SQL.Core.Multitenancy.TenantContext.FromVerifiedCredential("tenant-retained");
+            var ledger = new RelationalTenantMeteringLedger(new SqliteOrchestratorDialect($"Data Source={path}"));
+            await ledger.AppendAsync(tenant, new ETL_SQL.Core.Multitenancy.TenantMeteringEvent
+            {
+                SourceEventId = "attempt-1",
+                Source = ETL_SQL.Core.Multitenancy.TenantMeteringSource.Scheduler,
+                WorkloadClass = ETL_SQL.Core.Multitenancy.TenantWorkloadClass.Script,
+                ConnectorClass = ETL_SQL.Core.Multitenancy.TenantConnectorClass.None,
+                Status = ETL_SQL.Core.Multitenancy.TenantMeteringStatus.Succeeded,
+                RecordedAtUtc = DateTimeOffset.UtcNow,
+            });
+            foreach (var (kind, operation) in new[] { (SharedTenantLifecycleKind.Provision, "provision"), (SharedTenantLifecycleKind.Delete, "delete") })
+                await store.ApplySharedTenantLifecycleAsync(tenant, new SharedTenantLifecycleCommand(
+                    operation, kind, "operator", $"authorization-{operation}", "v0.24.0", 1, 128, 1, DateTimeOffset.UtcNow));
+
+            Assert.Equal("Deleted", (await store.GetSharedTenantStateAsync(tenant))!.State);
+            Assert.Single(await ledger.ListAsync(tenant));
+        }
+        finally
+        {
+            // Pools are cleared first, so nothing holds the files; a failed delete is a real leak.
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+                if (File.Exists(path + suffix)) File.Delete(path + suffix);
         }
     }
 
@@ -224,6 +271,36 @@ public class SharedBackupSurfaceInventoryTests
                 problems.Add(
                     $"{surface.SurfaceId}: declares root '{surface.AuthoritativeRoot}' on '{surface.PhysicalName}', " +
                     $"which has columns [{string.Join(", ", columns.OrderBy(c => c))}].");
+        }
+
+        Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+    }
+
+    [Fact]
+    public void EveryDeclaredPortalSurfaceExistsWithItsAuthoritativeRoot()
+    {
+        using var db = new PortalDbContext(new DbContextOptionsBuilder<PortalDbContext>()
+            .UseSqlite("Data Source=:memory:").Options);
+        var schema = db.Model.GetEntityTypes()
+            .Where(t => t.GetTableName() is not null)
+            .GroupBy(t => t.GetTableName()!)
+            .ToDictionary(g => g.Key, g => g
+                .SelectMany(t => t.GetProperties().Select(p => p.GetColumnName(
+                    Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(g.Key, t.GetSchema()))))
+                .Where(c => c is not null).Select(c => c!).ToHashSet(StringComparer.Ordinal));
+        var problems = new List<string>();
+
+        foreach (var surface in SharedBackupSurfaceInventory.Surfaces.Where(s => s.Host == SurfaceHost.Portal
+                     && s.PartitionMode is SurfacePartitionMode.DirectTenantColumn or SurfacePartitionMode.TenantRootJoin
+                         or SurfacePartitionMode.Tombstone))
+        {
+            if (!schema.TryGetValue(surface.PhysicalName, out var columns))
+                problems.Add($"{surface.SurfaceId}: declares table '{surface.PhysicalName}', which the Portal model does not map.");
+            else if (!columns.Contains(surface.AuthoritativeRoot))
+                problems.Add($"{surface.SurfaceId}: declares root '{surface.AuthoritativeRoot}' on '{surface.PhysicalName}', " +
+                    $"which has columns [{string.Join(", ", columns.Order(StringComparer.Ordinal))}].");
+            else if (surface.PartitionMode == SurfacePartitionMode.DirectTenantColumn && surface.AuthoritativeRoot != "tenant_id")
+                problems.Add($"{surface.SurfaceId}: DirectTenantColumn must partition on tenant_id, not '{surface.AuthoritativeRoot}'.");
         }
 
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));

@@ -33,14 +33,14 @@ EXPECT SCHEMA #orders FROM 'testdata/Specs/customer_spec.json' ON DRIFT WARN;
 
 ## Notes
 - Column matching is by name. Column order in the actual table does not matter.
-- `NOT NULL` is enforced when specified: the check fails if the column is nullable in the actual schema.
+- `NOT NULL` checks the rows: the check fails if a row has NULL in that column. A column that allows NULL but has none passes. The check reads the table, or the whole source for a connection.
 - Extra columns present in the actual table are allowed. The check is additive, not exhaustive.
 - When the check fails, the error message names each missing column and each type mismatch.
 - When `ON DRIFT WARN` is specified, drift issues are logged as warnings instead of halting execution with an error.
 - The JSON specification file must contain a top-level `"schema"` array of objects:
   - **column_name** - string, required. Name of the column.
   - **type_family** - string, required. Expected data type family, such as `VARCHAR`, `INT`, or `DECIMAL`.
-  - **nullable** - boolean, optional. Set to `true` to allow null values, or `false` (default) to enforce NOT NULL.
+  - **nullable** - boolean, optional. Set to `true` to allow null values, or `false` (default) to check for `NOT NULL`.
   - **max_length** - number, optional. Maximum character length for string fields.
   - **precision** - number, optional. Precision for numeric fields.
   - **scale** - number, optional. Scale for numeric fields.

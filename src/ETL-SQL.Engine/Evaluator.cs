@@ -14,6 +14,8 @@ using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution;
+using ETL_SQL.Core.Execution.Effects;
+using ETL_SQL.Core.Formatting;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Core.Spill;
@@ -27,14 +29,14 @@ using Microsoft.Extensions.DependencyInjection;
 namespace ETL_SQL.Engine;
 // Using ExecutionException from ETL_SQL.Core.Common.Exceptions
 
-public class BreakException : Exception { }
-public class ContinueException : Exception { }
-public class GotoException(string labelName) : Exception
+public class BreakException : Exception, ETL_SQL.Core.Data.IControlFlowSignal { }
+public class ContinueException : Exception, ETL_SQL.Core.Data.IControlFlowSignal { }
+public class GotoException(string labelName) : Exception, ETL_SQL.Core.Data.IControlFlowSignal
 {
     public string LabelName { get; } = labelName;
 }
 
-public class ReturnException : Exception
+public class ReturnException : Exception, ETL_SQL.Core.Data.IControlFlowSignal
 {
     public object? Value { get; }
     public ReturnException(object? value) { Value = value; }
@@ -71,7 +73,6 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     /// evaluator with an isolated budget instead of mutating <see cref="MemoryGrantArbiter.Shared"/>.
     /// </summary>
     public IMemoryGrantArbiter MemoryArbiter { get; set; } = MemoryGrantArbiter.Shared;
-    private readonly IEnumerable<IStatementHandler> _handlers;
     private readonly IServiceProvider _serviceProvider = null!;
     private readonly Core.Functions.IFunctionRegistry _functionRegistry;
     private readonly ILineageTracker? _lineageTracker;
@@ -99,6 +100,10 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     public IDictionary<string, IDataSource> LocalSources => _localSources;
     public IDictionary<string, IDataSource> ReplaySourceOverrides => _replaySourceOverrides;
     public Dictionary<string, string> PendingJobStateUpdates => _pendingJobStateUpdates;
+    public HashSet<string> WatermarkKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _watermarksBeforeTransaction = [];
+    /// <summary>In a fork: the unsaved job state it started with. What differs from it at the end is the branch's own.</summary>
+    private Dictionary<string, string> _jobStateAtFork = [];
     public Dictionary<string, string> SessionJobState => _sessionJobState;
 
     private readonly VariableScopeManager _variableScopeManager;
@@ -106,7 +111,6 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     private readonly QueryCompiler _queryCompiler;
     private readonly ExecutionMetricsReporter _metricsReporter;
     private readonly DataSourceManager _dataSourceManager;
-    private readonly SchemaManager _schemaManager;
     private readonly ExpressionEvaluator _expressionEvaluator;
     private readonly ProcedureExecutor _procedureExecutor;
     private readonly DataConstraintValidator _constraintValidator;
@@ -140,6 +144,11 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
     /// <summary>Current transaction nesting level.</summary>
     public int TranCount => _transactionManager.TranCount;
+    internal object? ActiveInMemoryTransactionToken => _transactionManager.ActiveInMemoryTransactionToken;
+    internal object? EffectiveInMemoryTransactionToken =>
+        _transactionManager.ActiveInMemoryTransactionToken
+        ?? _forkParent?.EffectiveInMemoryTransactionToken;
+    public Task EnlistInTransaction(IDataSource source) => _transactionManager.EnlistDataSource(source, CancellationToken);
 
     private readonly EvaluatorOptions _options;
     public EvaluatorOptions Options => _options;
@@ -157,10 +166,20 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         set => _options.MaxRecursiveDepth = value;
     }
     public int CurrentRecursiveDepth { get; set; } = 0;
+
+    // #257: how many Evaluate calls are running; only the outermost ends a run and its transactions.
+    private int _evaluateNesting;
+
+    private static bool MarkFaulted(ref bool faulted)
+    {
+        faulted = true;
+        return false;
+    }
     public string? LastIndexUsedName { get; set; }
 
     public bool AllowUnknownFileTypes { get => _options.AllowUnknownFileTypes; set => _options.AllowUnknownFileTypes = value; }
     public bool AllowLargeFileOperationCount { get => _options.AllowLargeFileOperationCount; set => _options.AllowLargeFileOperationCount = value; }
+    public int? DirectoryDepthLimit { get; set; }
     public bool AllowDeepRecursion { get => _options.AllowDeepRecursion; set => _options.AllowDeepRecursion = value; }
     public bool AllowLargeStringResults { get => _options.AllowLargeStringResults; set => _options.AllowLargeStringResults = value; }
     public HashSet<string> AllowedFileTypeOverrides => _options.AllowedFileTypeOverrides;
@@ -181,8 +200,15 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         set { _options.RegexMatchTimeoutMs = value; _securityService.RegexMatchTimeout = TimeSpan.FromMilliseconds(value); }
     }
     public string? CurrentScriptPath { get; set; }
+    private string? _startedScriptPath;
+    public string? JobStateScriptPath => _startedScriptPath ?? CurrentScriptPath;
     /// <summary>When true (default), file-backed scripts are sealed via <see cref="SecurityService.SecureScriptForSave"/> on first run.</summary>
     public bool SealScriptOnFirstRun { get; set; } = true;
+    /// <summary>
+    /// When false (server, report, and unattended hosts), first-run sealing never falls back to an
+    /// interactive console prompt even if stdin is not redirected.
+    /// </summary>
+    public bool AllowInteractivePasswordPrompt { get; set; } = true;
     public string? CurrentSectionLabel { get; set; }
     public string WorkingDirectory { get; set; } = Directory.GetCurrentDirectory();
     public int MaxFileOperations
@@ -240,6 +266,30 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     public DayOfWeek WeekStartDay { get => _options.WeekStartDay; set => _options.WeekStartDay = value; }
     /// <summary>How slash dates in text are read (MDY or DMY). Settable at runtime via SET DATEFORMAT.</summary>
     public ETL_SQL.Core.Data.DateOrder DateOrder { get => _options.DateOrder; set => _options.DateOrder = value; }
+
+    /// <summary>The clock a statement reads its date from (FND-024 D-6). Tests inject a fixed one.</summary>
+    internal TimeProvider StatementClock { get; set; } = TimeProvider.System;
+
+    /// <inheritdoc/>
+    public DateTime? StatementDate { get; private set; }
+
+    // Statements running inside a statement (a function or procedure body called from an
+    // expression) keep the outer statement's date; only an outermost statement fixes a new one.
+    private int _statementDateDepth;
+
+    // The statement that LogOncePerStatement reports for, and what each statement has reported. The
+    // key is the statement in the script, so a loop that runs it again doesn't repeat its notices.
+    private Statement? _noticeStatement;
+    private System.Runtime.CompilerServices.ConditionalWeakTable<Statement, HashSet<string>> _statementNotices = new();
+
+    /// <summary>
+    /// Statements that only run other statements. Each statement they run fixes its own date, as
+    /// each would on its own; a container never holds one date over its body.
+    /// </summary>
+    private static bool IsStatementContainer(Statement statement) => statement
+        is BlockStatement or IfStatement or WhileStatement or ForStatement or ForeachStatement
+        or TryCatchStatement or ParallelStatement or ParallelForStatement or ExecStatement
+        or ExecuteStatement or GoStatement or NoOpStatement;
     /// <summary>Hash-mismatch policy for script integrity checks. Settable at runtime via SET SCRIPT_HASH_POLICY.</summary>
     public string ScriptHashPolicy { get => _options.ScriptHashPolicy; set => _options.ScriptHashPolicy = value; }
     /// <summary>When true, string comparisons are case-sensitive. Defaults to false. Settable at runtime via SET CASE_SENSITIVE.</summary>
@@ -255,6 +305,12 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     /// (and costs nothing) when no statement carries rules.
     /// </summary>
     public ETL_SQL.Core.Quality.DataQualityReport DataQuality { get; } = new();
+
+    /// <summary>
+    /// Per-attempt target write outcomes for <c>ASSERT JOB ROWS_WRITTEN</c> and <c>ROWS_QUARANTINED</c>.
+    /// Shared by reference across nested evaluators and parallel forks (E-4).
+    /// </summary>
+    public ETL_SQL.Core.Execution.Effects.TargetWriteOutcomes TargetWriteOutcomes { get; private set; } = new();
 
     private ETL_SQL.Core.Data.IJobMetricsProvider? _jobMetrics;
     private bool _jobMetricsAssigned;
@@ -286,6 +342,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     public string? LineageNamespace { get => _options.LineageNamespace; set => _options.LineageNamespace = value; }
     public string? JobName { get => _options.JobName; set => _options.JobName = value; }
     public Core.Data.JobId JobId { get => _options.JobId; set => _options.JobId = value; }
+    public bool JobStateRefused { get => _options.JobStateRefused; set => _options.JobStateRefused = value; }
+    public string? AssignedJobName { get => _options.AssignedJobName ?? JobName; set => _options.AssignedJobName = value; }
     public bool LineageImportCatalog { get => _options.LineageImportCatalog; set => _options.LineageImportCatalog = value; }
     public bool TruncateString { get => _options.TruncateString; set => _options.TruncateString = value; }
     public bool SkipError { get => _options.SkipError; set => _options.SkipError = value; }
@@ -328,9 +386,6 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     /// <summary>Limit the number of rows returned for previews.</summary>
     public int? PreviewLimit { get => _options.PreviewLimit; set => _options.PreviewLimit = value; }
 
-    /// <summary>Preference for showing sensitive data in plain text in the UI.</summary>
-    public bool ShowPassword { get => _options.ShowPassword; set => _options.ShowPassword = value; }
-
     /// <summary>Unsafe local-dev escape hatch allowing plaintext secrets to remain in saved source.</summary>
     public bool AllowPlaintextSecrets { get => _options.AllowPlaintextSecrets; set => _options.AllowPlaintextSecrets = value; }
 
@@ -351,6 +406,20 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
     /// <summary>Master password for decrypting connection strings.</summary>
     public string? MasterPassword { get; set; }
+
+    /// <summary>
+    /// Set by the host for a run inside an Orchestrator worker. Workers do not inherit the service's
+    /// master password, so a value sealed with a script password cannot be opened there; this only
+    /// changes the diagnostic, so it names the ways that do work.
+    /// </summary>
+    public bool IsOrchestratorWorker { get; set; }
+
+    /// <summary>Why a password-sealed value cannot be opened in an Orchestrator worker. Names no value.</summary>
+    public const string OrchestratorWorkerPasswordGuidance =
+        "This Orchestrator job holds a value sealed with a script password, and from v0.24.0 Orchestrator " +
+        "workers no longer receive ETL_SQL_MASTER_PASSWORD from the service environment. Publish the script " +
+        "as a bundle (its secrets are re-sealed for this host), read the value from a secret store or " +
+        "shared secret reference instead, or run the script from the CLI with its password.";
 
 
     /// <summary>Script-level password for encryption/decryption of sensitive data within the script.</summary>
@@ -388,6 +457,25 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
     /// <summary>Whether to run in dry-run mode (no side effects).</summary>
     public bool IsWhatIf { get; set; }
+
+    // Only guarded preview checks may resolve these. Live reads, writes and session saves use Connections.
+    internal Dictionary<string, IDataSource> PreviewConnections { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Tables that a dry run made so that an INSERT could be checked. The real run must not find them (#397).</summary>
+    internal HashSet<string> PreviewTempTables { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    internal async Task ClearPreviewConnectionsAsync()
+    {
+        foreach (var name in PreviewTempTables)
+            if (_connections.Remove(name, out var table)) await table.DisposeAsync();
+        PreviewTempTables.Clear();
+        foreach (var source in PreviewConnections.Values)
+        {
+            try { await source.DisposeAsync(); }
+            catch (Exception) { _logger.Debug("Could not dispose a preview connection."); }
+        }
+        PreviewConnections.Clear();
+    }
 
     /// <summary>Whether to display a graphical execution tree during the script run.</summary>
     public bool DisplayExecuteTree { get; set; } = true;
@@ -428,20 +516,42 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     public AdaptiveAdvisor? AdaptiveAdvisor => _adaptiveAdvisor;
     public AdaptiveRuntimeMetrics AdaptiveMetrics => _adaptiveMetrics;
     public long SubquerySpillThresholdRows { get => _options.SubquerySpillThresholdRows; set => _options.SubquerySpillThresholdRows = value; }
-    public bool SpillEncryptionEnabled { get => _options.SpillEncryptionEnabled; set => _options.SpillEncryptionEnabled = value; }
+    public bool SpillEncryptionEnabled
+    {
+        get => _options.SpillEncryptionEnabled || (ExecutionPolicy is { IsEnrolled: true } snapshot
+            && snapshot.GovernedValues.TryGetValue("Security:RequireSpillEncryption", out var governed)
+            && bool.TryParse(governed, out var required) && required);
+        set => _options.SpillEncryptionEnabled = value;
+    }
     public bool SpillCompressionEnabled { get => _options.SpillCompressionEnabled; set => _options.SpillCompressionEnabled = value; }
     public string SpillCompressionLevel { get => _options.SpillCompressionLevel; set => _options.SpillCompressionLevel = value; }
     public string SpillFormat { get => _options.SpillFormat; set => _options.SpillFormat = value; }
     public long SpillMinimumFreeBytes { get; set; } = DefaultThresholds.SpillMinimumFreeDiskMB(null) * 1024L * 1024L;
 
+    private bool IsProtectedVariable(string name) =>
+        _variableScopeManager.TryGetVariableMetadata(name, out var meta) && meta.IsProtected;
+
     public string? DecryptValue(string? val)
     {
         if (string.IsNullOrEmpty(val)) return val;
-        if (!val.StartsWith("ENC:")) return val;
+        if (!ETL_SQL.Common.CryptoUtils.IsEncrypted(val)) return val;
 
         // Priority: ScriptPassword > MasterPassword > MachineKey
         string? pwd = ScriptPassword ?? MasterPassword ?? ETL_SQL.Services.SecurityService.GetMachineKey();
         if (string.IsNullOrEmpty(pwd)) return val;
+
+        if (IsOrchestratorWorker && string.IsNullOrEmpty(ScriptPassword) && string.IsNullOrEmpty(MasterPassword))
+        {
+            try
+            {
+                return ETL_SQL.Common.CryptoUtils.Decrypt(val, pwd);
+            }
+            catch (ExecutionException)
+            {
+                // Only the machine key was available, and it did not open the value.
+                throw new ScriptPasswordUnavailableException(OrchestratorWorkerPasswordGuidance);
+            }
+        }
 
         return ETL_SQL.Common.CryptoUtils.Decrypt(val, pwd);
     }
@@ -547,6 +657,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
     /// <summary>Stack of row contexts for correlated subquery resolution.</summary>
     public Stack<Row> OuterRowStack => _outerRowStack;
+    public long CteScopeId { get; set; }
 
     /// <summary>Registry of all scalar and aggregate functions available in the session.</summary>
     public Core.Functions.IFunctionRegistry FunctionRegistry => _functionRegistry;
@@ -576,7 +687,6 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         IReportContext? reportContext = null,
         EvaluatorOptions? options = null)
     {
-        _handlers = handlers;
         _serviceProvider = serviceProvider;
         _functionRegistry = functionRegistry;
         _lineageTracker = lineageTracker;
@@ -593,7 +703,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         _subqueryCache = new ETL_SQL.Core.Common.LruCache<SubqueryCacheKey, ETL_SQL.Core.Data.SubqueryResult>(_options.SubqueryCacheSize);
         _subqueryCache.OnEvictedAsync = async (val) =>
         {
-            try { await val.DisposeAsync(); } catch { }
+            try { await val.DisposeAsync(); }
+            catch (Exception ex) { _logger.Debug("Error disposing evicted subquery result: {ErrorType}", ex.GetType().Name); }
         };
 
         _variableScopeManager = variableScopeManager ?? new VariableScopeManager();
@@ -611,10 +722,10 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         _expressionEvaluator = _registry.ExpressionEvaluator;
         _spillStore = _registry.SpillStore;
         _dataSourceManager = _registry.DataSourceManager;
-        _schemaManager = _registry.SchemaManager;
         _procedureExecutor = _registry.ProcedureExecutor;
         _constraintValidator = new DataConstraintValidator(_expressionEvaluator, _connections);
         _spillCoordinator = new EvaluatorSpillCoordinator(this, _logger);
+        _transactionManager.AttachWriteOutcomes(TargetWriteOutcomes);
 
         var ledgerFactory = _serviceProvider?.GetService(typeof(ETL_SQL.Core.Execution.IOperationLedgerFactory)) as ETL_SQL.Core.Execution.IOperationLedgerFactory;
         if (ledgerFactory != null)
@@ -647,10 +758,24 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         SessionId = Guid.NewGuid().ToString("N")[..8];
 
         var config = _serviceProvider?.GetService<Microsoft.Extensions.Configuration.IConfiguration>();
-        InitializeThresholds(config);
+        if (options == null)
+        {
+            InitializeThresholds(config);
+        }
+        else if (_bufferManager is IMemoryGrantArbiter coordinatorArbiter)
+        {
+            MemoryArbiter = new SessionScopedMemoryArbiter(_bufferManager, coordinatorArbiter, () => SessionId);
+        }
 
         if (_lineageTracker != null)
         {
+            if (_lineageTracker is LineageTracker runtimeTracker)
+            {
+                runtimeTracker.NamespaceResolver = alias =>
+                    _connections.TryGetValue(alias, out var source) && source != null
+                        ? Engine.Lineage.OpenLineageExporter.ResolveConnectionNamespace(alias, source, NoSaveConnection)
+                        : null;
+            }
             _lineageTracker.ConnectionResolver = alias =>
             {
                 if (!_connections.TryGetValue(alias, out var ds) || ds == null)
@@ -658,22 +783,32 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
                 var (server, database) = ds.GetLineageLocation();
 
-                // Connectors that cannot parse their own connection string still expose a
-                // credential-free Path — the database name for SQL sources, the file for file
-                // sources. Use it rather than reporting nothing.
+                // Connectors that cannot parse their own connection string still expose a Path — the
+                // database name for SQL sources, the file for file sources. Use it rather than
+                // reporting nothing, unless it is the address of a service: that names a host, and its
+                // path or query can be the credential (a webhook URL, for example).
                 string? path = ds.Path;
                 bool pathIsPlaceholder = string.IsNullOrEmpty(path)
-                    || path.Equals(ds.ConnectorType, StringComparison.OrdinalIgnoreCase);
+                    || path.Equals(ds.ConnectorType, StringComparison.OrdinalIgnoreCase)
+                    || Core.LineageTracker.IsAddress(path)
+                    || ds.ConnectorType?.ToUpperInvariant() is "API" or "WEBHOOK" or "SMTP" or "SHAREPOINT";
                 string? usablePath = pathIsPlaceholder ? null : path;
 
                 bool isFile = Core.LineageTracker.IsFileConnector(ds.ConnectorType);
                 if (!isFile) database ??= usablePath;
 
+                var lineageName = ConnectionDeclarations.LineageNameOf(ds);
+                // A table with three parts starts with the project on BigQuery, and with the database elsewhere.
+                if (lineageName != null && !isFile && database == null)
+                    database = ds.Options?.GetValueOrDefault(ds.ConnectorType?.ToUpperInvariant() == "BIGQUERY" ? "PROJECT_ID" : "DATABASE");
+
                 return new LineageSourceDescriptor(
                     ds.ConnectorType,
                     server,
                     database,
-                    FilePath: isFile ? usablePath : null);
+                    FilePath: isFile ? usablePath : null,
+                    lineageName,
+                    Place: isFile ? null : Engine.Lineage.OpenLineageExporter.PlaceOf(ds));
             };
             _lineageTracker.NoSaveConnection = NoSaveConnection;
         }
@@ -737,10 +872,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         _options.BatchTargetBytes = BatchTargetBytes;
         _options.SubqueryCacheSize = DefaultThresholds.SubqueryCacheSize(config);
         _options.TempTableSpillThresholdRows = TempTableSpillThresholdRows;
-        SpillEncryptionEnabled = (ExecutionPolicy?.IsEnrolled == true
-            && ExecutionPolicy.GovernedValues.TryGetValue("Security:RequireSpillEncryption", out var reqSpillEnc)
-            && bool.TryParse(reqSpillEnc, out var reqSpillBool) && reqSpillBool)
-            || DefaultThresholds.SpillEncryptionEnabled(config);
+        SpillEncryptionEnabled = DefaultThresholds.SpillEncryptionEnabled(config);
         SpillCompressionEnabled = DefaultThresholds.SpillCompressionEnabled(config);
         SpillCompressionLevel = DefaultThresholds.SpillCompressionLevel(config);
         SpillFormat = DefaultThresholds.SpillFormat(config);
@@ -874,7 +1006,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         if (LineageImportCatalog)
             await ImportCatalogMetadataAsync(ct);
 
-        var scriptName = LineageTracker.GlobalMetadata.TryGetValue("author", out var a) ? a : null;
+        var scriptName = Engine.Lineage.LineageJobName.Resolve(JobName, LineageTracker.GlobalMetadata, CurrentScriptPath);
         var sid = SessionId ?? "session";
         var jobNamespace = LineageNamespace ?? "etl-sql";
 
@@ -883,7 +1015,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         {
             if (kv.Value != null)
             {
-                connectionNamespaces[kv.Key] = Engine.Lineage.OpenLineageExporter.ResolveConnectionNamespace(kv.Key, kv.Value);
+                connectionNamespaces[kv.Key] = Engine.Lineage.OpenLineageExporter.ResolveConnectionNamespace(kv.Key, kv.Value, NoSaveConnection);
             }
         }
 
@@ -1023,7 +1155,11 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                     if (!string.IsNullOrWhiteSpace(def))
                         await ExpandViewLineageAsync(src, def, ct);
                 }
-                catch { /* unparseable DDL or unsupported object — silently skip */ }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Lineage stops at the view; leave a trace of why it was not expanded.
+                    _logger.Debug("View lineage for {View} not expanded: {ErrorType}", src, ex.GetType().Name);
+                }
             }
         }
         catch (Exception ex)
@@ -1060,7 +1196,11 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                 }
             }
         }
-        catch { /* unparseable DDL — silently skip */ }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Lineage stops at the view; leave a trace of why it was not expanded.
+            _logger.Debug("View lineage for {View} not expanded: {ErrorType}", viewQualifiedName, ex.GetType().Name);
+        }
     }
 
     private HashSet<string>? _expandedViews;
@@ -1097,6 +1237,12 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         ETL_SQL.Core.Data.DateTextOrder.Bind(this);
         Script? previousScript = null;
 
+        // #257: a nested run (EXEC, RUN SCRIPT, a replay) is handed no token of its own; it keeps the
+        // caller's, so cancelling the run reaches the statements it is running. Restored on the way out.
+        var callerToken = CancellationToken;
+        if (_evaluateNesting > 0 && !cancellationToken.CanBeCanceled)
+            cancellationToken = callerToken;
+
         if (CurrentRecursiveDepth == 0)
         {
             var actor = script.Metadata.TryGetValue("author", out var author)
@@ -1116,6 +1262,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             Core.Governance.OperationPolicyBoundary.EnforceRemoteExecutionMode(ExecutionPolicy);
             Core.Governance.SecurityEventHealthGate.EnsureExecutionAllowed(ExecutionPolicy);
             BindGovernedThresholdCeilings();
+            if (!ReferenceEquals(_preflight?.Root, script)) await PreflightAsync(script);
+            else VerifyResume();
 
             foreach (var rs in LastResultSets) rs.Clear();
             LastResultSets.Clear();
@@ -1127,7 +1275,10 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             _expressionEvaluator.ClearCaches();
             await _subqueryCache.ClearAsync();
             foreach (var src in _localSources.Values)
-                try { await src.DisposeAsync(); } catch { }
+            {
+                try { await src.DisposeAsync(); }
+                catch (Exception ex) { _logger.Debug("Error disposing local source: {ErrorType}", ex.GetType().Name); }
+            }
             _localSources.Clear();
 
             if (!InteractiveMode)
@@ -1135,6 +1286,17 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                 lock (_messagesLock) { Messages.Clear(); }
             }
         }
+        if (_evaluateNesting == 0 && _forkParent is null && QuarantineReplayDepth == 0)
+            TargetWriteOutcomes.Clear();
+        if (_evaluateNesting == 0 && _forkParent is null)
+        {
+            // A new run. State that an earlier run of this session set and did not save, because it failed, is gone.
+            _startedScriptPath = CurrentScriptPath;
+            PendingJobStateUpdates.Clear();
+            WatermarkKeys.Clear();
+        }
+        _evaluateNesting++;
+        bool runFaulted = false;
         try
         {
             previousScript = CurrentScript;
@@ -1147,7 +1309,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             if (LineageEnabled)
             {
                 var analyzer = new LineageAnalyzer(LineageTracker);
-                analyzer.Analyze(script);
+                analyzer.AnalyzeForExecution(script);
             }
 
             RegisterDataQualityMetricColumns(script);
@@ -1179,10 +1341,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             {
                 LineageTracker.GlobalMetadata[kv.Key] = kv.Value;
             }
-            if (!LineageTracker.GlobalMetadata.ContainsKey("author"))
-            {
-                LineageTracker.GlobalMetadata["author"] = Core.Common.ProcessActor.Current;
-            }
+            // Author metadata is only what the script declares (@author): it is never filled in from the account
+            // the process runs as.
             if (!LineageTracker.GlobalMetadata.ContainsKey("engine_version"))
             {
                 LineageTracker.GlobalMetadata["engine_version"] = LanguageMetadata.EngineVersion;
@@ -1191,6 +1351,14 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             CancellationToken = cancellationToken;
             if (CurrentRecursiveDepth == 0)
                 StartAdaptiveSampler(cancellationToken);
+
+            // A hosted run that records its effects never resumes from a saved checkpoint:
+            // the effects before the checkpoint are not in this attempt's register, so the attempt could not
+            // account for them. Resuming stays a manual recovery action outside durable dispatch. A quarantine
+            // replay is not a resume: the script asks for it, and its statements are recorded as they run.
+            if (IsResuming && QuarantineReplayDepth == 0 && MutationGuard.Current is not null)
+                throw new ExecutionException(
+                    "Hosted runs do not resume from a saved checkpoint. Resume the session manually outside the hosted run.");
 
             if (IsResuming && VarContext.ContainsVariable("@_LAST_CHECKPOINT_LABEL"))
             {
@@ -1250,12 +1418,14 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                         {
                             if (statement is SectionLabelStatement label && label.LabelName.Equals(ResumeLabel, StringComparison.OrdinalIgnoreCase))
                             {
+                                VerifyRemade();
                                 IsResuming = false;
                                 Log($"Resuming execution from checkpoint label '{label.LabelName}'...", ConsoleColor.Cyan);
                                 // Execute the label to re-trigger/verify checkpoint saving
                             }
                             else
                             {
+                                if (_remake.Contains(statement)) await RemakeConnectionAsync(statement, cancellationToken);
                                 continue;
                             }
                         }
@@ -1292,6 +1462,9 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                 }
             }
 
+            // A fault raised by the last statement must not end the run as a success.
+            Core.Governance.SecurityEventRuntime.ThrowIfWorkerAuditFault();
+
             if (scriptNode != null)
             {
                 scriptNode.Status = ExecutionStatus.Completed;
@@ -1302,27 +1475,60 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             if (CurrentRecursiveDepth == 0)
             {
                 await AutoExportOpenLineageAsync(cancellationToken);
-                await CommitPendingJobStateAsync();
             }
+            await SaveJobStateAtEndAsync();
         }
         catch (ReturnException ex)
         {
+            Core.Governance.SecurityEventRuntime.ThrowIfWorkerAuditFault();
             if (ex.Value != null) _logger.Info("[RETURN] {Value}", ex.Value);
             else _logger.Info("[RETURN]");
+            // RETURN ends the script without an error, so its state is saved too (#605).
+            await SaveJobStateAtEndAsync();
+        }
+        catch (Exception) when (MarkFaulted(ref runFaulted))
+        {
+            // Never entered: the filter only records that the run is ending with an exception, which
+            // decides below whether a failed emergency rollback is reported or thrown.
+            throw;
         }
         finally
         {
+            _evaluateNesting--;
             CurrentScript = previousScript;
             if (CurrentRecursiveDepth == 0)
             {
                 await StopAdaptiveSamplerAsync();
                 _subqueryCache.Clear();
             }
-            _variableScopeManager.PurgeSecretVariables();
-            if (TranCount > 0 && AutoRollbackOnFinish)
+            // COMPAT_BREAK: 0.24 — SECRET values were purged here, at the end of every Evaluate call:
+            // after each REPL cell, and (since RUN SCRIPT re-enters Evaluate) in the caller's scopes
+            // when a child script returned. Protected values now live for the session; DisposeAsync purges.
+            if (_evaluateNesting > 0)
+            {
+                // #257: a nested run ends inside its caller's transaction, which stays open for the caller.
+                CancellationToken = callerToken;
+            }
+            else if (TranCount > 0 && AutoRollbackOnFinish)
             {
                 _logger.Warning("Script execution ended with {Count} open transactions. Performing emergency rollback.", TranCount);
-                await RollbackAllTransactions();
+                try
+                {
+                    // #257: RollbackAllTransactions does not take the run's token: a cancelled run
+                    // is the case this rollback exists for.
+                    await RollbackAllTransactions();
+                }
+                catch (Exception ex) when (runFaulted)
+                {
+                    // The run's own exception (often the cancellation) is what the caller sees; the
+                    // rollback failure is reported beside it rather than replacing it.
+                    Log($"Emergency rollback was incomplete: {ex.Message}", ConsoleColor.Red);
+                }
+            }
+
+            if (_evaluateNesting == 0 && _forkParent is null)
+            {
+                TargetWriteOutcomes.Seal();
             }
         }
     }
@@ -1350,8 +1556,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         if (!File.Exists(scriptPath))
             return false;
 
-        if ((File.GetAttributes(scriptPath) & FileAttributes.ReadOnly) != 0)
-            return false;
+        var isReadOnly = (File.GetAttributes(scriptPath) & FileAttributes.ReadOnly) != 0;
 
         // Keep the file's UTF-8 byte order mark: sealing changes secrets, not the encoding.
         var bytes = await File.ReadAllBytesAsync(scriptPath, cancellationToken);
@@ -1384,22 +1589,42 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
             if (string.IsNullOrEmpty(sealPassword) && _securityService.RequiresSavePassword(source))
             {
-                var promptProvider = _serviceProvider?.GetService<IPasswordPromptProvider>()
-                    ?? (!Console.IsInputRedirected ? ConsolePasswordPromptProvider.Instance : null);
-                if (promptProvider != null)
+                if (!isReadOnly && AllowInteractivePasswordPrompt)
                 {
-                    sealPassword = promptProvider.ReadPassword("Master password (to seal secrets in script): ");
-                    if (!string.IsNullOrEmpty(sealPassword))
+                    var promptProvider = _serviceProvider?.GetService<IPasswordPromptProvider>()
+                        ?? (!Console.IsInputRedirected ? ConsolePasswordPromptProvider.Instance : null);
+                    if (promptProvider is { IsInteractive: true })
                     {
-                        MasterPassword = sealPassword;
+                        sealPassword = promptProvider.ReadPassword("Master password (to seal secrets in script): ");
+                        if (!string.IsNullOrEmpty(sealPassword))
+                        {
+                            MasterPassword = sealPassword;
+                        }
                     }
                 }
             }
+
+            // COMPAT_BREAK: 0.24 — with no password to seal with (unattended run, no ETL_SQL_MASTER_PASSWORD or
+            // USE PASSWORD), plaintext connection credentials and protected DECLARE literals used to run and stay
+            // plaintext on disk. Both now fail closed before execution, including on read-only and temporary copies.
+            if (string.IsNullOrEmpty(sealPassword) && _securityService.UnattendedCredentialsNeedSealing(source))
+                throw new ExecutionException(
+                    $"'{Path.GetFileName(scriptPath)}' contains plaintext credentials (connection credentials or a " +
+                    "protected DECLARE) and no script password is available to seal them, so the script did not run. " +
+                    (IsOrchestratorWorker
+                        ? "Use secret store or shared secret references or runtime values, or publish the script as a bundle; Orchestrator " +
+                          "workers cannot prompt and, from v0.24.0, do not receive ETL_SQL_MASTER_PASSWORD. To opt out deliberately, enable "
+                        : "Use SECRET:/SHARED:/ENC: references or runtime values, set ETL_SQL_MASTER_PASSWORD, put USE PASSWORD " +
+                          "in the script, or run the script once interactively to seal it. To opt out deliberately, enable ") +
+                    "Engine:AllowPlaintextSecrets, SET NO_SAVE_SENSITIVE ON, SET NO_SAVE_CONNECTION ON, or ENCRYPT=OFF on the connection.");
 
             if (!string.IsNullOrEmpty(sealPassword))
                 SecretRedactor.RegisterRuntimeSecret(sealPassword);
             if (!string.IsNullOrEmpty(literalPassword))
                 SecretRedactor.RegisterRuntimeSecret(literalPassword);
+
+            if (isReadOnly)
+                return false;
 
             string sealedSource = _securityService.SecureScriptForSave(source, sealPassword ?? "");
             if (string.Equals(sealedSource, source, StringComparison.Ordinal))
@@ -1410,6 +1635,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                 sealedSource,
                 new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: hasUtf8Bom),
                 cancellationToken);
+            _preflight?.Resealed(scriptPath, source, sealedSource);
             Log($"Sealed plaintext secrets in '{Path.GetFileName(scriptPath)}'.");
             return true;
         }
@@ -1422,6 +1648,18 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         }
     }
 
+    /// <summary>
+    /// Saves the job state when the script that was started ends without an error. A nested run (RUN SCRIPT, the script
+    /// of an exported report, a branch of PARALLEL) saves nothing: its caller can still fail (#605).
+    /// </summary>
+    private async Task SaveJobStateAtEndAsync()
+    {
+        if (_evaluateNesting != 1 || CurrentRecursiveDepth != 0 || _forkParent is not null) return;
+        // The end of the script rolls back an open transaction, so its watermarks must not be saved (#443).
+        if (TranCount > 0 && AutoRollbackOnFinish) WatermarkManager.Restore(this, _watermarksBeforeTransaction);
+        await CommitPendingJobStateAsync();
+    }
+
     private async Task CommitPendingJobStateAsync()
     {
         if (PendingJobStateUpdates.Count == 0) return;
@@ -1431,7 +1669,13 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             _sessionJobState[kv.Key] = kv.Value;
         }
 
-        if (JobId.IsAssigned)
+        if (JobId.IsAssigned && ServiceProvider.GetService(typeof(Core.Data.IAssignedJobState)) is Core.Data.IAssignedJobState assigned)
+        {
+            // A hosted run: the changes become the result's delta; the parent commits them (durable dispatch).
+            foreach (var kv in PendingJobStateUpdates)
+                assigned.Record(kv.Key, kv.Value);
+        }
+        else if (JobId.IsAssigned)
         {
             var store = ServiceProvider.GetService(typeof(Core.Data.IJobHistoryStore)) as Core.Data.IJobHistoryStore;
             if (store != null)
@@ -1444,46 +1688,9 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         }
         else
         {
-            CommitLocalJobState();
+            Services.LocalJobState.Save(this, PendingJobStateUpdates);
         }
         PendingJobStateUpdates.Clear();
-    }
-
-    private void CommitLocalJobState()
-    {
-        if (string.IsNullOrEmpty(CurrentScriptPath)) return;
-        try
-        {
-            var stateFile = System.IO.Path.ChangeExtension(CurrentScriptPath, ".etlstate");
-            var scriptDir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(CurrentScriptPath));
-            if (string.IsNullOrEmpty(scriptDir) || !SafePath.IsWithinRoot(scriptDir, stateFile))
-                throw new Core.Common.Exceptions.ExecutionException("Refusing to write local job state outside the current script directory.");
-            SecurityService.ValidateWriteAccess(stateFile);
-
-            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (System.IO.File.Exists(stateFile))
-            {
-                var text = System.IO.File.ReadAllText(stateFile);
-                var existing = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(text);
-                if (existing != null)
-                {
-                    foreach (var kv in existing)
-                        dict[kv.Key] = kv.Value;
-                }
-            }
-
-            foreach (var kv in PendingJobStateUpdates)
-            {
-                dict[kv.Key] = kv.Value;
-            }
-
-            var json = System.Text.Json.JsonSerializer.Serialize(dict, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-            System.IO.File.WriteAllText(stateFile, json);
-        }
-        catch (Exception ex)
-        {
-            _logger.Warning("Failed to commit local job state: " + ex.Message);
-        }
     }
 
     public (Dictionary<string, object?>, Dictionary<string, VariableMetadata>) GetGlobalState() => _variableScopeManager.GetGlobalState();
@@ -1584,12 +1791,22 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                 + "file is absent; check that the root used to save matches the root being read.");
         }
 
+        // A value the checkpoint did not save stays as this run was given it.
+        var supplied = state.WithheldVariables
+            .Select(name => (Name: name, Value: _variableScopeManager.Variables.TryGetValue(name, out var value) ? value : null))
+            .Where(v => v.Value is not null).ToList();
         _variableScopeManager.LoadGlobalState(state.GlobalVariables, state.GlobalMetadata);
+        foreach (var (name, value) in supplied)
+            _variableScopeManager.Variables[name] = state.GlobalMetadata.TryGetValue(name, out var meta) && meta.DataType is { } type
+                ? CastToType(value, type)
+                : value;
+        _restored = state;
         DockerManager.LoadState(DockerScope.For(this), state.DockerConnectionStrings, state.LastDockerConnectionString);
 
         var connectionAuthorizer = new ETL_SQL.Core.Governance.ConnectorPolicyAuthorizer(_securityService);
         foreach (var conn in state.Connections)
         {
+            if (conn.Withheld) continue;
             var connector = _connectorRegistry.GetConnector(conn.Type);
             if (connector == null) continue;
 
@@ -1597,18 +1814,28 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             // otherwise a connection saved under a looser policy could be reused to reach a now-denied
             // connector type or destination. A denial drops the connection rather than aborting the
             // whole session restore.
+            var options = new Dictionary<string, string>(conn.Options ?? [], StringComparer.OrdinalIgnoreCase);
             try
             {
                 connectionAuthorizer.Authorize(this, conn.Type,
                     connector.GetHost(conn.ConnectionString, conn.Options), conn.ConnectionString);
+                PgpCryptoPolicy.ApplyToConnection(connector, options, this,
+                    _serviceProvider?.GetService<Microsoft.Extensions.Configuration.IConfiguration>(), _logger, "RESTORE CONNECTION");
             }
             catch (ETL_SQL.Core.Governance.ConnectorPolicyDeniedException ex)
             {
                 _logger.Warning("Saved connection '{Name}' was not restored: {Reason}", conn.Name, ex.Decision.Reason);
                 continue;
             }
+            catch (ETL_SQL.Core.Governance.OperationPolicyDeniedException ex)
+            {
+                _logger.Warning("Saved connection '{Name}' was not restored: {Reason}", conn.Name, ex.Decision.Reason);
+                continue;
+            }
 
-            _connections[conn.Name] = connector.CreateDataSource(this, conn.ConnectionString, conn.Options);
+            var restored = connector.CreateDataSource(this, conn.ConnectionString, options);
+            ConnectionDeclarations.KeepLineageName(restored, conn.LineageName);
+            _connections[conn.Name] = restored;
         }
 
 
@@ -1618,20 +1845,70 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
         foreach (var temp in state.TempTables)
         {
-            _connections[temp.Name] = _dataSourceManager.RestoreTempTable(temp);
+            var table = await _dataSourceManager.RestoreTempTableAsync(temp);
+            _connections[temp.Name] = table;
+            await SchemaManager.RestoreIndexesAsync(temp.Name, table, temp.Indexes);
         }
     }
 
     /// <summary>The exception whose throwing statement has already been measured.</summary>
     private Exception? _measuredFailure;
 
+    // The exception LastError was last recorded for. A failure is recorded by the innermost
+    // statement that threw; the blocks and TRY bodies it passes through on its way out leave that
+    // record alone, so ERROR_LINE() reports the failing statement's line rather than an enclosing
+    // block's, which is often 0 (GitHub #180). Every statement clears LastError when it starts, so
+    // the same exception rethrown by a later statement is recorded afresh.
+    private Exception? _recordedError;
+
     public async Task EvaluateStatement(Statement statement, CancellationToken cancellationToken = default)
+    {
+        ETL_SQL.Core.Common.StackGuard.Check();
+        // FND-024 D-6: one date for the whole statement, read when it starts, for every
+        // date-relative comparison, hash key, parallel worker and spill pass it runs.
+        if (_statementDateDepth > 0)
+        {
+            await EvaluateStatementCore(statement, cancellationToken);
+            return;
+        }
+
+        var outerStatement = _noticeStatement;
+        _noticeStatement = statement;
+        try
+        {
+            if (IsStatementContainer(statement))
+            {
+                await EvaluateStatementCore(statement, cancellationToken);
+                return;
+            }
+
+            StatementDate = StatementClock.GetLocalNow().Date;
+            _statementDateDepth++;
+            try
+            {
+                await EvaluateStatementCore(statement, cancellationToken);
+            }
+            finally
+            {
+                _statementDateDepth--;
+                StatementDate = null;
+            }
+        }
+        finally
+        {
+            _noticeStatement = outerStatement;
+        }
+    }
+
+    private async Task EvaluateStatementCore(Statement statement, CancellationToken cancellationToken)
     {
         // Evaluate sets the run's token before any statement. Block, IF, loop and procedure handlers
         // dispatch their bodies without one; overwriting with None there disarmed every
         // cancellation check inside them, so only a token that can cancel replaces the run's.
         if (cancellationToken.CanBeCanceled)
             CancellationToken = cancellationToken;
+        // A job worker that lost an audit event stops before the next statement, nested ones included.
+        Core.Governance.SecurityEventRuntime.ThrowIfWorkerAuditFault();
         // NOTE: ThrowIfCancellationRequested() is intentionally NOT called here for the hot-loop path.
         // The outer batch loop (Evaluate) already checks before dispatching each statement.
         // Callers that need an extra check (e.g., deeply nested recursive calls) may call it
@@ -1643,6 +1920,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         {
             PreviousErrorNumber = LastError?.Number ?? 0;
             LastError = null;
+            // sends this statement begins carry its position; nothing without a register.
+            MutationGuard.AtStatement(statement);
         }
 
         var parentId = CurrentNodeId;
@@ -1688,11 +1967,12 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         long startRows = 0;
         if (IsVerbose || Telemetry.IsProfiling)
         {
-            startRows = Telemetry.RowsProcessed;
+            startRows = Telemetry.RowsProcessed - Telemetry.RowsSkipped;
             sw = Stopwatch.StartNew();
             if (IsVerbose)
             {
-                string sql = (statement is UsePasswordStatement ups) ? ups.ToSql(!ShowPassword) : statement.ToSql();
+                // COMPAT_BREAK: 0.24 — the verbose log no longer shows a literal USE PASSWORD unmasked.
+                string sql = StatementDiagnosticFormatter.Format(statement, IsProtectedVariable);
                 _logger.Debug("Executing {Sql}", Scrub(sql));
             }
             _metricsReporter.ReportPreExecutionMetrics(statement);
@@ -1722,6 +2002,9 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
                 try
                 {
+                    if (LineageEnabled && _lineageTracker is LineageTracker tracker)
+                        tracker.BindForExecution(statement);
+                    Services.FunctionNames.RequireKnown(statement, this);
                     await handler.Execute(statement, this);
                 }
                 finally
@@ -1739,7 +2022,11 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                     node.Status = ExecutionStatus.Faulted;
                     node.ErrorMessage = ex.Message;
                 }
-                LastError = new ErrorInfo(50000, ex.Message, 16, 1, statement.Line, null);
+                if (LastError == null || !ReferenceEquals(_recordedError, ex))
+                {
+                    _recordedError = ex;
+                    LastError = new ErrorInfo(50000, ex.Message, 16, 1, statement.Line, null);
+                }
                 // A run's log marks its last measured statement as the failure, so the statement
                 // that threw is measured too. A block the exception passes through on its way out
                 // is not: it would take the failure's place.
@@ -1770,7 +2057,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         {
             sw.Stop();
             var elapsed = sw.ElapsedMilliseconds;
-            Telemetry.LastStatementRowsProcessed = Telemetry.RowsProcessed - startRows;
+            Telemetry.LastStatementRowsProcessed = Telemetry.RowsProcessed - Telemetry.RowsSkipped - startRows;
             Telemetry.LastExecutionTimeMs = elapsed;
             _metricsReporter.ReportPostExecutionMetrics(statement, elapsed);
             if (IsVerbose) _metricsReporter.ProvideTips(statement);
@@ -1864,10 +2151,37 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         return null;
     }
 
-    public async Task BeginTransaction() => await _transactionManager.BeginTransaction(_variableScopeManager.Variables, _connections, CancellationToken);
+    public async Task BeginTransaction()
+    {
+        if (TranCount == 0)
+        {
+            _watermarksBeforeTransaction = WatermarkManager.Save(this);
+            SchemaManager.ForgetIndexChanges();
+        }
+        await _transactionManager.BeginTransaction(_variableScopeManager.Variables, _connections, CancellationToken);
+    }
     public async Task CommitTransaction() => await _transactionManager.CommitTransaction(CancellationToken);
-    public async Task RollbackTransaction(string? name = null) => await _transactionManager.RollbackTransaction(_variableScopeManager.Variables, _connections, CancellationToken);
-    public async Task RollbackAllTransactions() => await _transactionManager.RollbackAll(_variableScopeManager.Variables, _connections, CancellationToken);
+    public async Task RollbackTransaction(string? name = null)
+    {
+        if (TranCount > 0)
+        {
+            WatermarkManager.Restore(this, _watermarksBeforeTransaction);
+            SchemaManager.UndoIndexChanges();
+        }
+        await _transactionManager.RollbackTransaction(_variableScopeManager.Variables, _connections, CancellationToken);
+    }
+    /// <summary>
+    /// Rolls back every open transaction and restores the state saved at BEGIN TRANSACTION. Hosts call
+    /// it to recover after a run (often a cancelled one), so it does not take the last run's token (#257).
+    /// </summary>
+    public async Task RollbackAllTransactions()
+    {
+        if (TranCount > 0) SchemaManager.UndoIndexChanges();
+        await _transactionManager.RollbackAll(_variableScopeManager.Variables, _connections, System.Threading.CancellationToken.None);
+    }
+    internal void RegisterNewCapture(string name, IDataSource table)
+        => _transactionManager.RegisterNewCapture(name, table);
+
     internal void ReplaceDataSourceForTransaction(string connectionName, IDataSource original, IDataSource replacement)
         => _transactionManager.ReplaceDataSource(connectionName, original, replacement, _connections);
 
@@ -1896,8 +2210,11 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             _onMessageHandler = null;
         }
 
+        _bufferManager?.UnregisterSpillable(this);
+
         if (_sessionId != null) _sessionStateManager.UnregisterActiveSession(_sessionId);
         await StopAdaptiveSamplerAsync();
+        _variableScopeManager.PurgeSecretVariables();
 
         // Reclaim any 'Zombie' resource reservations (Reference Counting protection)
         if (!string.IsNullOrEmpty(SessionId))
@@ -1906,11 +2223,16 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         }
 
         _spillStore?.Dispose();
+        while (_adoptedForkSpillStores.TryTake(out var adoptedStore)) DisposeSpillStore(adoptedStore);
+        await ClearPreviewConnectionsAsync();
         foreach (var conn in _connections.Values) await conn.DisposeAsync();
         await DockerManager.DisposeAsync();
         _connections.Clear();
         foreach (var src in _localSources.Values)
-            try { await src.DisposeAsync(); } catch { }
+        {
+            try { await src.DisposeAsync(); }
+            catch (Exception ex) { _logger.Debug("Error disposing local source: {ErrorType}", ex.GetType().Name); }
+        }
         _localSources.Clear();
         if (_ownsAdaptiveAdvisor)
             _adaptiveAdvisor?.Dispose();
@@ -1924,23 +2246,13 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     {
         var freshHandlers = _serviceProvider.GetServices<IStatementHandler>();
         var clonedReportContext = (ReportContext as ReportRegistry)?.Clone() ?? ReportContext;
-        var fork = new Evaluator(freshHandlers, _serviceProvider, _functionRegistry, LineageTracker, _dockerManager, _connectorRegistry, _sessionStateManager, _securityService, _logger, LanguageHelp, new EvaluatorComponentRegistry(), _connections, _variableScopeManager.Fork(), Telemetry.ExecutionTree, clonedReportContext)
+        var fork = new Evaluator(freshHandlers, _serviceProvider, _functionRegistry, LineageTracker, _dockerManager, _connectorRegistry, _sessionStateManager, _securityService, _logger, LanguageHelp, new EvaluatorComponentRegistry(), _connections, _variableScopeManager.Fork(), Telemetry.ExecutionTree, clonedReportContext, _options.Clone())
         {
-            IsVerbose = IsVerbose,
-            RedirectOutput = RedirectOutput,
             IsWhatIf = IsWhatIf,
-            ShowPassword = ShowPassword,
-            AllowPlaintextSecrets = AllowPlaintextSecrets,
-            NoSaveSensitive = NoSaveSensitive,
-            NoSaveConnection = NoSaveConnection,
-            ConnectionEncryption = ConnectionEncryption,
-            BatchSize = BatchSize,
-            BatchTargetBytes = BatchTargetBytes,
-            PreviewLimit = PreviewLimit,
+            MasterPassword = MasterPassword,
             ScriptPassword = ScriptPassword,
+            IsOrchestratorWorker = IsOrchestratorWorker,
             SessionId = SessionId,
-            DisplayExecuteTree = DisplayExecuteTree,
-            MaxGroupingSets = MaxGroupingSets,
             ExecutionPolicy = ExecutionPolicy,
             ExecutionIdentity = ExecutionIdentity,
             // Dependencies protect the entire run, including branches whose results are
@@ -1956,30 +2268,54 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             // operation budget and starts at its recursion depth, or N branches get N budgets.
             _operationCounter = _operationCounter,
             CurrentRecursiveDepth = CurrentRecursiveDepth,
-            AllowLargeFileOperationCount = AllowLargeFileOperationCount,
-            AllowDeepRecursion = AllowDeepRecursion,
-            MaxFileOperations = MaxFileOperations,
-            // The fork's constructor reset the shared SecurityService depth to the configured
-            // default; put back the value this script is running with.
-            MaxRecursiveDepth = MaxRecursiveDepth,
             CurrentScriptPath = CurrentScriptPath,
+            SealScriptOnFirstRun = SealScriptOnFirstRun,
+            AllowInteractivePasswordPrompt = AllowInteractivePasswordPrompt,
             WorkingDirectory = WorkingDirectory,
-            _sessionRoot = _sessionRoot
+            _sessionRoot = _sessionRoot,
+            IsPersistentSession = IsPersistentSession,
+            SpillMinimumFreeBytes = SpillMinimumFreeBytes,
+            DataQualityDryRun = DataQualityDryRun,
+            TargetWriteOutcomes = TargetWriteOutcomes,
+            DatasetRegistry = DatasetRegistry,
+            DatasetCallerContext = DatasetCallerContext,
+            DatasetOwningReportId = DatasetOwningReportId,
+            DatasetAtRestKey = DatasetAtRestKey,
+            DatasetKeyMaterialProvider = DatasetKeyMaterialProvider,
+            DatasetKeyScope = DatasetKeyScope,
+            // A branch reads the same clock; inside a running statement it keeps that statement's date.
+            StatementClock = StatementClock,
+            StatementDate = StatementDate,
+            _statementDateDepth = _statementDateDepth,
+            _noticeStatement = _noticeStatement,
+            _statementNotices = _statementNotices,
+            _startedScriptPath = JobStateScriptPath,
+            _jobStateAtFork = new Dictionary<string, string>(PendingJobStateUpdates)
         };
-        fork._options.AdaptiveExecutionEnabled = AdaptiveExecutionEnabled;
-        fork._options.AdaptiveExecutionOptions = _options.AdaptiveExecutionOptions;
+        // A branch continues from the state that this run has set so far.
+        foreach (var (key, value) in PendingJobStateUpdates) fork.PendingJobStateUpdates[key] = value;
+        fork.WatermarkKeys.UnionWith(WatermarkKeys);
+        foreach (var (key, value) in _sessionJobState) fork._sessionJobState[key] = value;
 
+        fork.Telemetry.TelemetryEnabled = Telemetry.TelemetryEnabled;
         fork.Telemetry.IsProfiling = Telemetry.IsProfiling;
 
         // Note: CurrentNodeId is AsyncLocal and will automatically flow to the new thread if Task.Run is used,
         // but for a manual Fork we set it explicitly.
         fork.CurrentNodeId = CurrentNodeId;
+        fork._forkParent = this;
+        fork._transactionManager.AttachWriteOutcomes(TargetWriteOutcomes);
+        fork.UsePreflight(_preflight);
         return fork;
     }
 
     public void Merge(IExecutionContext spawned)
     {
-        if (spawned is Evaluator eval) _variableScopeManager.Merge(eval._variableScopeManager);
+        if (spawned is Evaluator eval)
+        {
+            _variableScopeManager.Merge(eval._variableScopeManager);
+            MergeJobState(eval);
+        }
         lock (_lastResultSetsLock)
         {
             LastResultSets.AddRange(spawned.LastResultSets);
@@ -1997,6 +2333,84 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
         Telemetry.RowsProcessed += spawned.Telemetry.RowsProcessed;
         Telemetry.TotalSpilledBytes += spawned.Telemetry.TotalSpilledBytes;
+    }
+
+    /// <summary>
+    /// Takes over the job state that a branch changed (#605). Branches are merged in the order of the script, so the
+    /// last SET_JOB_STATE of a key wins. If two branches moved the same watermark, the lower one stays: the next run may
+    /// read some rows again, but it does not skip rows that one of the branches never read.
+    /// </summary>
+    private void MergeJobState(Evaluator branch)
+    {
+        foreach (var (key, value) in branch.PendingJobStateUpdates)
+        {
+            if (branch._jobStateAtFork.TryGetValue(key, out var before) && before == value) continue;
+            var isWatermark = branch.WatermarkKeys.Contains(key);
+            if (isWatermark && PendingJobStateUpdates.TryGetValue(key, out var other)
+                && !(branch._jobStateAtFork.TryGetValue(key, out before) && before == other)
+                && WatermarkManager.CompareWatermarkValues(other, value) is var order && order != 0)
+            {
+                Log($"[WATERMARK] Two parallel branches moved the watermark '{key}'. The lower value is kept, so the next run can read some rows again. Give each branch its own KEY.", ConsoleColor.Yellow);
+                if (order < 0) continue;
+            }
+            PendingJobStateUpdates[key] = value;
+            if (isWatermark) WatermarkKeys.Add(key);
+        }
+    }
+
+    /// <summary>
+    /// Releases resources private to a forked <see cref="Evaluator"/> (log subscription, buffer-manager
+    /// spillable registration, private spill store, and fork-local sources) without touching parent-shared
+    /// connections, DockerManager, or the parent's SessionId.
+    /// </summary>
+    public async ValueTask DisposeForkAsync()
+    {
+        if (_onMessageHandler != null)
+        {
+            _logger.OnMessage -= _onMessageHandler;
+            _onMessageHandler = null;
+        }
+
+        _bufferManager?.UnregisterSpillable(this);
+
+        foreach (var src in _localSources.Values)
+        {
+            try { await src.DisposeAsync(); }
+            catch (Exception ex) { _logger.Debug("Error disposing fork local source: {Msg}", ex.Message); }
+        }
+        _localSources.Clear();
+
+        try { _subqueryCache.Clear(); }
+        catch (Exception ex) { _logger.Debug("Error clearing fork subquery cache: {ErrorType}", ex.GetType().Name); }
+
+        // The fork's spill store cannot be disposed here. Forks share the parent's connection map,
+        // so a #temp table a branch creates belongs to the parent while its spilled batches live in
+        // this store; disposing it destroyed the key and files the parent later reads (a PARALLEL
+        // branch that spilled then failed reading back with a null session key). Hand it to the
+        // parent, which disposes it with its own store; a nested fork passes it further up.
+        var stores = new List<ISpillStore>();
+        if (_spillStore != null) stores.Add(_spillStore);
+        while (_adoptedForkSpillStores.TryTake(out var adopted)) stores.Add(adopted);
+        if (_forkParent != null)
+        {
+            foreach (var store in stores) _forkParent._adoptedForkSpillStores.Add(store);
+        }
+        else
+        {
+            foreach (var store in stores) DisposeSpillStore(store);
+        }
+    }
+
+    /// <summary>Spill stores of finished PARALLEL forks whose batches may back this session's tables.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentBag<ISpillStore> _adoptedForkSpillStores = new();
+
+    /// <summary>The evaluator this one was forked from; null for a session root.</summary>
+    private Evaluator? _forkParent;
+
+    private void DisposeSpillStore(ISpillStore store)
+    {
+        try { store.Dispose(); }
+        catch (Exception ex) { _logger.Debug("Error disposing fork spill store: {Msg}", ex.Message); }
     }
 
     /// <summary>File-operation count for the running script; shared by reference with PARALLEL forks.</summary>
@@ -2033,6 +2447,201 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     }
 
     ETL_SQL.Services.SecurityService IExecutionContext.SecurityService => _securityService;
+    private ProtectionPreflight? _preflight;
+
+    /// <summary>
+    /// Reads the script and its children and protects every input that any of them declares protected. Hosts
+    /// call it before they show or store anything; <see cref="Evaluate"/> calls it when they did not.
+    /// </summary>
+    public async Task PreflightAsync(Script script)
+    {
+        ApplyScriptInputMetadata(script);
+        UsePreflight(await ProtectionPreflight.RunAsync(script, this));
+        foreach (var (name, metadata) in VarContext.CurrentMetadata.ToArray())
+            if (!metadata.IsProtected && IsProtectedByRun(name, metadata))
+                VarContext.MarkProtected(name);
+        VerifyResume();
+    }
+
+    private SessionState? _restored;
+
+    internal PreflightPins? GetPreflightPins(string sessionId) => _preflight?.GetPins(sessionId);
+
+    /// <summary>
+    /// A resumed run continues only with the scripts the interrupted run checked, and only when it has every
+    /// value it needs. Runs before the first output, so neither check can come after a value was shown.
+    /// </summary>
+    private void VerifyResume()
+    {
+        if (_restored is not { } restored) return;
+        if (IsResuming && restored.PreflightPins?.Matches(GetPreflightPins(restored.SessionId)) != true)
+            throw new PreflightPinMismatchException(
+                "a script changed since the interrupted run checked it, or the saved session can't prove that none did, " +
+                "so the run was not resumed. Start a new run.");
+
+        var missing = restored.WithheldVariables.Where(name => VarContext.GetVariable(name) is null).ToList();
+        if (missing.Count > 0) throw new ProtectedValueNotSavedException(missing);
+        foreach (var name in restored.WithheldVariables) VarContext.MarkProtected(name);
+
+        if (!IsResuming || _preflight is not { } preflight) return;
+        // A connection the host supplied to this run needs no statement.
+        _remade = restored.Connections.Where(c => c.Withheld && !_connections.ContainsKey(c.Name)).ToList();
+        var lost = _remade.Where(c => c.BuiltBy is null).Select(c => c.Name).ToList();
+        if (lost.Count > 0)
+            throw new ConnectionNotSavedException(string.Join(", ", lost),
+                "the statements that made the connection were not all at the top level of the script, or ran more than once");
+        _remake = _remade.SelectMany(c => c.BuiltBy!).Select(i => preflight.Root.Statements.ElementAtOrDefault(i))
+            .OfType<Statement>().ToHashSet(ReferenceEqualityComparer.Instance);
+    }
+
+    private List<ETL_SQL.Core.Data.ConnectionInfo> _remade = [];
+    private HashSet<object?> _remake = [];
+
+    internal Script? RootScript => _preflight?.Root;
+
+    /// <summary>
+    /// Runs a skipped statement that makes a connection again, so its credentials come from where the script
+    /// gets them and the current policy applies. Nothing is opened before <see cref="VerifyRemade"/>.
+    /// </summary>
+    private async Task RemakeConnectionAsync(Statement statement, CancellationToken cancellationToken)
+    {
+        var preview = PreviewLimit;
+        PreviewLimit = 0;
+        try { await EvaluateStatement(statement, cancellationToken); }
+        finally { PreviewLimit = preview; }
+    }
+
+    /// <summary>
+    /// Variables come back as they were at the checkpoint, so a statement run again could make a connection that
+    /// points somewhere else. Such a run ends before it uses the connection.
+    /// </summary>
+    private void VerifyRemade()
+    {
+        _remake = [];
+        var changed = _remade.Where(c => !(_connections.TryGetValue(c.Name, out var made)
+            && Services.SessionStateManager.DigestPublicSettings(made) == c.PublicSettings)).Select(c => c.Name).ToList();
+        if (changed.Count > 0)
+            throw new ConnectionNotSavedException(string.Join(", ", changed),
+                "the statements that made the connection now give it other settings, for example because a variable in them changed later");
+    }
+
+    private void UsePreflight(ProtectionPreflight? preflight)
+    {
+        _preflight = preflight;
+        _variableScopeManager.ProtectedByRun = preflight is null ? null : IsProtectedByRun;
+    }
+
+    private bool IsProtectedByRun(string name, VariableMetadata metadata) => _preflight is { } preflight
+        && (preflight.IsProtected(CurrentScriptPath, name) || (metadata.IsInput && !preflight.IsComplete));
+
+    public async Task<Script> EnterChildScriptAsync(Statement call, string childPath, string source, Func<Script> parse,
+        IReadOnlyDictionary<string, (Expression Expression, object? Value)> bindings)
+    {
+        var preflight = _preflight ?? await ProtectionPreflight.RunAsync(CurrentScript ?? new Script(), this);
+        if (_preflight is null) UsePreflight(preflight);
+        return await preflight.EnterAsync(call, childPath, source, parse, bindings, this);
+    }
+
+    /// <summary>
+    /// Classifies pre-injected runtime input parameters against <paramref name="script"/>'s
+    /// <c>DECLARE</c> statements before execution or telemetry snapshots observe them. Protected
+    /// declarations mark matching inputs (in both current and outer scopes) as protected; explicit
+    /// non-protected declarations allow display; undeclared runtime inputs remain unclassified and
+    /// fail closed in display projections.
+    /// </summary>
+    public void ApplyScriptInputMetadata(Script? script)
+    {
+        if (script == null) return;
+        var protectedDeclares = new Dictionary<string, DeclareStatement>(StringComparer.OrdinalIgnoreCase);
+        var nonProtectedDeclares = new Dictionary<string, DeclareStatement>(StringComparer.OrdinalIgnoreCase);
+        CollectScriptDeclarations(script.Statements, protectedDeclares, nonProtectedDeclares);
+
+        foreach (var (name, declare) in protectedDeclares)
+        {
+            if (VarContext.CurrentVariables.TryGetValue(name, out var existingValue))
+            {
+                var meta = VarContext.CurrentMetadata.TryGetValue(name, out var existingMeta)
+                    ? existingMeta
+                    : new VariableMetadata { IsInput = true, IsDeclared = false };
+                if (!meta.IsDeclared && !meta.IsProtected)
+                {
+                    meta.IsSensitive = true;
+                    meta.IsSecret = declare.IsSecret;
+                    meta.IsClassifiedNonSensitive = false;
+                    meta.DataType ??= declare.DataType;
+                    VarContext.DeclareVariable(name, existingValue, meta);
+                }
+            }
+            else if (VarContext.ContainsVariable(name)
+                && !(VarContext.TryGetVariableMetadata(name, out var outerMeta) && outerMeta.IsProtected))
+            {
+                VarContext.MarkProtected(name);
+            }
+        }
+
+        foreach (var (name, declare) in nonProtectedDeclares)
+        {
+            if (protectedDeclares.ContainsKey(name)) continue;
+            if (VarContext.CurrentVariables.ContainsKey(name)
+                && VarContext.CurrentMetadata.TryGetValue(name, out var meta)
+                && meta.IsInput && !meta.IsDeclared && !meta.IsProtected)
+            {
+                meta.IsClassifiedNonSensitive = true;
+                meta.DataType ??= declare.DataType;
+            }
+        }
+    }
+
+    private static void CollectScriptDeclarations(
+        IEnumerable<Statement> statements,
+        Dictionary<string, DeclareStatement> protectedDeclares,
+        Dictionary<string, DeclareStatement> nonProtectedDeclares)
+    {
+        foreach (var statement in statements)
+        {
+            switch (statement)
+            {
+                case DeclareStatement declare:
+                    if (declare.IsProtected)
+                        protectedDeclares[declare.VariableName] = declare;
+                    else
+                        nonProtectedDeclares.TryAdd(declare.VariableName, declare);
+                    break;
+                case BlockStatement block:
+                    CollectScriptDeclarations(block.Statements, protectedDeclares, nonProtectedDeclares);
+                    break;
+                case IfStatement ifStmt:
+                    CollectScriptDeclarations([ifStmt.IfBody], protectedDeclares, nonProtectedDeclares);
+                    if (ifStmt.ElseIfClauses != null)
+                    {
+                        foreach (var clause in ifStmt.ElseIfClauses)
+                            CollectScriptDeclarations([clause.Body], protectedDeclares, nonProtectedDeclares);
+                    }
+                    if (ifStmt.ElseBody != null)
+                        CollectScriptDeclarations([ifStmt.ElseBody], protectedDeclares, nonProtectedDeclares);
+                    break;
+                case WhileStatement whileStmt:
+                    CollectScriptDeclarations([whileStmt.Body], protectedDeclares, nonProtectedDeclares);
+                    break;
+                case ForStatement forStmt:
+                    CollectScriptDeclarations([forStmt.Body], protectedDeclares, nonProtectedDeclares);
+                    break;
+                case ForeachStatement foreachStmt:
+                    CollectScriptDeclarations([foreachStmt.Body], protectedDeclares, nonProtectedDeclares);
+                    break;
+                case TryCatchStatement tryCatch:
+                    CollectScriptDeclarations([tryCatch.TryBody, tryCatch.CatchBody], protectedDeclares, nonProtectedDeclares);
+                    break;
+                case ParallelStatement parallel:
+                    CollectScriptDeclarations([parallel.Body], protectedDeclares, nonProtectedDeclares);
+                    break;
+                case ParallelForStatement parallelFor:
+                    CollectScriptDeclarations([parallelFor.Body], protectedDeclares, nonProtectedDeclares);
+                    break;
+            }
+        }
+    }
+
     /// <summary>Resets the entire session (variables, temp tables, results, transactions, lineage, report definitions) to a clean state.</summary>
     public async Task ResetSessionAsync()
     {
@@ -2042,11 +2651,13 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         if (_transactionManager.TranCount > 0)
         {
             _logger.Warning("[Evaluator] Rolling back {TranCount} dangling transactions during session reset.", _transactionManager.TranCount);
-            await _transactionManager.RollbackAll(_variableScopeManager.Variables, _connections, CancellationToken);
+            // #257: not the last run's token, which is already cancelled after a cancelled run.
+            await _transactionManager.RollbackAll(_variableScopeManager.Variables, _connections, System.Threading.CancellationToken.None);
         }
 
         // 2. Reset Variables, Procedures, and Functions
         _variableScopeManager.Reset();
+        await ClearPreviewConnectionsAsync();
 
         // 3. Dispose and Clear Temp Tables (LocalSources) and Global Connections
         foreach (var conn in _connections.Values)
@@ -2070,6 +2681,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         ClearResults();
         LastResultSets.Clear();
         Telemetry.Clear();
+        TargetWriteOutcomes.Clear();
         _subqueryCache.Clear();
 
         // 6. Clear Lineage

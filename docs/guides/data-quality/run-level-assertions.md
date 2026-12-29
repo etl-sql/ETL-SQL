@@ -11,6 +11,8 @@ While column-level `EXPECT` rules validate individual rows, **`ASSERT JOB`** val
 | Assertion Metric | Description | Example |
 | :--- | :--- | :--- |
 | `ROW_COUNT` | Compares total batch volume against historical baseline. | `ROW_COUNT WITHIN 0.2 OF HISTORICAL` |
+| `ROWS_WRITTEN(target)` | Asserts committed rows written to one target (fails closed if unobserved, pending, or unknown). | `ROWS_WRITTEN(dw.sales.fact_orders) >= 1000` |
+| `ROWS_QUARANTINED(target)` | Asserts confirmed persisted quarantine rows attributed to the intended destination. | `ROWS_QUARANTINED(dw.sales.fact_orders) <= 50` |
 | `NULL_PERCENT(col)` | Asserts the proportion of NULL values in a column is below a threshold. | `NULL_PERCENT(clean_users.Email) < 0.02` |
 | `FRESHNESS(col)` | Checks the maximum timestamp in a column against current clock time. | `FRESHNESS(clean_users.UpdatedAt) < '2 HOURS'` |
 | `QUARANTINE_PERCENT` | Asserts that diverted bad rows do not exceed an acceptable ratio. | `QUARANTINE_PERCENT < 0.01` |

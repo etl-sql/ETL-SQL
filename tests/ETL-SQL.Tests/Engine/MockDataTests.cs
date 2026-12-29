@@ -77,7 +77,7 @@ SELECT * FROM @v;
 
             foreach (var row in table.Rows)
             {
-                var msg = row["msg"].ToString();
+                var msg = row["msg"]?.ToString();
                 Assert.True(msg == "Hello" || msg == "World");
             }
         }
@@ -129,7 +129,7 @@ GENERATE 1 ROWS INTO #test AS (
             var row = (await evaluator.ExecuteQuery(((Script)Parse("SELECT * FROM #test;")).Statements[0]).ToListAsync()).First().Rows[0];
 
             Assert.Equal(100, Convert.ToInt32(row["seq"]));
-            Assert.Equal("Choice", row["rnd"].ToString());
+            Assert.Equal("Choice", row["rnd"]?.ToString());
             Assert.Equal(5, Convert.ToInt32(row["ri"]));
             Assert.Equal(3.14m, Convert.ToDecimal(row["rd"]));
             Assert.Equal(new DateTime(2026, 4, 21), Convert.ToDateTime(row["dt"]));

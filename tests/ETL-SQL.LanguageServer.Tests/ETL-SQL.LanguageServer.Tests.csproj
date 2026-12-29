@@ -2,11 +2,12 @@
 
   <PropertyGroup>
     <RootNamespace>ETL_SQL.LanguageServer.Tests</RootNamespace>
-    <Nullable>disable</Nullable>
+    <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\TestSupport\TestTempRoot.cs" Link="TestSupport\TestTempRoot.cs" />
     <Compile Include="..\TestSupport\LoadAwareWait.cs" Link="TestSupport\LoadAwareWait.cs" />
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />

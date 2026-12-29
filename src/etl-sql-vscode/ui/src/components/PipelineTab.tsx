@@ -62,7 +62,7 @@ function flattenDagColumns(nodes: ExecutionNode[]): ColumnData[] {
   return columns;
 }
 
-export const VisualDagCanvas: React.FC<{ nodes: ExecutionNode[] }> = ({ nodes }) => {
+const VisualDagCanvas: React.FC<{ nodes: ExecutionNode[] }> = ({ nodes }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [svgPaths, setSvgPaths] = useState<string[]>([]);
   const columns = useMemo(() => flattenDagColumns(nodes), [nodes]);

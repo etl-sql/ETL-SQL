@@ -39,8 +39,9 @@ export const candidateFailureSignatures = [
   },
   {
     id: 'apt-mirror-dns', kind: 'infra', source: 'log',
-    pattern: /Temporary failure resolving '(?:[\w-]+\.)*(?:ubuntu\.com|microsoft\.com)'/,
-    evidence: 'Release Certification 43039101047 Docker Integration Tests (ODBC driver install), 2026-11-11',
+    pattern: /(?:Temporary failure resolving '|Unable to connect to )(?:[\w-]+\.)*(?:ubuntu\.com|microsoft\.com)\b/,
+    evidence: 'Release Certification 43039101047 Docker Integration Tests (ODBC driver install), 2026-11-11; ' +
+      'CI 46660748153 Docker Integration Tests (archive/security.ubuntu.com:80 refused), 2026-12-01',
   },
   {
     id: 'windows-payload-dependency', kind: 'dependent', source: 'log',

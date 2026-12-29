@@ -6,7 +6,9 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 using Microsoft.Extensions.Configuration;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -39,10 +41,7 @@ public class ShowLineageHistoryForTableStatementHandler : IStatementHandler
 
         if (stmt.IntoTable != null)
         {
-            if (!context.Connections.ContainsKey(stmt.IntoTable))
-                context.Connections[stmt.IntoTable] = new InMemoryDataSource();
-            var dest = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await dest.WriteBatches(new[] { table }.ToAsyncEnumerable());
+            await DestinationReplacement.StoreResultAsync(context, stmt.IntoTable, table);
         }
         else
         {
@@ -81,10 +80,7 @@ public class ShowLineageHistoryForTagStatementHandler : IStatementHandler
 
         if (stmt.IntoTable != null)
         {
-            if (!context.Connections.ContainsKey(stmt.IntoTable))
-                context.Connections[stmt.IntoTable] = new InMemoryDataSource();
-            var dest = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await dest.WriteBatches(new[] { table }.ToAsyncEnumerable());
+            await DestinationReplacement.StoreResultAsync(context, stmt.IntoTable, table);
         }
         else
         {
@@ -123,10 +119,7 @@ public class ShowLineageHistoryForJobStatementHandler : IStatementHandler
 
         if (stmt.IntoTable != null)
         {
-            if (!context.Connections.ContainsKey(stmt.IntoTable))
-                context.Connections[stmt.IntoTable] = new InMemoryDataSource();
-            var dest = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await dest.WriteBatches(new[] { table }.ToAsyncEnumerable());
+            await DestinationReplacement.StoreResultAsync(context, stmt.IntoTable, table);
         }
         else
         {
@@ -167,10 +160,7 @@ public class ShowLineageHistoryForMissingTagsStatementHandler : IStatementHandle
 
         if (stmt.IntoTable != null)
         {
-            if (!context.Connections.ContainsKey(stmt.IntoTable))
-                context.Connections[stmt.IntoTable] = new InMemoryDataSource();
-            var dest = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await dest.WriteBatches(new[] { table }.ToAsyncEnumerable());
+            await DestinationReplacement.StoreResultAsync(context, stmt.IntoTable, table);
         }
         else
         {
@@ -215,10 +205,7 @@ public class ShowProtectedDataStatementHandler : IStatementHandler
 
         if (stmt.IntoTable != null)
         {
-            if (!context.Connections.ContainsKey(stmt.IntoTable))
-                context.Connections[stmt.IntoTable] = new InMemoryDataSource();
-            var dest = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await dest.WriteBatches(new[] { table }.ToAsyncEnumerable());
+            await DestinationReplacement.StoreResultAsync(context, stmt.IntoTable, table);
         }
         else
         {

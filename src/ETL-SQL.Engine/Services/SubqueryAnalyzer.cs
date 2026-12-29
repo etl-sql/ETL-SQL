@@ -83,6 +83,9 @@ public class SubqueryAnalyzer
                 {
                     CollectOuterReferences(setOp.Left, outerRefs);
                     CollectOuterReferences(setOp.Right, outerRefs);
+                    foreach (var order in setOp.Tail?.OrderBy ?? []) CollectOuterReferences(order.Expression, outerRefs);
+                    CollectOuterReferences(setOp.Tail?.LimitCount, outerRefs);
+                    CollectOuterReferences(setOp.Tail?.Offset, outerRefs);
                     return;
                 }
             }

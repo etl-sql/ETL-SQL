@@ -14,7 +14,8 @@ Aliases: `MONGO`
 | `CONNECTION_STRING` | Full MongoDB connection URI (e.g. `mongodb://localhost:27017`) | Yes (if host/port not provided) |
 | `DATABASE` | Target database name | Yes |
 | `COLLECTION` | Target collection name context | No |
-| `KEY_COLUMNS` | Comma-separated key column names that switch `INSERT`/`COPY INTO` to idempotent `BulkWriteAsync` upsert (`ReplaceOneModel(IsUpsert = true)`) | No |
+| `KEY_COLUMNS` | Comma-separated key column names that switch `INSERT` to idempotent `BulkWriteAsync` upsert (`ReplaceOneModel(IsUpsert = true)`) | No |
+| `PARSE_JSON_STRINGS` | Parse strings wrapped in `{...}` or `[...]` into nested BSON documents or arrays on write (`ON` / `OFF`, default: `OFF`) | No |
 | `HOST` | MongoDB hostname (alternative to connection string) | No |
 | `PORT` | MongoDB port (alternative to connection string, default: `27017`) | No |
 | `USER` | Username for authentication | No |
@@ -70,6 +71,7 @@ INSERT INTO mongo_upsert SELECT sku, name, price FROM #products;
 - **Result shape**: Results come back as one table whose columns are every field seen in any document; a document without a field gets `NULL`. The whole result is held in memory, so bound large reads with `limit` or `$match`/`$project`/`$limit` stages.
 - **SQL statements**: `CREATE TABLE`, `DROP TABLE`, `ALTER TABLE`, and other SQL sent to a `MONGODB` connection fail with a message pointing to this JSON form.
 - **`SET WHAT_IF ON`**: Logs the command without running it against MongoDB.
+- **No `WITH` parameters**: `EXECUTE ... WITH (...)` is an error. If a script builds the JSON text, it must check values that come from users.
 - **Invalid JSON**: Fails with the line and column position without echoing the raw command body.
 
 ```sql
@@ -98,11 +100,11 @@ END;
 
 ## Write Path & Transactions
 
-- **Bulk / write path** — Without `KEY_COLUMNS`, `INSERT INTO` and `COPY INTO` convert each batch of rows to `BsonDocument` instances and write them with `InsertManyAsync`. With `KEY_COLUMNS` set on the connection, each batch runs `BulkWriteAsync` with `ReplaceOneModel(IsUpsert = true)` filtered on the configured key columns; any row with a `NULL` key fails the batch with the 1-based row ordinal before writing. `COPY INTO ... APPEND=FALSE` drops the target collection (`DropCollectionAsync`) first in both modes.
-- **`MERGE` behavior** — Engine-emulated. `MERGE` reads the full collection and source into bounded engine memory, computes the merged result, drops the collection (`DropCollectionAsync`), and writes the merged documents. Keep `MERGE` scoped to collections that fit comfortably within `Engine:OperatorMemoryGrantMB`.
+- **Bulk / write path** — Without `KEY_COLUMNS`, `INSERT INTO` converts each batch of rows to `BsonDocument` instances and write them with `InsertManyAsync`. With `KEY_COLUMNS` set on the connection, each batch runs `BulkWriteAsync` with `ReplaceOneModel(IsUpsert = true)` filtered on the configured key columns; any row with a `NULL` key fails the batch with the 1-based row ordinal before writing. When the engine replaces a collection's contents instead of appending, it writes a second collection and renames it over the target in one server operation, so a failure keeps the previous documents. It always waits for the server to confirm these writes, even with `w=0` on the connection. Indexes and collection options are not carried over. See [Transactional writes](../files/transactional-writes.md). A null `_id` is left out, so MongoDB generates one. ETL-SQL has no `COPY INTO` statement.
+- **`MERGE`, `UPDATE` and `DELETE` behavior** — Engine-emulated. If another session changed the collection since it was read, the statement fails with `DESTINATION_CHANGED` and changes nothing. **A rewrite that would lose data is refused** with `REWRITE_LOSES_DATA`, before any change: when any document has a field that the first document lacks, or a value that would be written back differently. With `PARSE_JSON_STRINGS = OFF`, the default, that includes every nested document and array; `ON` keeps most of them, but not 64-bit integers inside. Use MongoDB's own commands in another tool there. A document that lacks a field of the first document gets it with the value null. Indexes, validation rules and other options are kept. `MERGE` reads the full collection and source into bounded engine memory, computes the merged result, and replaces the collection with the merged documents. Keep `MERGE` scoped to collections that fit comfortably within `Engine:OperatorMemoryGrantMB`.
 - **Transactions** — **Not supported** (`MongodbDataSource` does not implement `ITransactionalDataSource`). `BEGIN TRANSACTION` / `COMMIT` / `ROLLBACK` has no effect on MongoDB writes; each `InsertManyAsync` / `BulkWriteAsync` batch is independent.
 - **`WHAT_IF` behavior** — Under `SET WHAT_IF ON`, `WriteBatches` returns without connecting or dropping/inserting/upserting documents. `MERGE` and `INSERT` log the dry-run action or row count without mutating MongoDB.
-- **Idempotent-load pattern** — Set `KEY_COLUMNS` on the connection (e.g., `KEY_COLUMNS='sku'` or composite `KEY_COLUMNS='tenant_id, order_id'`) and load with `INSERT INTO` or `COPY INTO ... APPEND=TRUE` so re-running the same load replaces matching documents in place without duplicates.
+- **Idempotent-load pattern** — Set `KEY_COLUMNS` on the connection (e.g., `KEY_COLUMNS='sku'` or composite `KEY_COLUMNS='tenant_id, order_id'`) and load with `INSERT INTO` so re-running the same load replaces matching documents in place without duplicates.
 
 ## Troubleshooting
 

@@ -352,7 +352,7 @@ namespace ETL_SQL.Tests.Hardening
             e.WindowSpillThreshold = 3;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
 
             var window = new WindowClause(
@@ -418,7 +418,7 @@ namespace ETL_SQL.Tests.Hardening
             e.OperatorMemoryGrantMB = 1;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
             var window = new WindowClause(
                 new List<Expression> { new IdentifierExpression("Grp") },
@@ -472,7 +472,7 @@ namespace ETL_SQL.Tests.Hardening
             e.OperatorMemoryGrantMB = 1;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
             var window = new WindowClause(
                 new List<Expression> { new IdentifierExpression("Grp") },
@@ -512,7 +512,7 @@ namespace ETL_SQL.Tests.Hardening
             e.WindowSpillThreshold = 3;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
 
             var frame = new WindowFrame(
@@ -632,7 +632,7 @@ namespace ETL_SQL.Tests.Hardening
             e.WindowSpillThreshold = 3;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
 
             var window = new WindowClause(
@@ -706,7 +706,7 @@ namespace ETL_SQL.Tests.Hardening
             e.WindowSpillThreshold = 3;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
 
             var window = new WindowClause(
@@ -775,7 +775,7 @@ namespace ETL_SQL.Tests.Hardening
             e.WindowSpillThreshold = 3;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
 
             var window = new WindowClause(
@@ -844,7 +844,7 @@ namespace ETL_SQL.Tests.Hardening
             e.WindowSpillThreshold = 3;
             var logger = new CapturingLogger();
             var aggregateEngine = new AggregateEngine(e, logger);
-            var windowEngine = new WindowEngine(e, aggregateEngine, logger);
+            var windowEngine = new WindowEngine(e, aggregateEngine);
             var externalWindowEngine = new ExternalWindowEngine(e, windowEngine, logger);
 
             var window = new WindowClause(
@@ -969,14 +969,14 @@ namespace ETL_SQL.Tests.Hardening
         }
 
         [Fact]
-        public async Task AggregateEngine_BigIntegerIsTreatedAsIntegerType()
+        public async Task AggregateEngine_BigIntegerAveragesExactly()
         {
             var e = NewEvaluator();
             var engine = new AggregateEngine(e, NullLogger.Instance);
 
-            // Average of BigInteger 10 and BigInteger 11 should be truncated to 10
-            // because they are integer types. If they were treated as decimals/floats,
-            // the average would be 10.5.
+            // BigInteger values are aggregated as numbers. AVG never applies integer division
+            // (docs/reference/functions/aggregate/avg.md; #233 removed the truncation that
+            // this test used to pin), so 10 and 11 average to 10.5.
             var schema = new TableSchema(new[] { "Val" });
             var rows = new List<Row>();
 
@@ -997,7 +997,7 @@ namespace ETL_SQL.Tests.Hardening
             var result = await engine.ApplyAggregation(stream, groupBy, cols, new List<string> { "AvgVal" });
 
             Assert.Single(result);
-            Assert.Equal(new decimal(10), result[0]["AvgVal"]);
+            Assert.Equal(10.5m, result[0]["AvgVal"]);
         }
     }
 }

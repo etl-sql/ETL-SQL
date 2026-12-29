@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -17,11 +18,11 @@ namespace ETL_SQL.Connectors.MockDb
         public string ConnectionString => _connectionString;
         private readonly string _dialect;
         private readonly Dictionary<string, DataTable> _mockTables = new(StringComparer.OrdinalIgnoreCase);
-        private readonly ILogger _logger;
         private readonly IExecutionContext _context;
         public string Path => "MOCK";
         private readonly Dictionary<string, string>? _options;
         public string ConnectorType => "MOCKDB";
+        public WriteContract Writes => _dialect == "MSSQL" ? MockDbConnector.Contract with { Native = NativeChanges.Merge } : MockDbConnector.Contract;
         public Dictionary<string, string>? Options => _options ?? new Dictionary<string, string>();
         public IDataSource WithTable(string tableName)
         {
@@ -49,7 +50,6 @@ namespace ETL_SQL.Connectors.MockDb
             _connectionString = connectionString;
             _dialect = dialect;
             _options = options;
-            _logger = context.Logger;
             _seeder = seeder ?? new MockDataSeeder();
 
             // Schema discovery must not generate the million-row fixture.
@@ -90,7 +90,7 @@ namespace ETL_SQL.Connectors.MockDb
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             await EnsureInitialized(effectiveCancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
-            if (!string.IsNullOrEmpty(_activeTable) && _mockTables.TryGetValue(_activeTable, out var table))
+            if (TryGetTable(_mockTables, _activeTable, out var table))
             {
                 yield return table;
             }
@@ -116,7 +116,7 @@ namespace ETL_SQL.Connectors.MockDb
 
             // Only a table the script created keeps written rows. The seeded fixture stays fixed, so
             // every test that reads Users or Sales still sees the same rows.
-            if (string.IsNullOrEmpty(_activeTable) || !_createdTables.TryGetValue(_activeTable, out var target))
+            if (!TryGetTable(_createdTables, _activeTable, out var target))
                 return;
 
             if (!append) target.Rows.Clear();
@@ -144,6 +144,15 @@ namespace ETL_SQL.Connectors.MockDb
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
         private static string BareTableName(string name) => name.Split('.').Last();
+
+        /// <summary>Finds a table by the name as written, and then without its database and schema.</summary>
+        private static bool TryGetTable<T>(
+            IReadOnlyDictionary<string, T> tables, string? name, [NotNullWhen(true)] out T? table) where T : class
+        {
+            table = null;
+            return !string.IsNullOrEmpty(name)
+                && (tables.TryGetValue(name, out table) || tables.TryGetValue(BareTableName(name), out table));
+        }
 
         /// <summary>Column names of a CREATE TABLE body; commas inside a type such as DECIMAL(10,2) are not separators.</summary>
         private static List<string> DeclaredColumnNames(string body)
@@ -339,13 +348,13 @@ namespace ETL_SQL.Connectors.MockDb
         public async Task<IEnumerable<string>> GetColumnsAsync(string tableName)
         {
             var declared = _seeder.GetDeclaredSchema();
-            if (declared.TryGetValue(tableName, out var columns))
+            if (TryGetTable(declared, tableName, out var columns))
             {
                 return columns.Select(c => c.ColumnName);
             }
 
             await EnsureInitialized();
-            if (_mockTables.TryGetValue(tableName, out var dt))
+            if (TryGetTable(_mockTables, tableName, out var dt))
             {
                 return dt.ColumnNames;
             }
@@ -356,7 +365,7 @@ namespace ETL_SQL.Connectors.MockDb
         public async Task TruncateAsync()
         {
             await EnsureInitialized();
-            if (!string.IsNullOrEmpty(_activeTable) && _mockTables.TryGetValue(_activeTable, out var table))
+            if (TryGetTable(_mockTables, _activeTable, out var table))
             {
                 table.Rows.Clear();
             }

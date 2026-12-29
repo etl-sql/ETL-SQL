@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -48,7 +49,7 @@ public class CreateThemeStatementHandler(ILogger logger) : IStatementHandler
     private void SaveThemeToDisk(CreateThemeStatement stmt, IExecutionContext context)
     {
         var themeDir = Path.Combine(context.ReportContext.TemplatePath, "Themes");
-        Directory.CreateDirectory(themeDir);
+        if (!context.IsWhatIf) MutationGuard.LocalFile("CREATE THEME", () => Directory.CreateDirectory(themeDir));
 
         var fileName = stmt.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
             ? stmt.Name : stmt.Name + ".json";
@@ -61,11 +62,17 @@ public class CreateThemeStatementHandler(ILogger logger) : IStatementHandler
             .Authorize(context, filePath, FileSystemAccessKind.Write, validateFileType: false)
             .CanonicalPath;
 
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would write theme file '{filePath}'.", ConsoleColor.Yellow);
+            return;
+        }
+
         context.IncrementOperationCount(OperationType.FileSystem, filePath);
 
         var themeJson = ReportingThemeBuilder.BuildNativeTheme(stmt.Properties, stmt.VisualOverrides);
         var options = new JsonSerializerOptions { WriteIndented = true };
-        File.WriteAllText(filePath, themeJson.ToJsonString(options));
+        MutationGuard.LocalFile("CREATE THEME", () => File.WriteAllText(filePath, themeJson.ToJsonString(options)));
         _logger.Debug("Persisted theme '{ThemeName}' to {Path}", stmt.Name, filePath);
     }
 

@@ -11,9 +11,58 @@ namespace ETL_SQL.Engine.Services;
 /// Centralized service for secure file and directory operations.
 /// Integrates security guardrails, operation counting, and recursion depth checks.
 /// </summary>
-public class FileSystemService(ILogger logger)
+public class FileSystemService
 {
-    private readonly ILogger _logger = logger;
+    /// <summary>
+    /// Runs every access and nesting check of <see cref="CopyDirectory"/> without a change. Call it first, so
+    /// a refusal deep in the folder does not leave half a copy.
+    /// </summary>
+    public void CheckCopyDirectory(string sourceDir, string destinationDir, IExecutionContext context)
+    {
+        var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
+        sourceDir = authorizer.Authorize(context, sourceDir, FileSystemAccessKind.Enumerate,
+            validateFileType: false).CanonicalPath;
+        destinationDir = authorizer.Authorize(context, destinationDir, FileSystemAccessKind.Write,
+            validateFileType: false).CanonicalPath;
+        var dir = new DirectoryInfo(sourceDir);
+        if (!dir.Exists) return; // The copy reports it.
+
+        foreach (var file in dir.EnumerateFiles())
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            authorizer.Authorize(context, file.FullName, FileSystemAccessKind.Read);
+            authorizer.Authorize(context, Path.Combine(destinationDir, file.Name), FileSystemAccessKind.Write);
+        }
+
+        foreach (var subDir in dir.EnumerateDirectories())
+            using (context.EnterRecursiveScope())
+                CheckCopyDirectory(subDir.FullName, Path.Combine(destinationDir, subDir.Name), context);
+    }
+
+    /// <summary>The checks of <see cref="DeleteDirectoryContents"/> without a change, to call first.</summary>
+    public void CheckDeleteDirectoryContents(string path, bool recursive, IExecutionContext context)
+    {
+        var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
+        path = authorizer.Authorize(context, path, FileSystemAccessKind.Enumerate,
+            validateFileType: false).CanonicalPath;
+        var dir = new DirectoryInfo(path);
+        if (!dir.Exists) return;
+
+        foreach (var file in dir.EnumerateFiles())
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            authorizer.Authorize(context, file.FullName, FileSystemAccessKind.Delete);
+        }
+
+        if (!recursive) return;
+
+        foreach (var subDir in dir.EnumerateDirectories())
+        {
+            authorizer.Authorize(context, subDir.FullName, FileSystemAccessKind.Delete, validateFileType: false);
+            using (context.EnterRecursiveScope())
+                CheckDeleteDirectoryContents(subDir.FullName, true, context);
+        }
+    }
 
     public async Task CopyDirectory(string sourceDir, string destinationDir, bool overwrite, IExecutionContext context)
     {
@@ -70,19 +119,18 @@ public class FileSystemService(ILogger logger)
             await Task.Run(() => File.Delete(authorized));
         }
 
+        if (!recursive) return;
+
         foreach (DirectoryInfo subDir in dir.GetDirectories())
         {
-            if (recursive)
+            using (context.EnterRecursiveScope())
             {
-                using (context.EnterRecursiveScope())
-                {
-                    await DeleteDirectoryContents(subDir.FullName, true, context);
-                }
+                await DeleteDirectoryContents(subDir.FullName, true, context);
             }
             context.IncrementOperationCount(OperationType.FileSystem, subDir.FullName);
             var authorized = authorizer.Authorize(context, subDir.FullName,
                 FileSystemAccessKind.Delete, validateFileType: false).CanonicalPath;
-            await Task.Run(() => Directory.Delete(authorized, recursive));
+            await Task.Run(() => Directory.Delete(authorized, true));
         }
     }
 
@@ -100,9 +148,9 @@ public class FileSystemService(ILogger logger)
             context.IncrementOperationCount(OperationType.FileSystem, file);
             var sourceFile = authorizer.Authorize(context, file, FileSystemAccessKind.Read).CanonicalPath;
             string destFile = authorizer.Authorize(context,
-                Path.Combine(destDir, Path.GetFileName(file) + ".enc"),
+                Path.Combine(destDir, Path.GetFileName(file) + ".pgp"),
                 FileSystemAccessKind.Write).CanonicalPath;
-            await Task.Run(() => CryptoUtils.EncryptFile(sourceFile, destFile, password, overwrite));
+            await Task.Run(() => CryptoUtils.EncryptFileWithPgpPassword(sourceFile, destFile, password, overwrite, cancellationToken: context.CancellationToken));
         }
         foreach (string subDir in Directory.GetDirectories(sourceDir))
         {
@@ -124,13 +172,13 @@ public class FileSystemService(ILogger logger)
         if (!Directory.Exists(destDir)) Directory.CreateDirectory(destDir);
         foreach (string file in Directory.GetFiles(sourceDir))
         {
-            if (!file.EndsWith(".enc")) continue;
+            if (!Handlers.FileOperationStatementHandler.DecryptSuffixes.Any(end => file.EndsWith(end, StringComparison.OrdinalIgnoreCase))) continue;
             context.IncrementOperationCount(OperationType.FileSystem, file);
             var sourceFile = authorizer.Authorize(context, file, FileSystemAccessKind.Read).CanonicalPath;
             string destFile = authorizer.Authorize(context,
                 Path.Combine(destDir, Path.GetFileNameWithoutExtension(file)),
                 FileSystemAccessKind.Write).CanonicalPath;
-            await Task.Run(() => CryptoUtils.DecryptFile(sourceFile, destFile, password, overwrite));
+            await Task.Run(() => CryptoUtils.DecryptFileWithPassword(sourceFile, destFile, password, overwrite, requireIntegrity: true, cancellationToken: context.CancellationToken));
         }
         foreach (string subDir in Directory.GetDirectories(sourceDir))
         {

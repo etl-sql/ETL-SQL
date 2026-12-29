@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Connectors.Files;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Connectors.Avro
@@ -12,6 +13,8 @@ namespace ETL_SQL.Connectors.Avro
     /// </summary>
     public class AvroConnector : IConnector
     {
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.StagedFile;
+
         public string Name => "AVRO";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();
         public bool IsFileBased => true;
@@ -22,24 +25,22 @@ namespace ETL_SQL.Connectors.Avro
         public HashSet<string> GetSupportedFunctions() => new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> GetSupportedKeywords() => new(StringComparer.OrdinalIgnoreCase);
 
-        public Dictionary<string, string[]> GetSupportedOptions() => new(StringComparer.OrdinalIgnoreCase)
+        public Dictionary<string, string[]> GetSupportedOptions() => new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
             { "PATH", Array.Empty<string>() },
-            { "SCHEMA_FILE", Array.Empty<string>() },
-            { "ENCRYPT", new[] { "ON", "OFF", "MACHINE", "PASSWORD", "KEYFILE", "PORTAL" } },
-            { "PASSWORD", Array.Empty<string>() }
-        };
+            { "SCHEMA_FILE", Array.Empty<string>() }
+        }.WithEncryption();
 
         public Dictionary<string, string[]> GetOptionValues() => new(StringComparer.OrdinalIgnoreCase)
         {
-            { "ENCRYPT", new[] { "ON", "OFF", "MACHINE", "PASSWORD", "KEYFILE", "PORTAL" } }
+            { "ENCRYPT", FileEncryptionHelp.Modes }
         };
 
         public string GetHelp() =>
             "Avro Connector: Connects to Apache Avro files.\n" +
             "Options:\n" +
             "  SCHEMA_FILE: Optional path to an Avro schema (.avsc) file.\n" +
-            "  ENCRYPT: ON | OFF | MACHINE | PASSWORD | KEYFILE | PORTAL (AES encryption for the file)";
+            FileEncryptionHelp.Text;
 
         public IDataSource CreateDataSource(IExecutionContext context, string connectionString, Dictionary<string, string>? options = null)
             => new AvroDataSource(context, connectionString, options);

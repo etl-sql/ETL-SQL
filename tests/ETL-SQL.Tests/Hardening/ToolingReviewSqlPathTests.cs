@@ -58,7 +58,7 @@ public class ToolingReviewSqlPathTests
                 UNION ALL
                 SELECT 2 AS Id, 'no' AS RightVal, 'keep' AS Status
             ) r ON l.Id = r.Id
-            WHERE Status = 'keep'
+            WHERE l.Status = 'keep'
             ORDER BY l.Id;
             """);
 
@@ -291,7 +291,7 @@ public class ToolingReviewSqlPathTests
     {
         var ev = CreateEvaluator(windowSpillThreshold: 2);
         var aggregate = new AggregateEngine(ev, NullLogger.Instance);
-        var engine = new ExternalWindowEngine(ev, new WindowEngine(ev, aggregate, NullLogger.Instance), NullLogger.Instance);
+        var engine = new ExternalWindowEngine(ev, new WindowEngine(ev, aggregate), NullLogger.Instance);
         const string sql = "SELECT SUM(v) OVER (PARTITION BY p ORDER BY k) AS total FROM #w;";
         var script = new Parser(new Lexer(sql).Tokenize(), sql).Parse();
         Assert.Empty(script.Diagnostics);

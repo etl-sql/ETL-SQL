@@ -15,8 +15,12 @@ WHEN MATCHED [AND <update_filter_predicate>] THEN
 WHEN NOT MATCHED THEN
   INSERT (col1, col2, ...) VALUES (src.col1, src.col2, ...)
 [WHEN NOT MATCHED BY SOURCE [AND <delete_filter_predicate>] THEN
-  DELETE];
+  DELETE]
+[OUTPUT <$action | INSERTED.column | DELETED.column> [AS alias], ... [INTO <audit_table>]];
 ```
+
+A table without an alias has its own name, as in `MERGE INTO #a USING #b ON #a.id = #b.id`. The target and the source must have
+different names. If they have the same one, as in `MERGE INTO db1.orders USING db2.orders`, give each an alias.
 
 ---
 
@@ -27,6 +31,46 @@ WHEN NOT MATCHED THEN
 | `WHEN MATCHED` | Record exists in both source and target on `ON` key | `UPDATE SET ...` | Synchronize modified attributes |
 | `WHEN NOT MATCHED` | Record exists in source but not in target | `INSERT (...) VALUES (...)` | Ingest new entities |
 | `WHEN NOT MATCHED BY SOURCE` | Record exists in target but omitted from source | `DELETE` | Full table synchronization / prune stale records |
+
+### Several source rows for one target row
+
+`MERGE` matches every source row against the target as it was before the statement. If two source rows would update or delete the same target row, the statement fails and the target does not change. Keep one source row for each key:
+
+```sql
+MERGE INTO #stock AS tgt
+USING (
+    SELECT * FROM #incoming_stock
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY sku ORDER BY received_at DESC) = 1
+) AS src
+  ON tgt.sku = src.sku
+WHEN MATCHED THEN
+  UPDATE SET tgt.quantity = src.quantity;
+```
+
+### See what each row did with `OUTPUT`
+
+`OUTPUT` gives one row for each target row that `MERGE` changed. Without `INTO`, those rows are the result of the statement.
+
+| `$action` | `DELETED.column` (old value) | `INSERTED.column` (new value) |
+| :--- | :--- | :--- |
+| `INSERT` | `NULL` | the inserted value |
+| `UPDATE` | the value before | the value after |
+| `DELETE` | the deleted value | `NULL` |
+
+A deleted row has its key only in `DELETED`. Use `COALESCE(INSERTED.id, DELETED.id)` to get the key of every row. `INSERTED.*`
+and `DELETED.*` give all columns of that side.
+
+- **Rows that are not changed are not listed.** `WHEN MATCHED AND src.name <> tgt.name` lists only rows with a new name, so a
+  second run with the same source lists none. Without that condition, each run lists an `UPDATE` for every matching row, even
+  if its values stay the same.
+- **`$action` says what the `MERGE` decided, not what was written.** When the engine runs the `MERGE` on a table in a
+  database, it writes the whole table back, and `OUTPUT` still lists only the changed rows.
+- **Create the `INTO` table first.** If no row changes, `OUTPUT` writes nothing.
+- **`SET WHAT_IF ON` gives no `OUTPUT` rows**, because nothing changes.
+
+`OUTPUT` works when the engine runs the `MERGE`. That is the case for `#temp` tables, and for a database table with a source
+outside that database, such as a `#temp` table. SQL Server runs the `MERGE` itself when the target and the source use the same
+connection. `OUTPUT` is then refused before anything changes; load the source into a `#temp` table first.
 
 ---
 
@@ -52,7 +96,7 @@ PRINT 'Updated inventory rows: ' + CAST(@@ROWCOUNT AS VARCHAR);
 Sync customer records from an external Postgres database into an MSSQL analytics warehouse, protecting against erroneous batch deletions:
 
 ```sql
-CREATE CONNECTION pg AS POSTGRES(HOST='crm.internal', DATABASE='customers');
+CREATE CONNECTION pg AS POSTGRES(HOST='crm.internal', DATABASE='customers', USER='svc_etl', PASSWORD='SECRET:pg_crm_password');
 CREATE CONNECTION dw AS MSSQL(SERVER='dw.internal', DATABASE='analytics');
 
 BEGIN TRY
@@ -97,6 +141,39 @@ BEGIN CATCH
     THROW;
 END CATCH
 ```
+
+### 3. Log Each Action With the Old and New Values
+
+```sql
+CREATE TABLE #customers (id INT, name VARCHAR);
+INSERT INTO #customers VALUES (1, 'Ann'), (2, 'Bob'), (3, 'Cleo');
+CREATE TABLE #incoming (id INT, name VARCHAR);
+INSERT INTO #incoming VALUES (1, 'Anna'), (2, 'Bob'), (4, 'Dan');
+CREATE TABLE #changes (action VARCHAR, id INT, old_name VARCHAR, new_name VARCHAR);
+
+MERGE INTO #customers AS tgt
+USING #incoming AS src
+  ON tgt.id = src.id
+WHEN MATCHED AND src.name <> tgt.name THEN
+  UPDATE SET tgt.name = src.name
+WHEN NOT MATCHED THEN
+  INSERT (id, name) VALUES (src.id, src.name)
+WHEN NOT MATCHED BY SOURCE THEN
+  DELETE
+OUTPUT $action AS action, COALESCE(INSERTED.id, DELETED.id) AS id,
+       DELETED.name AS old_name, INSERTED.name AS new_name
+INTO #changes;
+
+SELECT action, id, old_name, new_name FROM #changes ORDER BY id;
+```
+
+| action | id | old_name | new_name |
+| :--- | :--- | :--- | :--- |
+| UPDATE | 1 | Ann | Anna |
+| DELETE | 3 | Cleo | NULL |
+| INSERT | 4 | NULL | Dan |
+
+Bob (`id` 2) did not change, so there is no row for this customer. Running the same `MERGE` again adds no rows.
 
 ---
 

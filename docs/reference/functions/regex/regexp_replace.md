@@ -16,7 +16,7 @@ REGEXP_REPLACE(string, pattern, replacement, position, occurrence, flags)
 - **replacement** - Replacement string. Use `\1`, `\2`, and similar tokens for capture group backreferences.
 - **position** - Optional 1-based start position. Defaults to `1`.
 - **occurrence** - Optional occurrence to replace. Use `0` for all matches. Defaults to `0`.
-- **flags** - Optional modifier flags, such as `i`, `m`, or `s`.
+- **flags** - Optional modifier flags: `i` ignores case, `m` lets `^` and `$` match at each line, and `s` lets `.` match a line break. Without `i`, the pattern matches case.
 
 ## Returns
 

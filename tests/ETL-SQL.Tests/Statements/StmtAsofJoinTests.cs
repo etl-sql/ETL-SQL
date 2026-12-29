@@ -24,9 +24,9 @@ namespace ETL_SQL.Tests.Statements
             var rows = await Query(ev, "SELECT t.id, q.bid FROM #t t ASOF JOIN #q q ON t.ts >= q.ts ORDER BY t.id;");
 
             Assert.Equal(3, rows.Count);
-            Assert.Equal(100m, rows[0]["bid"]); // ts=10 -> q.ts=0
-            Assert.Equal(200m, rows[1]["bid"]); // ts=25 -> q.ts=20
-            Assert.Equal(100m, rows[2]["bid"]); // ts=5  -> q.ts=0
+            Assert.Equal(100, rows[0]["bid"]); // ts=10 -> q.ts=0
+            Assert.Equal(200, rows[1]["bid"]); // ts=25 -> q.ts=20
+            Assert.Equal(100, rows[2]["bid"]); // ts=5  -> q.ts=0
         }
 
         [Fact]
@@ -41,8 +41,8 @@ namespace ETL_SQL.Tests.Statements
             var rows = await Query(ev, "SELECT t.id, q.bid FROM #t t ASOF JOIN #q q ON t.sym = q.sym AND t.ts >= q.ts ORDER BY t.id;");
 
             Assert.Equal(2, rows.Count);
-            Assert.Equal(100m, rows[0]["bid"]); // A, ts<=10 -> q.ts=5 (12 excluded)
-            Assert.Equal(200m, rows[1]["bid"]); // B, ts<=10 -> q.ts=8
+            Assert.Equal(100, rows[0]["bid"]); // A, ts<=10 -> q.ts=5 (12 excluded)
+            Assert.Equal(200, rows[1]["bid"]); // B, ts<=10 -> q.ts=8
         }
 
         [Fact]
@@ -59,7 +59,7 @@ namespace ETL_SQL.Tests.Statements
 
             var left = await Query(ev, "SELECT t.id, q.bid FROM #t t ASOF LEFT JOIN #q q ON t.ts >= q.ts;");
             Assert.Single(left);
-            Assert.Equal(1m, left[0]["id"]);
+            Assert.Equal(1, left[0]["id"]);
             Assert.Null(left[0]["bid"]);
         }
 
@@ -75,7 +75,7 @@ namespace ETL_SQL.Tests.Statements
             var rows = await Query(ev, "SELECT t.id, q.bid FROM #t t ASOF JOIN #q q ON t.ts <= q.ts;");
 
             Assert.Single(rows);
-            Assert.Equal(200m, rows[0]["bid"]); // q.ts >= 10 -> min is 12
+            Assert.Equal(200, rows[0]["bid"]); // q.ts >= 10 -> min is 12
         }
 
         [Fact]

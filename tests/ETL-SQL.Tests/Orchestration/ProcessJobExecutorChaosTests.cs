@@ -165,7 +165,13 @@ public class ProcessJobExecutorChaosTests
         try
         {
             var trackerLogger = new Mock<ILogger<ChildProcessTracker>>();
-            var firstTracker = new ChildProcessTracker(trackerLogger.Object, pidStore);
+            var firstTracker = new ChildProcessTracker(
+                trackerLogger.Object,
+                pidStore,
+                processes: null,
+                sweepCoalesceInterval: null,
+                orchestratorIdentity: new ChildProcessTracker.OrchestratorProcessIdentity(int.MaxValue, 1L),
+                isOrchestratorAlive: (_, _) => false);
             firstTracker.Register(child.Id, $"orphaned-chaos-{attempt}.etlsql");
 
             var diagnostics = string.Join(Environment.NewLine, trackerLogger.Invocations
@@ -193,6 +199,109 @@ public class ProcessJobExecutorChaosTests
     }
 
     [Fact]
+    public void CleanupOrphans_DoesNotKillChildOwnedByRunningOrchestrator()
+    {
+        var tempDir = NewTempDir();
+        var pidStore = Path.Combine(tempDir, "child-pids.json");
+        var (exePath, arguments) = SleepCommand(seconds: 30);
+        using var child = StartProcess(exePath, arguments);
+
+        try
+        {
+            var liveTracker = new ChildProcessTracker(new Mock<ILogger<ChildProcessTracker>>().Object, pidStore);
+            liveTracker.Register(child.Id, "sibling-live.etlsql");
+            Assert.Equal(1, liveTracker.ActiveCount);
+
+            var siblingTracker = new ChildProcessTracker(new Mock<ILogger<ChildProcessTracker>>().Object, pidStore);
+            siblingTracker.CleanupOrphans();
+
+            Assert.False(child.HasExited);
+            var stored = File.ReadAllText(pidStore);
+            Assert.Contains($"\"Pid\":{child.Id}", stored, StringComparison.Ordinal);
+            Assert.Contains($"\"OrchestratorPid\":{Environment.ProcessId}", stored, StringComparison.Ordinal);
+            Assert.Contains("\"OrchestratorStartedUtcTicks\":", stored, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (!child.HasExited)
+            {
+                try { child.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException ex) { Debug.WriteLine($"Child exited during cleanup: {ex.Message}"); }
+            }
+            TryDelete(tempDir);
+        }
+    }
+
+    [Fact]
+    public async Task ExternalTermination_ReportsMoreThanExitCodeMinusOne()
+    {
+        var tempDir = NewTempDir();
+        var pidStore = Path.Combine(tempDir, "child-pids.json");
+        var tracker = new ChildProcessTracker(new Mock<ILogger<ChildProcessTracker>>().Object, pidStore);
+        var (exePath, argumentsTemplate) = SleepCommand(seconds: 120);
+        var executor = new ProcessJobExecutor(
+            Options.Create(new ProcessJobExecutorOptions
+            {
+                ExecutablePath = exePath,
+                ArgumentsTemplate = argumentsTemplate,
+                TimeoutSeconds = 0
+            }),
+            tracker,
+            new Mock<ILogger<ProcessJobExecutor>>().Object);
+
+        try
+        {
+            var runTask = executor.ExecuteTextAsync("WAITFOR DELAY '00:02:00';", jobName: "ExternalKillJob");
+
+            int childPid = 0;
+            await LoadAwareWait.UntilAsync(
+                "child PID to be persisted in child-pids.json",
+                _ =>
+                {
+                    if (!File.Exists(pidStore)) return Task.FromResult(0);
+                    var doc = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(pidStore))?.AsArray();
+                    if (doc is null || doc.Count == 0) return Task.FromResult(0);
+                    childPid = doc[0]?["Pid"]?.GetValue<int>() ?? 0;
+                    return Task.FromResult(childPid);
+                },
+                pid => pid > 0,
+                TimeSpan.FromSeconds(15),
+                describe: pid => $"pid={pid}");
+
+            using (var victim = Process.GetProcessById(childPid))
+                victim.Kill(entireProcessTree: true);
+
+            var result = await runTask;
+            Assert.False(result.Success);
+            Assert.NotNull(result.ErrorMessage);
+            Assert.Contains("without returning a result", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("terminated externally", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains($"PID {childPid}", result.ErrorMessage, StringComparison.Ordinal);
+            Assert.NotEqual("Process exited with code -1.", result.ErrorMessage);
+        }
+        finally
+        {
+            TryDelete(tempDir);
+        }
+    }
+
+    [Theory]
+    [InlineData(-1, "terminated externally")]
+    [InlineData(137, "SIGKILL")]
+    [InlineData(143, "SIGTERM")]
+    [InlineData(unchecked((int)0xC000013A), "STATUS_CONTROL_C_EXIT")]
+    [InlineData(42, "without returning a result or output")]
+    public void ParseResult_UnexpectedExitCodesExplainTermination(int exitCode, string expectedFragment)
+    {
+        var result = ProcessJobExecutor.ParseResult(exitCode, string.Empty, string.Empty, 0, 0, out var envelopeRead, processId: 4321);
+        Assert.False(envelopeRead);
+        Assert.False(result.Success);
+        Assert.Contains("PID 4321", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains(exitCode.ToString(), result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains(expectedFragment, result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task IdentityBoundRun_CarriesItsIdentityWithoutAnyConfiguredSigningSecret()
     {
         // R1: an identity-bound run gets a per-run envelope key, so process spawning needs no
@@ -201,7 +310,8 @@ public class ProcessJobExecutorChaosTests
         var tempDir = NewTempDir();
         var tracker = new ChildProcessTracker(
             new Mock<ILogger<ChildProcessTracker>>().Object, Path.Combine(tempDir, "child-pids.json"));
-        var (exePath, argumentsTemplate) = SleepCommand(seconds: 0);
+        // A no-op that ignores trailing arguments: an identity-bound run adds the stdin-inputs flag.
+        var (exePath, argumentsTemplate) = NoOpCommand();
         var executor = new ProcessJobExecutor(
             Options.Create(new ProcessJobExecutorOptions
             {
@@ -266,6 +376,91 @@ public class ProcessJobExecutorChaosTests
             }
             TryDelete(tempDir);
         }
+    }
+
+    // Record 42 (no fallback after the handoff) and AGENTS.md §18.1: once the warm runner has the script it
+    // may have run part of it, so running it again in a one-shot process could repeat its effects.
+    [Fact]
+    public async Task AWarmRunnerThatFailsAfterReceivingTheScriptIsNotRunAgain()
+    {
+        var tempDir = NewTempDir();
+        var (exePath, launches) = RunnerThatDiesOnItsFirstRequest(tempDir);
+        var executor = new ProcessJobExecutor(
+            Options.Create(new ProcessJobExecutorOptions
+            {
+                ExecutablePath = exePath,
+                TimeoutSeconds = 30,
+                UseWarmRunner = true,
+                WarmRunnerPoolSize = 1,
+                WarmRunnerStartupTimeoutSeconds = 20
+            }),
+            new ChildProcessTracker(new Mock<ILogger<ChildProcessTracker>>().Object, Path.Combine(tempDir, "child-pids.json")),
+            new Mock<ILogger<ProcessJobExecutor>>().Object);
+        try
+        {
+            var result = await executor.ExecuteTextAsync("SELECT 1 AS Val;", sessionId: "handoff", jobName: "Handoff");
+
+            Assert.False(result.Success);
+            Assert.False(result.RetryAllowed);
+            Assert.True(result.IsAmbiguous);
+            Assert.Equal(ProcessJobExecutor.WarmRunnerHandoffFailedMessage, result.ErrorMessage);
+            Assert.Contains("runner", launches());
+            Assert.All(launches(), arguments => Assert.Equal("runner", arguments));
+        }
+        finally
+        {
+            ProcessJobExecutor.ClearWarmRunnerPoolsForTests();
+            TryDelete(tempDir);
+        }
+    }
+
+    // A runner that is gone before the request is written never had the script: that failure may still
+    // fall back to one-shot, so it must not be reported as a handoff.
+    [Fact]
+    public async Task AWarmRunnerThatIsGoneBeforeTheRequestFailsWithoutAHandoff()
+    {
+        var tempDir = NewTempDir();
+        var (exePath, _) = RunnerThatDiesOnItsFirstRequest(tempDir);
+        try
+        {
+            using var client = await WarmRunnerClient.StartAsync(exePath, TimeSpan.FromSeconds(20), new Mock<ILogger>().Object, default);
+            client.Kill();
+
+            var failure = await Assert.ThrowsAnyAsync<Exception>(() => client.ExecuteAsync(
+                new ETL_SQL.Orchestrator.Execution.WarmRunnerRequest("id", Path.Combine(tempDir, "job.etlsql"), null, null, 0, 0), default));
+
+            Assert.IsType<InvalidOperationException>(failure);
+        }
+        finally
+        {
+            TryDelete(tempDir);
+        }
+    }
+
+    /// <summary>
+    /// A runner that completes the ready handshake, reads one request and exits without a result. Each
+    /// launch appends its first argument to a log, so a one-shot launch (any argument but <c>runner</c>)
+    /// shows up.
+    /// </summary>
+    private static (string ExePath, Func<string[]> Launches) RunnerThatDiesOnItsFirstRequest(string tempDir)
+    {
+        var log = Path.Combine(tempDir, "launches.log");
+        string exe;
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            exe = Path.Combine(tempDir, "runner.cmd");
+            File.WriteAllText(exe, $"@echo off\r\necho arg=%1>>\"{log}\"\r\necho {{\"type\":\"ready\"}}\r\nset /p request=\r\nexit /b 3\r\n");
+        }
+        else
+        {
+            exe = Path.Combine(tempDir, "runner.sh");
+            File.WriteAllText(exe, $"#!/bin/sh\necho \"arg=$1\" >> '{log}'\necho '{{\"type\":\"ready\"}}'\nread request\nexit 3\n");
+            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        return (exe, () => File.Exists(log)
+            ? File.ReadAllLines(log).Select(line => line.Trim()).Where(line => line.Length > 0).Select(line => line["arg=".Length..]).ToArray()
+            : []);
     }
 
     /// <summary>
@@ -341,14 +536,15 @@ public class ProcessJobExecutorChaosTests
         return ("/bin/sleep", seconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
-    private static string FindAppHost()
+    private static (string ExePath, string Arguments) NoOpCommand() =>
+        RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+            ? (Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe", "/c rem")
+            : ("/bin/sh", "-c exit");
+
+    internal static string FindAppHost()
     {
-        // Only accept a host whose directory also carries the App's runtime dependencies.
-        // Since the App declares <RuntimeIdentifiers>, a `dotnet test --runtime <rid>` build
-        // (used by the enterprise-hardening lane) emits the full App under net10.0/<rid>/, and
-        // the apphost copied next to the test assembly is a framework-dependent stub missing
-        // transitive deps (e.g. Microsoft.Extensions.DependencyInjection.Abstractions). Spawning
-        // that stub crashes the child at startup, so skip incomplete deployments.
+        // Prefer the App build. Killing a worker launched from the instrumented test
+        // directory can leave the test host's Coverlet hit files incomplete.
         // Only this platform's apphost name. Trying both names meant that on Windows, a linux-x64
         // publish left by the release lane offered an extensionless `ETL-SQL` that exists, carries
         // its dependencies, and is not a Windows executable — Process.Start then failed with
@@ -380,9 +576,12 @@ public class ProcessJobExecutorChaosTests
         return false;
     }
 
-    // A spawnable apphost must have its transitive framework deps sitting beside it.
+    // A framework-dependent CLI resolves Microsoft.Extensions from the shared runtime.
     private static bool HasRuntimeDependencies(string dir) =>
-        File.Exists(Path.Combine(dir, "Microsoft.Extensions.DependencyInjection.Abstractions.dll"));
+        File.Exists(Path.Combine(dir, "ETL-SQL.runtimeconfig.json")) &&
+        File.Exists(Path.Combine(dir, "ETL-SQL.deps.json")) &&
+        File.Exists(Path.Combine(dir, "ETL-SQL.dll")) &&
+        File.Exists(Path.Combine(dir, "ETL-SQL.Engine.dll"));
 
     private static IEnumerable<string> CandidateAppHostDirectories()
     {
@@ -392,9 +591,6 @@ public class ProcessJobExecutorChaosTests
         //   artifacts:    <root>/bin/ETL-SQL.Tests/<cfg>/     -> <root>/bin/ETL-SQL.App/<cfg>/
         //   conventional: <root>/tests/ETL-SQL.Tests/bin/<Cfg>/net10.0[/<rid>]/
         //                 -> <root>/src/ETL-SQL.App/bin/<Cfg>/net10.0[/<rid>]/
-        // (The apphost copied beside the test assembly is a stub whose transitive deps land under
-        // refs/, not beside the exe, so spawning it crashes the child — HasRuntimeDependencies and
-        // these App-output candidates steer FindAppHost to a complete deployment instead.)
         var testDir = AppContext.BaseDirectory.Replace('\\', '/').TrimEnd('/');
         var appDir = testDir.Replace("ETL-SQL.Tests", "ETL-SQL.App");
         yield return appDir.Replace("/tests/", "/src/");

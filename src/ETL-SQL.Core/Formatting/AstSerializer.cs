@@ -17,7 +17,13 @@ public static class AstSerializer
 {
     // ── Public dispatch for AstNode-derived types ─────────────────────
 
-    public static string Format(AstNode node) => node switch
+    public static string Format(AstNode node)
+    {
+        ETL_SQL.Core.Common.StackGuard.Check();
+        return node is SetOperationStatement set ? FormatSetOperation(set) : FormatNode(node);
+    }
+
+    private static string FormatNode(AstNode node) => node switch
     {
         Script s => string.Join(Environment.NewLine, s.Statements.Select(stmt => stmt.ToSql())),
 
@@ -33,7 +39,6 @@ public static class AstSerializer
 
         // ── DML ──
         SelectStatement s => FormatSelect(s),
-        SetOperationStatement s => FormatSetOperation(s),
         InsertStatement s => FormatInsert(s),
         UpdateStatement s => FormatUpdate(s),
         DeleteStatement s => FormatDelete(s),
@@ -152,7 +157,7 @@ public static class AstSerializer
         DropPortalToolStatement s => $"DROP TOOL {(s.IfExists ? "IF EXISTS " : "")}{s.ToolName};",
         CreatePortalAlertStatement s =>
             $"{CreationVerb(s.Mode)} ALERT {s.Name} FOR REPORT {Quote(s.ReportName)} "
-            + $"WHEN VISUAL {s.VisualName} {s.Operator} {s.Threshold}"
+            + $"WHEN VISUAL {s.VisualName} {s.Operator} {Number(s.Threshold)}"
             + FormatCatalogMetadata(s.Metadata) + ";",
         AlterPortalAlertNotificationStatement s =>
             $"ALTER ALERT {s.AlertName} {s.Action.ToString().ToUpperInvariant()} NOTIFICATION {s.Notification};",
@@ -331,8 +336,9 @@ public static class AstSerializer
         UseSetsStatement s => $"USE SETS !{s.Name};",
 
         // ── Security ──
+        UsePasswordStatement { VariableName: { } variable } => $"USE PASSWORD {variable};",
         UsePasswordStatement s => $"USE PASSWORD = '********';",
-        SetShowPasswordStatement s => $"SET SHOW_SECRETS {(s.Enabled ? "ON" : "OFF")};",
+        SetShowPasswordStatement => "SET SHOW_SECRETS OFF;",
         SetAllowPlaintextSecretsStatement s => $"SET ALLOW_PLAINTEXT_SECRETS {(s.Enabled ? "ON" : "OFF")};",
         SetNoSaveSensitiveStatement s => $"SET NO_SAVE_SENSITIVE {(s.Enabled ? "ON" : "OFF")};",
         SetNoSaveConnectionStatement s => $"SET NO_SAVE_CONNECTION {(s.Enabled ? "ON" : "OFF")};",
@@ -361,10 +367,10 @@ public static class AstSerializer
         UnaryExpression e => FormatUnary(e),
         BinaryExpression e => FormatBinary(e),
         LiteralExpression e => FormatLiteral(e),
-        IdentifierExpression e => e.Name,
+        IdentifierExpression e => s_quotesNames ? QuotedName(Renamed(e.Name)) : e.Name,
         StarExpression e => FormatStar(e),
         MemberAccessExpression e => $"{e.Expression.ToSql()}.{e.MemberName}",
-        SubqueryExpression e => $"({e.Query.ToSql().TrimEnd(';')})",
+        SubqueryExpression e => $"{(e.Quantifier == SubqueryQuantifier.None ? "" : e.Quantifier.ToString().ToUpperInvariant() + " ")}({e.Query.ToSql().TrimEnd(';')})",
         VariableExpression e => e.Name,
         ListExpression e => "(" + string.Join(", ", e.Items.Select(i => i.ToSql())) + ")",
         IsNullExpression e => $"{e.Expression.ToSql()} IS {(e.Not ? "NOT " : "")}NULL",
@@ -440,6 +446,57 @@ public static class AstSerializer
 
         _ => node is Statement ? "UNKNOWN STATEMENT" : node.GetType().Name
     };
+
+    // ── Text that is read back ──────────────────────────────────────────
+
+    [ThreadStatic] private static bool s_quotesNames;
+    [ThreadStatic] private static (string From, string To)? s_renames;
+
+    /// <summary>
+    /// The rules of a table as a CREATE TABLE statement that the parser reads back unchanged: names are in brackets where
+    /// that is needed. The types are not the real ones. See <see cref="Data.TableRules"/>.
+    /// </summary>
+    internal static string FormatTableRules(string table, IEnumerable<ColumnDefinition> columns, IEnumerable<TableConstraint> constraints,
+        (string From, string To)? rename)
+    {
+        s_quotesNames = true;
+        s_renames = rename;
+        try
+        {
+            static string Names(IEnumerable<string> names) => string.Join(", ", names.Select(name => QuotedName(Renamed(name))));
+            // The names in a reference are those of the other table.
+            static string Reference(ForeignKeyReference key) => $"REFERENCES {key.Table.ToSql()}({string.Join(", ", key.Columns.Select(QuotedName))})";
+            var items = columns.Select(column => QuotedName(Renamed(column.ColumnName)) + " ANY"
+                + (column.DefaultExpression != null ? $" DEFAULT ({column.DefaultExpression.ToSql()})" : "")
+                + (column.CheckConstraint != null ? $" CHECK ({column.CheckConstraint.ToSql()})" : "")
+                + (column.ForeignKey != null ? " " + Reference(column.ForeignKey) : ""))
+                .Concat(constraints.Select(constraint =>
+                    (constraint.ConstraintName != null ? $"CONSTRAINT {QuotedName(constraint.ConstraintName)} " : "") + constraint switch
+                    {
+                        TablePrimaryKeyConstraint key => $"PRIMARY KEY ({Names(key.Columns)})",
+                        TableUniqueConstraint key => $"UNIQUE ({Names(key.Columns)})",
+                        TableCheckConstraint check => $"CHECK ({check.Expression.ToSql()})",
+                        TableForeignKeyConstraint key => $"FOREIGN KEY ({Names(key.Columns)}) {Reference(key.Reference)}",
+                        _ => throw new NotSupportedException(constraint.GetType().Name)
+                    }));
+            return $"CREATE TABLE {table} ({string.Join(", ", items)});";
+        }
+        finally
+        {
+            s_quotesNames = false;
+            s_renames = null;
+        }
+    }
+
+    private static string Renamed(string name)
+    {
+        if (s_renames is not { } rename) return name;
+        if (name.Equals(rename.From, StringComparison.OrdinalIgnoreCase)) return rename.To;
+        return name.EndsWith("." + rename.From, StringComparison.OrdinalIgnoreCase) ? name[..^rename.From.Length] + rename.To : name;
+    }
+
+    private static string QuotedName(string name) => name.All(c => char.IsLetterOrDigit(c) || c is '_' or '.' or '@' or '#')
+        && !name.Split('.').Any(ETL_SQL.Common.LanguageMetadata.IsKeyword) ? name : string.Join(".", name.Split('.').Select(part => $"[{part}]"));
 
     // ── Public overloads for non-AstNode types ──────────────────────────
 
@@ -522,14 +579,13 @@ public static class AstSerializer
         var order = s.OrderByAll ? $" ORDER BY ALL{(s.OrderByAllDescending ? " DESC" : "")}"
                      : s.OrderBy != null && s.OrderBy.Count > 0
                            ? $" ORDER BY {string.Join(", ", s.OrderBy.Select(o => o.ToSql()))}" : "";
-        var limit = s.LimitCount != null ? $" LIMIT {s.LimitCount.ToSql()}" : "";
-        var offset = s.Offset != null ? $" OFFSET {s.Offset.ToSql()} ROWS" : "";
+        var limit = FormatRowLimit(s.LimitCount, s.Offset, s.WithTies);
         var forCl = s.ForClause != null ? $" {s.ForClause.ToSql()}" : "";
         var sample = s.Sample != null
-            ? $" USING SAMPLE {s.Sample.Count}{(s.Sample.IsPercent ? " PERCENT" : " ROWS")}" + (s.Sample.Seed.HasValue ? $" REPEATABLE ({s.Sample.Seed})" : "")
+            ? $" USING SAMPLE {Number(s.Sample.Count)}{(s.Sample.IsPercent ? " PERCENT" : " ROWS")}" + (s.Sample.Seed.HasValue ? $" REPEATABLE ({s.Sample.Seed})" : "")
             : "";
         var onFailure = FormatOnFailureClauses(s.OnFailureActions);
-        return $"{with}SELECT {distinct}{top}{cols}{into}{from}{joins}{where}{group}{having}{window}{qualify}{order}{limit}{offset}{sample}{forCl}{onFailure};";
+        return $"{with}SELECT {distinct}{top}{cols}{into}{from}{joins}{where}{group}{having}{window}{qualify}{order}{limit}{sample}{forCl}{onFailure};";
     }
 
     /// <summary>
@@ -586,6 +642,17 @@ public static class AstSerializer
 
     private static string FormatSetOperation(SetOperationStatement s)
     {
+        // A run of UNIONs is as deep as it is long, so its left side is a loop, not a recursion (#361).
+        var run = new Stack<SetOperationStatement>();
+        Statement first = s;
+        for (; first is SetOperationStatement set; first = set.Left) run.Push(set);
+        var text = first.ToSql();
+        while (run.TryPop(out var set)) text = FormatSetOperation(set, text);
+        return text;
+    }
+
+    private static string FormatSetOperation(SetOperationStatement s, string left)
+    {
         var with = FormatWithClause(s.Ctes, s.IsRecursive);
         string op = s.Operation switch
         {
@@ -593,10 +660,27 @@ public static class AstSerializer
             SetOpType.UNION_ALL => "UNION ALL",
             SetOpType.EXCEPT => "EXCEPT",
             SetOpType.INTERSECT => "INTERSECT",
+            SetOpType.EXCEPT_ALL => "EXCEPT ALL",
+            SetOpType.INTERSECT_ALL => "INTERSECT ALL",
             _ => "UNION"
         };
         if (s.ByName) op += " BY NAME";
-        return $"{with}({s.Left.ToSql().TrimEnd(';')}) {op} ({s.Right.ToSql().TrimEnd(';')});";
+        return $"{with}({left.TrimEnd(';')}) {op} ({s.Right.ToSql().TrimEnd(';')}){FormatTail(s.Tail)};";
+    }
+
+    private static string FormatTail(QueryTail? tail)
+    {
+        if (tail == null) return "";
+        var order = tail.OrderByAll ? $" ORDER BY ALL{(tail.OrderByAllDescending ? " DESC" : "")}"
+            : tail.OrderBy is { Count: > 0 } ? $" ORDER BY {string.Join(", ", tail.OrderBy.Select(o => o.ToSql()))}" : "";
+        return order + FormatRowLimit(tail.LimitCount, tail.Offset, tail.WithTies);
+    }
+
+    private static string FormatRowLimit(Expression? count, Expression? offset, bool withTies)
+    {
+        var skip = offset != null ? $" OFFSET {offset.ToSql()} ROWS" : "";
+        if (count == null) return skip;
+        return withTies ? $"{skip} FETCH FIRST {count.ToSql()} ROWS WITH TIES" : $" LIMIT {count.ToSql()}{skip}";
     }
 
     private static string FormatInsert(InsertStatement s)
@@ -643,26 +727,50 @@ public static class AstSerializer
         return sb.ToString();
     }
 
+    private static string FormatNativeExecutionOptions(NativeExecutionOptions? options)
+    {
+        if (options == null) return "";
+        var parts = new List<string>();
+        if (options.TimeoutSeconds != null) parts.Add($"TIMEOUT_SECONDS = {options.TimeoutSeconds.ToSql()}");
+        if (options.RetryCount != null) parts.Add($"RETRY = {options.RetryCount.ToSql()}");
+        return parts.Count > 0 ? " OPTION (" + string.Join(", ", parts) + ")" : "";
+    }
+
+    private static string FormatNativeInto(TableReference? single, IReadOnlyList<NativeCaptureSlot> slots)
+    {
+        if (slots.Count > 0) return " INTO " + string.Join(", ", slots.Select(t => t.ToSql()));
+        if (single?.FullyQualifiedName == "_") return " INTO [_]";
+        return single == null ? "" : $" INTO {single.ToSql()}";
+    }
+
     private static string FormatExec(ExecStatement s)
     {
         var sql = $"EXEC ({s.SqlExpression.ToSql()})";
         if (s.ConnectionName != null) sql += $" AT {s.ConnectionName.ToSql()}";
-        if (s.IntoTable != null) sql += $" INTO {s.IntoTable.ToSql()}";
-        if (s.Parameters.Count > 0) sql += " WITH (" + string.Join(", ", s.Parameters.Select(p => p.ToSql())) + ")";
+        sql += FormatNativeInto(s.IntoTable, s.IntoTables);
+        if (s.NamedParameters.Count > 0) sql += " WITH (" + string.Join(", ", s.NamedParameters.Select(p => $"{p.Name} = {p.Value.ToSql()}")) + ")";
+        else if (s.Parameters.Count > 0) sql += " WITH (" + string.Join(", ", s.Parameters.Select(p => p.ToSql())) + ")";
+        sql += FormatNativeExecutionOptions(s.Options);
         return sql + ";";
     }
 
     private static string FormatExecutePushdown(ExecutePushdownStatement s)
     {
-        var into = s.IntoTable != null ? $" INTO {s.IntoTable.ToSql()}" : "";
-        var parameters = s.Parameters.Count > 0 ? " WITH (" + string.Join(", ", s.Parameters.Select(p => p.ToSql())) + ")" : "";
-        return $"EXECUTE {s.ConnectionName.ToSql()}{into}{parameters} BEGIN\n{s.SqlText}\nEND;";
+        var into = FormatNativeInto(s.IntoTable, s.IntoTables);
+        var parameters = s.NamedParameters.Count > 0
+            ? " WITH (" + string.Join(", ", s.NamedParameters.Select(p => $"{p.Name} = {p.Value.ToSql()}")) + ")"
+            : s.Parameters.Count > 0
+                ? " WITH (" + string.Join(", ", s.Parameters.Select(p => p.ToSql())) + ")"
+                : "";
+        var options = FormatNativeExecutionOptions(s.Options);
+        return $"EXECUTE {s.ConnectionName.ToSql()}{into}{parameters}{options} BEGIN\n{s.SqlText}\nEND;";
     }
 
     private static string FormatExecuteProcedure(ExecuteStatement s)
     {
         var paramsStr = s.Parameters.Count > 0 ? " " + string.Join(", ", s.Parameters.Select(p => p.ToSql())) : "";
-        return $"EXECUTE {s.ProcedureName}{paramsStr};";
+        var into = FormatNativeInto(s.IntoTable, s.IntoTables);
+        return $"EXECUTE {s.ProcedureName}{paramsStr}{into};";
     }
 
     private static string FormatCreateConnection(CreateConnectionStatement s)
@@ -708,7 +816,8 @@ public static class AstSerializer
         if (s.Algorithm != null) args.Add($"ALGORITHM={s.Algorithm.ToSql()}");
         if (s.Passphrase != null) args.Add($"PASSPHRASE={s.Passphrase.ToSql()}");
         if (s.Comment != null) args.Add($"COMMENT={s.Comment.ToSql()}");
-        return $"CREATE SSH_KEY_PAIR({string.Join(", ", args)});";
+        if (s.Overwrite != null) args.Add($"OVERWRITE={s.Overwrite.ToSql()}");
+        return KeyPairSql("SSH_KEY_PAIR", args);
     }
 
     private static string FormatCreatePgpKeyPair(CreatePgpKeyPairStatement s)
@@ -717,7 +826,16 @@ public static class AstSerializer
         if (s.Bits != null) args.Add($"BITS={s.Bits.ToSql()}");
         if (s.Identity != null) args.Add($"IDENTITY={s.Identity.ToSql()}");
         if (s.Passphrase != null) args.Add($"PASSPHRASE={s.Passphrase.ToSql()}");
-        return $"CREATE PGP_KEY_PAIR({string.Join(", ", args)});";
+        if (s.Overwrite != null) args.Add($"OVERWRITE={s.Overwrite.ToSql()}");
+        return KeyPairSql("PGP_KEY_PAIR", args);
+    }
+
+    // The parenthesized form is positional, so named options only re-parse in the WITH form.
+    private static string KeyPairSql(string kind, List<string> args)
+    {
+        var path = args[0];
+        var options = args.Count > 1 ? $" WITH ({string.Join(", ", args.Skip(1))})" : "";
+        return $"CREATE {kind} {path}{options};";
     }
 
     private static string FormatCreateTable(CreateTableStatement s)
@@ -770,9 +888,13 @@ public static class AstSerializer
         return $"{modeStr} VIEW {s.ViewName} AS {s.Query.ToSql()}";
     }
 
-    private static string FormatDeclare(DeclareStatement s)
+    /// <param name="maskInitialValue">Write the initializer as a masked literal, for diagnostics of a
+    /// protected declaration (see <see cref="StatementDiagnosticFormatter"/>).</param>
+    internal static string FormatDeclare(DeclareStatement s, bool maskInitialValue = false)
     {
-        var init = s.InitialValue != null ? $" = {s.InitialValue.ToSql()}" : "";
+        var init = s.InitialValue == null ? ""
+            : maskInitialValue ? $" = {StatementDiagnosticFormatter.MaskedLiteral}"
+            : $" = {s.InitialValue.ToSql()}";
         var pass = s.IsSensitive ? " PASSWORD" : "";
         var input = s.IsInput ? " INPUT" : "";
         var output = s.IsOutput ? " OUTPUT" : "";
@@ -865,6 +987,9 @@ public static class AstSerializer
         if (s.Pattern != null) opts.Add($"PATTERN={s.Pattern.ToSql()}");
         if (s.DateSuffix != null) opts.Add($"DATE_SUFFIX={s.DateSuffix.ToSql()}");
         if (s.SuffixSeparator != null) opts.Add($"SUFFIX_SEPARATOR={s.SuffixSeparator.ToSql()}");
+        if (s.PgpOptions != null)
+            foreach (var (key, value) in s.PgpOptions.OrderBy(o => o.Key, StringComparer.Ordinal))
+                opts.Add($"{key}={value.ToSql()}");
         var options = opts.Count > 0 ? " WITH(" + string.Join(", ", opts) + ")" : "";
         var ifExists = s.IfExists ? " IF EXISTS" : "";
         var at = s.ConnectionName != null ? " AT " + s.ConnectionName : "";
@@ -1229,6 +1354,12 @@ public static class AstSerializer
         if (e.Type == TokenType.ON) return "ON";
         if (e.Type == TokenType.OFF) return "OFF";
         if (e.Type == TokenType.STRING_LITERAL) return $"'{valStr.Replace("'", "''")}'";
+        if (e is { Type: TokenType.FLOAT_NUMBER, Value: double number })
+        {
+            // Without an exponent it would be read back as a DECIMAL.
+            var text = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return text.Contains('E', StringComparison.Ordinal) ? text : text + "E0";
+        }
         return valStr;
     }
 
@@ -1243,6 +1374,8 @@ public static class AstSerializer
             sql += $" WITHIN GROUP (ORDER BY {string.Join(", ", e.WithinGroupOrderBy.Select(o => o.ToSql()))})";
         if (e.Filter != null)
             sql += $" FILTER (WHERE {e.Filter.ToSql()})";
+        if (e.IgnoreNulls)
+            sql += " IGNORE NULLS";
         if (e.Window != null)
             sql += $" OVER ({e.Window.ToSql()})";
         else if (!string.IsNullOrWhiteSpace(e.WindowName))
@@ -1330,6 +1463,7 @@ public static class AstSerializer
             parts.Add($"MEASURES {string.Join(", ", n.Measures.Select(c => c.Expression.ToSql() + (c.Alias != null ? $" AS {c.Alias}" : "")))}");
         }
         parts.Add(n.AllRowsPerMatch ? "ALL ROWS PER MATCH" : "ONE ROW PER MATCH");
+        if (n.SkipToNextRow) parts.Add("AFTER MATCH SKIP TO NEXT ROW");
         parts.Add($"PATTERN ({n.Pattern})");
         if (n.Definitions.Count > 0)
         {
@@ -1411,6 +1545,12 @@ public static class AstSerializer
             JoinHint.Merge => "MERGE ",
             _ => ""
         };
+        if (join.HasSharedColumns)
+        {
+            var natural = join.IsNatural ? "NATURAL " : "";
+            var columns = join.IsNatural ? "" : $" USING ({string.Join(", ", join.Using!)})";
+            return $"{natural}{join.JoinType} {hintStr}JOIN {join.Table.ToSql()}{columns}";
+        }
         if (join.JoinType == "INNER" && join.Hint != JoinHint.None) return $"INNER {hintStr}JOIN {join.Table.ToSql()} ON {join.Condition.ToSql()}";
         if (join.JoinType == "LEFT" && join.Hint != JoinHint.None) return $"LEFT {hintStr}OUTER JOIN {join.Table.ToSql()} ON {join.Condition.ToSql()}";
         if (join.JoinType == "RIGHT" && join.Hint != JoinHint.None) return $"RIGHT {hintStr}OUTER JOIN {join.Table.ToSql()} ON {join.Condition.ToSql()}";
@@ -1442,7 +1582,8 @@ public static class AstSerializer
         var pk = col.IsPrimaryKey ? " PRIMARY KEY" : "";
         var unq = col.IsUnique ? " UNIQUE" : "";
         var nullable = !col.IsNullable ? " NOT NULL" : "";
-        var identity = col.IsIdentity ? " IDENTITY" : "";
+        var identity = !col.IsIdentity ? ""
+            : col is { IdentitySeed: 1, IdentityStep: 1 } ? " IDENTITY" : $" IDENTITY({col.IdentitySeed}, {col.IdentityStep})";
         var def = col.DefaultExpression != null ? $" DEFAULT {col.DefaultExpression.ToSql()}" : "";
         var check = col.CheckConstraint != null ? $" CHECK ({col.CheckConstraint.ToSql()})" : "";
         var fk = col.ForeignKey != null ? $" {col.ForeignKey.ToSql()}" : "";
@@ -1456,7 +1597,7 @@ public static class AstSerializer
         var parts = new List<string>();
         if (layout.PageSize != null) parts.Add($"PAGE_SIZE = '{layout.PageSize}'");
         if (layout.Orientation != null) parts.Add($"ORIENTATION = '{layout.Orientation}'");
-        if (layout.MarginTop.HasValue) parts.Add($"MARGINS = ({layout.MarginTop}, {layout.MarginRight}, {layout.MarginBottom}, {layout.MarginLeft})");
+        if (layout.MarginTop.HasValue) parts.Add($"MARGINS = ({string.Join(", ", new[] { layout.MarginTop, layout.MarginRight, layout.MarginBottom, layout.MarginLeft }.Select(margin => Number(margin ?? 0)))})");
         if (layout.Units != null) parts.Add($"UNITS = '{layout.Units}'");
         if (layout.Overflow != null) parts.Add($"OVERFLOW = '{layout.Overflow}'");
         return "PAGE_LAYOUT (" + string.Join(", ", parts) + ")";
@@ -1481,7 +1622,6 @@ public static class AstSerializer
         if (!string.IsNullOrEmpty(titleClause)) sb.AppendLine($"    {titleClause},");
         var subtitleClause = FormatTitleClause("SUBTITLE", s.Subtitle, s.SubtitleIsMarkdown, s.SubtitleDefinition);
         if (!string.IsNullOrEmpty(subtitleClause)) sb.AppendLine($"    {subtitleClause},");
-        // COMPAT_BREAK: 0.19 — formatted output for a visual with a TOOLTIP changes.
         // Detail surfaces are formatted here for the same reason pages, containers, and buttons
         // format theirs: omitting the clause silently deletes the author's tooltip on the next
         // format pass. Visuals were the one CREATE that dropped it.
@@ -2091,11 +2231,37 @@ public static class AstSerializer
         string name = s.Type switch
         {
             ThresholdType.JoinSpill => "JOIN_SPILL_THRESHOLD",
+            ThresholdType.TempTableSpill => "TEMP_TABLE_SPILL_THRESHOLD",
+            ThresholdType.WindowSpill => "WINDOW_SPILL_THRESHOLD",
             ThresholdType.ExternalHashPartitions => "EXTERNAL_HASH_PARTITIONS",
             ThresholdType.ExternalSortChunkSize => "EXTERNAL_SORT_CHUNK_SIZE",
+            ThresholdType.BatchSize => "BATCHSIZE",
+            ThresholdType.MaxRecursiveDepth => "MAX_RECURSIVE_DEPTH",
+            ThresholdType.MaxInMemoryBatches => "MAX_IN_MEMORY_BATCHES",
+            ThresholdType.ForeachPageSize => "FOREACH_PAGE_SIZE",
+            ThresholdType.MaxMessages => "MAX_MESSAGES",
+            ThresholdType.MaxFileOperations => "MAX_FILE_OPERATIONS",
+            ThresholdType.MaxParallelDegree => "MAX_PARALLEL_DEGREE",
+            ThresholdType.MaxStringResultSize => "MAX_STRING_RESULT_SIZE",
+            ThresholdType.RegexMatchTimeout => "REGEX_MATCH_TIMEOUT",
+            ThresholdType.MaxGroupingSets => "MAX_GROUPING_SETS",
+            ThresholdType.MaxSessionSize => "MAX_SESSION_SIZE",
+            ThresholdType.MaxLastResultRows => "MAX_LAST_RESULT_ROWS",
+            ThresholdType.MaxGenerateRows => "MAX_GENERATE_ROWS",
             ThresholdType.MaxSmtpEmailsPerScript => "MAX_SMTP_EMAILS_PER_SCRIPT",
+            ThresholdType.MaxInternalOperations => "MAX_INTERNAL_OPERATIONS",
+            ThresholdType.Telemetry => "TELEMETRY",
+            ThresholdType.InteractiveMode => "INTERACTIVE_MODE",
             ThresholdType.CaseSensitive => "CASE_SENSITIVE",
-            _ => "UNKNOWN"
+            ThresholdType.DataQualityDryRun => "DATA_QUALITY_DRY_RUN",
+            ThresholdType.Lineage => "LINEAGE",
+            ThresholdType.LineageNamespace => "LINEAGE_NAMESPACE",
+            ThresholdType.LineageImportCatalog => "LINEAGE_IMPORT_CATALOG",
+            ThresholdType.TruncateString => "TRUNCATE_STRING",
+            ThresholdType.SkipError => "SKIP_ERROR",
+            ThresholdType.OperatorMemoryGrant => "OPERATOR_MEMORY_GRANT",
+            ThresholdType.ConnectionPreviewLimit => "CONNECTION_PREVIEW_LIMIT",
+            _ => throw new ArgumentOutOfRangeException(nameof(s), s.Type, "Unknown SET threshold")
         };
         return $"SET {name} = {s.Value.ToSql()};";
     }
@@ -2136,12 +2302,6 @@ public static class AstSerializer
         }
         return string.Join(", ", parts);
     }
-
-    private static string FormatStringAssignments(IReadOnlyDictionary<string, string> values) =>
-        string.Join(", ", values.Select(kv => $"{kv.Key} = {Quote(kv.Value)}"));
-
-    private static string FormatVisualOptions(IEnumerable<VisualOption> options) =>
-        string.Join(", ", options.Select(o => $"{o.Key} = {Quote(o.Value)}"));
 
     private static string FormatPublishBundle(PublishBundleStatement s)
     {
@@ -2397,6 +2557,9 @@ public static class AstSerializer
 
     private static string FormatSecurityOverride(SetSecurityOverrideStatement s)
     {
+        if (s.Override == SecurityOverride.DeepRecursion && s.Value != null)
+            return $"SET ALLOW_RECURSIVE_LAYERS = {s.Value.ToSql()};";
+
         var name = s.Override switch
         {
             SecurityOverride.FileTypeAccess => "ALLOW_FILE_TYPE_ACCESS",
@@ -2419,7 +2582,7 @@ public static class AstSerializer
         sb.Append($"ASSERT TABLE {s.ActualTable} MATCHES {s.ExpectedTable}");
         var opts = new List<string>();
         if (s.IgnoreOrder) opts.Add("IGNORE_ORDER = TRUE");
-        if (s.Tolerance.HasValue) opts.Add($"TOLERANCE = {s.Tolerance.Value}");
+        if (s.Tolerance.HasValue) opts.Add($"TOLERANCE = {Number(s.Tolerance.Value)}");
         if (s.IgnoreColumns is { Count: > 0 }) opts.Add($"IGNORE_COLUMNS = '{string.Join(",", s.IgnoreColumns)}'");
         if (s.Message != null) opts.Add($"MESSAGE = {s.Message.ToSql()}");
         if (opts.Count > 0) sb.Append($" WITH ({string.Join(", ", opts)})");

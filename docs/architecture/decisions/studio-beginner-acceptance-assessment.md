@@ -1,9 +1,107 @@
 # Studio Beginner Acceptance Assessment
 
-**Task:** ST03 — assessment complete. **Verdict: not yet accepted.**
-**Assessed:** 2026-10-12, working tree based on 9f966778f318f334a49db644bf4eae804f65ae0c. The tree held
-unrelated uncommitted Orchestrator schema changes; no Studio source or test was modified.
+**Task:** ST03 — re-assessed after R15/R16. **Verdict: not yet accepted.**
+**Re-assessed:** 2026-11-29 at `98aa1e0b1` (the working tree held uncommitted documentation and
+engine-test changes; no Studio source or browser test was modified).
+**First assessed:** 2026-10-12 at `9f966778f`; that record follows the re-assessment unchanged.
 **Parent:** [Studio authoring completeness](studio-authoring-completeness.md).
+
+## Re-assessment (2026-11-29)
+
+R15 (guided paginated parameter binding) and R16 (paginated detail rows and totals after reopening)
+closed the two paginated rows the first assessment called out. Since then, the keyboard journeys
+also create a dashboard from Studio Home as a Publisher, and the Portal practice exercise runs as a
+Publisher. The verdict is still **not yet accepted**: no learner has been observed (ST16b), and no
+report journey introduces and repairs a failure. OR09, the `/designer` cutover, stays on the roadmap.
+
+### Evidence run
+
+Browser assets passed `sync-assets.js -Check`. 50 tests ran and all 50 passed, none skipped
+(2 min 14 s, local Chromium).
+
+~~~powershell
+dotnet test tests\ETL-SQL.Portal.BrowserTests\ETL-SQL.Portal.BrowserTests.csproj --filter "FullyQualifiedName~StudioContinuousJourneyTests|FullyQualifiedName~StudioDashboardJourneyTests|FullyQualifiedName~StudioPaginatedJourneyTests|FullyQualifiedName~StudioSsisJourneyTests|FullyQualifiedName~StudioPortalPipelineJourneyTests|FullyQualifiedName~StudioDesktopPracticeTests|FullyQualifiedName~StudioPortalPracticeTests|FullyQualifiedName~KitchenSinkOverviewStudioLayoutTests|FullyQualifiedName~StudioPipelineRunJourneyTests|FullyQualifiedName~StudioPrivateDraftJourneyTests|FullyQualifiedName~StudioInteractionJourneyTests|FullyQualifiedName~StudioKeyboardJourneyTests" --logger "trx;LogFileName=st03-rescore.trx" --results-directory .tmp\studio-journey-results
+~~~
+
+Two passing journeys outside that filter are also cited: `StudioRecoveryJourneyTests`
+and `StudioDesktopRecoveryTests` (crash recovery), with the
+[reader and RLS evidence](studio-reader-journey-evidence.md) (ST18, ST19).
+
+### Scoring rule for criterion 2
+
+Criterion 2 includes explaining the generated SQL. That needs an observed learner, so criterion 2
+stays **Partial** in every exercise until ST16b runs, however complete the automated build is.
+
+### Matrix
+
+| Exercise | 1 Start | 2 Build | 3 Round trip | 4 Run / repair | 5 Save / hand off |
+| --- | --- | --- | --- | --- | --- |
+| Dashboard, Portal | **Met** | Partial | Met | Partial | **Met** |
+| Dashboard, desktop | **Met** | Partial | Met | Partial | **Met** |
+| Paginated, Portal | Partial | Partial | None | Partial | Partial |
+| Paginated, desktop | **Partial** | **Partial** | None | **Partial** | **Partial** |
+| ETL, desktop | Partial | Partial | Partial | Met | Partial |
+| ETL, Portal | **Met** | **Partial** | None | **Met** | Partial |
+
+Bold marks a change from 2026-10-12.
+
+**Dashboard.**
+- **1 Start:** `StudioKeyboardJourneyTests` creates a dashboard from the Home "New Dashboard"
+  card as a Publisher, using only the keyboard, in both hosts. The saved and reloaded text matches
+  exactly. The build journeys (`StudioContinuousJourneyTests`, `KitchenSinkOverviewStudioLayoutTests`)
+  still begin from a seeded report.
+- **4 Run / repair:** exact interaction values pass (`StudioInteractionJourneyTests`) and the
+  kitchen-sink layout passes at two viewports. No failure is introduced and repaired (R14 → ST60).
+- **5 Save / hand off:** Portal has private drafts and conflicts (`StudioPrivateDraftJourneyTests`),
+  crash recovery, a separate reader and RLS (ST18, ST19). Desktop has crash recovery in its own draft
+  folder (`StudioDesktopRecoveryTests`). Readers and RLS are host boundaries on desktop, not gaps.
+
+**Paginated.**
+- **1 Start:** in both hosts the R16 journeys start from a report seeded through the API (Portal) or
+  a file on disk (desktop). Creating a paginated report from Home is covered only by sandbox and
+  contract tests (R01 → ST63).
+- **2 Build:** as a Publisher in Portal (`OrdinaryAuthor_GuidedParameterBinding_…`) and in desktop
+  Studio, the parameter, its filtered dataset, the group summary, detail table, grand total,
+  header, footer, page break and page setup are built through controls, with no injected SQL.
+- **3 Round trip:** none. No paginated journey hand-edits the script and then reopens a helper (ST60).
+- **4 Run / repair:** preview and PDF agree on exact detail rows, group totals and the grand total
+  for `All` and for one category, in both hosts. Excluded rows are absent. Repair is unchecked (ST60).
+  Print layout (page dimensions, margins, a row at a page boundary) is unchecked (R17 → ST61).
+  Page numbering under a filtered answer and group totals inside the PDF are unchecked (R18 → ST62).
+- **5 Save / hand off:** the pre-save buffer, the saved bytes and the reopened buffer are now three
+  separate reads that must match. This fixes the first assessment's finding, where one string
+  was compared with itself. No paginated reader, RLS or draft-recovery journey exists.
+
+**ETL.**
+- **Portal 1 Start:** `StudioPortalPracticeTests` and `StudioPipelineRunJourneyTests` create the
+  pipeline from Studio Home as a Publisher with no administrative or Orchestrator role.
+- **Portal 2 Build:** the learner types the script with the keyboard. Portal has no palette-built
+  pipeline journey.
+- **Portal 3 Round trip:** none (E14 → ST64).
+- **Portal 4 Run / repair:** a failing validation, its repair, exact loaded rows and cleanup pass as a
+  Publisher through the Orchestrator (ST21; sandboxed in ST21b).
+- **Portal 5 Save / hand off:** the repaired script reopens exactly, and an ordinary author schedules
+  the saved revision. Promotion has no beginner journey.
+- **Desktop:** unchanged. The practice exercise opens a prepared file (no desktop Home ETL journey),
+  palette tasks still need typed expressions, and E14 is still missing.
+
+### Remaining gaps and new tasks
+
+| Gap | Affects | Task |
+| --- | --- | --- |
+| Observed learner explains a generated clause and the repair | Criterion 2, every exercise | ST16b (deferred until a learner is available) |
+| Introduce and repair a failure in a report; code edit, helper reopen and cancel | Dashboard and paginated 3–4 | ST60 (R14) |
+| Paginated print layout on both hosts | Paginated 4 | ST61 (R17) |
+| Page numbers under a filtered answer; group totals in the PDF | Paginated 4 | ST62 (R18 remainder) |
+| Start a paginated report and a desktop pipeline from Home; inferred workflow; mixed-mode report | Paginated 1, ETL desktop 1 | ST63 (R01 remainder) |
+| Pipeline task lifecycle and code round trip | ETL 3 | ST64 (E14) |
+| Paginated reader, RLS and draft recovery | Paginated Portal 5 | Not sized; follows ST18/ST19 once paginated delivery is accepted |
+
+The task finish lines are in the [Studio backlog](../../../ROADMAP.md#unified-authoring-experience-and-completeness-criteria).
+
+---
+
+## Assessment of 2026-10-12
 
 ## Verdict
 

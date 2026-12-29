@@ -286,7 +286,7 @@ public sealed class BackupRestoreDrillTests : IDisposable
         batch.AddRowAsync(r1).GetAwaiter().GetResult();
         batch.AddRowAsync(r2).GetAwaiter().GetResult();
         ds.WriteBatches(new[] { batch }.ToAsyncEnumerable()).GetAwaiter().GetResult();
-        await new EncryptionOptions(new Dictionary<string, string> { ["ENCRYPT"] = "PASSWORD", ["PASSWORD"] = keyBase64 }).EncryptFileAsync(plain, dest);
+        await EncryptionOptions.ForDatasetFile(new() { ["ENCRYPT"] = "PASSWORD", ["PASSWORD"] = keyBase64 }).EncryptFileAsync(plain, dest);
         File.Delete(plain);
         return dest;
     }

@@ -6,7 +6,7 @@ Current-session table and column lineage events, including sources, transformati
 SELECT * FROM eng.lineage WHERE target_table = '#orders';
 ```
 
-Columns: `timestamp`, `operation`, `target_table`, `target_column`, `source_tables`, `source_columns`, `description`, `metadata`, `derived_from_descriptions`, `source_file`, `line`, `column`, `transformation_kind`, `transformation_expression`, `functions_applied`.
+Columns: `step`, `timestamp`, `operation`, `target_table`, `target_physical`, `target_column`, `source_tables`, `source_physical`, `source_columns`, `description`, `metadata`, `derived_from_descriptions`, `source_file`, `line`, `column`, `transformation_kind`, `transformation_expression`, `functions_applied`.
 
 ## References
 

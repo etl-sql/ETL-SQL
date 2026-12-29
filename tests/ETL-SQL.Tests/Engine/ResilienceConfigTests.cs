@@ -18,7 +18,7 @@ namespace ETL_SQL.Tests.Engine
         public void Evaluator_RespectsRegistrationScalingOptions()
         {
             // Arrange
-            var inMemoryConfig = new Dictionary<string, string> {
+            var inMemoryConfig = new Dictionary<string, string?> {
                 {"Engine:JoinSpillThreshold", "500"},
                 {"Engine:ExternalHashPartitions", "64"}
             };

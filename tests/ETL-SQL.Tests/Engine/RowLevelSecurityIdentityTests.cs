@@ -97,6 +97,14 @@ DECLARE @out = HAS_GROUP('Region:West');");
             Assert.Equal(false, eval.GetVariable("@r"));
         }
 
+        /// <summary>'jane ' equals 'jane' in a row filter, so an account with that name would see the rows of jane (#463).</summary>
+        [Fact]
+        public void ANameThatEndsInASpace_IsRefused()
+        {
+            Assert.Throws<ArgumentException>(() => User("jane ", 43));
+            Assert.Throws<ArgumentException>(() => User("jane", 42) with { RealUser = "admin " });
+        }
+
         [Fact]
         public async Task NoIdentity_FailsClosed()
         {

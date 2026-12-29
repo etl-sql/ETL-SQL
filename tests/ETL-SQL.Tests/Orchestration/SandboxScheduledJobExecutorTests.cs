@@ -22,14 +22,14 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
             Groups = ["Learners"],
             Scopes = ["reports:execute"]
         };
-        await executor.ExecuteAsync(Job("tenant-a"), 12, 1, "session-identity", false, 0, null, default, identity);
+        await executor.ExecuteAsync(Job("tenant-a"), "history-12", 1, "session-identity", false, 0, null, default, identity);
         var carried = Assert.IsType<ETL_SQL.Core.Governance.ExecutionIdentity>(provider.Request!.ExecutionIdentity);
         Assert.NotSame(identity, carried);
         Assert.Equal("learner", carried.EffectiveUser);
         Assert.True(carried.EffectiveHasRole("Publisher"));
         Assert.True(carried.EffectiveHasGroup("Learners"));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => executor.ExecuteAsync(
-            Job("tenant-a"), 13, 1, "session-foreign", false, 0, null, default, identity with { TenantId = "tenant-b" }));
+            Job("tenant-a"), "history-13", 1, "session-foreign", false, 0, null, default, identity with { TenantId = "tenant-b" }));
     }
 
     private readonly string _root = Path.Combine(
@@ -43,7 +43,7 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
         var job = Job("tenant-a");
 
         var result = await executor.ExecuteAsync(
-            job, 42, 2, "session-a", true, 11,
+            job, "history-42", 2, "session-a", true, 11,
             new Dictionary<string, string> { ["region"] = "west" }, default);
 
         Assert.True(result.Success);
@@ -71,9 +71,35 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
         var executor = CreateExecutor(provider, hostTenant: "tenant-a");
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => executor.ExecuteAsync(
-            Job("tenant-b"), 1, 1, "session-a", false, 0, null, default));
+            Job("tenant-b"), "history-1", 1, "session-a", false, 0, null, default));
 
         Assert.Null(provider.Request);
+    }
+
+    [Theory]
+    [InlineData(SandboxTerminalStatus.Cancelled, true, false, true)]
+    [InlineData(SandboxTerminalStatus.Ambiguous, false, true, false)]
+    public async Task OutcomeTerminalStatus_CancelledAndAmbiguous_ArePreservedOnResult(
+        SandboxTerminalStatus status,
+        bool expectedCancelled,
+        bool expectedAmbiguous,
+        bool expectedRetryAllowed)
+    {
+        var provider = new CapturingProvider(
+            new ScriptExecutionResult(false, 0, "terminal", TotalSpillReadBytes: 512, TotalSpilledBytes: 1024, CountersAvailable: false),
+            status);
+        var executor = CreateExecutor(provider, hostTenant: "tenant-a");
+
+        var result = await executor.ExecuteAsync(
+            Job("tenant-a"), "history-43", 1, "session-status", false, 0, null, default);
+
+        Assert.False(result.Success);
+        Assert.Equal(expectedCancelled, result.WasCancelled);
+        Assert.Equal(expectedAmbiguous, result.IsAmbiguous);
+        Assert.Equal(expectedRetryAllowed, result.RetryAllowed);
+        Assert.False(result.CountersAvailable);
+        Assert.Equal(512, result.TotalSpillReadBytes);
+        Assert.Equal(1024, result.TotalSpilledBytes);
     }
 
     private SandboxScheduledJobExecutor CreateExecutor(CapturingProvider provider, string hostTenant)
@@ -139,7 +165,9 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 
-    private sealed class CapturingProvider(ScriptExecutionResult result) : ISandboxExecutionProvider
+    private sealed class CapturingProvider(
+        ScriptExecutionResult result,
+        SandboxTerminalStatus status = SandboxTerminalStatus.Succeeded) : ISandboxExecutionProvider
     {
         public SandboxWorkloadRequest? Request { get; private set; }
         public string WorkspaceRoot { get; private set; } = string.Empty;
@@ -151,10 +179,10 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
         {
             Request = request;
             WorkspaceRoot = workspace.RootPath;
-            return Task.FromResult<ISandboxAttempt>(new Attempt(result));
+            return Task.FromResult<ISandboxAttempt>(new Attempt(result, status));
         }
 
-        private sealed class Attempt(ScriptExecutionResult result) : ISandboxAttempt
+        private sealed class Attempt(ScriptExecutionResult result, SandboxTerminalStatus status) : ISandboxAttempt
         {
             public SandboxProviderEvidence Evidence { get; } = new(
                 "fake", "1", "runsc", SandboxIsolationTier.Dedicated,
@@ -162,7 +190,7 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
 
             public Task<SandboxExecutionOutcome> RunAsync(CancellationToken cancellationToken) =>
                 Task.FromResult(new SandboxExecutionOutcome(
-                    SandboxTerminalStatus.Succeeded, 0, null, result));
+                    status, status == SandboxTerminalStatus.Succeeded ? 0 : 1, result.ErrorMessage, result));
 
             public Task DestroyAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         }

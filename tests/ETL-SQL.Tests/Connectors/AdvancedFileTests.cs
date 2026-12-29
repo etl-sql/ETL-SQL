@@ -30,7 +30,7 @@ namespace ETL_SQL.Tests.Connectors
 
             Assert.NotNull(eval.LastResult);
             Assert.NotEmpty(eval.LastResult.Rows);
-            Assert.Equal("file1.txt", eval.LastResult.Rows[0]["FileName"]?.ToString());
+            Assert.Equal("file1.txt", eval.LastResult.Rows[0]["file_name"]?.ToString());
 
             Directory.Delete(testDir, true);
         }

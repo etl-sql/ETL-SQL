@@ -382,24 +382,6 @@ namespace ETL_SQL.Reporting.Renderers
             };
         }
 
-        private static void DrawLine(Canvas canvas, int x0, int y0, int x1, int y1, Color color)
-        {
-            int dx = Math.Abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
-            int dy = -Math.Abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
-            int err = dx + dy, e2;
-
-            while (true)
-            {
-                if (x0 >= 0 && x0 < canvas.Width && y0 >= 0 && y0 < canvas.Height)
-                    canvas.SetPixel(x0, y0, color);
-
-                if (x0 == x1 && y0 == y1) break;
-                e2 = 2 * err;
-                if (e2 >= dy) { err += dy; x0 += sx; }
-                if (e2 <= dx) { err += dx; y0 += sy; }
-            }
-        }
-
         private static IRenderable RenderGauge(VisualManifest visual)
         {
             var title = GetVisualTitle(visual);
@@ -1356,35 +1338,6 @@ namespace ETL_SQL.Reporting.Renderers
             };
         }
 
-        private static IRenderable RenderMapPlaceholder(VisualManifest visual)
-        {
-            var table = new Table().Border(TableBorder.None).HideHeaders();
-            table.AddColumn("Bullet");
-            table.AddColumn("Value");
-
-            int limit = 0;
-            foreach (var row in visual.Rows)
-            {
-                if (limit++ >= 5) break;
-                var region = row.Count > 0 ? row[0] ?? "Unknown" : "Unknown";
-                var val = row.Count > 1 ? row[1] ?? "0" : "0";
-                table.AddRow($"[grey]•[/] {Markup.Escape(region)}", $"[bold cyan]{val}[/]");
-            }
-
-            var content = new Rows(
-                new Markup("🗺️ [bold yellow]Region Map[/] [italic red](Cannot display map in terminal mode)[/]"),
-                new Text("\nTop Regions:"),
-                table
-            );
-
-            return new Panel(content)
-            {
-                Header = new PanelHeader(Markup.Escape(GetVisualTitle(visual))),
-                Border = BoxBorder.Rounded,
-                Padding = new Padding(1, 0, 1, 0)
-            };
-        }
-
         private static IRenderable RenderImagePlaceholder(VisualManifest visual)
         {
             var src = visual.DefaultValue ?? "N/A";
@@ -1443,39 +1396,6 @@ namespace ETL_SQL.Reporting.Renderers
             };
         }
 
-        private static IRenderable RenderTreemapPlaceholder(VisualManifest visual)
-        {
-            var title = GetVisualTitle(visual);
-            var rows = visual.Rows;
-
-            var content = new List<IRenderable>
-            {
-                new Markup("🌳 [bold yellow]Treemap Visual[/] [grey](Flat hierarchy breakdown)[/]"),
-                new Text("\n")
-            };
-
-            var table = new Table().Border(TableBorder.None).HideHeaders();
-            table.AddColumn("Item");
-            table.AddColumn("Value");
-
-            int limit = 0;
-            foreach (var r in rows)
-            {
-                if (limit++ >= 5) break;
-                var cat = r.Count > 0 ? r[0] ?? "Other" : "Other";
-                var val = r.Count > 1 ? r[1] ?? "0" : "0";
-                table.AddRow($"[grey]•[/] {Markup.Escape(cat)}", $"[bold green]{val}[/]");
-            }
-            content.Add(table);
-
-            return new Panel(new Rows(content))
-            {
-                Header = new PanelHeader(Markup.Escape(title)),
-                Border = BoxBorder.Rounded,
-                Padding = new Padding(1, 0, 1, 0)
-            };
-        }
-
         private static IRenderable RenderRadarPlaceholder(VisualManifest visual)
         {
             var title = GetVisualTitle(visual);
@@ -1494,79 +1414,6 @@ namespace ETL_SQL.Reporting.Renderers
                 new Markup("🕸️ [bold yellow]Radar Dimensions Summary[/] [grey](Tabular overview)[/]"),
                 new Text("\n"),
                 table
-            );
-
-            return new Panel(content)
-            {
-                Header = new PanelHeader(Markup.Escape(title)),
-                Border = BoxBorder.Rounded,
-                Padding = new Padding(1, 0, 1, 0)
-            };
-        }
-
-        private static IRenderable RenderSankeyPlaceholder(VisualManifest visual)
-        {
-            var title = GetVisualTitle(visual);
-            var content = new List<IRenderable>
-            {
-                new Markup("🌊 [bold yellow]Sankey Flow Overview[/] [grey](Direct connections)[/]"),
-                new Text("\n")
-            };
-
-            int limit = 0;
-            foreach (var r in visual.Rows)
-            {
-                if (limit++ >= 5) break;
-                var src = r.Count > 0 ? r[0] ?? "Source" : "Source";
-                var dst = r.Count > 1 ? r[1] ?? "Target" : "Target";
-                var flow = r.Count > 2 ? r[2] ?? "0" : "0";
-                content.Add(new Markup($"  [grey]•[/] {Markup.Escape(src)} ──▶ {Markup.Escape(dst)} [bold cyan]({flow})[/]\n"));
-            }
-
-            return new Panel(new Rows(content))
-            {
-                Header = new PanelHeader(Markup.Escape(title)),
-                Border = BoxBorder.Rounded,
-                Padding = new Padding(1, 0, 1, 0)
-            };
-        }
-
-        private static IRenderable RenderSunburstPlaceholder(VisualManifest visual)
-        {
-            var title = GetVisualTitle(visual);
-            var content = new List<IRenderable>
-            {
-                new Markup("☀️ [bold yellow]Sunburst Hierarchy[/] [grey](Flat tree list)[/]"),
-                new Text("\n")
-            };
-
-            int limit = 0;
-            foreach (var r in visual.Rows)
-            {
-                if (limit++ >= 5) break;
-                var path = r.Count > 0 ? r[0] ?? "Root" : "Root";
-                var val = r.Count > 1 ? r[1] ?? "0" : "0";
-
-                var cleanPath = path.Replace(">", " ──▶ ");
-                content.Add(new Markup($"  [grey]•[/] {cleanPath} [bold green]({val})[/]\n"));
-            }
-
-            return new Panel(new Rows(content))
-            {
-                Header = new PanelHeader(Markup.Escape(title)),
-                Border = BoxBorder.Rounded,
-                Padding = new Padding(1, 0, 1, 0)
-            };
-        }
-
-        private static IRenderable RenderNetworkPlaceholder(VisualManifest visual)
-        {
-            var title = GetVisualTitle(visual);
-            var content = new Rows(
-                new Markup("🕸️ [bold yellow]Network Topology Metrics[/]"),
-                new Text("\n"),
-                new Markup($"  [grey]Total Graph Rows:[/] [cyan]{visual.Rows.Count}[/]"),
-                new Markup($"  [grey]Schema Columns:[/] [cyan]{string.Join(", ", visual.Columns.Select(Markup.Escape))}[/]")
             );
 
             return new Panel(content)

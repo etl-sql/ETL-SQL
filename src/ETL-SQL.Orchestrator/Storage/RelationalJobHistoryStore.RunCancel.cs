@@ -9,7 +9,8 @@ namespace ETL_SQL.Orchestrator.Storage;
 
 public partial class RelationalJobHistoryStore : IJobRunCancelStore
 {
-    // A request for a run that ended before its node saw it would otherwise stay forever.
+    // A request for a run that ended before its node saw it would otherwise stay forever. A request for a run that has
+    // not ended is never pruned: a cancel recorded before a hosted attempt's state commit must still win it.
     private static readonly TimeSpan RunCancelRetention = TimeSpan.FromDays(1);
 
     public async Task RequestRunCancelAsync(long historyId, string requestedBy, CancellationToken cancellationToken = default)
@@ -21,7 +22,11 @@ public partial class RelationalJobHistoryStore : IJobRunCancelStore
 
         using (var prune = connection.CreateCommand())
         {
-            prune.CommandText = "DELETE FROM job_run_cancel_requests WHERE requested_at < @cutoff;";
+            prune.CommandText = """
+                DELETE FROM job_run_cancel_requests
+                 WHERE requested_at < @cutoff
+                   AND history_id NOT IN (SELECT id FROM job_history WHERE end_time IS NULL);
+                """;
             prune.AddParam("@cutoff", now.Subtract(RunCancelRetention).ToString("O"));
             await prune.ExecuteNonQueryAsync(cancellationToken);
         }

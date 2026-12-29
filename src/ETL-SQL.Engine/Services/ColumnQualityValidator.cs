@@ -46,15 +46,24 @@ public sealed class ColumnQualityValidator
     private QuarantineWriter? _quarantineWriter;
     private QuarantineWriter? _warnWriter;
     private bool _quarantineManifestRecorded;
+    /// <summary>The first input row seen: the column source for an empty quarantine target.</summary>
+    private Row? _schemaInput;
+    /// <summary>
+    /// The source's declared columns, given only where the caller knows the captured row is the
+    /// source row: the column source for an empty quarantine target when no input row arrived.
+    /// </summary>
+    private readonly IReadOnlyList<string>? _sourceColumns;
 
     private ColumnQualityValidator(
         IExecutionContext context,
         ILogger logger,
         SelectStatement statement,
         IReadOnlyList<ColumnRuleSet> ruleSets,
-        IReadOnlyDictionary<FailAction, FailureActionClause> routing)
+        IReadOnlyDictionary<FailAction, FailureActionClause> routing,
+        IReadOnlyList<string>? sourceColumns)
     {
         _context = context;
+        _sourceColumns = sourceColumns is { Count: > 0 } ? sourceColumns : null;
         _logger = logger;
         _statement = statement;
         _ruleSets = ruleSets;
@@ -79,11 +88,17 @@ public sealed class ColumnQualityValidator
     /// <summary>
     /// Builds a validator for <paramref name="statement"/>, or returns null when no column carries
     /// rule tags — the caller then leaves the projection stream untouched.
+    /// <paramref name="sourceColumns"/> is passed only by a caller whose input rows are the source's
+    /// rows, unchanged in shape; it lets an empty quarantine target be created when no row arrives.
     /// </summary>
     public static ColumnQualityValidator? TryCreate(
-        IExecutionContext context, ILogger logger, SelectStatement statement, IReadOnlyList<string> outputColumnNames)
+        IExecutionContext context,
+        ILogger logger,
+        SelectStatement statement,
+        IReadOnlyList<string> outputColumnNames,
+        IReadOnlyList<string>? sourceColumns = null)
     {
-        if (!statement.Columns.Any(ColumnExpectProjection.HasRules))
+        if (statement.OnFailureActions is not { Count: > 0 } && !statement.Columns.Any(ColumnExpectProjection.HasRules))
             return null;
 
         var ruleSets = new List<ColumnRuleSet>();
@@ -100,6 +115,13 @@ public sealed class ColumnQualityValidator
             bool isPii = IsPiiTagged(column.Metadata!);
             ruleSets.Add(new ColumnRuleSet(i, name, bindings, isPii, ResolveOwner(column.Metadata!)));
         }
+
+        // COMPAT_BREAK: 0.24 — a clause that no column uses was ignored (#432). The linter reports it too.
+        if (!context.DataQualityDryRun
+            && statement.OnFailureActions?.FirstOrDefault(clause => !ruleSets.SelectMany(rs => rs.Bindings).Any(b => b.Action == clause.Action)) is { } unused)
+            throw new ExecutionException(
+                $"No column uses the clause ON FAILURE {unused.Action.ToString().ToUpperInvariant()} of the statement. "
+                + "Add a rule with this action to a column, or remove the clause.", null, statement.Line, statement.Column);
 
         if (ruleSets.Count == 0) return null;
 
@@ -123,7 +145,7 @@ public sealed class ColumnQualityValidator
                     + "clause on the statement.");
         }
 
-        return new ColumnQualityValidator(context, logger, statement, ruleSets, routing);
+        return new ColumnQualityValidator(context, logger, statement, ruleSets, routing, sourceColumns);
     }
 
     /// <summary>
@@ -324,7 +346,7 @@ public sealed class ColumnQualityValidator
         if (rule.CompositeColumns is not { Count: > 0 } composite)
         {
             var single = projected[ruleSet.OutputIndex];
-            return single is null or DBNull ? null : Stringify(single);
+            return single is null or DBNull ? null : CompareText(single);
         }
 
         return BuildKeyTuple(composite, column => projected[column]);
@@ -417,6 +439,7 @@ public sealed class ColumnQualityValidator
         CancellationToken cancellationToken = default)
     {
         _context.DataQuality.RecordRowValidated();
+        _schemaInput ??= input.DataQualityReplayProvenance?.SourceRow ?? input;
         long ordinal = rowOrdinal ?? _processedRowCount++;
         if (!_hasExpressionRules)
         {
@@ -483,6 +506,7 @@ public sealed class ColumnQualityValidator
         await foreach (var row in source.WithCancellation(cancellationToken))
         {
             _context.DataQuality.RecordRowValidated();
+            _schemaInput ??= row.DataQualityReplayProvenance?.SourceRow ?? row;
             var projected = projectRow(row);
             var failure = _hasExpressionRules
                 ? await EvaluateRowAsync(row, projected, rowOrdinal, cancellationToken)
@@ -665,7 +689,7 @@ public sealed class ColumnQualityValidator
 
             case LengthRule length:
                 {
-                    var characters = Stringify(value).Length;
+                    var characters = Characters.Count(Stringify(value));
                     return characters >= length.MinLength
                         && (length.MaxLength is not { } max || characters <= max);
                 }
@@ -735,7 +759,9 @@ public sealed class ColumnQualityValidator
                 return !ViolatesUnique(unique, ruleSet, projected, rowOrdinal);
 
             case ExprRule expr:
-                return await _context.EvaluateCondition(expr.Predicate, projected);
+                // COMPAT_BREAK: 0.24 — an unknown condition failed the row. NULL skips every rule but NOT NULL (#432).
+                return await _context.EvaluateValue(expr.Predicate, projected) is null or DBNull
+                    || await _context.EvaluateCondition(expr.Predicate, projected);
 
             case BetweenRule between when value is not null and not DBNull:
                 return await BetweenPassesAsync(between, value, projected);
@@ -807,7 +833,7 @@ public sealed class ColumnQualityValidator
         // DATEADD(DAY, ...), DATEDIFF(DAY, ...), etc. parse the date-part keyword as an
         // identifier-shaped expression. It names no row column, but only in this exact slot.
         return function.FunctionName.ToUpperInvariant() is
-            "DATEADD" or "DATEDIFF" or "DATE_TRUNC" or "DATE_PART" or "DATENAME";
+            "DATEADD" or "DATEDIFF" or "DATE_TRUNC" or "DATETRUNC" or "DATE_PART" or "DATENAME";
     }
 
     internal static bool IsDeterministicFunction(string functionName) => functionName.ToUpperInvariant() switch
@@ -815,7 +841,7 @@ public sealed class ColumnQualityValidator
         // Safe to hoist once per statement per the row-invariant design decision
         "GETDATE" or "SYSDATETIME" or "SYSUTCDATETIME" => true,
         // Common deterministic dates
-        "DATEADD" or "DATEDIFF" or "DATE_TRUNC" or "DATE_PART" or "DAYOFWEEK" or "DAYOFYEAR" or "DATENAME" or "EOMONTH" or "DATEFROMPARTS" => true,
+        "DATEADD" or "DATEDIFF" or "DATE_TRUNC" or "DATETRUNC" or "DATE_PART" or "DAYOFWEEK" or "DAYOFYEAR" or "DATENAME" or "EOMONTH" or "DATEFROMPARTS" => true,
         // Null checks
         "ISNULL" or "COALESCE" or "NULLIF" => true,
         // Casts
@@ -839,7 +865,8 @@ public sealed class ColumnQualityValidator
         object? converted;
         try
         {
-            converted = _context.CastToType(value, rule.DeclaredType);
+            // Without DECIMAL(p,s): the conversion rounds to it, and a value that loses digits must fail.
+            converted = _context.CastToType(value, rule.Scale == null ? rule.DeclaredType : rule.DeclaredType.Split('(')[0]);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -849,7 +876,7 @@ public sealed class ColumnQualityValidator
         if (converted is null or DBNull) return false;
         if (rule.Precision is not { } precision) return true;
 
-        // The shared converter ignores DECIMAL(p,s) and VARCHAR(n) widths, so they are checked here.
+        // The conversion above keeps the whole number and the whole text, so the widths are checked here.
         // Leaving them unchecked would let a declaration that reads as a constraint verify nothing.
         return rule.Scale is { } scale
             ? converted is decimal number && FitsPrecisionScale(number, precision, scale)
@@ -926,7 +953,7 @@ public sealed class ColumnQualityValidator
     {
         var probe = rule.SourceColumns is { Count: > 0 } sources
             ? BuildKeyTuple(sources, column => projected[column])
-            : Stringify(value);
+            : CompareText(value);
         if (probe == null) return true;
 
         // Probe the HashSet's own comparer. Enumerable.Contains with an explicit comparer bypasses
@@ -948,7 +975,7 @@ public sealed class ColumnQualityValidator
             var part = read(columns[i]);
             if (part is null or DBNull) return null;
             if (i > 0) builder.Append(KeyPartSeparator);
-            builder.Append(Stringify(part));
+            builder.Append(CompareText(part));
         }
         return builder.ToString();
     }
@@ -962,7 +989,13 @@ public sealed class ColumnQualityValidator
     {
         var clause = _routing[FailAction.Quarantine];
         var captureInput = input.DataQualityReplayProvenance?.SourceRow ?? input;
-        _quarantineWriter ??= new QuarantineWriter(_context, clause.Target!, DataQualityColumns.QuarantinedStatus, includeTargetWritten: false);
+        if (_statement.IntoTable != null)
+        {
+            var intendedId = TargetIdentityResolver.Resolve(_statement.IntoTable, _context, out _);
+            _context.TargetWriteOutcomes.RecordQuarantineRejected(intendedId, 1);
+        }
+        _quarantineWriter ??= new QuarantineWriter(
+            _context, clause, DataQualityColumns.QuarantinedStatus, includeTargetWritten: false, _statement.IntoTable);
         await RecordQuarantineManifestAsync(clause.Target!, input, cancellationToken);
         await _quarantineWriter.WriteAsync(captureInput, failure, cancellationToken);
         _context.DataQuality.RecordRowQuarantined();
@@ -1087,12 +1120,35 @@ public sealed class ColumnQualityValidator
         // aggregated end-of-stream diagnostic still fires.
         if (!_routing.TryGetValue(FailAction.Warn, out var clause) || clause.Target == null) return;
 
-        _warnWriter ??= new QuarantineWriter(_context, clause.Target, DataQualityColumns.WarnedStatus, includeTargetWritten: true);
+        _warnWriter ??= new QuarantineWriter(_context, clause, DataQualityColumns.WarnedStatus, includeTargetWritten: true);
         await _warnWriter.WriteAsync(input, failure, cancellationToken);
+    }
+
+    /// <summary>
+    /// A declared <c>#temp</c> quarantine target exists after the statement even when no row
+    /// failed (#163 part 2), empty and with the columns a captured row would have given it. An
+    /// existing target is left as it is, never truncated or replaced. Persistent targets are not
+    /// created here: an empty table there would be a new destination effect. A statement that read
+    /// no input row takes the source's declared columns when its caller supplied them; without
+    /// them the input schema is unknown and nothing is created rather than a guessed table.
+    /// </summary>
+    private async Task EnsureEmptyQuarantineTargetAsync(CancellationToken cancellationToken)
+    {
+        if (_quarantineWriter != null || _context.DataQualityDryRun) return;
+        IEnumerable<string>? inputColumns = (IEnumerable<string>?)_schemaInput?.Columns.Keys ?? _sourceColumns;
+        if (inputColumns == null) return;
+        if (!_routing.TryGetValue(FailAction.Quarantine, out var clause)) return;
+        if (clause.Target is not { } target || !target.StartsWith('#')) return;
+        if (_context.Connections.ContainsKey(target)) return;
+
+        _quarantineWriter = new QuarantineWriter(
+            _context, clause, DataQualityColumns.QuarantinedStatus, includeTargetWritten: false, _statement.IntoTable);
+        await _quarantineWriter.CreateEmptyAsync(inputColumns, cancellationToken);
     }
 
     private async Task FlushAsync(CancellationToken cancellationToken)
     {
+        await EnsureEmptyQuarantineTargetAsync(cancellationToken);
         if (_quarantineWriter != null)
             await _quarantineWriter.FlushAsync(_routing[FailAction.Quarantine].Retention, cancellationToken);
         if (_warnWriter != null)
@@ -1149,7 +1205,7 @@ public sealed class ColumnQualityValidator
         var isNumericLiteral = new bool[values.Length];
         for (var i = 0; i < values.Length; i++)
         {
-            text[i] = Stringify(values[i]);
+            text[i] = CompareText(values[i]);
             numbers[i] = TryToDecimal(values[i], out var number) ? number : null;
             isNumericLiteral[i] = values[i] is decimal || IsNumeric(values[i]);
         }
@@ -1178,6 +1234,15 @@ public sealed class ColumnQualityValidator
 
         for (var i = 0; i < candidates.Values.Length; i++)
         {
+            // GitHub #167: a TRUE/FALSE candidate uses the expression engine's equality, so the
+            // rule keeps exactly the rows EXPR col IN (TRUE/FALSE) keeps (0 is not FALSE; 'false'
+            // text is, subject to SET CASE_SENSITIVE).
+            if (candidates.Values[i] is bool)
+            {
+                if (EvaluationUtils.IsSoftEqual(value, candidates.Values[i], caseSensitive: _context.CaseSensitiveComparison)) return true;
+                continue;
+            }
+
             if ((candidates.IsNumericLiteral[i] || valueIsNumeric)
                 && candidates.Numbers[i] is { } candidateNumber
                 && valueIsDecimal)
@@ -1186,7 +1251,7 @@ public sealed class ColumnQualityValidator
                 continue;
             }
 
-            valueText ??= Stringify(value);
+            valueText ??= CompareText(value);
             if (string.Equals(candidates.Text[i], valueText, comparison)) return true;
         }
         return false;
@@ -1201,13 +1266,15 @@ public sealed class ColumnQualityValidator
         {
             case decimal d: result = d; return true;
             case null or DBNull: result = 0; return false;
-            case string s: return decimal.TryParse(s, NumberStyles.Number, CultureInfo.InvariantCulture, out result);
+            case string s: return NumberText.TryParse(s, NumberStyles.Number, out result);
             case IConvertible:
                 try { result = Convert.ToDecimal(value, CultureInfo.InvariantCulture); return true; }
                 catch { result = 0; return false; }
             default: result = 0; return false;
         }
     }
+
+    private static string CompareText(object? value) => ValueComparison.Comparable(Stringify(value));
 
     private static string Stringify(object? value) => value switch
     {

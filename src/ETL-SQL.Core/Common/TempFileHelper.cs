@@ -24,6 +24,7 @@ public static class TempFileHelper
             {
                 logger.Debug($"[TempFileHelper] SafeDelete skipped: file '{path}' does not exist.");
             }
+            ETL_SQL.Core.Common.PrivateWorkFolders.Release(path);
         }
         catch (Exception ex)
         {

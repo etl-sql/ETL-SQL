@@ -20,7 +20,7 @@ namespace ETL_SQL.Tests.Core
             // Test as a field in SELECT
             var res = await EvaluateExpression(evaluator, "SYSDATE");
             Assert.True(res is DateTime, $"SYSDATE should return DateTime, but got {res?.GetType().Name}");
-            Assert.True((DateTime.Now - (DateTime)res).TotalMinutes < 1, "SYSDATE should be relative to current time");
+            Assert.True((DateTime.Now - (DateTime)res!).TotalMinutes < 1, "SYSDATE should be relative to current time");
 
             // Test as a comparison
             var isFuture = await EvaluateExpression(evaluator, "SYSDATE > '2000-01-01'");

@@ -102,6 +102,7 @@ public class SystemExecutionContext : IExecutionContext, IVariableContext, IRepo
     public DataTable? LastResult { get; set; }
     public List<DataTable> LastResultSets { get; } = new();
     public long RowsProcessed { get; set; }
+    public long RowsSkipped { get; set; }
     public long LastStatementRowsProcessed { get; set; }
     public long TotalSpilledBytes { get; set; }
     public long SpillReadBytes { get; set; }
@@ -131,12 +132,12 @@ public class SystemExecutionContext : IExecutionContext, IVariableContext, IRepo
     public string? JobName { get; set; }
     public Data.JobId JobId { get; set; }
     public Dictionary<string, string> PendingJobStateUpdates { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> WatermarkKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
     public bool LineageImportCatalog { get; set; }
     public bool TruncateString { get; set; }
     public bool SkipError { get; set; }
     public bool DisplayExecuteTree { get; set; }
     public bool IsVerbose { get; set; }
-    public bool ShowPassword { get; set; }
     public bool AllowPlaintextSecrets { get; set; }
     public bool NoSaveSensitive { get; set; }
     public bool NoSaveConnection { get; set; }
@@ -157,6 +158,7 @@ public class SystemExecutionContext : IExecutionContext, IVariableContext, IRepo
     public bool CaseSensitiveComparison { get; set; }
     public bool DataQualityDryRun { get; set; }
     public Quality.DataQualityReport DataQuality { get; } = new();
+    public Execution.Effects.TargetWriteOutcomes TargetWriteOutcomes { get; } = new();
 
     public Stack<Row> OuterRowStack { get; } = new();
     public LruCache<SubqueryCacheKey, Data.SubqueryResult> SubqueryCache { get; } = new(5000);
@@ -215,6 +217,7 @@ public class SystemExecutionContext : IExecutionContext, IVariableContext, IRepo
 
     public bool AllowUnknownFileTypes { get; set; }
     public bool AllowLargeFileOperationCount { get; set; }
+    public int? DirectoryDepthLimit { get; set; }
     public bool AllowDeepRecursion { get; set; }
     public bool AllowLargeStringResults { get; set; }
     public HashSet<string> AllowedFileTypeOverrides { get; } = new(StringComparer.OrdinalIgnoreCase);

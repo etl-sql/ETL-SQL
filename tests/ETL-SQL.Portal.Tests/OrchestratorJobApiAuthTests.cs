@@ -139,13 +139,28 @@ public class OrchestratorJobApiAuthTests : IDisposable
         Assert.Equal(HttpStatusCode.Accepted, (await client.SendAsync(req)).StatusCode);
     }
 
+    /// <summary>
+    /// These tests resolve tools through the service's own catalog, so their jobs run in-process: a
+    /// federated host may do that only when dedicated to one tenant and declared one trusted domain.
+    /// </summary>
+    private static Dictionary<string, string?> InProcessForTenant(string tenant, params (string Key, string? Value)[] extra)
+    {
+        var settings = new Dictionary<string, string?>(ETL_SQL.TestSupport.TrustedLocalHost.DeclarationForTenant(tenant))
+        {
+            ["Jobs:UseProcessSpawning"] = "false",
+        };
+        foreach (var (key, value) in extra)
+            settings[key] = value;
+        return settings;
+    }
+
     [Fact]
     public async Task ScheduledToolUseRequiresOwnerApprovalForCurrentVersionAndLiveMembership()
     {
         const string tenant = "tenant-a";
         const string name = "approved-native-workflow";
         const string alias = "scheduled_tool";
-        using var factory = new OrchestratorWebFactory(requireFederatedIdentity: true);
+        using var factory = new OrchestratorWebFactory(requireFederatedIdentity: true, inProcessTenant: "tenant-a");
         var catalog = new LocalToolCatalogProvider(Path.Combine(factory.TempDir, "scheduled-tools"),
             ToolCatalogOwnershipMode.PersonalWorkstation, validateOwnership: false, requireUseGrants: true);
         var image = "alpine@sha256:" + new string('d', 64);
@@ -158,7 +173,7 @@ public class OrchestratorJobApiAuthTests : IDisposable
         using var host = factory.WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
-                new Dictionary<string, string?> { ["Governance:Docker:AllowedImages:0"] = image }));
+                InProcessForTenant(tenant, ("Governance:Docker:AllowedImages:0", image))));
             builder.ConfigureServices(services =>
             {
                 services.AddSingleton<IToolCatalogProvider>(catalog);
@@ -209,8 +224,14 @@ public class OrchestratorJobApiAuthTests : IDisposable
                 var run = (await store.GetHistoryAsync(job.Id, 1)).FirstOrDefault();
                 var current = await store.GetJobByIdAsync(job.Id);
                 if (run is not null && run.Id != baseline && run.EndTime is not null
-                    && current?.NextRun > DateTime.Now)
+                    && current?.NextRun > DateTime.Now
+                    // History can finish before the scheduler writes the final next-run time.
+                    // Wait for its lease so that write cannot overwrite the next test occurrence.
+                    && await store.TryAcquireJobLeaseAsync(job.Id, "schedule-test", TimeSpan.FromSeconds(10)))
+                {
+                    await store.ReleaseJobLeaseAsync(job.Id, "schedule-test");
                     return run;
+                }
 
                 await Task.Delay(50, timeout.Token);
             }
@@ -251,7 +272,7 @@ public class OrchestratorJobApiAuthTests : IDisposable
     [Fact]
     public async Task Federated_ToolUseFollowsSignedGroupAndCurrentCatalogGrant()
     {
-        using var factory = new OrchestratorWebFactory(requireFederatedIdentity: true);
+        using var factory = new OrchestratorWebFactory(requireFederatedIdentity: true, inProcessTenant: "tenant-a");
         var catalog = new LocalToolCatalogProvider(
             Path.Combine(factory.TempDir, "tools"), ToolCatalogOwnershipMode.PersonalWorkstation,
             validateOwnership: false, requireUseGrants: true);
@@ -273,10 +294,7 @@ public class OrchestratorJobApiAuthTests : IDisposable
         using var host = factory.WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, config) =>
-                config.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["Governance:Docker:AllowedImages:0"] = approvedImage
-                }));
+                config.AddInMemoryCollection(InProcessForTenant("tenant-a", ("Governance:Docker:AllowedImages:0", approvedImage))));
             builder.ConfigureServices(services => services.AddSingleton<IToolCatalogProvider>(catalog));
         });
         using var client = host.CreateClient();
@@ -321,9 +339,10 @@ public class OrchestratorJobApiAuthTests : IDisposable
         var otherGroup = await SubmitAsync("tenant-a", "operations-id", "bob", alias);
         Assert.Equal(JobRunStatus.Failed, otherGroup.Status);
         Assert.Contains("unavailable to this caller", otherGroup.ErrorMessage);
+        // This host is dedicated to tenant-a, so another tenant's run is refused before any tool is
+        // resolved; that a grant never crosses tenants is covered by ToolUseGrantTests.
         var otherTenant = await SubmitAsync("tenant-b", "finance-id", "alice", alias);
         Assert.Equal(JobRunStatus.Failed, otherTenant.Status);
-        Assert.Equal(otherGroup.ErrorMessage, otherTenant.ErrorMessage);
 
         Assert.True(await catalog.SetUseGrantAsync(alias, grant, allow: false));
         var revoked = await SubmitAsync("tenant-a", "finance-id", "alice", alias);
@@ -495,7 +514,6 @@ public class OrchestratorJobApiAuthTests : IDisposable
     }
 
     [Fact]
-    [Trait("CompatBreak", "0.12")]
     public async Task ScheduledJobUpdate_RequiresVersion_AndReturnsCurrentStateOnConflict()
     {
         var client = _factory.CreateClient();

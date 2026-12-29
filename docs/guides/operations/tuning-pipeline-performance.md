@@ -31,49 +31,50 @@ etl-sql run nightly_load.etlsql --perf
 ### Sample Performance Output
 
 ```text
-======================================================================
-  ETL-SQL Performance Profile
-======================================================================
-  Lexer / Parsing:          12 ms
-  Script Execution:       1,842 ms
-  Total Rows Processed: 500,000 rows
-  Throughput:           271,444 rows/sec
-  Peak Memory (RAM):         48 MB
-  Spill Storage:           0 MB (In-memory aggregate)
-======================================================================
+╭──────────────────────┬───────────╮
+│ Metric               │ Value     │
+├──────────────────────┼───────────┤
+│ Total Rows Processed │ 500000    │
+│ Throughput (Rows/s)  │ 271444    │
+│ Approx. RAM Peak     │ 48.2 MB   │
+│ Disk Spilled         │ 0 MB      │
+│ Max Recursion Depth  │ 10000     │
+╰──────────────────────┴───────────╯
 ```
+
+A chart of lexer, parser and execution time appears above the table. The values here are illustrative.
 
 ---
 
-## 3. Statement-Level Profiling (`SET PROFILING ON`)
+## 3. Statement-Level Profiling (`eng.profile`)
 
-To identify slow queries or bottlenecks within a script, enable statement profiling and inspect the `eng.profile` catalog view.
+Statement timings are collected by default. To find slow statements within a script, query the [`eng.profile`](../../reference/eng/profile.md) catalog view.
 
 ```sql
-SET PROFILING ON;
+CREATE CONNECTION demo AS MOCKDB();
 
 -- Stage 1: Extract
-SELECT OrderId, Region, Amount 
-INTO #staged_orders 
-FROM remote_db.Orders;
+SELECT Region, Total
+INTO #staged_orders
+FROM demo.Orders;
 
 -- Stage 2: Aggregate
-SELECT Region, SUM(Amount) AS TotalRevenue
+SELECT Region, SUM(Total) AS TotalRevenue
 INTO #summary
 FROM #staged_orders
 GROUP BY Region;
 
 -- Query performance timings for all preceding statements
 SELECT 
-    StatementIndex,
-    StatementType,
-    DurationMs,
-    RowsAffected
+    statement,
+    duration_ms,
+    rows_processed,
+    spilled_bytes
 FROM eng.profile
-ORDER BY DurationMs DESC;
-
-SET PROFILING OFF;
+ORDER BY duration_ms DESC;
 ```
+
+Use [`SET PROFILING OFF`](../../reference/set-commands/set-profiling.md) to stop collecting timings when you are measuring the engine itself.
 
 ---
 

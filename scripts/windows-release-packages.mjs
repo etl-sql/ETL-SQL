@@ -6,7 +6,7 @@ import { packageManifest } from './release-package-manifest.mjs';
 export async function windowsPackages(mode, directory, sourceSha, version, manifestSha256, options) {
   await packageManifest(mode, directory, sourceSha, version, {
     platform: 'win-x64', manifestName: 'windows-package-inputs.json',
-    required: [`ETL-SQL-v${version}-win-x64.zip`, `etl-sql-vscode-${version}-win32-x64.vsix`],
+    required: [`ETL-SQL-v${version}-win-x64.zip`, `etl-sql-vscode-${version}-win32-x64.vsix`, `ETL-SQL-CLI-v${version}-win-x64.zip`],
   }, manifestSha256, options);
 }
 

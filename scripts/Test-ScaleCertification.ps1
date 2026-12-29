@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Runs the ETL-SQL scale certification test suite and produces a JSON + Markdown report.
 
@@ -74,7 +74,11 @@ param(
     # Skips each scenario's untimed in-process run of its own path. Diagnostic only: the measured
     # timing then depends on which scenarios ran earlier in the host, and the recorded config
     # keeps such a report from being compared with a warmed baseline.
-    [switch]$NoScenarioWarmUp
+    [switch]$NoScenarioWarmUp,
+
+    # Keeps .NET's own heap sizing for a memory measurement. With it off, the managed heap peak is
+    # mostly garbage the GC has not collected yet, so it says little about what the engine holds.
+    [switch]$AdaptiveGcHeaps
 )
 
 $ErrorActionPreference = 'Stop'
@@ -100,7 +104,8 @@ $fixtureInputs = @($testProject,
     (Join-Path $fixtureDirectory 'ScaleCertificationTests.cs'),
     (Join-Path $fixtureDirectory 'ScaleTestHelpers.cs'),
     (Join-Path $supportDirectory 'ScenarioResourceSampler.cs'),
-    (Join-Path $supportDirectory 'StreamingRowSource.cs'))
+    (Join-Path $supportDirectory 'StreamingRowSource.cs'),
+    (Join-Path $supportDirectory 'SpillValueCheck.cs'))
 foreach ($inputFile in $fixtureInputs) {
     if (-not (Test-Path -LiteralPath $inputFile -PathType Leaf)) { throw "Missing scale fixture input: $inputFile" }
 }
@@ -393,6 +398,9 @@ Write-Host "Running certification tests (filter: $filterExpr)..." -ForegroundCol
 $env:CERT_ROW_SCALE = $RowCountScale
 $env:CERT_CERTIFICATION_TIER = if ($Tier -eq 'All') { '' } else { $Tier }
 $env:DOTNET_gcServer = '1'
+# Disable .NET 10 Server GC DATAS so dynamic heap-count scaling does not under-report
+# GC.GetTotalAllocatedBytes() mid-run (see docs/benchmarks/scale-allocation-noise-investigation-2026-11-27.md).
+$env:DOTNET_GCDynamicAdaptationMode = if ($AdaptiveGcHeaps) { '1' } else { '0' }
 # Always set explicitly so an inherited value cannot change the method the config records.
 $env:CERT_SCENARIO_WARMUP = if ($NoScenarioWarmUp) { '0' } else { '1' }
 

@@ -161,8 +161,7 @@ public sealed class HaAndSecurityDocReconciliationTests
 
         var docs = new[]
         {
-            Path.Combine(RepoRoot(), "docs", "architecture", "decisions", "ha-topology-failure-certification.md"),
-            Path.Combine(RepoRoot(), "TODO.md")
+            Path.Combine(RepoRoot(), "docs", "architecture", "decisions", "ha-topology-failure-certification.md")
         };
 
         var missing = new List<string>();

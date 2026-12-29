@@ -200,8 +200,9 @@ namespace ETL_SQL.Tests.Analysis
             Assert.True(result1);
             Assert.Null(error1);
 
-            // Scenario 2: Encrypt with Keyfile
-            var tokens2 = Tokenize("ENCRYPT FILE 'C:\\raw.csv' KEYFILE 'C:\\id_rsa' WITH ( OVERWRITE = OFF )").ToList();
+            // Scenario 2: Encrypt with a PGP key; KEYFILE no longer encrypts (#539)
+            Assert.False(tree.ValidateSequence(Tokenize("ENCRYPT FILE 'C:\\raw.csv' KEYFILE 'C:\\id_rsa'").ToList(), out _));
+            var tokens2 = Tokenize("ENCRYPT FILE 'C:\\raw.csv' PGP_KEY 'C:\\pub.asc' WITH ( OVERWRITE = OFF )").ToList();
             bool result2 = tree.ValidateSequence(tokens2, out var error2);
             Assert.True(result2);
             Assert.Null(error2);
@@ -223,6 +224,14 @@ namespace ETL_SQL.Tests.Analysis
             var tree = DefaultGrammar.Build();
             bool result = tree.ValidateSequence(Tokenize(sql).ToList(), out var error);
             Assert.True(result, error);
+        }
+
+        [Theory]
+        [InlineData("ENCRYPT FILE 'a.csv' PGP_KEY 'partner.asc'; SEND FILE 'a.pgp' TO 'b.pgp' AT sftp")]
+        [InlineData("RECEIVE FILE FROM 'a.csv' TO 'b.csv' AT sftp; MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE")]
+        public void ASemicolonStartsANewStatement(string sql)
+        {
+            Assert.True(DefaultGrammar.Build().ValidateSequence(Tokenize(sql).ToList(), out var error, requireComplete: false), error);
         }
 
         [Fact]

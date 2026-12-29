@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet("smoke", "fast", "engine", "portal", "portal-hosted", "browser", "integration", "perf", "release", "full", "benchmarks", "slt", "spill", "ebnf", "fuzz-smoke", "fuzz")]
+    [ValidateSet("smoke", "fast", "engine", "portal", "portal-hosted", "browser", "integration", "perf", "release", "full", "benchmarks", "slt", "slt-index", "spill", "ebnf", "fuzz-smoke", "fuzz")]
     [string]$Lane = "fast",
 
     [string]$Configuration = "Debug",
@@ -326,7 +326,9 @@ function Invoke-ShardedTests {
         }
         $processInfo.UseShellExecute = $false
         $process = [System.Diagnostics.Process]::Start($processInfo)
-        $timeoutMs = if ($CollectCoverage) { 1200000 } else { 900000 }
+        # Only a hang should reach this. Shards are balanced by test count, not time: one full of
+        # connector tests takes about 23 minutes on Windows with the spill settings.
+        $timeoutMs = 2700000
         $completed = $process.WaitForExit($timeoutMs)
         if (-not $completed) {
             try { $process.Kill($true) } catch { }
@@ -544,7 +546,8 @@ switch ($Lane) {
         Invoke-DotNetTest "tests\ETL-SQL.Portal.BrowserTests\ETL-SQL.Portal.BrowserTests.csproj" "Category=Browser"
     }
     "integration" {
-        Invoke-DotNetTest "tests\ETL-SQL.Tests\ETL-SQL.Tests.csproj" "Category=Integration"
+        # CI runs this lane on Linux and the engine lane on Windows, so the Unix-only tests run here.
+        Invoke-DotNetTest "tests\ETL-SQL.Tests\ETL-SQL.Tests.csproj" "Category=Integration|Platform=Unix"
         Invoke-DotNetTest "tests\ETL-SQL.Portal.Tests\ETL-SQL.Portal.Tests.csproj" "Category=Integration"
         # Real Docker practice journey (StudioSandboxPracticeTests); needs the sandbox worker image the CI job builds.
         Invoke-DotNetTest "tests\ETL-SQL.Portal.BrowserTests\ETL-SQL.Portal.BrowserTests.csproj" "Category=Integration"
@@ -687,12 +690,33 @@ switch ($Lane) {
         # The runner's own parser, value-format and error-handling tests carry no SLT category.
         Invoke-DotNetTest "tests\ETL-SQL.SqlLogicTests\ETL-SQL.SqlLogicTests.csproj" "Category!=SLT"
         $previousRunSlt = $env:ETL_SQL_RUN_SLT
+        $previousColumnStorage = $env:ETL_SQL_SLT_COLUMN_STORAGE
         try {
             $env:ETL_SQL_RUN_SLT = "1"
+            # The engine stores only '#' tables by column, and the corpus uses plain names. The second pass
+            # stores the same tables by column, and expects the same answers (#346).
+            foreach ($columnStorage in "0", "1") {
+                $env:ETL_SQL_SLT_COLUMN_STORAGE = $columnStorage
+                Invoke-DotNetTest "tests\ETL-SQL.SqlLogicTests\ETL-SQL.SqlLogicTests.csproj" "Category=SLT"
+            }
+        }
+        finally {
+            $env:ETL_SQL_RUN_SLT = $previousRunSlt
+            $env:ETL_SQL_SLT_COLUMN_STORAGE = $previousColumnStorage
+        }
+    }
+    "slt-index" {
+        # About two million records, too many for the slt lane's time limit (#347). ETL_SQL_SLT_PART=2/4 runs one part.
+        $previousRunSlt = $env:ETL_SQL_RUN_SLT
+        $previousIndex = $env:ETL_SQL_SLT_INDEX
+        try {
+            $env:ETL_SQL_RUN_SLT = "1"
+            $env:ETL_SQL_SLT_INDEX = "1"
             Invoke-DotNetTest "tests\ETL-SQL.SqlLogicTests\ETL-SQL.SqlLogicTests.csproj" "Category=SLT"
         }
         finally {
             $env:ETL_SQL_RUN_SLT = $previousRunSlt
+            $env:ETL_SQL_SLT_INDEX = $previousIndex
         }
     }
     "ebnf" {

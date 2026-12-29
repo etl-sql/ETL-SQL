@@ -110,6 +110,8 @@ assert.match(marketplaceCall, /^    permissions:\n      contents: read\n      at
 assert.ok(!/@vscode\/vsce@/.test(release), 'Release must not publish with its own vsce');
 const marketplace = read('.github/workflows/publish-marketplace.yml');
 assert.match(marketplace, /^  workflow_call:\n    inputs:\n      tag:\n/m);
+// Checkout empties the workspace: after the download it deleted v0.24.0's VSIX files before the upload.
+assert.ok(marketplace.indexOf('actions/checkout@') < marketplace.indexOf('gh release download'), 'Marketplace publish checks out before it downloads the VSIX files');
 assert.match(marketplace, /--signer-workflow "\$GITHUB_REPOSITORY\/\.github\/workflows\/release\.yml" --source-ref "refs\/tags\/\$TAG_NAME"/);
 const publishes = marketplace.match(/@vscode\/vsce@\S+ publish[^\n]*/g);
 assert.deepEqual(publishes, [`@vscode/vsce@${vsce} publish --oidc --skip-duplicate --packagePath "$vsix"`]);
@@ -120,5 +122,36 @@ assert.match(marketplace, /--connect-timeout 10 --max-time 30/, 'Gallery probes 
 assert.match(marketplace, /if \(\( deadline > publish_deadline \)\); then deadline=\$publish_deadline; fi/, 'Per-target waits share the overall step budget');
 assert.match(marketplace, /timeout 5m npx/, 'An upload cannot consume an unbounded part of the step budget');
 assert.match(marketplace, /if listed "\$version" "\$target"; then\n\s+echo .*already live; skipping/, 'Marketplace publish skips targets already live');
+
+// npm: only a maintainer releases. The workflow stages, from main, on request, after every install test.
+const npmSource = read('.github/workflows/publish-npm.yml'), npmJobs = jobsOf(npmSource);
+assert.ok(!/publish-npm\.yml/.test(release), 'npm trusts the workflow that was started, so Release cannot call this one');
+assert.ok(!/workflow_call:|NODE_AUTH_TOKEN|NPM_TOKEN|secrets\./.test(npmSource), 'npm publishing uses OIDC, never a stored token');
+assert.deepEqual(npmSource.match(/npm (?:stage )?publish[^\n]*/g), ['npm stage publish "./$package" --access public --tag "$tag"']);
+assert.match(npmJobs.stage, /^    if: github\.event_name == 'workflow_dispatch' && inputs\.stage && github\.ref == 'refs\/heads\/main'$/m);
+assert.match(npmJobs.stage, /^    needs: smoke$/m);
+assert.match(npmJobs.smoke, /^    needs: pack$/m);
+assert.match(npmJobs.pack, /--source-ref "refs\/tags\/\$TAG_NAME" --source-digest "\$sha"/, 'npm builds only the commit Release signed');
+assert.match(npmJobs.pack, /^          ref: \$\{\{ steps\.release\.outputs\.sha \|\| github\.sha \}\}$/m);
+assert.match(npmSource, /\*-rc\.\* \]\]; then tag=rehearsal; fi/, 'a release candidate never takes the latest tag');
+for (const os of ['windows-latest', 'ubuntu-latest', 'macos-15-intel', 'macos-15']) assert.ok(npmJobs.smoke.includes(`os: ${os} }`), `npm install test covers ${os}`);
+assert.deepEqual(Object.keys(npmJobs).filter(job => /id-token: write/.test(npmJobs[job])), ['stage']);
+
+// Open VSX: started by hand, checks by default, and publishes only verified files from main after approval.
+const openVsx = read('.github/workflows/publish-openvsx.yml'), openVsxJobs = jobsOf(openVsx);
+assert.ok(!/publish-openvsx\.yml/.test(release), 'Open VSX trusts the workflow that was started, so Release cannot call this one');
+assert.match(openVsx, /^on:\n  workflow_dispatch:\n/m);
+assert.ok(!/^  (?:push|schedule|workflow_call|workflow_run|pull_request\w*):/m.test(openVsx), 'only a person starts an Open VSX publish');
+assert.match(openVsx, /^      publish:\n(?:        [^\n]*\n)*?        default: false\n/m);
+assert.ok(!/OVSX_PAT|--pat\b|secrets\./.test(openVsx), 'Open VSX publishing uses OIDC, never a stored token');
+assert.match(openVsxJobs.verify, /--signer-workflow "\$GITHUB_REPOSITORY\/\.github\/workflows\/release\.yml" --source-ref "refs\/tags\/\$TAG_NAME" \\\n\s+--deny-self-hosted-runners$/m);
+assert.match(openVsxJobs.publish, /^    needs: verify\n    if: inputs\.publish && github\.ref == 'refs\/heads\/main'$/m);
+assert.match(openVsxJobs.publish, /^    environment: open-vsx$/m);
+assert.ok(!/\bnpx\b/.test(openVsx), 'the job that can publish runs only the locked publisher');
+assert.match(openVsxJobs.publish, /npm ci --ignore-scripts --prefix scripts\/openvsx$/m);
+assert.match(JSON.parse(read('scripts/openvsx/package.json')).devDependencies.ovsx, /^\d+\.\d+\.\d+$/);
+assert.deepEqual(openVsx.match(/ovsx publish[^\n]*/g), ['ovsx publish --trusted-publishing --skip-duplicate --packagePath "$vsix"']);
+assert.match(openVsxJobs.publish, /sha256sum --check --strict <<< "\$VERIFIED"\n\s+for vsix/, 'uploads only the files the verify job checked');
+assert.deepEqual(Object.keys(openVsxJobs).filter(job => /id-token: write/.test(openVsxJobs[job])), ['publish']);
 
 console.log('Tag Release: dispatch-only on a release-branch HEAD, every Release gate before the tag, tag reused never moved, Release started on the tag; Marketplace publish pinned and rerunnable.');

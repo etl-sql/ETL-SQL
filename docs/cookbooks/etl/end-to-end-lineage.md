@@ -1,4 +1,5 @@
 # End-to-End Lineage Across Two Scripts (Flat File → EDW → Report)
+<!-- description: Trace a report column back to its source CSV across two scripts and sessions, handing lineage from the load to the report through an exported OpenLineage document. -->
 
 A column in a report is worth little if nobody can say where its number came from. This recipe
 traces one all the way back: a CSV lands in an EDW table through several transformations, and a
@@ -143,8 +144,13 @@ path, because every file connector shares one `file://` namespace.
   file per run.
 - **Encrypted connections resolve to nothing.** A connection declared with `ENC:` yields no physical
   identifier rather than a guess — the resolver reads the script, not the vault.
-- **Sharing lineage without disclosing where it was read**: `SET NO_SAVE_CONNECTION = ON` omits the
-  server from physical identifiers (`EDW.dbo.Patient` rather than `localhost:EDW.dbo.Patient`).
+- **Sharing lineage without disclosing where it was read**: `SET NO_SAVE_CONNECTION = ON` shows
+  the alias instead of the server and database (`edw.dbo.Patient` rather than `localhost:EDW.dbo.Patient`). Another
+  script can't know what an alias means, so give the connection a
+  [`LINEAGE_NAME`](../../reference/statements/ddl/lineage-name.md). An import then finds your connection with the same
+  name.
+- **Loops over files**: if a statement reads another file in each round, each file is a source, up to 1,000 for one
+  statement. After that a warning says that the lineage is not complete.
 - **Cleanup**: delete `output/lineage_cookbook_edw.db` and `output/patient.openlineage.jsonl`.
   Part 1 recreates both.
 

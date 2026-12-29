@@ -30,6 +30,7 @@ public class ExternalAggregateEngine
     private const int MaxRecursivePartitionDepth = 8;
     private const int MaxFanOutSampleRows = 4096;
     private const long MaxFanOutSampleBytes = 16L * 1024 * 1024;
+    private static readonly object[] CachedSetIndices = Enumerable.Range(0, 64).Select(i => (object)i).ToArray();
 
     private readonly IExecutionContext _context;
     private readonly ILogger _logger;
@@ -64,6 +65,12 @@ public class ExternalAggregateEngine
         long? knownInputBytes = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        (inputStream, groupBy, groupingSet) = await AggregateEngine.BindSourceKeys(inputStream, groupBy, groupingSet, finalColumns);
+        groupBy = groupBy?.Select(key => AggregateEngine.ResolveAlias(key, finalColumns)).ToList();
+        if (groupingSet != null)
+            groupingSet = new GroupingSetClause(groupingSet.Type,
+                groupingSet.GroupSets.Select(set => set.Select(key => AggregateEngine.ResolveAlias(key, finalColumns)).ToList()).ToList());
+
         using var linkedCts = PipelineCursorScope.LinkCancellationTokens(_context.CancellationToken, cancellationToken, out var effectiveCancellationToken);
         PlanDecisionRecorder.Record(_context, "external-aggregate", "ExternalAggregate",
             PlanDecisionOutcome.Accepted, PlanDecisionReasonCodes.SemanticGuard,
@@ -151,9 +158,17 @@ public class ExternalAggregateEngine
                 }
             }
 
+            // The empty set gives its total row also for no rows (#392).
+            for (int setIdx = 0; setIdx < (expandedSets?.Count ?? 0); setIdx++)
+            {
+                if (expandedSets![setIdx].Count > 0 || setCounts == null || setCounts.Any(counts => counts[setIdx] > 0)) continue;
+                foreach (var total in await _inMemoryEngine.ApplyAggregation(AsyncEnumerable.Empty<Row>(), [], finalColumns, colNames, havingClause, allKeys: groupBy ?? []))
+                    yield return total;
+            }
+
             // Handle global aggregation if no rows were found but aggregates exist
             // Bug Fix: Only yield if we haven't already produced rows (avoids duplicates in partitioned external agg)
-            if (!yieldedAny && finalColumns.Any(c => _inMemoryEngine.IsAggregate(c.Expression))
+            if (!yieldedAny && (havingClause != null || finalColumns.Any(c => _inMemoryEngine.IsAggregate(c.Expression)))
                 && (groupBy == null || groupBy.Count == 0) && (groupingSet == null || groupingSet.Type == GroupingSetType.None))
             {
                 var globals = await _inMemoryEngine.ApplyAggregation(AsyncEnumerable.Empty<Row>(), groupBy, finalColumns, colNames, havingClause);
@@ -202,18 +217,19 @@ public class ExternalAggregateEngine
         if (ceiling <= 0)
         {
             partResults = await _inMemoryEngine.ApplyAggregation(
-                ReadPartitionForSet(name, setIdx), activeGroupBy, finalColumns, colNames, havingClause);
+                ReadPartitionForSet(name, setIdx), activeGroupBy, finalColumns, colNames, havingClause, allKeys: fullGroupBy);
         }
         else
         {
             try
             {
                 partResults = await _inMemoryEngine.ApplyAggregation(
-                    ReadPartitionForSet(name, setIdx), activeGroupBy, finalColumns, colNames, havingClause, null, ceiling);
+                    ReadPartitionForSet(name, setIdx), activeGroupBy, finalColumns, colNames, havingClause, null, ceiling, fullGroupBy);
             }
             catch (AggregateMemoryPressureException)
             {
-                // partResults stays null → repartition or enforce governor policy below.
+                // partResults stays null, so the partition is split again or the governor policy applies below.
+                _logger.Debug("Aggregate partition {Partition} is over the memory ceiling of {Ceiling} bytes.", name, ceiling);
             }
         }
 
@@ -221,7 +237,6 @@ public class ExternalAggregateEngine
         {
             if (partResults.Count == 0) yield break;
             _context.Telemetry.AggregateGroupsCount += partResults.Count;
-            ApplyGroupingSetNullSubstitution(partResults, activeGroupBy, fullGroupBy, finalColumns, colNames);
             foreach (var row in partResults)
                 yield return row;
             yield break;
@@ -280,39 +295,11 @@ public class ExternalAggregateEngine
 
         _logger.Warning("[MEMORY_GOVERNOR] Grouping-set partition could not be reduced under the memory ceiling; churning to completion (MemoryGovernorPolicy=SpillOnly).");
         var churn = await _inMemoryEngine.ApplyAggregation(
-            ReadPartitionForSet(name, setIdx), activeGroupBy, finalColumns, colNames, havingClause);
+            ReadPartitionForSet(name, setIdx), activeGroupBy, finalColumns, colNames, havingClause, allKeys: fullGroupBy);
         if (churn.Count == 0) yield break;
         _context.Telemetry.AggregateGroupsCount += churn.Count;
-        ApplyGroupingSetNullSubstitution(churn, activeGroupBy, fullGroupBy, finalColumns, colNames);
         foreach (var row in churn)
             yield return row;
-    }
-
-    private void ApplyGroupingSetNullSubstitution(
-        List<Row> partResults,
-        List<Expression> activeGroupBy,
-        List<Expression>? fullGroupBy,
-        List<SelectColumn> finalColumns,
-        List<string> colNames)
-    {
-        if (fullGroupBy == null) return;
-        var activeKeys = new HashSet<string>(activeGroupBy.Select(NormalizedToSql), StringComparer.OrdinalIgnoreCase);
-        foreach (var row in partResults)
-        {
-            foreach (var expr in fullGroupBy)
-            {
-                if (!activeKeys.Contains(NormalizedToSql(expr)))
-                {
-                    var colName = expr is IdentifierExpression id ? id.Name.Split('.').Last() : NormalizedToSql(expr);
-                    var matchIdx = colNames.FindIndex(c => c.Equals(colName, StringComparison.OrdinalIgnoreCase));
-                    if (matchIdx == -1)
-                        matchIdx = finalColumns.FindIndex(fc => NormalizedToSql(fc.Expression).Equals(NormalizedToSql(expr), StringComparison.OrdinalIgnoreCase));
-                    if (matchIdx == -1 && expr is IdentifierExpression idExpr)
-                        matchIdx = finalColumns.FindIndex(fc => string.Equals(fc.Alias, idExpr.Name, StringComparison.OrdinalIgnoreCase));
-                    if (matchIdx >= 0) row[colNames[matchIdx]] = null;
-                }
-            }
-        }
     }
 
     private async Task<PartitionResult> RepartitionGroupingSet(
@@ -347,7 +334,7 @@ public class ExternalAggregateEngine
                     var rawVal = await _context.EvaluateValue(activeGroupBy[i], row);
                     vals[i] = ETL_SQL.Data.CompoundKey.NormalizeValue(rawVal);
                 }
-                int pIdx = (new ETL_SQL.Data.CompoundKey(salt, vals).GetHashCode() & 0x7FFFFFFF) % PartitionCount;
+                int pIdx = ComputeDeterministicPartitionIndex(salt, vals, PartitionCount);
                 rowCounts[pIdx]++;
                 await writers[pIdx].WriteRowAsync(row);
             }
@@ -392,7 +379,7 @@ public class ExternalAggregateEngine
             var plain = await _inMemoryEngine.ApplyAggregation(
                 reader.AsEnumerableAsync(), groupBy, finalColumns, colNames, havingClause);
             _context.Telemetry.AggregateGroupsCount += plain.Count;
-            foreach (var r in plain) yield return r;
+            foreach (var r in SameColumnsAsNative(plain, groupBy, finalColumns, colNames, havingClause)) yield return r;
             yield break;
         }
 
@@ -414,7 +401,7 @@ public class ExternalAggregateEngine
         if (results != null)
         {
             _context.Telemetry.AggregateGroupsCount += results.Count;
-            foreach (var r in results) yield return r;
+            foreach (var r in SameColumnsAsNative(results, groupBy, finalColumns, colNames, havingClause)) yield return r;
             yield break;
         }
 
@@ -470,10 +457,38 @@ public class ExternalAggregateEngine
         var churn = await _inMemoryEngine.ApplyAggregation(
             churnReader.AsEnumerableAsync(), groupBy, finalColumns, colNames, havingClause);
         _context.Telemetry.AggregateGroupsCount += churn.Count;
-        foreach (var r in churn) yield return r;
+        foreach (var r in SameColumnsAsNative(churn, groupBy, finalColumns, colNames, havingClause)) yield return r;
     }
 
     private enum NativeAttemptStatus { NotApplicable, Succeeded, MemoryRejected }
+
+    /// <summary>
+    /// Leaves out the hidden AGG_ columns of the row plan when another partition of the statement can use the native plan,
+    /// which has none. A later spill takes its columns from the first row, so a native row would get a hidden column that
+    /// is NULL, and the projection reads the hidden column first.
+    /// </summary>
+    private IEnumerable<Row> SameColumnsAsNative(
+        List<Row> rows, List<Expression>? groupBy, List<SelectColumn> finalColumns, List<string> colNames, Expression? havingClause)
+    {
+        using var plan = CreateNativePlan(groupBy, finalColumns, havingClause);
+        if (plan == null) return rows;
+
+        var schema = new TableSchema(colNames);
+        return rows.Select(row => new Row(schema, Enumerable.Range(0, schema.ColumnCount).Select(i => row[i]).ToArray()));
+    }
+
+    private IColumnarGroupedAggregatePlan? CreateNativePlan(
+        List<Expression>? groupBy, List<SelectColumn> finalColumns, Expression? havingClause)
+    {
+        // A JSON spill has no native batches, and its rows are read back by name. They need the hidden columns.
+        if (_context.SpillFormat == "Json") return null;
+
+        var statement = new SelectStatement(
+            finalColumns, null, new TableReference("#spill"), new List<JoinClause>(), null,
+            groupBy, havingClause);
+        if (ColumnarGroupedAggregatePlan.TryCreate(_context, statement, out var singlePlan)) return singlePlan;
+        return ColumnarCompositeGroupedAggregatePlan.TryCreate(_context, statement, out var compositePlan) ? compositePlan : null;
+    }
 
     private async Task<(NativeAttemptStatus Status, List<Row>? Rows)> TryAggregatePartitionColumnar(
         string name,
@@ -482,16 +497,10 @@ public class ExternalAggregateEngine
         List<string> colNames,
         Expression? havingClause)
     {
-        var statement = new SelectStatement(
-            finalColumns, null, new TableReference("#spill"), new List<JoinClause>(), null,
-            groupBy, havingClause);
-        IColumnarGroupedAggregatePlan? plan = null;
-        if (ColumnarGroupedAggregatePlan.TryCreate(_context, statement, out var singlePlan))
-            plan = singlePlan;
-        else if (ColumnarCompositeGroupedAggregatePlan.TryCreate(_context, statement, out var compositePlan))
-            plan = compositePlan;
+        var plan = CreateNativePlan(groupBy, finalColumns, havingClause);
         if (plan == null)
             return (NativeAttemptStatus.NotApplicable, null);
+        plan.ReadsSpill = true;
         try
         {
             using (plan)
@@ -518,6 +527,11 @@ public class ExternalAggregateEngine
         catch (ExecutionException ex) when (MemoryGovernor.IsNativeAggregateMemoryRejection(ex))
         {
             return (NativeAttemptStatus.MemoryRejected, null);
+        }
+        catch (OverflowException)
+        {
+            // The native plan adds in DECIMAL, which can't hold a very large FLOAT, even for MIN. The row plan adds only for SUM.
+            return (NativeAttemptStatus.NotApplicable, null);
         }
     }
 
@@ -557,7 +571,7 @@ public class ExternalAggregateEngine
                     var rawVal = await _context.EvaluateValue(groupBy[i], row);
                     vals[i] = ETL_SQL.Data.CompoundKey.NormalizeValue(rawVal);
                 }
-                int pIdx = (new ETL_SQL.Data.CompoundKey(depth, vals).GetHashCode() & 0x7FFFFFFF) % PartitionCount;
+                int pIdx = ComputeDeterministicPartitionIndex(depth, vals, PartitionCount);
                 rowCounts[pIdx]++;
                 await writers[pIdx].WriteRowAsync(row);
             }
@@ -617,6 +631,9 @@ public class ExternalAggregateEngine
 
         try
         {
+            TableSchema? lastSourceSchema = null;
+            TableSchema? cachedTaggedSchema = null;
+            int cachedSetIdxSlot = -1;
             await foreach (var row in ReplaySample(sample, enumerator))
             {
                 int pIdx = 0;
@@ -628,12 +645,12 @@ public class ExternalAggregateEngine
                         var rawVal = await _context.EvaluateValue(groupBy[i], row);
                         vals[i] = ETL_SQL.Data.CompoundKey.NormalizeValue(rawVal);
                     }
-                    pIdx = (new ETL_SQL.Data.CompoundKey(vals).GetHashCode() & 0x7FFFFFFF) % PartitionCount;
+                    pIdx = ComputeDeterministicPartitionIndex(0, vals, PartitionCount);
                 }
 
-                row["__SET_IDX"] = 0;
+                var rowToStore = WithSetIndex(row, 0, ref lastSourceSchema, ref cachedTaggedSchema, ref cachedSetIdxSlot);
                 rowCounts[pIdx]++;
-                await writers[pIdx].WriteRowAsync(row);
+                await writers[pIdx].WriteRowAsync(rowToStore);
             }
         }
         finally
@@ -688,9 +705,8 @@ public class ExternalAggregateEngine
                     {
                         var values = new object?[keyOrdinals.Length];
                         for (var key = 0; key < values.Length; key++)
-                            values[key] = RowPacker.ReadBatchValue(batch, keyOrdinals[key], rowIndex);
-                        var compound = new CompoundKey(depth, values);
-                        routes[(compound.GetHashCode() & 0x7fffffff) % PartitionCount].Add(rowIndex);
+                            values[key] = CompoundKey.NormalizeValue(ColumnBatchValues.Read(batch, keyOrdinals[key], rowIndex));
+                        routes[ComputeDeterministicPartitionIndex(depth, values, PartitionCount)].Add(rowIndex);
                     }
                     var columns = batch.Schema.Fields.Select(field => field.Name).ToArray();
                     for (var partition = 0; partition < routes.Length; partition++)
@@ -810,6 +826,9 @@ public class ExternalAggregateEngine
 
         try
         {
+            TableSchema? lastSourceSchema = null;
+            TableSchema? cachedTaggedSchema = null;
+            int cachedSetIdxSlot = -1;
             await foreach (var row in ReplaySample(sample, enumerator))
             {
                 totalInput++;
@@ -827,15 +846,13 @@ public class ExternalAggregateEngine
                             var rawVal = await _context.EvaluateValue(activeGroupBy[i], row);
                             vals[i] = ETL_SQL.Data.CompoundKey.NormalizeValue(rawVal);
                         }
-                        // Include set index in hash to distribute sets better
-                        pIdx = (new ETL_SQL.Data.CompoundKey(sIdx, vals).GetHashCode() & 0x7FFFFFFF) % PartitionCount;
+                        // Deterministic hash (includes set index) so partition assignment does not vary across processes.
+                        pIdx = ComputeDeterministicPartitionIndex(sIdx, vals, PartitionCount);
                     }
                     else pIdx = (sIdx & 0x7FFFFFFF) % PartitionCount;
 
-                    // Attach SetIndex to a CLONE of the row so it can be identified during merge phase
-                    // and doesn't interfere with other sets or buffered writers.
-                    var rowToStore = row.Clone();
-                    rowToStore["__SET_IDX"] = sIdx;
+                    // Attach SetIndex on a schema-backed copy (avoids per-row dynamic dictionary allocation).
+                    var rowToStore = WithSetIndex(row, sIdx, ref lastSourceSchema, ref cachedTaggedSchema, ref cachedSetIdxSlot);
                     setCounts[pIdx][sIdx]++;
                     await writers[pIdx].WriteRowAsync(rowToStore);
                 }
@@ -929,7 +946,7 @@ public class ExternalAggregateEngine
                     for (var rowIndex = 0; rowIndex < batch.RowCount; rowIndex++)
                     {
                         ColumnarFilterInputRows++;
-                        var value = RowPacker.ReadBatchValue(batch, setColumn, rowIndex);
+                        var value = ColumnBatchValues.Read(batch, setColumn, rowIndex);
                         if (Convert.ToInt32(value ?? 0) != setIdx) continue;
                         ColumnarFilterOutputRows++;
                         yield return RowPacker.MaterializeBatchRow(batch, rowIndex);
@@ -946,13 +963,151 @@ public class ExternalAggregateEngine
         }
     }
 
-    private string NormalizedToSql(Expression e)
+    internal static Row WithSetIndex(
+        Row source,
+        int setIndex,
+        ref TableSchema? lastSourceSchema,
+        ref TableSchema? cachedTaggedSchema,
+        ref int cachedSetIdxSlot)
     {
-        if (e == null) return "";
-        var sql = e.ToSql().ToUpperInvariant();
-        // Remove parentheses for matching purposes
-        while (sql.StartsWith("(") && sql.EndsWith(")")) sql = sql.Substring(1, sql.Length - 2);
-        return sql.Trim();
+        var boxedSetIndex = (uint)setIndex < (uint)CachedSetIndices.Length
+            ? CachedSetIndices[setIndex]
+            : setIndex;
+        var sourceSchema = source.Schema;
+        if (sourceSchema != null && !source.HasDynamicColumns)
+        {
+            if (!ReferenceEquals(sourceSchema, lastSourceSchema))
+            {
+                lastSourceSchema = sourceSchema;
+                var existingSlot = sourceSchema.GetIndex("__SET_IDX");
+                if (existingSlot >= 0)
+                {
+                    cachedTaggedSchema = sourceSchema;
+                    cachedSetIdxSlot = existingSlot;
+                }
+                else
+                {
+                    var tagged = new TableSchema(sourceSchema.ColumnNames);
+                    sourceSchema.CopyAliasesTo(tagged);
+                    cachedSetIdxSlot = tagged.AddColumn("__SET_IDX");
+                    cachedTaggedSchema = tagged;
+                }
+            }
+
+            var targetSchema = cachedTaggedSchema!;
+            var values = new object?[targetSchema.ColumnCount];
+            var copyCount = sourceSchema.ColumnCount;
+            for (int i = 0; i < copyCount; i++)
+                values[i] = source[i];
+            values[cachedSetIdxSlot] = boxedSetIndex;
+            return new Row(targetSchema, values)
+            {
+                MayLackColumns = source.MayLackColumns,
+                DataQualityReplayProvenance = source.DataQualityReplayProvenance
+            };
+        }
+
+        var clone = source.Clone();
+        clone["__SET_IDX"] = boxedSetIndex;
+        return clone;
+    }
+
+    internal static int ComputeDeterministicPartitionIndex(int salt, object?[] normalizedValues, int partitionCount)
+    {
+        if (partitionCount <= 1) return 0;
+
+        // 64-bit FNV-1a with SplitMix64 finalizer: deterministic across processes (unlike System.HashCode)
+        // while preserving CompoundKey equality semantics (case-insensitive strings, scale-normalized decimals).
+        const ulong offsetBasis = 14695981039346656037UL;
+        const ulong prime = 1099511628211UL;
+        ulong hash = offsetBasis;
+        MixUInt64(ref hash, unchecked((uint)salt), prime);
+        MixUInt64(ref hash, (ulong)normalizedValues.Length, prime);
+
+        Span<int> decimalBits = stackalloc int[4];
+        for (int i = 0; i < normalizedValues.Length; i++)
+        {
+            var v = normalizedValues[i];
+            if (v is null)
+            {
+                hash ^= 0xFFUL;
+                hash *= prime;
+                continue;
+            }
+
+            switch (v)
+            {
+                case decimal dec:
+                    decimal.GetBits(dec, decimalBits);
+                    hash ^= 1UL;
+                    hash *= prime;
+                    for (int b = 0; b < 4; b++)
+                        MixUInt64(ref hash, unchecked((uint)decimalBits[b]), prime);
+                    break;
+                case string s:
+                    hash ^= 2UL;
+                    hash *= prime;
+                    for (int c = 0; c < s.Length; c++)
+                    {
+                        char ch = char.ToUpperInvariant(s[c]);
+                        hash ^= (byte)(ch & 0xFF);
+                        hash *= prime;
+                        hash ^= (byte)(ch >> 8);
+                        hash *= prime;
+                    }
+                    break;
+                case DateTime dt:
+                    hash ^= 3UL;
+                    hash *= prime;
+                    MixUInt64(ref hash, unchecked((ulong)dt.Ticks), prime);
+                    break;
+                case bool b:
+                    hash ^= b ? 4UL : 5UL;
+                    hash *= prime;
+                    break;
+                case int iv:
+                    hash ^= 6UL;
+                    hash *= prime;
+                    MixUInt64(ref hash, unchecked((ulong)iv), prime);
+                    break;
+                case long lv:
+                    hash ^= 7UL;
+                    hash *= prime;
+                    MixUInt64(ref hash, unchecked((ulong)lv), prime);
+                    break;
+                default:
+                    hash ^= 8UL;
+                    hash *= prime;
+                    var text = v.ToString() ?? string.Empty;
+                    for (int c = 0; c < text.Length; c++)
+                    {
+                        char ch = text[c];
+                        hash ^= (byte)(ch & 0xFF);
+                        hash *= prime;
+                        hash ^= (byte)(ch >> 8);
+                        hash *= prime;
+                    }
+                    break;
+            }
+        }
+
+        // SplitMix64 avalanche for uniform modulo distribution on low-cardinality integer keys.
+        hash ^= hash >> 30;
+        hash *= 0xbf58476d1ce4e5b9UL;
+        hash ^= hash >> 27;
+        hash *= 0x94d049bb133111ebUL;
+        hash ^= hash >> 31;
+
+        return (int)(hash % (ulong)partitionCount);
+
+        static void MixUInt64(ref ulong h, ulong value, ulong p)
+        {
+            for (int shift = 0; shift < 64; shift += 8)
+            {
+                h ^= (value >> shift) & 0xFFUL;
+                h *= p;
+            }
+        }
     }
 }
 

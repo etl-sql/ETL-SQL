@@ -54,7 +54,7 @@ public sealed class FilePassphraseTests : IDisposable
         var error = await Assert.ThrowsAsync<ExecutionException>(() =>
             RunAsync(evaluator, $"ENCRYPT FILE '{P("plain.csv")}' TO '{P("plain.csv.enc")}';"));
 
-        Assert.Contains("requires a PASSWORD, KEYFILE or PGP_KEY clause", error.Message);
+        Assert.Contains("requires a PASSWORD or PGP_KEY clause", error.Message);
         Assert.Contains("master password is not used for files", error.Message);
         Assert.False(File.Exists(Path.Combine(_dir, "plain.csv.enc")));
     }
@@ -71,19 +71,19 @@ public sealed class FilePassphraseTests : IDisposable
 
         Assert.Contains("requires a PASSWORD clause", error.Message);
         Assert.Contains("master password is not used for files", error.Message);
-        Assert.False(File.Exists(Path.Combine(_dir, "vault", "a.csv.enc")));
+        Assert.False(File.Exists(Path.Combine(_dir, "vault", "a.csv.pgp")));
     }
 
     [Fact]
-    public async Task GeneratedSshKeyPair_EncryptsWithoutAFileTypeOverride()
+    public async Task GeneratedPgpKeyPair_EncryptsWithoutAFileTypeOverride()
     {
         await File.WriteAllTextAsync(Path.Combine(_dir, "ledger.csv"), "id,amount\n1,10");
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
 
         await RunAsync(evaluator, $"""
-            CREATE SSH_KEY_PAIR '{P("keys")}' WITH (BITS = 2048, ALGORITHM = 'RSA');
-            ENCRYPT FILE '{P("ledger.csv")}' TO '{P("ledger.csv.enc")}' KEYFILE '{P(Path.Combine("keys", "id_rsa.pub"))}';
-            DECRYPT FILE '{P("ledger.csv.enc")}' TO '{P("restored.csv")}' KEYFILE '{P(Path.Combine("keys", "id_rsa"))}';
+            CREATE PGP_KEY_PAIR '{P("keys")}' WITH (BITS = 3072, IDENTITY = 'a <a@example.test>');
+            ENCRYPT FILE '{P("ledger.csv")}' TO '{P("ledger.csv.pgp")}' PGP_KEY '{P(Path.Combine("keys", "public.asc"))}';
+            DECRYPT FILE '{P("ledger.csv.pgp")}' TO '{P("restored.csv")}' PGP_KEY '{P(Path.Combine("keys", "private.asc"))}';
             """);
 
         Assert.Equal("id,amount\n1,10", await File.ReadAllTextAsync(Path.Combine(_dir, "restored.csv")));

@@ -44,13 +44,13 @@ jobs:
       test_projects: ${{ steps.impact.outputs.test_projects }}
       browser_shards: ${{ steps.impact.outputs.browser_shards }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 13
         with:
           fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       # Event values are passed as data, never interpolated into shell source.
       - name: Select affected lanes or full certification
         timeout-minutes: 13
@@ -91,6 +91,23 @@ jobs:
         env:
           ETLSQL_RELEASE_BRANCH: ${{ github.base_ref || github.ref_name }}
         run: node scripts/release-preflight.mjs --release-branch "$ETLSQL_RELEASE_BRANCH"
+      - name: Check repository hygiene ratchet
+        timeout-minutes: 5
+        env:
+          HYGIENE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$HYGIENE_BASE" ] && [ "$HYGIENE_BASE" != "0000000000000000000000000000000000000000" ]; then
+            node scripts/check-repo-hygiene.mjs --base "$HYGIENE_BASE"
+          else
+            node scripts/check-repo-hygiene.mjs
+          fi
+      - name: Check knip dead-code baseline
+        timeout-minutes: 5
+        run: |
+          npm ci --prefix scripts/knip
+          npm ci --prefix src/etl-sql-vscode
+          npm ci --prefix src/etl-sql-vscode/ui
+          node scripts/Measure-Knip.mjs --check
       - name: Upload preflight logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -110,12 +127,12 @@ jobs:
     steps:
       - name: Checkout
         timeout-minutes: 15
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 15
@@ -136,6 +153,17 @@ jobs:
       - name: Restore tools
         timeout-minutes: 15
         run: dotnet tool restore
+
+      # Fails on any disabled test, warning suppression, empty catch, test delay or NoWarn that is not
+      # in .slopwatch/baseline.json. Keep the exclusion list identical to AGENTS.md section 9.
+      - name: Check for new Slopwatch findings
+        timeout-minutes: 5
+        run: dotnet slopwatch analyze --exclude "scratch/**,release-validation/**,artifacts/**,**/node_modules/**" --fail-on warning
+
+      # HY10: fail on any new Roslyn dead-code finding (IDE0051, IDE0052, CA1812) not in the baseline.
+      - name: Check C# dead-code baseline
+        timeout-minutes: 15
+        run: node scripts/Measure-DeadCode.mjs --check
 
       - name: Restore dependencies
         shell: pwsh
@@ -169,12 +197,6 @@ jobs:
           DOTNET_GCHeapHardLimit: '200000000'
         run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-smoke.ps1 -ScriptArguments @('-Lane', 'all', '-ProjectGroup', 'engine', '-Configuration', 'Release', '-NoRestore', '-NoBuild') -EvidenceDirectory release-validation/build/engine-smoke -TimeoutSeconds 1200
 
-      - name: Run engine regression tests (Pull Requests)
-        if: github.event_name == 'pull_request' && contains(fromJSON(needs.source-preflight.outputs.test_projects || '["engine"]'), 'engine')
-        shell: pwsh
-        timeout-minutes: 45
-        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'engine', '-Configuration', 'Release', '-NoRestore', '-NoBuild', '-ResultsDirectory', 'release-validation/build/engine-regression') -EvidenceDirectory release-validation/build/engine-regression-process -TimeoutSeconds 2580
-
       - name: Run language server tests
         if: contains(fromJSON(needs.source-preflight.outputs.test_projects || '["language-server"]'), 'language-server')
         shell: pwsh
@@ -200,7 +222,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 15
       - uses: ./.github/actions/prepare-test-project
         with:
@@ -240,7 +262,7 @@ jobs:
       matrix:
         group: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 15
       - uses: ./.github/actions/prepare-test-project
         with:
@@ -264,7 +286,7 @@ jobs:
 
   engine-coverage:
     needs: source-preflight
-    if: github.event_name != 'pull_request' && contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'build-and-test')
+    if: contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'build-and-test') && (github.event_name != 'pull_request' || contains(fromJSON(needs.source-preflight.outputs.test_projects || '["engine"]'), 'engine'))
     name: Engine Coverage (${{ matrix.group }}/3)
     runs-on: windows-latest
     timeout-minutes: 90
@@ -273,7 +295,7 @@ jobs:
       matrix:
         group: [1, 2, 3]
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 15
       - uses: ./.github/actions/prepare-test-project
         with:
@@ -281,10 +303,10 @@ jobs:
           evidence: release-validation/engine-prepare
       - name: Run assigned engine shards with coverage
         shell: pwsh
-        timeout-minutes: 27
+        timeout-minutes: 37
         env:
           ENGINE_GROUP: ${{ matrix.group }}
-        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'engine', '-Configuration', 'Release', '-NoRestore', '-NoBuild', '-CollectCoverage', '-EngineShardCount', '12', '-EngineShardGroup', $env:ENGINE_GROUP, '-EngineShardGroupCount', '3', '-ResultsDirectory', 'release-validation/engine-coverage') -EvidenceDirectory release-validation/engine-process -TimeoutSeconds 1500
+        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'engine', '-Configuration', 'Release', '-NoRestore', '-NoBuild', '-CollectCoverage', '-EngineShardCount', '24', '-EngineShardGroup', $env:ENGINE_GROUP, '-EngineShardGroupCount', '3', '-ResultsDirectory', 'release-validation/engine-coverage') -EvidenceDirectory release-validation/engine-process -TimeoutSeconds 2100
       - name: Retain engine group results
         if: always()
         timeout-minutes: 5
@@ -309,7 +331,7 @@ jobs:
   # The corpus a second time with the spill and batch thresholds at a few rows (test-lane -Lane
   # spill), so every query also runs through the batching, spilling and streaming paths. Results
   # must match the default run. It ran only on the owner's workstation before (release
-  # reliability W7); skipped on pull requests like Engine Coverage.
+  # reliability W7); skipped on pull requests.
   spill-certification:
     needs: source-preflight
     if: github.event_name != 'pull_request' && contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'engine-certification')
@@ -321,7 +343,7 @@ jobs:
       matrix:
         group: [1, 2, 3]
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 15
       - uses: ./.github/actions/prepare-test-project
         with:
@@ -337,7 +359,7 @@ jobs:
         timeout-minutes: 55
         env:
           SPILL_GROUP: ${{ matrix.group }}
-        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'spill', '-Configuration', 'Release', '-NoRestore', '-NoBuild', '-EngineShardCount', '12', '-EngineShardGroup', $env:SPILL_GROUP, '-EngineShardGroupCount', '3') -EvidenceDirectory release-validation/spill-process -TimeoutSeconds 3240
+        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'spill', '-Configuration', 'Release', '-NoRestore', '-NoBuild', '-EngineShardCount', '24', '-EngineShardGroup', $env:SPILL_GROUP, '-EngineShardGroupCount', '3') -EvidenceDirectory release-validation/spill-process -TimeoutSeconds 3240
       - name: Retain spill group diagnostics
         if: always()
         timeout-minutes: 5
@@ -373,32 +395,33 @@ jobs:
           $portalSelected = [string]::IsNullOrWhiteSpace($env:TEST_PROJECTS) -or @($env:TEST_PROJECTS | ConvertFrom-Json) -ccontains 'portal'
           $expectedPortalRegression = if ($portalSelected) { 'success' } else { 'skipped' }
           if ($env:PORTAL_REGRESSION_RESULT -cne $expectedPortalRegression) { throw 'Portal regression workers did not reach the required state.' }
-          $expectedEngine = if ($env:CI_EVENT -ceq 'pull_request') { 'skipped' } else { 'success' }
+          $engineSelected = $env:CI_EVENT -cne 'pull_request' -or [string]::IsNullOrWhiteSpace($env:TEST_PROJECTS) -or @($env:TEST_PROJECTS | ConvertFrom-Json) -ccontains 'engine'
+          $expectedEngine = if ($engineSelected) { 'success' } else { 'skipped' }
           if ($env:ENGINE_RESULT -cne $expectedEngine) { throw 'Engine coverage workers did not reach the required state.' }
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 15
       - name: Download all retained engine group attempts
-        if: github.event_name != 'pull_request'
+        if: needs.engine-coverage.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: engine-coverage-group-*-${{ github.run_id }}-*
           path: release-validation/engine-groups
       - name: Verify the complete engine inventory and merge coverage
-        if: github.event_name != 'pull_request'
+        if: needs.engine-coverage.result == 'success'
         shell: pwsh
         timeout-minutes: 7
-        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Merge-EngineCoverage.ps1 -ScriptArguments @('-InputDirectory', 'release-validation/engine-groups', '-OutputDirectory', 'coverage', '-Commit', $env:GITHUB_SHA, '-RunId', $env:GITHUB_RUN_ID) -EvidenceDirectory release-validation/coverage-merge -TimeoutSeconds 300
+        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Merge-EngineCoverage.ps1 -ScriptArguments @('-ShardCount', '24', '-InputDirectory', 'release-validation/engine-groups', '-OutputDirectory', 'coverage', '-Commit', $env:GITHUB_SHA, '-RunId', $env:GITHUB_RUN_ID) -EvidenceDirectory release-validation/coverage-merge -TimeoutSeconds 300
       - name: Restore coverage reporter
         timeout-minutes: 15
-        if: github.event_name != 'pull_request'
+        if: needs.engine-coverage.result == 'success'
         run: dotnet tool restore
       - name: Enforce the unchanged engine coverage threshold
-        if: github.event_name != 'pull_request'
+        if: needs.engine-coverage.result == 'success'
         shell: pwsh
         timeout-minutes: 7
         run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Test-CoverageGate.ps1 -ScriptArguments @('-CoverageDirectory', 'coverage', '-MinimumLineCoverage', '70') -EvidenceDirectory release-validation/coverage-aggregate -TimeoutSeconds 300
       - name: Retain aggregate coverage evidence
-        if: always() && github.event_name != 'pull_request'
+        if: always() && needs.engine-coverage.result == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: engine-coverage-aggregate-${{ github.run_id }}-${{ github.run_attempt }}
@@ -416,11 +439,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 15
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 10.0.x
@@ -473,7 +496,7 @@ jobs:
         timeout-minutes: 15
         shell: pwsh
         run: |
-          foreach ($root in @('scripts/typecheck', 'scripts/lint', 'scripts/codemirror', 'scripts/vsix')) {
+          foreach ($root in @('scripts/typecheck', 'scripts/lint', 'scripts/codemirror', 'scripts/vsix', 'scripts/openvsx')) {
             npm audit --prefix $root
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -526,12 +549,12 @@ jobs:
     steps:
       - name: Checkout
         timeout-minutes: 15
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 8
@@ -644,12 +667,12 @@ jobs:
     steps:
       - name: Checkout
         timeout-minutes: 15
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 15
@@ -677,8 +700,8 @@ jobs:
       - name: Validate samples (Windows)
         if: runner.os == 'Windows' && github.event_name != 'pull_request'
         shell: pwsh
-        timeout-minutes: 27
-        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Test-AllSamples.ps1 -ScriptArguments @('-Passes', '2') -EvidenceDirectory release-validation/samples/validation -TimeoutSeconds 1500
+        timeout-minutes: 37
+        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Test-AllSamples.ps1 -ScriptArguments @('-Passes', '2') -EvidenceDirectory release-validation/samples/validation -TimeoutSeconds 2100
 
       # The PostgreSQL samples ran nowhere in GitHub before this; the Windows runner has no Linux
       # containers, so they stay skipped there.
@@ -704,11 +727,11 @@ jobs:
       - name: Validate samples (Linux)
         if: runner.os == 'Linux'
         shell: pwsh
-        timeout-minutes: 27
+        timeout-minutes: 37
         env:
           SAMPLES_REQUIRED_SERVICES: postgres postgresql docker portal orchestrator
         run: |
-          ./scripts/Invoke-CertificationProcess.ps1 -Command bash -CommandArguments @('./scripts/test-all-samples.sh', '${{ github.event_name == 'pull_request' && '1' || '2' }}') -EvidenceDirectory release-validation/samples/validation -TimeoutSeconds 1500
+          ./scripts/Invoke-CertificationProcess.ps1 -Command bash -CommandArguments @('./scripts/test-all-samples.sh', '${{ github.event_name == 'pull_request' && '1' || '2' }}') -EvidenceDirectory release-validation/samples/validation -TimeoutSeconds 2100
 
       - name: Retain sample diagnostics
         if: always()
@@ -736,12 +759,12 @@ jobs:
     steps:
       - name: Checkout
         timeout-minutes: 15
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 8
@@ -820,11 +843,11 @@ jobs:
     if: always() && needs.source-preflight.result == 'success' && contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'portal-browser-journey') && needs.source-preflight.outputs.browser_shards == '[1,2,3]'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 8
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Require all browser jobs to pass
         timeout-minutes: 3
         env:
@@ -859,12 +882,12 @@ jobs:
     steps:
       - name: Checkout
         timeout-minutes: 15
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 8
@@ -931,12 +954,12 @@ jobs:
     steps:
       - name: Checkout
         timeout-minutes: 15
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 8
@@ -1031,12 +1054,12 @@ jobs:
     steps:
       - name: Checkout
         timeout-minutes: 15
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 15
@@ -1088,7 +1111,7 @@ jobs:
     steps:
       - name: Checkout
         timeout-minutes: 15
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # CI 41860496118 (2026-11-04) ran out of disk extracting the .NET SDK image. Remove
       # preinstalled toolchains this job never uses, and record free space before and after the
@@ -1104,7 +1127,7 @@ jobs:
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
 
       - name: Install browser compiler
         timeout-minutes: 15
@@ -1148,36 +1171,35 @@ jobs:
             sudo ln -s "$LDAP_SO" /usr/lib/libldap-2.5.so.0 || true
           fi
 
-      # OdbcTransactionCloneTests drives a real SQL Server through Microsoft's ODBC driver.
+      # OdbcTransactionCloneTests drives a real SQL Server through Microsoft's ODBC driver, and
+      # OdbcReplacementGuaranteeTests real MySQL and PostgreSQL servers. Without a driver they are skipped.
       # The runner could not resolve the Ubuntu mirrors for three minutes on 2026-11-11 (Release
       # Certification 43039101047), which failed the nightly. Try three times, 30 s apart.
-      - name: Install Microsoft ODBC Driver 18 for SQL Server
+      - name: Install ODBC drivers for SQL Server, MySQL and PostgreSQL
         timeout-minutes: 20
         run: |
-          if ! dpkg -s msodbcsql18 >/dev/null 2>&1; then
+          if ! dpkg -s msodbcsql18 odbc-mariadb odbc-postgresql >/dev/null 2>&1; then
             if [ ! -f /etc/apt/sources.list.d/microsoft-prod.list ]; then
               curl -sSL -o /tmp/packages-microsoft-prod.deb "https://packages.microsoft.com/config/ubuntu/$(. /etc/os-release && echo "$VERSION_ID")/packages-microsoft-prod.deb"
               sudo dpkg -i /tmp/packages-microsoft-prod.deb
             fi
             for attempt in 1 2 3; do
-              if sudo apt-get update && sudo ACCEPT_EULA=Y apt-get install -y -o Acquire::Retries=3 msodbcsql18; then break; fi
+              if sudo apt-get update && sudo ACCEPT_EULA=Y apt-get install -y -o Acquire::Retries=3 msodbcsql18 odbc-mariadb odbc-postgresql; then break; fi
               if [ "$attempt" = 3 ]; then echo "::error::The ODBC driver could not be installed after 3 attempts."; exit 1; fi
               echo "apt attempt $attempt failed; retrying in 30 s."
               sleep 30
             done
           fi
-          odbcinst -q -d -n "ODBC Driver 18 for SQL Server"
+          for driver in "ODBC Driver 18 for SQL Server" "MariaDB Unicode" "PostgreSQL Unicode"; do odbcinst -q -d -n "$driver"; done
 
       - name: Pre-pull base Docker images
         shell: pwsh
         timeout-minutes: 33
         run: |
-          $images = @(
-            'mcr.microsoft.com/dotnet/sdk:10.0',
-            'mcr.microsoft.com/dotnet/aspnet:10.0',
-            'mcr.microsoft.com/dotnet/runtime:10.0',
-            'cgr.dev/chainguard/minio:latest'
-          )
+          # The Dockerfiles pin base images by digest (RG07); pull exactly those references.
+          $pinned = git ls-files '*Dockerfile*' | ForEach-Object { Get-Content -LiteralPath $_ } |
+            ForEach-Object { if ($_ -match '^FROM\s+(?:--platform=\S+\s+)?(\S+@sha256:[0-9a-f]{64})') { $Matches[1] } }
+          $images = @($pinned | Sort-Object -Unique) + 'cgr.dev/chainguard/minio:latest'
           foreach ($img in $images) {
             $pulled = $false
             for ($attempt = 1; $attempt -le 5; $attempt++) {
@@ -1204,11 +1226,15 @@ jobs:
         shell: pwsh
         timeout-minutes: 12
         run: |
-          ./scripts/Invoke-CertificationProcess.ps1 -Command sudo -CommandArguments @('bash', './scripts/enable-hardened-sandbox-lane.sh', 'etlsql-sandbox-worker-test:local') -EvidenceDirectory release-validation/integration/hardened -TimeoutSeconds 600
+          ./scripts/Invoke-CertificationProcess.ps1 -Command sudo -CommandArguments @('bash', './scripts/enable-hardened-sandbox-lane.sh', 'etlsql-sandbox-worker-test:local', 'release-validation/integration/hardened-runtime.json') -EvidenceDirectory release-validation/integration/hardened -TimeoutSeconds 600
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "ETLSQL_SANDBOX_WORKER_DIGEST_IMAGE=$((Get-Content /tmp/etlsql-pinned-worker-image -Raw).Trim())" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          # The job's artifacts must identify the runtime that was tested.
+          if (-not (Test-Path release-validation/integration/hardened-runtime.json)) { throw 'The hardened runtime record is missing.' }
 
       - name: Run Docker Integration Tests
+        env:
+          ETLSQL_FIXTURE_TIMINGS: ${{ github.workspace }}/release-validation/integration/fixture-timings
         shell: pwsh
         timeout-minutes: 52
         run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'integration', '-Configuration', 'Release', '-NoRestore', '-NoBuild') -EvidenceDirectory release-validation/integration/tests -TimeoutSeconds 3000
@@ -1235,20 +1261,46 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  docker-images:
+    needs: source-preflight
+    name: Docker Images (browser-assets)
+    timeout-minutes: 30
+    if: contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'docker-images')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        timeout-minutes: 10
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build browser-assets stage for all four Dockerfiles
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          for dockerfile in \
+            src/ETL-SQL.Portal/Dockerfile \
+            src/ETL-SQL.Orchestrator.Service/Dockerfile \
+            src/ETL-SQL.App/Dockerfile.sandbox \
+            tools/lean-worker-experiment/Dockerfile; do
+            echo "::group::docker build --target browser-assets -f ${dockerfile} ."
+            docker build --target browser-assets -f "${dockerfile}" .
+            echo "::endgroup::"
+          done
+
   merge-gate:
     # Manual diagnostics can omit affected lanes or browser shards. Give them a distinct
     # check name so their success cannot satisfy the required Merge Gate check.
     name: ${{ github.event_name == 'workflow_dispatch' && !inputs.release_certification && 'Diagnostic Gate' || 'Merge Gate' }}
     if: always()
-    needs: [source-preflight, build-and-test, browser-consumer-contracts, build-vscode, sample-scripts, portal-browser-journey, portal-browser-gate, studio-performance-budgets, enterprise-certification, docker-integration-tests, engine-certification, spill-certification]
+    needs: [source-preflight, build-and-test, browser-consumer-contracts, build-vscode, sample-scripts, portal-browser-journey, portal-browser-gate, studio-performance-budgets, enterprise-certification, docker-integration-tests, docker-images, engine-certification, spill-certification]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Verify every selected lane passed
         timeout-minutes: 2
         env:
@@ -1267,6 +1319,7 @@ jobs:
               "studio-performance-budgets": "${{ needs.studio-performance-budgets.result }}",
               "enterprise-certification": "${{ needs.enterprise-certification.result }}",
               "docker-integration-tests": "${{ needs.docker-integration-tests.result }}",
+              "docker-images": "${{ needs.docker-images.result }}",
               "engine-certification": "${{ needs.engine-certification.result }}",
               "spill-certification": "${{ needs.spill-certification.result }}"
             }

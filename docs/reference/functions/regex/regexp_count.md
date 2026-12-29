@@ -6,12 +6,15 @@ Returns the number of times a regular expression pattern matches within a string
 
 ```sql
 REGEXP_COUNT(string, pattern)
+REGEXP_COUNT(string, pattern, position, flags)
 ```
 
 ## Parameters
 
 - **string** - Source string to search.
 - **pattern** - Regular expression pattern.
+- **position** - Optional 1-based start position. Defaults to `1`.
+- **flags** - Optional modifier flags: `i` ignores case, `m` lets `^` and `$` match at each line, and `s` lets `.` match a line break. Without `i`, the pattern matches case.
 
 ## Returns
 

@@ -12,7 +12,11 @@ namespace ETL_SQL.Orchestrator.Storage
     {
         private readonly string _connectionString;
 
-        public SqliteOrchestratorDialect(string connectionString) => _connectionString = connectionString;
+        public SqliteOrchestratorDialect(string connectionString)
+        {
+            ETL_SQL.Core.Data.OrchestrationStoreGuard.ThrowIfDenied(typeof(SqliteOrchestratorDialect));
+            _connectionString = connectionString;
+        }
 
         public DbConnection CreateConnection()
         {

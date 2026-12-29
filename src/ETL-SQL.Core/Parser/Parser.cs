@@ -22,6 +22,12 @@ public class Parser : IParser
     private int _generatedAliasCounter;
     private readonly ExpressionParser _expressionParser;
     private readonly StatementParser _statementParser;
+    // Each '(' around a query adds a stack frame; without a cap, a script of a few thousand '('
+    // overflows the stack, which no catch can handle, and takes the whole host process down.
+    private const int MaxQueryNestingDepth = 100;
+    private int _queryNestingDepth;
+    private const int MaxStatementDepth = 100;
+    private int _statementDepth;
 
     private static readonly HashSet<TokenType> IdentifierTokens = new()
     {
@@ -131,17 +137,49 @@ public class Parser : IParser
             var t = Advance();
             return t;
         }
-        throw new SyntaxException(message, Current.Line, Current.Column);
+        throw Unexpected(message);
     }
 
     public Token ConsumeIdentifier(string message)
     {
         if (IsIdentifier(Current)) return Advance();
-        throw new SyntaxException(message, Current.Line, Current.Column);
+        throw Unexpected(message);
+    }
+
+    // COMPAT_BREAK: 0.24 — SELECT a 1 was a with the name 1, so a missing comma or operator gave no error (#454).
+    /// <summary>Whether the token can name a column or a table. <see cref="IsIdentifier"/> also accepts numbers and variables.</summary>
+    private bool IsAlias(Token token) =>
+        token.Type is not (TokenType.NUMBER or TokenType.FLOAT_NUMBER or TokenType.VARIABLE or TokenType.BANG) && IsIdentifier(token);
+
+    private Token ConsumeAlias(string message) => IsAlias(Current) ? Advance() : throw Unexpected(message);
+
+    /// <summary>The error for the current token. A character that is not part of the language gets its own message (#416).</summary>
+    public SyntaxException Unexpected(string message)
+    {
+        var text = message.Length == 0 ? "&" : Current.Value;
+        if (message.Length == 0 || Current.Type == TokenType.UNKNOWN || Current.Type == TokenType.REGEX_MATCH && text == "~")
+        {
+            var advice = text switch
+            {
+                "|" => " Use BITOR(a, b), or || to join text.",
+                "&" => " Use BITAND(a, b).",
+                "^" => " Use BITXOR(a, b), or POWER(a, b).",
+                "~" => " Use BITNOT(a).",
+                "`" => " Write a quoted name as [name] or \"name\".",
+                "‘" or "’" or "“" or "”" => " Use a straight single quote for text.",
+                "«" or "»" => " Replace the snippet placeholder «...» with your own name or value.",
+                _ => "",
+            };
+            message = $"'{text}' is not part of the language.{advice}";
+        }
+        return new SyntaxException(message, Current.Line, Current.Column);
     }
 
     public bool IsIdentifier(Token token)
     {
+        if (token.Type == TokenType.UNKNOWN) return false;
+        if (IsNaturalJoin(token)) return false;
+
         // Context-aware keyword handling for common join/set keywords used as identifiers/aliases.
         // This allows patterns like "FROM #SmallTable inner" while preserving "INNER JOIN".
         if ((token.Type >= TokenType.JOIN && token.Type <= TokenType.INTERSECT) || IsJoinOrSetWord(token.Value))
@@ -153,6 +191,12 @@ public class Parser : IParser
                 token.Value.Equals("UNION", StringComparison.OrdinalIgnoreCase) ||
                 token.Value.Equals("EXCEPT", StringComparison.OrdinalIgnoreCase) ||
                 token.Value.Equals("INTERSECT", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            // MINUS before a query is the set operation. As an alias, it made two statements of a MINUS SELECT b.
+            if (token.Value.Equals("MINUS", StringComparison.OrdinalIgnoreCase)
+                && (Peek.Type is TokenType.SELECT or TokenType.ALL or TokenType.DISTINCT
+                    || (Peek.Type == TokenType.LPAREN && Peek2.Type is TokenType.SELECT or TokenType.LPAREN or TokenType.WITH)))
                 return false;
 
             // Join modifiers (INNER, LEFT, etc.) can be aliases if they are not followed
@@ -241,7 +285,7 @@ public class Parser : IParser
     /// <returns>A script containing the parsed statements and any diagnostics.</returns>
     public Script Parse()
     {
-        var script = new Script();
+        var script = new Script { SourceText = _source };
 
         // Capture script metadata from header comments (/* @tag: v */ or -- @tag: v)
         while (Current.Type == TokenType.COLUMN_TAG)
@@ -286,12 +330,18 @@ public class Parser : IParser
     /// <summary>Parses a single statement from the current position.</summary>
     public Statement ParseStatement()
     {
+        ETL_SQL.Core.Common.StackGuard.Check(Current.Line, Current.Column);
+        if (_statementDepth >= MaxStatementDepth)
+            throw new SyntaxException($"Statement nesting exceeds the maximum supported depth of {MaxStatementDepth}.", Current.Line, Current.Column);
         var startToken = Current;
         var startOffset = startToken.Offset;
         var startLine = startToken.Line;
         var startColumn = startToken.Column;
 
-        var stmt = _statementParser.ParseStatement();
+        _statementDepth++;
+        Statement stmt;
+        try { stmt = _statementParser.ParseStatement(); }
+        finally { _statementDepth--; }
 
         var endOffset = LastTokenEndOffset > 0 ? LastTokenEndOffset : (Previous.EndOffset > 0 ? Previous.EndOffset : startOffset);
         var endLine = LastTokenEndLine > 0 ? LastTokenEndLine : (Previous.EndLine > 0 ? Previous.EndLine : startLine);
@@ -329,14 +379,17 @@ public class Parser : IParser
         return next.Type == TokenType.LPAREN && IsParenthesizedQueryAt(1, requireFollowingQueryContext: true);
     }
 
-    private bool IsParenthesizedQueryAt(int offset, bool requireFollowingQueryContext)
+    private bool IsParenthesizedQueryAt(int offset, bool requireFollowingQueryContext, int nesting = 0)
     {
         if (LookAhead(offset).Type != TokenType.LPAREN) return false;
 
         var inner = LookAhead(offset + 1);
         if (inner.Type == TokenType.LPAREN)
         {
-            if (!IsParenthesizedQueryAt(offset + 1, requireFollowingQueryContext: true))
+            // Deeper than ParseQueryTerm accepts is not a query start; whatever parses it next
+            // reports the depth instead of this lookahead overflowing the stack.
+            if (nesting >= MaxQueryNestingDepth
+                || !IsParenthesizedQueryAt(offset + 1, requireFollowingQueryContext: true, nesting + 1))
                 return false;
         }
         else if (inner.Type != TokenType.SELECT && inner.Type != TokenType.WITH)
@@ -382,9 +435,29 @@ public class Parser : IParser
         return stmt;
     }
 
+    private const int LongestPlainUnion = 40;
+
+    /// <summary>
+    /// Makes a balanced tree of a long run of the same UNION, which gives the same rows in the same order. The tree of
+    /// 1,000 parts is then 10 deep, not 1,000 (#361). The last part stays on its own: a recursive CTE needs it there.
+    /// A short run keeps its shape, because the hash of a script depends on it.
+    /// </summary>
+    private static Statement Balance(Statement query, List<SetOperationStatement> run)
+    {
+        if (run.Count <= LongestPlainUnion) return query;
+        var parts = new List<Statement> { run[0].Left };
+        parts.AddRange(run.Take(run.Count - 1).Select(operation => operation.Right));
+        return new SetOperationStatement(Join(0, parts.Count), run[0].Operation, run[^1].Right);
+
+        Statement Join(int start, int end) => end - start == 1
+            ? parts[start]
+            : new SetOperationStatement(Join(start, (start + end) / 2), run[0].Operation, Join((start + end) / 2, end));
+    }
+
     /// <summary>Parses a query expression (optional WITH clause, SELECT/parenthesized terms, and set operations).</summary>
     public Statement ParseQuery()
     {
+        ETL_SQL.Core.Common.StackGuard.Check(Current.Line, Current.Column);
         bool isRecursive = false;
         List<CteDefinition>? ctes = null;
         if (Match(TokenType.WITH))
@@ -394,32 +467,61 @@ public class Parser : IParser
         }
 
         var left = ParseQueryTerm();
+        var run = new List<SetOperationStatement>();
+        var steps = 0;
+        QueryTail? tail = null;
 
-        while (Current.Type == TokenType.UNION || Current.Type == TokenType.EXCEPT || Current.Type == TokenType.INTERSECT || IsMinusKeyword())
+        while (AtSetOperator())
         {
             var op = SetOpType.UNION;
             bool byName = false;
             if (Match(TokenType.UNION))
             {
-                op = Match(TokenType.ALL) ? SetOpType.UNION_ALL : SetOpType.UNION;
+                op = MatchSetQuantifier() ? SetOpType.UNION_ALL : SetOpType.UNION;
                 if (Current.Type == TokenType.BY) { Advance(); ConsumeWord("NAME", "Expected 'NAME' after 'BY'"); byName = true; }
             }
             else if (Match(TokenType.EXCEPT))
             {
-                op = SetOpType.EXCEPT;
+                op = MatchSetQuantifier() ? SetOpType.EXCEPT_ALL : SetOpType.EXCEPT;
             }
             else if (Match(TokenType.INTERSECT))
             {
-                op = SetOpType.INTERSECT;
+                op = MatchSetQuantifier() ? SetOpType.INTERSECT_ALL : SetOpType.INTERSECT;
             }
             else // MINUS — Oracle/DuckDB alias for EXCEPT
             {
                 Advance();
-                op = SetOpType.EXCEPT;
+                op = MatchSetQuantifier() ? SetOpType.EXCEPT_ALL : SetOpType.EXCEPT;
             }
 
-            var right = ParseQueryTerm();
-            left = new SetOperationStatement(left, op, right) { ByName = byName };
+            var right = ParseLaterTerm();
+            // COMPAT_BREAK: 0.24 — INTERSECT runs before UNION and EXCEPT. All of them used to run from left to right (#378).
+            while (op is not (SetOpType.INTERSECT or SetOpType.INTERSECT_ALL) && Match(TokenType.INTERSECT))
+            {
+                right = new SetOperationStatement(right, MatchSetQuantifier() ? SetOpType.INTERSECT_ALL : SetOpType.INTERSECT, ParseLaterTerm());
+                steps++;
+            }
+            if (run.Count > 0 && (run[^1].Operation != op || byName))
+            {
+                left = Balance(left, run);
+                run.Clear();
+            }
+            var operation = new SetOperationStatement(left, op, right) { ByName = byName };
+            if (byName || op is not (SetOpType.UNION or SetOpType.UNION_ALL)) steps++;
+            else if (run.Count == 0) steps++;
+            if (steps > MaxQueryNestingDepth)
+                throw new SyntaxException(
+                    $"The query has more than {MaxQueryNestingDepth} set operations that cannot be combined. Split it with #temp tables.",
+                    Current.Line, Current.Column);
+            if (!byName && op is SetOpType.UNION or SetOpType.UNION_ALL) run.Add(operation);
+            left = operation;
+        }
+        left = Balance(left, run);
+        if (left is SetOperationStatement whole)
+        {
+            if (tail == null && Current.Type is TokenType.ORDER or TokenType.LIMIT or TokenType.OFFSET or TokenType.FETCH && whole.Tail == null)
+                tail = ParseQueryTail();
+            if (tail != null) left = whole with { Tail = tail };
         }
 
         if (ctes != null)
@@ -430,6 +532,46 @@ public class Parser : IParser
         // Global semicolon consumption for top level queries
         if (Current.Type == TokenType.SEMICOLON) Advance();
         return left;
+
+        Statement ParseLaterTerm()
+        {
+            var isBareSelect = Current.Type == TokenType.SELECT;
+            _keepOrderPositions = isBareSelect;
+            var term = ParseQueryTerm();
+            if (!isBareSelect) return term;
+            if (AtSetOperator()) return ResolveOrderPositions((SelectStatement)term);
+            (term, tail) = TakeTail((SelectStatement)term);
+            return term;
+        }
+    }
+
+    /// <summary>Reads the optional <c>ALL</c> or <c>DISTINCT</c> of a set operation. True for <c>ALL</c>.</summary>
+    private bool MatchSetQuantifier()
+    {
+        if (Match(TokenType.ALL)) return true;
+        Match(TokenType.DISTINCT);
+        return false;
+    }
+
+    private bool AtSetOperator() =>
+        Current.Type is TokenType.UNION or TokenType.EXCEPT or TokenType.INTERSECT || IsMinusKeyword();
+
+    // Set while the next SELECT is a part of a set operation, where ORDER BY 1 is a column of the whole result.
+    private bool _keepOrderPositions;
+
+    /// <summary>
+    /// <c>a UNION b ORDER BY x LIMIT 1</c> sorts and limits the whole result. Before #364, only the rows of <c>b</c> were.
+    /// Parentheses keep the clauses with one SELECT.
+    /// </summary>
+    private (Statement Select, QueryTail? Tail) TakeTail(SelectStatement last)
+    {
+        if (last is { OrderBy: null, OrderByAll: false, LimitCount: null, Offset: null }) return (last, null);
+        if (last.WithTies && last.TopCount != null)
+            throw new SyntaxException("TOP ... WITH TIES needs its own ORDER BY. Put this SELECT in parentheses.", last.Line, last.Column);
+        if (last.Sample != null)
+            throw new SyntaxException("USING SAMPLE after ORDER BY, LIMIT or OFFSET needs parentheses around this SELECT.", last.Line, last.Column);
+        return (last with { OrderBy = null, OrderByAll = false, OrderByAllDescending = false, LimitCount = null, Offset = null, WithTies = false },
+            new QueryTail(last.OrderBy, last.OrderByAll, last.OrderByAllDescending, last.LimitCount, last.Offset, last.WithTies));
     }
 
     private Statement ParseQueryTerm()
@@ -439,9 +581,23 @@ public class Parser : IParser
 
         if (Match(TokenType.LPAREN))
         {
-            var inner = ParseQuery();
-            Consume(TokenType.RPAREN, "Expected ')' after parenthesized query");
-            return inner;
+            if (++_queryNestingDepth > MaxQueryNestingDepth)
+            {
+                _queryNestingDepth--;
+                throw new SyntaxException(
+                    $"Query nesting exceeds the maximum supported depth of {MaxQueryNestingDepth}.",
+                    Current.Line, Current.Column);
+            }
+            try
+            {
+                var inner = ParseQuery();
+                Consume(TokenType.RPAREN, "Expected ')' after parenthesized query");
+                return inner;
+            }
+            finally
+            {
+                _queryNestingDepth--;
+            }
         }
 
         throw new SyntaxException("Expected SELECT or '(' in query expression", Current.Line, Current.Column);
@@ -457,7 +613,7 @@ public class Parser : IParser
 
         while (depth > 0 && Current.Type != TokenType.EOF)
         {
-            depth += RawBlockDepthDelta(previous, Current.Type);
+            depth += RawBlockDepthDelta(previous, Current, Peek);
 
             if (depth == 0) break;
             previous = Current.Type;
@@ -477,10 +633,12 @@ public class Parser : IParser
     /// How a token moves the nesting depth of a raw <c>BEGIN ... END</c> block. <c>CASE</c> opens
     /// a level that its <c>END</c> closes, so <c>CASE WHEN ... END</c> inside the block does not end
     /// it early. A <c>CASE</c> straight after <c>END</c> is the procedural <c>END CASE</c> closer,
-    /// whose <c>END</c> already closed the level.
+    /// whose <c>END</c> already closed the level. A <c>BEGIN</c> that starts a transaction
+    /// (<c>BEGIN TRANSACTION</c>, <c>BEGIN;</c>) opens nothing, so its block still closes.
     /// </summary>
-    internal static int RawBlockDepthDelta(TokenType previous, TokenType current) => current switch
+    internal static int RawBlockDepthDelta(TokenType previous, Token current, Token next) => current.Type switch
     {
+        TokenType.BEGIN when NativeBlockScanner.StartsTransaction(next.Type == TokenType.SEMICOLON ? ";" : next.Value) => 0,
         TokenType.BEGIN => 1,
         TokenType.CASE when previous != TokenType.END => 1,
         TokenType.END => -1,
@@ -496,13 +654,10 @@ public class Parser : IParser
         return _source.Substring(start, end - start).Trim();
     }
 
-    private Statement ParseSelect()
-    {
-        return ParseQuery();
-    }
-
     private Statement ParseSelectBody()
     {
+        var keepOrderPositions = _keepOrderPositions;
+        _keepOrderPositions = false;
         var startToken = Current;
         bool isDistinct = Match(TokenType.DISTINCT);
         if (!isDistinct) Match(TokenType.ALL);
@@ -564,19 +719,11 @@ public class Parser : IParser
             }
 
             fromTable = ParseTableReference();
-            // SQL-89 comma-separated multi-table FROM (implicit CROSS JOINs).
-            // `, LATERAL (<subquery>)` is the comma form of CROSS APPLY.
-            while (Current.Type == TokenType.COMMA)
-            {
-                Advance();
-                var commaJoinType = Match(TokenType.LATERAL) ? "CROSS APPLY" : "CROSS JOIN";
-                preJoins.Add(new JoinClause(commaJoinType, ParseTableReference(), new LiteralExpression(true, TokenType.NUMBER)));
-            }
-
+            ParseCommasAndJoins(preJoins);
             if (parenthesizedFrom)
             {
-                preJoins.AddRange(ParseJoins());
                 Consume(TokenType.RPAREN, "Expected ')' after parenthesized FROM/JOIN list");
+                ParseCommasAndJoins(preJoins);
             }
         }
         else
@@ -590,7 +737,6 @@ public class Parser : IParser
         }
 
         var joins = preJoins;
-        joins.AddRange(ParseJoins());
 
         Expression? whereClause = null;
         if (Match(TokenType.WHERE))
@@ -608,7 +754,7 @@ public class Parser : IParser
             {
                 Advance();
                 Consume(TokenType.LPAREN, "Expected '(' after ROLLUP");
-                var cols = ParseCommaSeparatedExpressions();
+                var cols = ParseCommaSeparatedExpressions().Select(key => ResolvePositionalReference(key, columns, "GROUP BY")).ToList();
                 Consume(TokenType.RPAREN, "Expected ')' after ROLLUP columns");
                 groupingSet = new GroupingSetClause(GroupingSetType.Rollup, new List<List<Expression>> { cols });
                 groupBy = cols; // plain fallback columns (engine will expand)
@@ -617,7 +763,7 @@ public class Parser : IParser
             {
                 Advance();
                 Consume(TokenType.LPAREN, "Expected '(' after CUBE");
-                var cols = ParseCommaSeparatedExpressions();
+                var cols = ParseCommaSeparatedExpressions().Select(key => ResolvePositionalReference(key, columns, "GROUP BY")).ToList();
                 Consume(TokenType.RPAREN, "Expected ')' after CUBE columns");
                 groupingSet = new GroupingSetClause(GroupingSetType.Cube, new List<List<Expression>> { cols });
                 groupBy = cols;
@@ -634,8 +780,8 @@ public class Parser : IParser
                     var setExprs = new List<Expression>();
                     if (Current.Type != TokenType.RPAREN)
                     {
-                        setExprs.Add(ParseExpression());
-                        while (Match(TokenType.COMMA)) setExprs.Add(ParseExpression());
+                        setExprs.Add(ResolvePositionalReference(ParseExpression(), columns, "GROUP BY"));
+                        while (Match(TokenType.COMMA)) setExprs.Add(ResolvePositionalReference(ParseExpression(), columns, "GROUP BY"));
                     }
                     Consume(TokenType.RPAREN, "Expected ')' to close grouping set");
                     sets.Add(setExprs);
@@ -683,6 +829,93 @@ public class Parser : IParser
             windowDefinitions.AddRange(trailingWindowDefinitions);
         }
 
+        var tail = ParseQueryTail();
+        var orderBy = tail.OrderBy;
+        var (limitCount, offset) = (tail.LimitCount, tail.Offset);
+        if (topCount != null && tail.WithTies)
+            throw new SyntaxException("Cannot combine TOP and FETCH ... WITH TIES in the same SELECT", startToken.Line, startToken.Column);
+
+        // USING SAMPLE n PERCENT|% | n ROWS  [REPEATABLE (seed)]
+        SampleClause? sample = null;
+        if (Current.Type == TokenType.USING && Peek.Type == TokenType.SAMPLE)
+        {
+            Advance(); // USING
+            Advance(); // SAMPLE
+            var numTok = Consume(TokenType.NUMBER, "Expected a number after SAMPLE");
+            decimal count = decimal.Parse(numTok.Value, System.Globalization.CultureInfo.InvariantCulture);
+            // The unit is required, as docs/grammar.ebnf says: a bare number was read as a
+            // percentage, so USING SAMPLE 10 meant 10% where it reads as 10 rows.
+            bool isPercent;
+            if (Match(TokenType.MODULO) || Match(TokenType.PERCENT)) isPercent = true; // n% | n PERCENT
+            else if (Match(TokenType.ROWS) || Match(TokenType.ROW)) isPercent = false;  // n ROWS
+            else throw new SyntaxException("Expected PERCENT or ROWS after the USING SAMPLE size", Current.Line, Current.Column);
+            // A percentage above 100 sampled every row with no error.
+            if (isPercent && count > 100)
+                throw new SyntaxException($"USING SAMPLE {count} PERCENT is above 100 percent", numTok.Line, numTok.Column);
+            int? seed = null;
+            if (Match(TokenType.REPEATABLE))
+            {
+                Consume(TokenType.LPAREN, "Expected '(' after REPEATABLE");
+                seed = (int)decimal.Parse(Consume(TokenType.NUMBER, "Expected seed number").Value, System.Globalization.CultureInfo.InvariantCulture);
+                Consume(TokenType.RPAREN, "Expected ')' after REPEATABLE seed");
+            }
+            sample = new SampleClause(count, isPercent, seed);
+        }
+
+        var selectStmt = new SelectStatement(columns, intoTable, fromTable, joins, whereClause, groupBy, havingClause, orderBy)
+        {
+            Line = startToken.Line,
+            Column = startToken.Column,
+            EndLine = LastTokenEndLine,
+            EndColumn = LastTokenEndColumn,
+            IsDistinct = isDistinct,
+            TopCount = topCount,
+            IsTopPercent = isTopPercent,
+            WithTies = withTies || tail.WithTies,
+            LimitCount = limitCount,
+            Offset = offset,
+            GroupingSet = groupingSet,
+            QualifyClause = qualifyClause,
+            WindowDefinitions = windowDefinitions,
+            GroupByAll = isGroupByAll,
+            OrderByAll = tail.OrderByAll,
+            OrderByAllDescending = tail.OrderByAllDescending,
+            Sample = sample
+        };
+
+        ResolveNamedWindows(selectStmt);
+
+        if (Match(TokenType.FOR))
+        {
+            selectStmt = selectStmt with
+            {
+                ForClause = ParseForClause(),
+                EndLine = LastTokenEndLine,
+                EndColumn = LastTokenEndColumn
+            };
+        }
+
+        var onFailureActions = ParseOnFailureClauses();
+        if (onFailureActions != null)
+        {
+            selectStmt = selectStmt with
+            {
+                OnFailureActions = onFailureActions,
+                EndLine = LastTokenEndLine,
+                EndColumn = LastTokenEndColumn
+            };
+        }
+
+        return keepOrderPositions ? selectStmt : ResolveOrderPositions(selectStmt);
+    }
+
+    private SelectStatement ResolveOrderPositions(SelectStatement select) => select.OrderBy == null
+        ? select
+        : select with { OrderBy = select.OrderBy.Select(item => item.On(ResolvePositionalReference(item.Expression, select.Columns, "ORDER BY"))).ToList() };
+
+    /// <summary>Reads <c>ORDER BY</c>, <c>LIMIT</c>, <c>OFFSET</c> and <c>FETCH</c>. A position such as <c>ORDER BY 1</c> stays a number.</summary>
+    private QueryTail ParseQueryTail()
+    {
         List<OrderByClause>? orderBy = null;
         bool orderByAll = false;
         bool orderByAllDesc = false;
@@ -702,7 +935,7 @@ public class Parser : IParser
                 orderBy = new List<OrderByClause>();
                 do
                 {
-                    var orderExpr = ResolvePositionalReference(ParseExpression(), columns, "ORDER BY");
+                    var orderExpr = ParseExpression();
                     bool descending = false;
                     if (Current.Type == TokenType.DESC)
                     {
@@ -742,89 +975,33 @@ public class Parser : IParser
             if (!Match(TokenType.ROWS)) Match(TokenType.ROW);
         }
 
+        bool withTies = false;
         if (Match(TokenType.FETCH))
         {
             if (limitCount != null)
                 throw new SyntaxException("Cannot combine LIMIT and FETCH in the same SELECT", Current.Line, Current.Column);
 
             if (!Match(TokenType.FIRST)) Consume(TokenType.NEXT, "Expected FIRST or NEXT after FETCH");
-            limitCount = ParseExpression();
+            // FETCH FIRST ROW ONLY takes one row.
+            limitCount = Current.Type is TokenType.ROW or TokenType.ROWS
+                ? new LiteralExpression(1m, TokenType.NUMBER) { Line = Current.Line, Column = Current.Column }
+                : ParseExpression();
             if (!Match(TokenType.ROWS)) Consume(TokenType.ROW, "Expected ROW or ROWS after FETCH count");
-            Consume(TokenType.ONLY, "Expected ONLY after FETCH ROWS");
-        }
-
-        // USING SAMPLE n PERCENT|% | n ROWS  [REPEATABLE (seed)]
-        SampleClause? sample = null;
-        if (Current.Type == TokenType.USING && Peek.Type == TokenType.SAMPLE)
-        {
-            Advance(); // USING
-            Advance(); // SAMPLE
-            var numTok = Consume(TokenType.NUMBER, "Expected a number after SAMPLE");
-            decimal count = decimal.Parse(numTok.Value, System.Globalization.CultureInfo.InvariantCulture);
-            // The unit is required, as docs/grammar.ebnf says: a bare number was read as a
-            // percentage, so USING SAMPLE 10 meant 10% where it reads as 10 rows.
-            bool isPercent;
-            if (Match(TokenType.MODULO) || Match(TokenType.PERCENT)) isPercent = true; // n% | n PERCENT
-            else if (Match(TokenType.ROWS) || Match(TokenType.ROW)) isPercent = false;  // n ROWS
-            else throw new SyntaxException("Expected PERCENT or ROWS after the USING SAMPLE size", Current.Line, Current.Column);
-            // A percentage above 100 sampled every row with no error.
-            if (isPercent && count > 100)
-                throw new SyntaxException($"USING SAMPLE {count} PERCENT is above 100 percent", numTok.Line, numTok.Column);
-            int? seed = null;
-            if (Match(TokenType.REPEATABLE))
+            if (Current.Type == TokenType.WITH && Peek.Type == TokenType.TIES)
             {
-                Consume(TokenType.LPAREN, "Expected '(' after REPEATABLE");
-                seed = (int)decimal.Parse(Consume(TokenType.NUMBER, "Expected seed number").Value, System.Globalization.CultureInfo.InvariantCulture);
-                Consume(TokenType.RPAREN, "Expected ')' after REPEATABLE seed");
+                if (orderBy == null && !orderByAll)
+                    throw new SyntaxException("FETCH ... WITH TIES needs ORDER BY", Current.Line, Current.Column);
+                Advance();
+                Advance();
+                withTies = true;
             }
-            sample = new SampleClause(count, isPercent, seed);
-        }
-
-        var selectStmt = new SelectStatement(columns, intoTable, fromTable, joins, whereClause, groupBy, havingClause, orderBy)
-        {
-            Line = startToken.Line,
-            Column = startToken.Column,
-            EndLine = LastTokenEndLine,
-            EndColumn = LastTokenEndColumn,
-            IsDistinct = isDistinct,
-            TopCount = topCount,
-            IsTopPercent = isTopPercent,
-            WithTies = withTies,
-            LimitCount = limitCount,
-            Offset = offset,
-            GroupingSet = groupingSet,
-            QualifyClause = qualifyClause,
-            WindowDefinitions = windowDefinitions,
-            GroupByAll = isGroupByAll,
-            OrderByAll = orderByAll,
-            OrderByAllDescending = orderByAllDesc,
-            Sample = sample
-        };
-
-        ResolveNamedWindows(selectStmt);
-
-        if (Match(TokenType.FOR))
-        {
-            selectStmt = selectStmt with
+            else
             {
-                ForClause = ParseForClause(),
-                EndLine = LastTokenEndLine,
-                EndColumn = LastTokenEndColumn
-            };
+                Consume(TokenType.ONLY, "Expected ONLY or WITH TIES after FETCH ROWS");
+            }
         }
 
-        var onFailureActions = ParseOnFailureClauses();
-        if (onFailureActions != null)
-        {
-            selectStmt = selectStmt with
-            {
-                OnFailureActions = onFailureActions,
-                EndLine = LastTokenEndLine,
-                EndColumn = LastTokenEndColumn
-            };
-        }
-
-        return selectStmt;
+        return new QueryTail(orderBy, orderByAll, orderByAllDesc, limitCount, offset, withTies);
     }
 
     /// <summary>
@@ -864,15 +1041,25 @@ public class Parser : IParser
             }
 
             string? target = null;
+            TableReference? targetTable = null;
             if (Current.Type == TokenType.TO)
             {
                 if (action == ETL_SQL.Core.Quality.FailAction.Throw)
                     throw new SyntaxException("ON FAILURE THROW does not take a TO target",
                         Current.Line, Current.Column);
                 Advance();
-                target = ConsumeIdentifier("Expected target table after ON FAILURE ... TO").Value;
+                var first = ConsumeIdentifier("Expected target table after ON FAILURE ... TO");
+                var parts = new List<string> { first.Value };
                 while (Match(TokenType.DOT))
-                    target += "." + ConsumeIdentifier("Expected name after '.' in ON FAILURE target").Value;
+                    parts.Add(ConsumeIdentifier("Expected name after '.' in ON FAILURE target").Value);
+                targetTable = parts.Count switch
+                {
+                    1 => new TableReference(parts[0]),
+                    2 => new TableReference(parts[1], connectionName: parts[0]),
+                    3 => new TableReference(parts[2], parts[1], connectionName: parts[0]),
+                    _ => throw new SyntaxException("Expected [connection.[schema.]]table for ON FAILURE", first.Line, first.Column)
+                };
+                target = targetTable.FullyQualifiedName;
             }
             else if (action == ETL_SQL.Core.Quality.FailAction.Quarantine)
             {
@@ -942,6 +1129,7 @@ public class Parser : IParser
                     "at most one routing clause per action", clauseToken.Line, clauseToken.Column);
             clauses.Add(new FailureActionClause(action, target, retention, handling)
             {
+                TargetTable = targetTable,
                 Line = clauseToken.Line,
                 Column = clauseToken.Column,
                 EndLine = LastTokenEndLine,
@@ -1267,32 +1455,6 @@ public class Parser : IParser
     private bool IsMinusKeyword() => Current.Value.Equals("MINUS", StringComparison.OrdinalIgnoreCase)
         && (Current.Type == TokenType.IDENTIFIER || Current.Type == TokenType.MINUS);
 
-    private Statement ParseSetOperation(Statement left)
-    {
-        SetOpType op = SetOpType.UNION;
-        bool byName = false;
-        if (Match(TokenType.UNION))
-        {
-            op = Match(TokenType.ALL) ? SetOpType.UNION_ALL : SetOpType.UNION;
-            if (Current.Type == TokenType.BY) { Advance(); ConsumeWord("NAME", "Expected 'NAME' after 'BY'"); byName = true; }
-        }
-        else if (Match(TokenType.EXCEPT)) op = SetOpType.EXCEPT;
-        else if (Match(TokenType.INTERSECT)) op = SetOpType.INTERSECT;
-        else if (IsMinusKeyword()) { Advance(); op = SetOpType.EXCEPT; }
-
-        Consume(TokenType.SELECT, "Expected 'SELECT' after UNION/EXCEPT/INTERSECT/MINUS");
-        var right = ParseSelectBody(); // Parse only the body
-        var setStmt = new SetOperationStatement(left, op, right) { ByName = byName };
-
-        // Recursively check for more set operations
-        if (Current.Type == TokenType.UNION || Current.Type == TokenType.EXCEPT || Current.Type == TokenType.INTERSECT || IsMinusKeyword())
-        {
-            return ParseSetOperation(setStmt);
-        }
-
-        return setStmt;
-    }
-
     public string ParseType()
     {
         var startToken = Current;
@@ -1350,7 +1512,7 @@ public class Parser : IParser
                 string alias = "";
                 if (Match(TokenType.AS))
                 {
-                    alias = ConsumeIdentifier("Expected alias after AS for subquery").Value;
+                    alias = ConsumeAlias("Expected alias after AS for subquery").Value;
                 }
                 else if (Current.Type == TokenType.IDENTIFIER &&
                          !Current.Value.Equals("MATCH_RECOGNIZE", StringComparison.OrdinalIgnoreCase) &&
@@ -1387,9 +1549,9 @@ public class Parser : IParser
                 string alias;
                 if (Match(TokenType.AS))
                 {
-                    alias = ConsumeIdentifier("Expected alias after AS for VALUES table constructor").Value;
+                    alias = ConsumeAlias("Expected alias after AS for VALUES table constructor").Value;
                 }
-                else if (IsIdentifier(Current) &&
+                else if (IsAlias(Current) &&
                          !Current.Value.Equals("MATCH_RECOGNIZE", StringComparison.OrdinalIgnoreCase) &&
                          !Current.Value.Equals("INDEXED", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1404,10 +1566,10 @@ public class Parser : IParser
                 if (Match(TokenType.LPAREN))
                 {
                     columnAliases = new List<string>();
-                    columnAliases.Add(ConsumeIdentifier("Expected column alias in VALUES table constructor").Value);
+                    columnAliases.Add(ConsumeAlias("Expected column alias in VALUES table constructor").Value);
                     while (Match(TokenType.COMMA))
                     {
-                        columnAliases.Add(ConsumeIdentifier("Expected column alias in VALUES table constructor").Value);
+                        columnAliases.Add(ConsumeAlias("Expected column alias in VALUES table constructor").Value);
                     }
                     Consume(TokenType.RPAREN, "Expected ')' after VALUES column aliases");
                 }
@@ -1452,7 +1614,7 @@ public class Parser : IParser
             if (allowFunction && Match(TokenType.LPAREN))
             {
                 var funcName = parts[^1];
-                var funcCall = funcName.Equals("JSON_TABLE", StringComparison.OrdinalIgnoreCase)
+                var funcCall = funcName.ToUpperInvariant() is "JSON_TABLE" or "XMLTABLE"
                     ? ParseJsonTableFunctionCall(funcName, t)
                     : ParseTableFunctionCall(funcName, t);
 
@@ -1483,12 +1645,12 @@ public class Parser : IParser
             {
                 if (Match(TokenType.AS))
                 {
-                    tableRef = new TableReference(tableRef.TableName, tableRef.SchemaName, tableRef.DatabaseName, tableRef.ConnectionName, ConsumeIdentifier("Expected alias after AS").Value, tableRef.Subquery, tableRef.FunctionCall, tableRef.ValuesRows, tableRef.ColumnAliases);
+                    tableRef = new TableReference(tableRef.TableName, tableRef.SchemaName, tableRef.DatabaseName, tableRef.ConnectionName, ConsumeAlias("Expected alias after AS").Value, tableRef.Subquery, tableRef.FunctionCall, tableRef.ValuesRows, tableRef.ColumnAliases);
                     // Tags after alias: mytable AS c /* @tag: val */
                     var aliasMetadata = _expressionParser.ParseMetadataTags();
                     foreach (var tag in aliasMetadata) tableRef.Metadata[tag.Key] = tag.Value;
                 }
-                else if (IsIdentifier(Current) &&
+                else if (IsAlias(Current) &&
                          !Current.Value.Equals("MATCH_RECOGNIZE", StringComparison.OrdinalIgnoreCase) &&
                          !Current.Value.Equals("INDEXED", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1598,6 +1760,7 @@ public class Parser : IParser
         return new FunctionCallExpression(funcName, args) { Line = startToken.Line, Column = startToken.Column };
     }
 
+    /// <summary>Parses the arguments of JSON_TABLE or XMLTABLE, with an optional COLUMNS list.</summary>
     private FunctionCallExpression ParseJsonTableFunctionCall(string funcName, Token startToken)
     {
         var args = new List<Expression>();
@@ -1613,17 +1776,17 @@ public class Parser : IParser
 
             if (Match(TokenType.COLUMNS))
             {
-                Consume(TokenType.LPAREN, "Expected '(' after JSON_TABLE COLUMNS");
+                Consume(TokenType.LPAREN, $"Expected '(' after {funcName} COLUMNS");
                 var columns = new List<JsonTableColumnSpec>();
                 if (Current.Type != TokenType.RPAREN)
                 {
-                    columns.Add(ParseJsonTableColumnSpec());
+                    columns.Add(ParseJsonTableColumnSpec(funcName));
                     while (Match(TokenType.COMMA))
                     {
-                        columns.Add(ParseJsonTableColumnSpec());
+                        columns.Add(ParseJsonTableColumnSpec(funcName));
                     }
                 }
-                Consume(TokenType.RPAREN, "Expected ')' after JSON_TABLE COLUMNS list");
+                Consume(TokenType.RPAREN, $"Expected ')' after {funcName} COLUMNS list");
                 spec = new JsonTableSpec(columns);
             }
             else
@@ -1634,26 +1797,26 @@ public class Parser : IParser
                 }
             }
 
-            Consume(TokenType.RPAREN, "Expected ')' after JSON_TABLE arguments");
+            Consume(TokenType.RPAREN, $"Expected ')' after {funcName} arguments");
         }
 
         return new FunctionCallExpression(funcName, args) { Line = startToken.Line, Column = startToken.Column, JsonTable = spec };
     }
 
-    private JsonTableColumnSpec ParseJsonTableColumnSpec()
+    private JsonTableColumnSpec ParseJsonTableColumnSpec(string funcName)
     {
-        string name = ConsumeIdentifier("Expected JSON_TABLE column name").Value;
+        string name = ConsumeIdentifier($"Expected {funcName} column name").Value;
 
         if (Match(TokenType.FOR))
         {
-            ConsumeWord("ORDINALITY", "Expected ORDINALITY after FOR in JSON_TABLE column");
+            ConsumeWord("ORDINALITY", $"Expected ORDINALITY after FOR in {funcName} column");
             return new JsonTableColumnSpec(name, "INT", null, ForOrdinality: true);
         }
 
         string? typeName = null;
         if (Current.Type != TokenType.PATH && Current.Type != TokenType.EXISTS)
         {
-            typeName = ConsumeIdentifier("Expected JSON_TABLE column type").Value;
+            typeName = ConsumeIdentifier($"Expected {funcName} column type").Value;
             if (Match(TokenType.LPAREN))
             {
                 var parts = new List<string>();
@@ -1662,13 +1825,13 @@ public class Parser : IParser
                     parts.Add(Advance().Value);
                     while (Match(TokenType.COMMA)) parts.Add(Advance().Value);
                 }
-                Consume(TokenType.RPAREN, "Expected ')' after JSON_TABLE type arguments");
+                Consume(TokenType.RPAREN, $"Expected ')' after {funcName} type arguments");
                 typeName += $"({string.Join(", ", parts)})";
             }
         }
 
         bool exists = Match(TokenType.EXISTS);
-        Consume(TokenType.PATH, "Expected PATH in JSON_TABLE column");
+        Consume(TokenType.PATH, $"Expected PATH in {funcName} column");
         var path = _expressionParser.ParseExpression();
 
         Expression? defaultOnEmpty = null;
@@ -1676,10 +1839,10 @@ public class Parser : IParser
         while (Match(TokenType.DEFAULT))
         {
             var defaultValue = _expressionParser.ParseExpression();
-            Consume(TokenType.ON, "Expected ON after JSON_TABLE DEFAULT value");
+            Consume(TokenType.ON, $"Expected ON after {funcName} DEFAULT value");
             if (MatchWord("EMPTY")) defaultOnEmpty = defaultValue;
             else if (MatchWord("ERROR")) defaultOnError = defaultValue;
-            else throw new SyntaxException("Expected EMPTY or ERROR after JSON_TABLE DEFAULT ... ON", Current.Line, Current.Column);
+            else throw new SyntaxException($"Expected EMPTY or ERROR after {funcName} DEFAULT ... ON", Current.Line, Current.Column);
         }
 
         return new JsonTableColumnSpec(name, typeName, path, Exists: exists, DefaultOnEmpty: defaultOnEmpty, DefaultOnError: defaultOnError);
@@ -1726,8 +1889,8 @@ public class Parser : IParser
         Consume(TokenType.RPAREN, "Expected ')' to close PIVOT clause");
 
         string? alias = null;
-        if (Match(TokenType.AS)) alias = ConsumeIdentifier("Expected alias after PIVOT").Value;
-        else if (Current.Type == TokenType.IDENTIFIER &&
+        if (Match(TokenType.AS)) alias = ConsumeAlias("Expected alias after PIVOT").Value;
+        else if (Current.Type == TokenType.IDENTIFIER && IsIdentifier(Current) &&
                  !IsKeyword(Current.Value) &&
                  !Current.Value.Equals("INDEXED", StringComparison.OrdinalIgnoreCase)) alias = Advance().Value;
 
@@ -1752,8 +1915,8 @@ public class Parser : IParser
         Consume(TokenType.RPAREN, "Expected ')' to close UNPIVOT clause");
 
         string? alias = null;
-        if (Match(TokenType.AS)) alias = ConsumeIdentifier("Expected alias after UNPIVOT").Value;
-        else if (Current.Type == TokenType.IDENTIFIER &&
+        if (Match(TokenType.AS)) alias = ConsumeAlias("Expected alias after UNPIVOT").Value;
+        else if (Current.Type == TokenType.IDENTIFIER && IsIdentifier(Current) &&
                  !IsKeyword(Current.Value) &&
                  !Current.Value.Equals("INDEXED", StringComparison.OrdinalIgnoreCase)) alias = Advance().Value;
 
@@ -1779,7 +1942,7 @@ public class Parser : IParser
         string? col = Match(TokenType.STAR) ? "*" : ConsumeIdentifier("Expected aggregate column or '*'").Value;
         Consume(TokenType.RPAREN, "Expected ')' after aggregate argument");
         string? alias = null;
-        if (Match(TokenType.AS)) alias = ConsumeIdentifier("Expected alias after AS").Value;
+        if (Match(TokenType.AS)) alias = ConsumeAlias("Expected alias after AS").Value;
         return new PivotAggregate(func, col, alias);
     }
 
@@ -1908,10 +2071,15 @@ public class Parser : IParser
             {
                 ConsumeWord("MATCH", "Expected MATCH after AFTER in MATCH_RECOGNIZE");
                 ConsumeWord("SKIP", "Expected SKIP after AFTER MATCH in MATCH_RECOGNIZE");
-                while (!Current.Value.Equals("PATTERN", StringComparison.OrdinalIgnoreCase) && !Current.Value.Equals("DEFINE", StringComparison.OrdinalIgnoreCase) && Current.Type != TokenType.RPAREN && Current.Type != TokenType.EOF)
+                // COMPAT_BREAK: 0.24 — every other option was accepted and ignored (#414).
+                var rest = new List<string>();
+                while (rest.Count < 3 && Current.Type is not (TokenType.RPAREN or TokenType.EOF)) rest.Add(Advance().Value.ToUpperInvariant());
+                clause.SkipToNextRow = string.Join(" ", rest) switch
                 {
-                    Advance();
-                }
+                    "TO NEXT ROW" => true,
+                    "PAST LAST ROW" => false,
+                    var other => throw new SyntaxException($"AFTER MATCH SKIP {other} is not supported. Use PAST LAST ROW or TO NEXT ROW", Current.Line, Current.Column),
+                };
             }
             else if (MatchWord("PATTERN"))
             {
@@ -1928,8 +2096,8 @@ public class Parser : IParser
         }
 
         Consume(TokenType.RPAREN, "Expected ')' after MATCH_RECOGNIZE");
-        if (Match(TokenType.AS)) clause.Alias = ConsumeIdentifier("Expected alias after MATCH_RECOGNIZE AS").Value;
-        else if (IsIdentifier(Current) &&
+        if (Match(TokenType.AS)) clause.Alias = ConsumeAlias("Expected alias after MATCH_RECOGNIZE AS").Value;
+        else if (IsAlias(Current) &&
                  !Current.Value.Equals("INDEXED", StringComparison.OrdinalIgnoreCase)) clause.Alias = Advance().Value;
         return clause;
     }
@@ -1969,7 +2137,7 @@ public class Parser : IParser
     {
         var expr = ParseExpression();
         string? alias = null;
-        if (Match(TokenType.AS)) alias = ConsumeIdentifier("Expected alias after MATCH_RECOGNIZE measure").Value;
+        if (Match(TokenType.AS)) alias = ConsumeAlias("Expected alias after MATCH_RECOGNIZE measure").Value;
         return new SelectColumn(expr, alias);
     }
 
@@ -2080,7 +2248,12 @@ public class Parser : IParser
         }
         else
         {
+            var start = Current;
             expr = ParseExpression();
+            // b.* EXCLUDE (id). The parenthesis tells it from an alias with that name.
+            if (expr is IdentifierExpression { Name: var name } && name.EndsWith(".*", StringComparison.Ordinal)
+                && Current.Type is TokenType.EXCLUDE or TokenType.REPLACE or TokenType.RENAME && Peek.Type == TokenType.LPAREN)
+                expr = ParseStarModifiers(name[..^2], start);
         }
 
         // A tag comment may sit on either side of the alias — `expr /* @d: ... */ AS name` reads
@@ -2102,7 +2275,7 @@ public class Parser : IParser
         string? alias = null;
         if (Match(TokenType.AS))
         {
-            if (IsIdentifier(Current) || Current.Type == TokenType.STRING_LITERAL)
+            if (IsAlias(Current) || Current.Type == TokenType.STRING_LITERAL)
             {
                 alias = Advance().Value;
             }
@@ -2111,12 +2284,19 @@ public class Parser : IParser
                 throw new SyntaxException($"Expected alias after AS", Current.Line, Current.Column);
             }
         }
-        else if (IsIdentifier(Current) && Current.Type != TokenType.EXPECT)
+        else if (IsAlias(Current) && Current.Type != TokenType.EXPECT)
         {
             // EXPECT starts a data-quality clause, never an implicit alias. IsIdentifier is
             // permissive by design (it lets most keywords be aliases), so the clause keyword has to
             // be excluded here explicitly — otherwise `SELECT c EXPECT NOT NULL` would silently
             // alias the column "EXPECT" and drop the rule. `SELECT c AS EXPECT` still works.
+            // `x &y` is meant as BITAND, not as x with the name of the dataset &y (#416).
+            if (Current.Value.StartsWith('&') && Current.Offset < _source.Length && _source[Current.Offset] == '&') throw Unexpected("");
+            // 0b101 and 5abc are not numbers. They were 0 with the name b101, and 5 with the name abc (#454).
+            if (Previous.Type is TokenType.NUMBER or TokenType.FLOAT_NUMBER && Previous.EndOffset == Current.Offset
+                && Current.Offset < _source.Length && (char.IsLetter(_source[Current.Offset]) || _source[Current.Offset] == '_'))
+                throw new SyntaxException(
+                    $"'{_source[Previous.Offset..Current.EndOffset]}' is not a number. Put AS before a column name", Previous.Line, Previous.Column);
             alias = Advance().Value;
         }
 
@@ -2277,6 +2457,9 @@ public class Parser : IParser
 
     public Expression ParseExpression() => _expressionParser.ParseExpression();
 
+    /// <inheritdoc cref="ExpressionParser.ParseColumnDefault"/>
+    public Expression ParseColumnDefault() => _expressionParser.ParseColumnDefault();
+
     /// <inheritdoc />
     public Expression ParseExpressionNoLogical() => _expressionParser.ParseExpressionNoLogical();
 
@@ -2307,6 +2490,30 @@ public class Parser : IParser
         return string.Join(' ', parts);
     }
 
+    /// <summary>
+    /// The rest of a FROM list. A comma joins like CROSS JOIN, and <c>, LATERAL (subquery)</c> like CROSS APPLY.
+    /// The joins run from left to right, but a join binds more strongly than a comma. For the other joins both give the same
+    /// rows. For RIGHT and FULL they do not, so these are refused.
+    /// </summary>
+    // COMPAT_BREAK: 0.24 — `a, b RIGHT JOIN c` was read as `(a, b) RIGHT JOIN c` (#469).
+    private void ParseCommasAndJoins(List<JoinClause> joins)
+    {
+        var afterComma = false;
+        do
+        {
+            while (Match(TokenType.COMMA))
+            {
+                afterComma = true;
+                var joinType = Match(TokenType.LATERAL) ? "CROSS APPLY" : "CROSS JOIN";
+                joins.Add(new JoinClause(joinType, ParseTableReference(), new LiteralExpression(true, TokenType.NUMBER)));
+            }
+            var next = ParseJoins();
+            if (afterComma && next.Find(join => join.JoinType is "RIGHT" or "FULL") is { } outer)
+                throw new SyntaxException($"{outer.JoinType} JOIN does not work after a comma in FROM. Use CROSS JOIN in place of the comma, or put this join in a subquery", outer.Line, outer.Column);
+            joins.AddRange(next);
+        } while (Current.Type == TokenType.COMMA);
+    }
+
     public List<JoinClause> ParseJoins()
     {
         var joins = new List<JoinClause>();
@@ -2314,8 +2521,11 @@ public class Parser : IParser
                Current.Type == TokenType.RIGHT || Current.Type == TokenType.OUTER || Current.Type == TokenType.FULL ||
                Current.Type == TokenType.CROSS || Current.Type == TokenType.APPLY || Current.Type == TokenType.SEMI ||
                Current.Type == TokenType.ANTI || Current.Type == TokenType.HASH || Current.Type == TokenType.LOOP || Current.Type == TokenType.MERGE ||
-               Current.Type == TokenType.FUZZY || Current.Type == TokenType.ASOF)
+               Current.Type == TokenType.FUZZY || Current.Type == TokenType.ASOF || AtNaturalJoin())
         {
+            var joinToken = Current;
+            bool isNatural = AtNaturalJoin();
+            if (isNatural) Advance();
             string joinType = "INNER";
             JoinHint hint = JoinHint.None;
 
@@ -2422,10 +2632,24 @@ public class Parser : IParser
                 };
             }
 
+            if (isNatural && joinType is not ("INNER" or "LEFT" or "RIGHT" or "FULL"))
+                throw new SyntaxException($"NATURAL is only for INNER, LEFT, RIGHT and FULL joins (got '{joinType}')", joinToken.Line, joinToken.Column);
+
             var joinTable = ParseTableReference();
+            List<string>? usingColumns = null;
             Expression? onCondition = null;
             int? keepBest = null;
-            if (!joinType.Contains("APPLY") && joinType != "CROSS JOIN")
+            if (isNatural)
+            {
+                onCondition = new LiteralExpression(true, TokenType.NUMBER);
+            }
+            else if (Current.Type == TokenType.USING && Peek.Type == TokenType.LPAREN
+                && joinType is "INNER" or "LEFT" or "RIGHT" or "FULL" or "SEMI" or "ANTI" or "LEFT SEMI" or "LEFT ANTI")
+            {
+                usingColumns = ParseUsingColumns();
+                onCondition = new LiteralExpression(true, TokenType.NUMBER);
+            }
+            else if (!joinType.Contains("APPLY") && joinType != "CROSS JOIN")
             {
                 Consume(TokenType.ON, $"Expected 'ON' after {joinType} JOIN table");
                 onCondition = ParseExpression();
@@ -2451,9 +2675,40 @@ public class Parser : IParser
                 else throw new SyntaxException("Expected a positive integer after KEEP BEST", Current.Line, Current.Column);
             }
 
-            joins.Add(new JoinClause(joinType, joinTable, onCondition!, hint, keepBest));
+            joins.Add(new JoinClause(joinType, joinTable, onCondition!, hint, keepBest)
+            {
+                Using = usingColumns,
+                IsNatural = isNatural,
+                Line = joinToken.Line,
+                Column = joinToken.Column
+            });
         }
         return joins;
+    }
+
+    private bool AtNaturalJoin() => IsNaturalJoin(Current);
+
+    /// <summary><c>NATURAL</c> is a name, except before a join. After <c>AS</c> it is always a name.</summary>
+    private bool IsNaturalJoin(Token token) =>
+        token.Type == TokenType.IDENTIFIER && token.Value.Equals("NATURAL", StringComparison.OrdinalIgnoreCase)
+        && Previous.Type != TokenType.AS
+        && Peek.Type is TokenType.JOIN or TokenType.INNER or TokenType.LEFT or TokenType.RIGHT or TokenType.FULL or TokenType.CROSS;
+
+    private List<string> ParseUsingColumns()
+    {
+        Consume(TokenType.USING, "Expected USING");
+        Consume(TokenType.LPAREN, "Expected '(' after USING");
+        var columns = new List<string>();
+        do
+        {
+            var column = ConsumeIdentifier("Expected a column name in USING");
+            if (columns.Contains(column.Value, StringComparer.OrdinalIgnoreCase))
+                throw new SyntaxException($"USING has the column '{column.Value}' twice", column.Line, column.Column);
+            columns.Add(column.Value);
+        }
+        while (Match(TokenType.COMMA));
+        Consume(TokenType.RPAREN, "Expected ')' after the columns of USING");
+        return columns;
     }
 
     private void ValidateGotoScoping(Script script)

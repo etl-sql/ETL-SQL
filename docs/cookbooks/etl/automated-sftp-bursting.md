@@ -9,7 +9,7 @@ FOREACH @row IN (SELECT DISTINCT Country FROM prod.Sales)
 BEGIN
     DECLARE @C = @row.Country;
     DECLARE @OutFile     = 'C:\Exports\' + @C + '_Sales.csv';
-    DECLARE @EncFile     = @OutFile + '.enc';
+    DECLARE @EncFile     = @OutFile + '.pgp';
     DECLARE @RemotePath  = '/inbox/' + @C + '/';
 
     -- Create the per-country CSV connection and write

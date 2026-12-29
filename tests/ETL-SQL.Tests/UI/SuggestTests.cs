@@ -173,13 +173,13 @@ namespace ETL_SQL.Tests.UI
             await evaluator.Evaluate(ast);
 
             var result = evaluator.Variables["@testVal"];
-            Assert.Equal(42m, result);
+            Assert.Equal(42, result);
 
             // Re-run the select statement specifically to get the batch if needed
             var batches = await evaluator.ExecuteQuery(ast.Statements[2]).ToListAsync();
             Assert.Single(batches);
             Assert.Single(batches[0].Rows);
-            Assert.Equal(42m, batches[0].Rows[0]["Result"]);
+            Assert.Equal(42, batches[0].Rows[0]["Result"]);
         }
 
         [Fact]

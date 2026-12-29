@@ -520,6 +520,10 @@ public sealed class DesignerScriptPatcher
             {
                 cursor++;
                 var end = FindTopLevelDelimiter(text, cursor, depth);
+                // The clause ends at its value, not at the delimiter: the whitespace before the next
+                // comma or the closing parenthesis is the statement's layout. Kept in the span, a
+                // rewrite of the last clause dropped the line break before `)` (ST60).
+                while (end > cursor && char.IsWhiteSpace(text[end - 1])) end--;
                 return new ClauseSpan(start, end, text[start..end]);
             }
             if (cursor < text.Length && text[cursor] == '(')
@@ -668,7 +672,13 @@ public sealed class DesignerScriptPatcher
 
     private static string ApplyReplacements(string script, IEnumerable<SpanReplacement> replacements)
     {
-        var ordered = replacements.OrderByDescending(replacement => replacement.Start).ThenByDescending(replacement => replacement.End).ToList();
+        var ordered = replacements
+            .Select((replacement, index) => (Replacement: replacement, Index: index))
+            .OrderByDescending(item => item.Replacement.Start)
+            .ThenByDescending(item => item.Replacement.End)
+            .ThenByDescending(item => item.Index)
+            .Select(item => item.Replacement)
+            .ToList();
         if (ordered.Count == 0) return script;
         var builder = new StringBuilder(script);
         var nextStart = int.MaxValue;

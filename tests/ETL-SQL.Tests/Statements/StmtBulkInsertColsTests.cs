@@ -11,7 +11,7 @@ namespace ETL_SQL.Tests.Statements
     {
         private static string FindProjectRoot()
         {
-            string currentDir = Directory.GetCurrentDirectory();
+            string? currentDir = Directory.GetCurrentDirectory();
             while (currentDir != null && !File.Exists(Path.Combine(currentDir, "ETL-SQL.slnx")))
                 currentDir = Directory.GetParent(currentDir)?.FullName;
             return currentDir ?? Directory.GetCurrentDirectory();

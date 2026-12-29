@@ -8,6 +8,7 @@ using System.Xml.Linq;
 using System.Xml.XPath;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Functions;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Functions;
@@ -27,7 +28,7 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("XMLEXISTS", XmlExists, "XMLEXISTS(xml, xpath): Returns 1 if the XPath expression matches any node in the XML.");
             registry.RegisterWithHelp("XMLQUERY", XmlQuery, "XMLQUERY(xml, xpath): Returns an XML fragment from the string using XPath.");
             registry.RegisterWithHelp("XMLTABLE", XmlTable, "XMLTABLE(xml, xpath): Expands an XML document into a table based on the row-level XPath.");
-            registry.RegisterWithHelp("XMLELEMENT", XmlElement, "XMLELEMENT(name, contents): Constructs an XML element with the given name and child content.");
+            registry.RegisterWithHelp("XMLELEMENT", XmlElement, "XMLELEMENT(name[, attributes][, contents]): Constructs an XML element. With two arguments, the second is the content.");
             registry.RegisterWithHelp("XMLATTRIBUTES", XmlAttributes, "XMLATTRIBUTES(n1, v1, n2, v2, ...): Constructs XML attributes for an element.");
             registry.RegisterWithHelp("XMLFOREST", XmlForest, "XMLFOREST(n1, v1, n2, v2, ...): Constructs a forest of XML elements from name/value pairs.");
             registry.RegisterWithHelp("EXTRACTVALUE", XmlValue, "EXTRACTVALUE(xml, xpath): Alias for XMLVALUE.");
@@ -58,7 +59,7 @@ namespace ETL_SQL.Engine.Functions
         /// Evaluates an XPath expression against an XDocument and returns a scalar value.
         /// Handles elements, attributes, text nodes, and scalar XPath results.
         /// </summary>
-        private static object? EvaluateXPath(XDocument doc, string xpath)
+        private static object? EvaluateXPath(XNode doc, string xpath)
         {
             // XPathEvaluate handles all node types including attributes.
             // The return value is object; node sets come back as IEnumerable (of XObject subclasses).
@@ -143,6 +144,7 @@ namespace ETL_SQL.Engine.Functions
             string? xpath = args.Count >= 2 ? args[1]?.ToString() : null;
             if (string.IsNullOrEmpty(xml)) return new DataTable();
 
+            // COMPAT_BREAK: 0.24 — XML that is not well formed gave an empty table (#439).
             try
             {
                 var doc = XDocument.Parse(xml);
@@ -200,7 +202,44 @@ namespace ETL_SQL.Engine.Functions
                 }
                 return dt;
             }
-            catch { return new DataTable(); }
+            catch (Exception ex) when (ex is XmlException or XPathException or InvalidOperationException) { throw TableError(ex); }
+        }
+
+        private static ExecutionException TableError(Exception ex) => new($"XMLTABLE cannot read the XML or the row path: {ex.Message}", ex);
+
+        /// <summary>Builds the table of <c>XMLTABLE(xml, row_xpath COLUMNS (...))</c>.</summary>
+        public static async Task<DataTable> BuildXmlTableWithColumns(string? xml, string? rowPath, IReadOnlyList<JsonFunctions.JsonTableColumn> columns)
+        {
+            var result = new DataTable();
+            result.SetColumns(columns.Select(c => c.Name));
+            if (string.IsNullOrEmpty(xml) || string.IsNullOrEmpty(rowPath)) return result;
+
+            List<XElement> elements;
+            try { elements = XDocument.Parse(xml).XPathSelectElements(rowPath).ToList(); }
+            catch (Exception ex) when (ex is XmlException or XPathException or InvalidOperationException) { throw TableError(ex); }
+
+            for (var i = 0; i < elements.Count; i++)
+            {
+                var row = new Row(result.Schema);
+                foreach (var column in columns) row[column.Name] = ColumnValue(elements[i], column, i + 1);
+                await result.AddRowAsync(row);
+            }
+            return result;
+        }
+
+        private static object? ColumnValue(XElement element, JsonFunctions.JsonTableColumn column, int ordinal)
+        {
+            if (column.ForOrdinality) return (decimal)ordinal;
+
+            object? value;
+            try { value = EvaluateXPath(element, column.Path ?? "."); }
+            catch (XPathException ex) { throw new ExecutionException($"XMLTABLE: the path of column '{column.Name}' is not valid: {ex.Message}", ex); }
+
+            if (column.Exists) return value != null ? 1m : 0m;
+            if (value == null) return column.DefaultOnEmpty;
+            if (string.IsNullOrWhiteSpace(column.TypeName)) return value;
+            try { return EvaluationUtils.CastToType(value, column.TypeName); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { return column.DefaultOnError; } // as in JSON_TABLE
         }
 
         // ── XML construction functions ────────────────────────────────────────
@@ -211,10 +250,21 @@ namespace ETL_SQL.Engine.Functions
         /// </summary>
         private static object? XmlElement(List<object?> args, IExecutionContext ctx)
         {
-            if (args.Count < 1) return null;
-            string name = args[0]?.ToString() ?? "element";
-            string content = args.Count >= 2 ? (args[1]?.ToString() ?? "") : "";
-            return new XElement(XmlConvert.EncodeLocalName(name), content).ToString(SaveOptions.DisableFormatting);
+            if (args[0] is null or DBNull) return null;
+            string content = args.Count >= 2 ? (args[^1]?.ToString() ?? "") : "";
+            var element = new XElement(XmlConvert.EncodeLocalName(args[0]!.ToString()!), content);
+            if (args.Count == 3 && args[1]?.ToString() is { Length: > 0 } attributes)
+            {
+                try
+                {
+                    element.Add(XElement.Parse($"<a {attributes}/>").Attributes());
+                }
+                catch (XmlException ex)
+                {
+                    throw new ExecutionException("XMLELEMENT: the second argument is not a list of attributes. Use XMLATTRIBUTES(name, value, ...).", ex);
+                }
+            }
+            return element.ToString(SaveOptions.DisableFormatting);
         }
 
         /// <summary>
@@ -224,6 +274,7 @@ namespace ETL_SQL.Engine.Functions
         /// </summary>
         private static object? XmlAttributes(List<object?> args, IExecutionContext ctx)
         {
+            JsonFunctions.RequirePairs("XMLATTRIBUTES", args);
             var sb = new StringBuilder();
             for (int i = 0; i + 1 < args.Count; i += 2)
             {
@@ -241,6 +292,7 @@ namespace ETL_SQL.Engine.Functions
         /// </summary>
         private static object? XmlForest(List<object?> args, IExecutionContext ctx)
         {
+            JsonFunctions.RequirePairs("XMLFOREST", args);
             var sb = new StringBuilder();
             for (int i = 0; i + 1 < args.Count; i += 2)
             {

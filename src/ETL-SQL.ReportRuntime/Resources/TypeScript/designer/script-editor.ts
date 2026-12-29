@@ -861,12 +861,12 @@ export async function createScriptEditor(container: HTMLElement, opts: ScriptEdi
         replaceAll: (text: string): ScriptEditorSpan | null => {
             const change = changedSpan(view.state.doc.toString(), text);
             if (!change) return null;
-            // Keep the caret where it was; CodeMirror maps it through the change for us, and
-            // clamping guards the case where the caret sat inside the replaced span.
-            const anchor = Math.min(view.state.selection.main.anchor, change.from);
+            // No explicit selection: CodeMirror maps the author's selection through the change, so a
+            // selected range stays selected and a caret below the edit stays on its text. Setting
+            // it to min(anchor, change.from) collapsed the range and moved a caret below the edit
+            // up to where the edit began (ST60).
             view.dispatch({
                 changes: change,
-                selection: { anchor },
                 scrollIntoView: false,
             });
             return { from: change.from, to: change.from + change.insert.length };

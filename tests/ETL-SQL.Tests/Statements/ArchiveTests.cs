@@ -110,12 +110,87 @@ DECOMPRESS FILE '{Sql(archiveName)}' TO '{Sql("out_" + format)}';
 
         // COMPRESS FILE without TO and no FORMAT defaults to .zip
         await RunAsync($"COMPRESS FILE '{Sql("events.csv")}';");
-        Assert.True(File.Exists(P("events.csv.zip")));
+        Assert.True(File.Exists(P("events.zip")));
+        Assert.False(File.Exists(P("events.csv.zip")));
 
         // DECOMPRESS FILE 'x.zip' without TO strips .zip in the same directory
         File.Delete(src);
-        await RunAsync($"DECOMPRESS FILE '{Sql("events.csv.zip")}';");
-        Assert.True(File.Exists(Path.Combine(P("events.csv"), "events.csv")));
+        await RunAsync($"DECOMPRESS FILE '{Sql("events.zip")}';");
+        Assert.True(File.Exists(Path.Combine(P("events"), "events.csv")));
+    }
+
+    [Theory]
+    [InlineData("sales.csv", "sales.zip")]
+    [InlineData("sales.2026.csv", "sales.2026.zip")]
+    [InlineData("sales", "sales.zip")]
+    [InlineData(".csv", ".csv.zip")]
+    [InlineData("sales.zip", "sales.zip.zip")]
+    public async Task CompressFile_WithoutTo_NamesTheZipAfterTheFile(string source, string expected)
+    {
+        await File.WriteAllTextAsync(P(source), "id\n1\n");
+        await RunAsync($"COMPRESS FILE '{Sql(source)}';");
+        await RunAsync($"COMPRESS FILE '{Sql(source)}';");
+        Assert.Equal("id\n1\n", await File.ReadAllTextAsync(P(source)));
+        Assert.Equal([source], ZipEntries(expected));
+    }
+
+    [Theory]
+    [InlineData("COMPRESS FILE '{0}/sales.json';")]
+    [InlineData("COMPRESS FILE '{0}/sales.json' TO DIRECTORY '{0}';")]
+    [InlineData("COMPRESS FILE '{0}/sales.json' WITH (DELETE_SOURCE = ON);")]
+    [InlineData("SET WHAT_IF ON; COMPRESS FILE '{0}/sales.json';")]
+    [InlineData("COMPRESS DIRECTORY '{0}/sales';")]
+    [InlineData("COMPRESS FILE '{0}/sales';")]
+    public async Task ADefaultZipName_DoesNotReplaceTheZipOfAnotherFile(string sql)
+    {
+        await File.WriteAllTextAsync(P("sales.csv"), "id\n1\n");
+        await File.WriteAllTextAsync(P("sales.json"), "[]");
+        Directory.CreateDirectory(P("sales"));
+        await File.WriteAllTextAsync(Path.Combine(P("sales"), "other.txt"), "x");
+        await RunAsync($"COMPRESS FILE '{Sql("sales.csv")}';");
+
+        var root = Path.GetDirectoryName(P("sales.csv"))!.Replace('\\', '/');
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(sql.Replace("{0}", root)));
+        Assert.Contains("'sales.zip' holds 'sales.csv'", error.ToString());
+        Assert.Equal(["sales.csv"], ZipEntries("sales.zip"));
+        Assert.True(File.Exists(P("sales.json")));
+
+        // A name in TO says which file to replace.
+        await RunAsync($"COMPRESS FILE '{Sql("sales.json")}' TO '{Sql("sales.zip")}';");
+        Assert.Equal(["sales.json"], ZipEntries("sales.zip"));
+    }
+
+    [Fact]
+    public async Task ADefaultZipName_DoesNotReplaceTheZipOfADirectory()
+    {
+        await File.WriteAllTextAsync(P("sales.csv"), "id\n1\n");
+        Directory.CreateDirectory(P("sales"));
+        await File.WriteAllTextAsync(Path.Combine(P("sales"), "a.txt"), "a");
+        await RunAsync($"COMPRESS DIRECTORY '{Sql("sales")}'; COMPRESS DIRECTORY '{Sql("sales")}';");
+        await Assert.ThrowsAnyAsync<Exception>(() => RunAsync($"COMPRESS FILE '{Sql("sales.csv")}';"));
+        Assert.Equal(["a.txt"], ZipEntries("sales.zip"));
+    }
+
+    [Theory]
+    [InlineData("COMPRESS FILE '{0}/sales.csv';")]
+    [InlineData("COMPRESS FILE '{0}/sales.csv' TO '{0}/sales.zip';")]
+    [InlineData("COMPRESS DIRECTORY '{0}/sales.csv' TO '{0}/sales.zip';")]
+    public async Task AMissingSource_KeepsTheZipOfTheLastRun(string sql)
+    {
+        await File.WriteAllTextAsync(P("sales.csv"), "id\n1\n");
+        await RunAsync($"COMPRESS FILE '{Sql("sales.csv")}' WITH (DELETE_SOURCE = ON);");
+        var root = Path.GetDirectoryName(P("sales.csv"))!.Replace('\\', '/');
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(sql.Replace("{0}", root)));
+
+        Assert.Contains("does not exist", error.ToString());
+        Assert.Equal(["sales.csv"], ZipEntries("sales.zip"));
+    }
+
+    private string[] ZipEntries(string zip)
+    {
+        using var archive = System.IO.Compression.ZipFile.OpenRead(P(zip));
+        return [.. archive.Entries.Select(e => e.FullName)];
     }
 
     [Fact]

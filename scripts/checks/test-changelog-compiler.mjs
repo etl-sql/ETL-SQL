@@ -11,7 +11,8 @@ const changelog = path.join(root, 'CHANGELOG.md');
 const fragments = path.join(root, 'changelog.d');
 const fragment = path.join(fragments, 'feature.md');
 const original = '# Changelog\n\n## [Unreleased]\n\n- Existing entry.\n';
-const entry = '- A new feature.\n';
+// Compile-Changelog.ps1 merges fragments by heading, so every fragment entry sits under one.
+const entry = '### Added\n\n- A new feature.\n';
 function run(command, args, cwd = root) {
   const result = spawnSync(command, args, { cwd, encoding: 'utf8', timeout: 30_000,
     env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(root, 'no-global-config') } });
@@ -194,8 +195,8 @@ try {
   const literal = coverageFixture('literal[1]');
   const neighbor = coverageFixture('literal1');
   for (const cwd of [literal, neighbor]) mkdirSync(path.join(cwd, 'changelog.d'));
-  writeFileSync(path.join(literal, 'changelog.d/feature[2].md'), '- Literal bracket fragment.\n');
-  writeFileSync(path.join(literal, 'changelog.d/feature2.md'), '- Separate numeric fragment.\n');
+  writeFileSync(path.join(literal, 'changelog.d/feature[2].md'), '### Fixed\n\n- Literal bracket fragment.\n');
+  writeFileSync(path.join(literal, 'changelog.d/feature2.md'), '### Fixed\n\n- Separate numeric fragment.\n');
   writeFileSync(path.join(neighbor, 'changelog.d/neighbor.md'), '- Keep neighbor fragment.\n');
   const literalCompiled = compileAt(literal, '-SkipCoverageCheck');
   assert.equal(literalCompiled.status, 0, literalCompiled.stdout + literalCompiled.stderr);

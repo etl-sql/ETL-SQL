@@ -5,10 +5,11 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Engines;
 /// <summary>
-/// Handles set operations (UNION, UNION ALL, EXCEPT, INTERSECT) between query result sets.
+/// Handles set operations (UNION, EXCEPT and INTERSECT, each with or without ALL) between query result sets.
 /// </summary>
 public class SetOperationEngine
 {
@@ -67,7 +68,7 @@ public class SetOperationEngine
             var rightBatches = _context.ExecuteQuery(setOp.Right);
             if (leftColumns != null)
             {
-                rightBatches = _context.AlignColumns(rightBatches, leftColumns);
+                rightBatches = QueryMetadataHelper.AlignByPosition(_context, rightBatches, leftColumns, "UNION ALL", setOp.Right);
             }
             await foreach (var batch in rightBatches)
             {
@@ -87,6 +88,9 @@ public class SetOperationEngine
             ? leftRows[0].Schema?.ColumnNames.ToList() ?? leftRows[0].Columns.Keys.ToList()
             : rightRows[0].Schema?.ColumnNames.ToList() ?? rightRows[0].Columns.Keys.ToList();
         resultBatch.SetColumns(targetColumns);
+        if (leftRows.Count > 0 && rightRows.Count > 0)
+            QueryMetadataHelper.RequireSameCount(
+                rightRows[0].Schema?.ColumnCount ?? rightRows[0].Columns.Count, targetColumns.Count, setOp.Operation.ToString().Replace('_', ' '), setOp.Right);
 
         // case SetOpType.UNION:
         // case SetOpType.EXCEPT:
@@ -95,7 +99,26 @@ public class SetOperationEngine
         var normalizedLeft = leftRows.Select(r => Normalize(r, targetColumns)).ToList();
         var normalizedRight = rightRows.Select(r => Normalize(r, targetColumns)).ToList();
 
-        var leftKeys = BuildKeySet(normalizedLeft, targetColumns);
+        if (setOp.Operation is SetOpType.EXCEPT_ALL or SetOpType.INTERSECT_ALL)
+        {
+            // Each right row is equal to one left row: EXCEPT ALL removes that row, INTERSECT ALL keeps only that row.
+            var unmatched = new Dictionary<CompoundKey, int>();
+            foreach (var r in normalizedRight)
+            {
+                var key = ToKey(r, targetColumns);
+                unmatched[key] = unmatched.GetValueOrDefault(key) + 1;
+            }
+            foreach (var r in normalizedLeft)
+            {
+                var key = ToKey(r, targetColumns);
+                bool matched = unmatched.GetValueOrDefault(key) > 0;
+                if (matched) unmatched[key]--;
+                if (matched == (setOp.Operation == SetOpType.INTERSECT_ALL)) await resultBatch.AddRowAsync(r);
+            }
+            yield return resultBatch;
+            yield break;
+        }
+
         var rightKeys = BuildKeySet(normalizedRight, targetColumns);
 
         if (setOp.Operation == SetOpType.UNION)

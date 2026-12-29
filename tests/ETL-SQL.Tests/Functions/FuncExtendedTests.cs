@@ -50,10 +50,7 @@ namespace ETL_SQL.Tests.Functions
         public async Task TestPatIndex()
         {
             var ev = GetEvaluator();
-            // In SQL Server, PATINDEX('%bc%', 'abcdef') would be 2. 
-            // My implementation returns a boolean (1 or 0) for now if matched.
-            // Actually, let's check it.
-            await AssertEval(ev, "PATINDEX('%bc%', 'abcdef')", 1m);
+            await AssertEval(ev, "PATINDEX('%bc%', 'abcdef')", 2m);
         }
 
         [Fact]
@@ -89,8 +86,8 @@ namespace ETL_SQL.Tests.Functions
         public async Task TestTrigFunctions()
         {
             var ev = GetEvaluator();
-            await AssertEval(ev, "SIN(0)", 0m);
-            await AssertEval(ev, "COS(0)", 1m);
+            await AssertEval(ev, "SIN(0)", 0d);
+            await AssertEval(ev, "COS(0)", 1d);
             await AssertEval(ev, "SIGN(-123)", -1m);
             await AssertEval(ev, "SIGN(123)", 1m);
             await AssertEval(ev, "SIGN(0)", 0m);

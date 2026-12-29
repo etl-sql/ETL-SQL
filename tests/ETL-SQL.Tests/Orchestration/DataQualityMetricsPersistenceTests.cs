@@ -36,13 +36,54 @@ namespace ETL_SQL.Tests.Orchestration
                 rowsProcessed: 1000,
                 rowsQuarantined: 12,
                 rowsWarned: 5,
-                dataQualityFailures: "Email:MATCHES ^x$=12;Age:>= 0=5");
+                dataQualityFailures: "Email:MATCHES ^x$=12;Age:>= 0=5",
+                rowsValidated: 250);
 
             var entry = Assert.Single(await store.GetHistoryAsync("import_users"));
             Assert.Equal(1000, entry.RowsProcessed);
             Assert.Equal(12, entry.RowsQuarantined);
             Assert.Equal(5, entry.RowsWarned);
             Assert.Equal("Email:MATCHES ^x$=12;Age:>= 0=5", entry.DataQualityFailures);
+            Assert.Equal(250, entry.RowsValidated);
+
+            var baseline = Assert.Single(await new JobHistoryMetricsProvider(store)
+                .GetRecentRunMetricsAsync(null, "import_users", limit: 5));
+            Assert.Equal(250, baseline.RowsValidated);
+        }
+
+        [Fact]
+        public async Task ValidatedRows_SurviveAnImport()
+        {
+            var store = new SQLiteJobHistoryStore(_dbPath);
+            await store.InitializeAsync();
+            var start = new DateTime(2026, 12, 1, 1, 0, 0, DateTimeKind.Utc);
+            await store.ImportJobHistoryAsync(new JobHistoryEntry(
+                0, "imported", start, start.AddMinutes(1), "SUCCESS", null, RowsProcessed: 40, RowsValidated: 4));
+
+            Assert.Equal(4, Assert.Single(await store.GetHistoryForNameAsync(null, "imported", 5)).RowsValidated);
+        }
+
+        [Fact]
+        public async Task StoreWithoutTheValidatedColumn_GainsIt_AndOldRunsReadAsUnknown()
+        {
+            var store = new SQLiteJobHistoryStore(_dbPath);
+            await store.InitializeAsync();
+            await store.LogJobEndAsync(await store.LogJobStartAsync("legacy_job"), "SUCCESS", rowsProcessed: 7);
+            await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_dbPath}"))
+            {
+                await connection.OpenAsync();
+                using var drop = connection.CreateCommand();
+                drop.CommandText = "ALTER TABLE job_history DROP COLUMN rows_validated;";
+                await drop.ExecuteNonQueryAsync();
+            }
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+            var reopened = new SQLiteJobHistoryStore(_dbPath);
+            await reopened.InitializeAsync();
+            Assert.Null(Assert.Single(await reopened.GetHistoryAsync("legacy_job")).RowsValidated);
+
+            await reopened.LogJobEndAsync(await reopened.LogJobStartAsync("new_job"), "SUCCESS", rowsValidated: 3);
+            Assert.Equal(3, Assert.Single(await reopened.GetHistoryAsync("new_job")).RowsValidated);
         }
 
         [Fact]
@@ -58,6 +99,7 @@ namespace ETL_SQL.Tests.Orchestration
             Assert.Equal(0, entry.RowsQuarantined);
             Assert.Equal(0, entry.RowsWarned);
             Assert.Null(entry.DataQualityFailures);
+            Assert.Null(entry.RowsValidated);
         }
 
         [Fact]

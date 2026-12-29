@@ -451,7 +451,7 @@ internal sealed class ExternalDistinctEngine
     {
         var values = new object?[batch.Schema.Count];
         for (var column = 0; column < values.Length; column++)
-            values[column] = RowPacker.ReadBatchValue(batch, column, rowIndex);
+            values[column] = ColumnBatchValues.Read(batch, column, rowIndex);
         return new CompoundKey(values);
     }
 
@@ -473,7 +473,7 @@ internal sealed class ExternalDistinctEngine
     {
         var values = new object?[batch.Schema.Count];
         for (var column = 0; column < values.Length; column++)
-            values[column] = RowPacker.ReadBatchValue(batch, column, rowIndex);
+            values[column] = ColumnBatchValues.Read(batch, column, rowIndex);
         return depth == 0 ? new CompoundKey(values) : new CompoundKey(depth, values);
     }
 

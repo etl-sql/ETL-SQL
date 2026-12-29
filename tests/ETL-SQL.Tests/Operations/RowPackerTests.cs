@@ -65,15 +65,14 @@ namespace ETL_SQL.Tests.Operations
         }
 
         [Fact]
-        public void Roundtrip_IntegralValuesComeBackAsDecimal()
+        public void Roundtrip_WholeNumbersKeepTheirType()
         {
-            // Integers box as decimal on the common runtime path; the codec stores them losslessly as decimal.
             var row = new Row { ["i"] = 42, ["l"] = 9_000_000_000L };
 
             var result = Roundtrip(row, out _);
 
-            Assert.Equal(42m, Assert.IsType<decimal>(result["i"]));
-            Assert.Equal(9_000_000_000m, Assert.IsType<decimal>(result["l"]));
+            Assert.Equal(42, Assert.IsType<int>(result["i"]));
+            Assert.Equal(9_000_000_000L, Assert.IsType<long>(result["l"]));
         }
 
         [Fact]

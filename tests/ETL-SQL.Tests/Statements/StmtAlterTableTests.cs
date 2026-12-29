@@ -34,7 +34,8 @@ namespace ETL_SQL.Tests.Statements
             await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
             var result = evaluator.LastResult;
 
-            Assert.Equal(2, result.Rows.Count);
+            Assert.NotNull(result);
+            Assert.Equal(2, result!.Rows.Count);
             Assert.Contains("Name", result.Rows[0].Columns.Keys);
             Assert.Null(result.Rows[0]["Name"]);
             Assert.Equal("Bob", result.Rows[1]["Name"]);
@@ -54,7 +55,8 @@ namespace ETL_SQL.Tests.Statements
             await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
             var result = evaluator.LastResult;
 
-            Assert.Single(result.Rows);
+            Assert.NotNull(result);
+            Assert.Single(result!.Rows);
             Assert.DoesNotContain("Secret", result.Rows[0].Columns.Keys);
             Assert.Equal(1, Convert.ToInt32(result.Rows[0]["Id"]));
         }
@@ -74,7 +76,8 @@ namespace ETL_SQL.Tests.Statements
             await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
             var result = evaluator.LastResult;
 
-            Assert.Equal(2, result.Rows.Count);
+            Assert.NotNull(result);
+            Assert.Equal(2, result!.Rows.Count);
             Assert.Equal(1, Convert.ToInt32(result.Rows[0]["Id"]));
             Assert.Equal(90, Convert.ToInt32(result.Rows[0]["Score"]));
             Assert.Equal(2, Convert.ToInt32(result.Rows[1]["Id"]));
@@ -95,7 +98,8 @@ namespace ETL_SQL.Tests.Statements
             await evaluator.Evaluate(new Lexer(script).TokenizeToScript());
             var result = evaluator.LastResult;
 
-            Assert.Single(result.Rows);
+            Assert.NotNull(result);
+            Assert.Single(result!.Rows);
             Assert.DoesNotContain("OldName", result.Rows[0].Columns.Keys);
             Assert.Contains("NewName", result.Rows[0].Columns.Keys);
             Assert.Equal(42, Convert.ToInt32(result.Rows[0]["NewName"]));

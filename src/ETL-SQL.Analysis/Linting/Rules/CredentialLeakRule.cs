@@ -41,13 +41,52 @@ public class CredentialLeakRule : ILintRule
         return Task.FromResult<IEnumerable<LintResult>>(results);
     }
 
+    // Short/ambiguous abbreviations that must match a whole identifier segment (split on '_' and
+    // camelCase boundaries) so unrelated names like @map_path, @pattern, or @author do not match
+    // "pat" or "auth", while @pat, @github_pat, and @myPat still match.
+    private static readonly HashSet<string> SegmentMatchedKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "pat", "pwd", "conn", "auth", "cert"
+    };
+
+    private static readonly Regex IdentifierSegmentPattern = new(
+        @"[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|\d+",
+        RegexOptions.Compiled,
+        TimeSpan.FromSeconds(1));
+
+    private bool IsNameSensitive(string variableName)
+    {
+        var trimmed = variableName.TrimStart('@');
+        if (string.IsNullOrEmpty(trimmed)) return false;
+
+        string[]? segments = null;
+        foreach (var keyword in _sensitiveKeywords)
+        {
+            if (SegmentMatchedKeywords.Contains(keyword))
+            {
+                segments ??= IdentifierSegmentPattern.Matches(trimmed)
+                    .Select(m => m.Value)
+                    .ToArray();
+                if (segments.Any(s => string.Equals(s, keyword, StringComparison.OrdinalIgnoreCase)))
+                    return true;
+            }
+            else if (trimmed.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void AnalyzeStatement(Statement statement, Stack<Dictionary<string, bool>> scopes, List<LintResult> results)
     {
         if (statement is DeclareStatement declare)
         {
-            bool isSensitive = declare.IsSensitive || (declare.DataType != null && declare.DataType.Equals("ENCRYPTED", StringComparison.OrdinalIgnoreCase)) ||
-                             _sensitiveKeywords.Any(k => declare.VariableName.Contains(k, StringComparison.OrdinalIgnoreCase));
-            scopes.Peek()[declare.VariableName] = isSensitive;
+            bool isSensitive = declare.IsProtected || IsNameSensitive(declare.VariableName);
+            var scope = scopes.Peek();
+            scope[declare.VariableName] = isSensitive;
+            if (declare.IsProtected) scope[DeclaredProtectedKey(declare.VariableName)] = true;
+            else scope.Remove(DeclaredProtectedKey(declare.VariableName));
         }
         else if (statement is PrintStatement print)
         {
@@ -71,6 +110,14 @@ public class CredentialLeakRule : ILintRule
         else if (statement is ExecStatement exec)
         {
             CheckLeak(exec.SqlExpression, exec, scopes, results, "EXECUTE/dynamic SQL");
+            foreach (var p in exec.Parameters)
+            {
+                CheckLeak(p, exec, scopes, results, "EXEC parameter");
+            }
+            foreach (var p in exec.NamedParameters)
+            {
+                CheckLeak(p.Value, exec, scopes, results, $"EXEC parameter '{p.Name}'");
+            }
         }
         else if (statement is ExecutePushdownStatement pushdown)
         {
@@ -80,6 +127,10 @@ public class CredentialLeakRule : ILintRule
             foreach (var p in pushdown.Parameters)
             {
                 CheckLeak(p, pushdown, scopes, results, "EXECUTE pushdown parameter");
+            }
+            foreach (var p in pushdown.NamedParameters)
+            {
+                CheckLeak(p.Value, pushdown, scopes, results, $"EXECUTE pushdown parameter '{p.Name}'");
             }
         }
         else if (statement is SetVariableStatement setStmt)
@@ -92,8 +143,10 @@ public class CredentialLeakRule : ILintRule
             if (targetVarName != null)
             {
                 bool rhsSensitive = FindSensitiveVariables(setStmt.Value, scopes).Any();
-                bool nameSensitive = _sensitiveKeywords.Any(k => targetVarName.Contains(k, StringComparison.OrdinalIgnoreCase));
-                scopes.Peek()[targetVarName] = rhsSensitive || nameSensitive;
+                bool nameSensitive = IsNameSensitive(targetVarName);
+                // A variable declared protected stays protected whatever it is assigned; only a
+                // variable that is sensitive by taint loses it when assigned a clean value.
+                scopes.Peek()[targetVarName] = IsDeclaredProtected(targetVarName, scopes) || rhsSensitive || nameSensitive;
             }
         }
         else if (statement is BlockStatement block)
@@ -117,12 +170,12 @@ public class CredentialLeakRule : ILintRule
         }
         else if (statement is ForStatement forStmt)
         {
-            scopes.Peek()[forStmt.VariableName] = _sensitiveKeywords.Any(k => forStmt.VariableName.Contains(k, StringComparison.OrdinalIgnoreCase));
+            scopes.Peek()[forStmt.VariableName] = IsNameSensitive(forStmt.VariableName);
             AnalyzeStatement(forStmt.Body, scopes, results);
         }
         else if (statement is ForeachStatement foreachStmt)
         {
-            scopes.Peek()[foreachStmt.VariableName] = _sensitiveKeywords.Any(k => foreachStmt.VariableName.Contains(k, StringComparison.OrdinalIgnoreCase));
+            scopes.Peek()[foreachStmt.VariableName] = IsNameSensitive(foreachStmt.VariableName);
             AnalyzeStatement(foreachStmt.Body, scopes, results);
         }
         else if (statement is TryCatchStatement tryCatch)
@@ -136,7 +189,7 @@ public class CredentialLeakRule : ILintRule
         }
         else if (statement is ParallelForStatement parallelFor)
         {
-            scopes.Peek()[parallelFor.VariableName] = _sensitiveKeywords.Any(k => parallelFor.VariableName.Contains(k, StringComparison.OrdinalIgnoreCase));
+            scopes.Peek()[parallelFor.VariableName] = IsNameSensitive(parallelFor.VariableName);
             AnalyzeStatement(parallelFor.Body, scopes, results);
         }
     }
@@ -243,6 +296,24 @@ public class CredentialLeakRule : ILintRule
         // Add other expression types as needed (Subquery, etc.)
     }
 
+    /// <summary>
+    /// The scope entry recording that a variable was declared protected (<c>ENCRYPTED</c>, <c>SECRET</c>,
+    /// <c>SENSITIVE</c>, <c>PASSWORD</c>). The control character keeps it apart from variable names.
+    /// </summary>
+    private static string DeclaredProtectedKey(string name) => "\u0001protected:" + name;
+
+    /// <summary>
+    /// True when an enclosing scope declared <paramref name="name"/> protected. A SET inside a nested
+    /// block records the variable in that block, so the search does not stop at the first scope that
+    /// knows the name; a plain redeclaration that shadows a protected one still counts as protected,
+    /// which can only add a warning.
+    /// </summary>
+    private static bool IsDeclaredProtected(string name, Stack<Dictionary<string, bool>> scopes)
+    {
+        var key = DeclaredProtectedKey(name);
+        return scopes.Any(scope => scope.ContainsKey(key));
+    }
+
     private bool IsVariableSensitive(string name, Stack<Dictionary<string, bool>> scopes)
     {
         foreach (var scope in scopes)
@@ -253,6 +324,6 @@ public class CredentialLeakRule : ILintRule
             }
         }
         // Fallback: keywords check if declaration was missed (though linter usually walks in order)
-        return _sensitiveKeywords.Any(k => name.Contains(k, StringComparison.OrdinalIgnoreCase));
+        return IsNameSensitive(name);
     }
 }

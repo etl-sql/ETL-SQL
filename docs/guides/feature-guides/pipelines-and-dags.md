@@ -137,7 +137,7 @@ END CATCH
 The example assumes an SMTP connection named `mailer` already exists. Keep alert bodies free of connection strings, passwords, API keys, and `ENC:` values.
 
 ### Automatic Retries
-For transient failures (network blips), use the **Job Scheduler** retry policy:
+The **Job Scheduler** retry policy retries an attempt that failed before its script started. An attempt that started its script is **not** retried automatically, because some of its writes or sends may already have happened. Check what it did, then rerun the job yourself. Handle transient failures inside the script with `TRY...CATCH`.
 
 ```sql
 CREATE SCHEDULE NightlyAtTwo ON '0 2 * * *' AT TIME ZONE 'UTC';

@@ -1,6 +1,6 @@
 # ETL-SQL Performance Reference
 
-**Applies to ETL-SQL 0.23.1**
+**Applies to ETL-SQL 0.24.0**
 
 This document explains when the engine spills to disk, what each threshold controls, how to tune them, and what to expect from large-workload performance.
 
@@ -41,7 +41,7 @@ SET EXTERNAL_SORT_CHUNK_SIZE = 25000;
 -- Number of hash partitions for external join and aggregate engines
 SET EXTERNAL_HASH_PARTITIONS = 32;
 
--- Memory budget per operator (MB) — applies to ExternalAggregateEngine
+-- Rows per batch
 SET BATCHSIZE = 20000;
 
 -- Temp table in-memory row cap before Arrow spill
@@ -57,7 +57,7 @@ Set in `src/appsettings.json` under the `Engine` key for persistent defaults acr
   "Engine": {
     "BatchSize":                   10000,
     "JoinSpillThreshold":          100000,
-    "ExternalHashPartitions":      16,
+    "ExternalHashPartitions":      32,
     "ExternalSortChunkSize":       50000,
     "WindowSpillThreshold":        100000,
     "OperatorMemoryGrantMB":       256,
@@ -77,7 +77,7 @@ Spill files are written to a temporary directory managed by `SpillStore`:
 - **Session mode** (`--session <id>`): spill files live under `<SessionRoot>/<id>/spill/` and are retained between runs for checkpoint-resume workflows. They are cleaned up when the session is cleared.
 - **Non-session mode**: spill files are written to `%TEMP%\ETL-SQL-Spill\<guid>\` and are deleted when the evaluator disposes.
 
-Spill format is Arrow IPC by default (binary, columnar). JSON spill is available as a fallback via `SET SPILL_FORMAT = JSON`.
+Spill format is Arrow IPC by default (binary, columnar). JSON spill is available as a fallback through the administrator setting `Security:SpillFormat` in appsettings.json (`Arrow`, the default, or `Json`); scripts cannot change it.
 
 ### 3.1 Encryption and compression
 
@@ -86,7 +86,7 @@ SET SPILL_ENCRYPTION ON;   -- AES-256-GCM, key derived from session key
 SET SPILL_COMPRESSION ON;  -- GZip, applied before encryption
 ```
 
-Both are `OFF` by default. Enabling compression typically reduces spill file size by 60–80% for text-heavy workloads at a small CPU cost.
+Both are `ON` by default (`Security:SpillEncryptionEnabled` and `Security:SpillCompressionEnabled` in appsettings.json). `SET SPILL_ENCRYPTION OFF` is refused when `Security:RequireSpillEncryption` is on. Compression typically reduces spill file size by 60–80% for text-heavy workloads at a small CPU cost.
 
 ---
 
@@ -112,11 +112,9 @@ Run with `--perf` to see a summary table after execution:
 
 ### 4.2 Per-statement (profiling)
 
-Enable profiling to track spill per statement:
+Profiling is on by default and tracks spill per statement:
 
 ```sql
-SET PROFILE ON;
-
 SELECT a.*, b.Revenue
 INTO #Result
 FROM #Orders a
@@ -125,7 +123,7 @@ JOIN #Transactions b ON a.ID = b.OrderID;
 SELECT * FROM eng.profile;
 ```
 
-`eng.profile` includes `SpilledBytes` per statement row.
+`eng.profile` includes `spilled_bytes` per statement row.
 
 ### 4.3 Verbose/JSON mode
 
@@ -171,7 +169,7 @@ There is no global spill coordinator — if a query triggers multiple external e
 | Situation | Recommended adjustment |
 | :--- | :--- |
 | Join of two very large tables | Increase `JoinSpillThreshold` if you have RAM; reduce `ExternalHashPartitions` to increase partition size and reduce merge I/O |
-| Window functions on large time-series | Increase `WindowSpillThreshold` if partitions fit in memory; enable `SPILL_COMPRESSION` to reduce I/O for string-heavy rows |
+| Window functions on large time-series | Increase `WindowSpillThreshold` if partitions fit in memory; keep `SPILL_COMPRESSION` on to reduce I/O for string-heavy rows |
 | Slow `ORDER BY` on large result set | Increase `ExternalSortChunkSize` to reduce the number of merge passes |
 | High memory pressure on aggregate | Decrease `OperatorMemoryGrantMB` to trigger earlier spill with smaller partition size |
 | Persistent session with checkpoint-resume | Spill files survive across runs; set a large `TempTableSpillThresholdRows` to keep temp tables on-disk between labels |

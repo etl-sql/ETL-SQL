@@ -9,6 +9,7 @@ using Azure.Storage.Blobs.Models;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Connectors
@@ -16,9 +17,11 @@ namespace ETL_SQL.Connectors
     /// <summary>
     /// Connector for Azure Blob Storage, implementing remote file system and data source capabilities.
     /// </summary>
-    public class AzureBlobConnector : IRemoteFileSystem, IDataSource, IConnector
+    public class AzureBlobConnector : IRemoteFileSystem, IDataSource, IConnector, IEffectKindDeclaring
     {
-        private readonly ILogger _logger;
+        /// <summary>Its writes and remote file changes are recorded at the mutation interfaces as this kind (route BLOB-AZURE).</summary>
+        public EffectKind WriteEffectKind => EffectKind.CloudWrite;
+
         private readonly IExecutionContext? _context;
 
         public string Name => "AZURE_BLOB";
@@ -26,19 +29,19 @@ namespace ETL_SQL.Connectors
         public string Path => $"azure-blob://{_containerName}";
         public Dictionary<string, string>? Options => null;
         public string ConnectorType => "AZURE_BLOB";
+        public WriteContract Writes => WriteContract.ReadOnly;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.ReadOnly;
 
         private readonly BlobServiceClient? _client;
         private readonly string? _containerName;
 
         public AzureBlobConnector()
         {
-            _logger = NullLogger.Instance;
             _containerName = "default";
         }
 
         public AzureBlobConnector(string connectionString, string containerName)
         {
-            _logger = NullLogger.Instance;
             _client = new BlobServiceClient(connectionString);
             _containerName = containerName;
         }
@@ -46,7 +49,6 @@ namespace ETL_SQL.Connectors
         public AzureBlobConnector(IExecutionContext context, string connectionString, string containerName)
         {
             _context = context;
-            _logger = context.Logger;
 
             // Security Hardening: egress control, before the SDK parses the connection string.
             var host = GetHostStatic(connectionString);
@@ -239,7 +241,10 @@ namespace ETL_SQL.Connectors
             }
         }
 
-        public async Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true)
+        public Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true) =>
+            DownloadFileAsync(remotePath, localPath, overwrite, _context?.CancellationToken ?? default);
+
+        public async Task DownloadFileAsync(string remotePath, string localPath, bool overwrite, CancellationToken cancellationToken)
         {
             try
             {
@@ -249,7 +254,7 @@ namespace ETL_SQL.Connectors
                 }
                 var container = GetContainer();
                 var blobClient = container.GetBlobClient(remotePath);
-                await blobClient.DownloadToAsync(localPath);
+                await blobClient.DownloadToAsync(localPath, cancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {

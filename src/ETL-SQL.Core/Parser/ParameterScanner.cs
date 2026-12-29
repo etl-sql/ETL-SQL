@@ -49,20 +49,19 @@ public static class ParameterScanner
         var type = obj.GetType();
         if (type.IsPrimitive || type == typeof(string) || type.IsEnum) return;
 
+        // No catch: report refresh uses this scan to decide which visuals depend on a parameter, so
+        // a variable hidden by a swallowed error would leave a visual stale when its filter changes.
         foreach (var prop in TraversableProperties.GetOrAdd(type, GetTraversableProperties))
         {
-            try
-            {
-                var val = prop.GetValue(obj);
-                if (val != null) ScanRecursive(val, vars);
-            }
-            catch { /* skip inaccessible properties */ }
+            var val = prop.GetValue(obj);
+            if (val != null) ScanRecursive(val, vars);
         }
     }
 
+    // Only properties with a public getter are read; write-only and indexer properties have no value.
     private static PropertyInfo[] GetTraversableProperties(Type type) =>
         type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
             .Where(p => p.Name is not ("Line" or "Column" or "EndLine" or "EndColumn"))
-            .Where(p => p.GetIndexParameters().Length == 0)
+            .Where(p => p.GetIndexParameters().Length == 0 && p.GetMethod is { IsPublic: true })
             .ToArray();
 }

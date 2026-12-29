@@ -61,7 +61,8 @@ namespace ETL_SQL.Tests.Statements
             await evaluator.Evaluate(TestHelpers.Parse(script));
             var table = evaluator.LastResult;
 
-            Assert.Equal(4, Convert.ToInt32(table.Rows[0]["RowCount"]));
+            Assert.NotNull(table);
+            Assert.Equal(4, Convert.ToInt32(table!.Rows[0]["RowCount"]));
         }
         [Fact]
         public async Task TestMultiLineMultiValueInsert_Complex()
@@ -95,7 +96,8 @@ namespace ETL_SQL.Tests.Statements
             await evaluator.Evaluate(TestHelpers.Parse(script));
             var table = evaluator.LastResult;
 
-            Assert.Equal(101.25m, Convert.ToDecimal(table.Rows[0]["TotalVal"]));
+            Assert.NotNull(table);
+            Assert.Equal(101.25m, Convert.ToDecimal(table!.Rows[0]["TotalVal"]));
         }
     }
 }

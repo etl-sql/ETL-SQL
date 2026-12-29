@@ -6,11 +6,11 @@
     then publishes bundles and builds the native package supported by this host.
     Publication and installed-package certification use the separate release workflows.
 .EXAMPLE
-    .\Master-Release.ps1 -Version "0.23.1"
+    .\Master-Release.ps1 -Version "0.24.0"
 #>
 param(
     [ValidatePattern('^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$')]
-    [string]$Version = "0.23.1",
+    [string]$Version = "0.24.0",
     [switch]$SkipTests,
     [switch]$SkipUI,
     [switch]$IncludeSampleValidation
@@ -72,7 +72,8 @@ try {
     }
     $nodeVersion = & node --version
     Assert-CommandSucceeded 'Node version check'
-    if ($nodeVersion -notmatch '^v22\.') { throw 'Node.js 22 is required for release packaging.' }
+    $nodeMajor = (Get-Content -LiteralPath (Join-Path $RepoRoot '.node-version') -Raw).Trim()
+    if ($nodeVersion -notmatch "^v$([regex]::Escape($nodeMajor))\.") { throw "Node.js $nodeMajor (.node-version) is required for release packaging." }
     & (Join-Path $PSScriptRoot 'Test-InstallerSources.ps1')
     Assert-CommandSucceeded 'Installer source validation'
 

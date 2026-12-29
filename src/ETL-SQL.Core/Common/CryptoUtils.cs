@@ -58,13 +58,21 @@ public static class CryptoUtils
     }
 
     /// <summary>
+    /// True when <paramref name="value"/> is <c>ENC:</c> ciphertext from <see cref="Encrypt"/>. The prefix
+    /// matches in any case, as script sealing has always matched it, so a value that sealing leaves
+    /// alone is also one that decryption accepts.
+    /// </summary>
+    public static bool IsEncrypted(string? value) =>
+        value is not null && value.StartsWith("ENC:", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Decrypts a string that was encrypted using <see cref="Encrypt"/>.
     /// </summary>
     public static string Decrypt(string cipherText, string password, HashAlgorithmName? algo = null)
     {
         if (string.IsNullOrWhiteSpace(password)) throw new ArgumentException("Password cannot be null or empty.", nameof(password));
         if (string.IsNullOrEmpty(cipherText)) return cipherText;
-        if (!cipherText.StartsWith("ENC:")) return cipherText;
+        if (!IsEncrypted(cipherText)) return cipherText;
 
         try
         {
@@ -244,7 +252,8 @@ public static class CryptoUtils
             byte[] lenBytes = new byte[4];
             fsIn.ReadExactly(lenBytes, 0, 4);
             int keyLen = BitConverter.ToInt32(lenBytes, 0);
-            if (keyLen <= 0)
+            // The wrapped key is exactly one RSA block; check before allocating (TODO CR06).
+            if (keyLen != rsa.KeySize / 8)
                 throw new ExecutionException("Invalid SSH encrypted file format.");
 
             byte[] encryptedKey = new byte[keyLen];
@@ -428,7 +437,8 @@ public static class CryptoUtils
         string outputFile,
         string keyFile,
         bool overwrite,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<string>? onWarning = null)
     {
         if (File.Exists(outputFile) && !overwrite)
             throw new ExecutionException($"Destination file already exists and OVERWRITE is OFF: {outputFile}");
@@ -436,6 +446,9 @@ public static class CryptoUtils
         string pem = await File.ReadAllTextAsync(keyFile, cancellationToken).ConfigureAwait(false);
         using var rsa = RSA.Create();
         rsa.ImportFromPem(pem);
+        // Refuse a key under 2048 bits before anything is written; warn below 3072 (TODO CR03).
+        var keyWarning = KeyStrengthPolicy.CheckRsaForNewOutput(rsa, $"KEYFILE '{Path.GetFileName(keyFile)}'");
+        if (keyWarning != null) onWarning?.Invoke(keyWarning);
 
         byte[] aesKey = RandomNumberGenerator.GetBytes(KeySize / 8);
         byte[] hmacKey = RandomNumberGenerator.GetBytes(32);
@@ -477,7 +490,8 @@ public static class CryptoUtils
         string keyFile,
         bool overwrite,
         string? passphrase = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<string>? onWarning = null)
     {
         if (File.Exists(outputFile) && !overwrite)
             throw new ExecutionException($"Destination file already exists and OVERWRITE is OFF: {outputFile}");
@@ -486,6 +500,10 @@ public static class CryptoUtils
         using var rsa = RSA.Create();
         if (string.IsNullOrEmpty(passphrase)) rsa.ImportFromPem(pem);
         else rsa.ImportFromEncryptedPem(pem, passphrase);
+        // Old files stay readable whatever the key size; a small key is only reported (TODO CR03).
+        if (KeyStrengthPolicy.ClassifyRsa(rsa.KeySize) == RsaKeyStrength.Refused)
+            onWarning?.Invoke($"KEYFILE '{Path.GetFileName(keyFile)}' is a {rsa.KeySize}-bit RSA key, which can be broken. " +
+                "The file was decrypted; re-encrypt what it protects to a key of 3072 bits or more.");
 
         await using (var fsIn = new FileStream(inputFile, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true))
         {
@@ -494,7 +512,8 @@ public static class CryptoUtils
                 byte[] lenBytesV2 = new byte[4];
                 await fsIn.ReadExactlyAsync(lenBytesV2, cancellationToken).ConfigureAwait(false);
                 int keyLenV2 = BitConverter.ToInt32(lenBytesV2, 0);
-                if (keyLenV2 <= 0)
+                // The wrapped key is exactly one RSA block; check before allocating (TODO CR06).
+                if (keyLenV2 != rsa.KeySize / 8)
                     throw new ExecutionException("Invalid SSH encrypted file format.");
 
                 byte[] encryptedKeyV2 = new byte[keyLenV2];
@@ -639,7 +658,8 @@ public static class CryptoUtils
 
     /// <summary>
     /// Machine-scoped variant of <see cref="Protect"/>: any account on this machine can decrypt
-    /// (DPAPI LocalMachine on Windows, machine-id-derived AES-256-GCM elsewhere). Use when an
+    /// (DPAPI LocalMachine on Windows; elsewhere AES-256-CBC with HMAC-SHA256 under keys derived from
+    /// the machine key file, see <see cref="GetMachineKey"/>). Use when an
     /// administrator writes data that a differently privileged service account must read back,
     /// e.g. the OS secret store. Pair with restrictive filesystem ACLs.
     /// </summary>
@@ -816,47 +836,8 @@ public static class CryptoUtils
                 : Rfc2898DeriveBytes.Pbkdf2(mounted, Encoding.UTF8.GetBytes(entropy), 1000, HashAlgorithmName.SHA256, 32);
         }
 
-        bool isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        string etlSqlDir = Path.Combine(appData, "etl-sql");
-        if (!Directory.Exists(etlSqlDir))
-        {
-            // Owner-only directory on Unix (no-op flag on Windows, where the per-user profile already scopes it).
-            if (isWindows)
-                Directory.CreateDirectory(etlSqlDir);
-            else
-                Directory.CreateDirectory(etlSqlDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-
-        string keyPath = Path.Combine(etlSqlDir, "machine.key");
-        byte[] baseKey;
-
-        if (File.Exists(keyPath))
-        {
-            baseKey = ReadMachineKeyFile(keyPath);
-        }
-        else
-        {
-            baseKey = RandomNumberGenerator.GetBytes(32);
-            // CreateNew so two processes starting together cannot each keep a different key: the
-            // loser reads the winner's. On Unix the file is owner read/write only (0600) from creation.
-            var options = new FileStreamOptions
-            {
-                Mode = FileMode.CreateNew,
-                Access = FileAccess.Write,
-                Share = FileShare.None
-            };
-            if (!isWindows) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            try
-            {
-                using var fs = new FileStream(keyPath, options);
-                fs.Write(baseKey);
-            }
-            catch (IOException) when (File.Exists(keyPath))
-            {
-                baseKey = ReadMachineKeyFile(keyPath);
-            }
-        }
+        byte[] baseKey = LoadOrCreateMachineKeyFile(Path.Combine(appData, "etl-sql"));
 
         if (entropy == null) return baseKey;
 
@@ -864,9 +845,65 @@ public static class CryptoUtils
         return Rfc2898DeriveBytes.Pbkdf2(baseKey, Encoding.UTF8.GetBytes(entropy), 1000, HashAlgorithmName.SHA256, 32);
     }
 
+    /// <summary>
+    /// Reads <c>machine.key</c> in <paramref name="directory"/>, or creates it on first use. The key appears
+    /// under its name only when it is complete, so a program that is killed while it creates the key
+    /// cannot leave an empty file that stops every later start (#540).
+    /// </summary>
+    internal static byte[] LoadOrCreateMachineKeyFile(string directory)
+    {
+        string keyPath = Path.Combine(directory, "machine.key");
+        if (File.Exists(keyPath)) return ReadMachineKeyFile(keyPath);
+
+        // Owner-only directory and files on Unix; on Windows the per-user profile already scopes them.
+        if (OperatingSystem.IsWindows())
+            Directory.CreateDirectory(directory);
+        else if (!Directory.Exists(directory))
+            Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        // Two programs starting together must not each keep a different key. A move cannot decide that:
+        // on Unix it can replace a file that appeared a moment ago. The system frees the lock of a killed program.
+        using var ownership = LockMachineKeyCreation(keyPath + ".lock");
+        if (File.Exists(keyPath)) return ReadMachineKeyFile(keyPath);
+
+        var key = RandomNumberGenerator.GetBytes(32);
+        var newPath = keyPath + ".new";
+        // Only the owner of the lock writes this file, so one that exists is left from a killed program.
+        File.Delete(newPath);
+        using (var stream = new FileStream(newPath, OwnerOnly(FileMode.CreateNew)))
+        {
+            stream.Write(key);
+            stream.Flush(flushToDisk: true);
+        }
+        File.Move(newPath, keyPath);
+        return key;
+    }
+
+    private static FileStream LockMachineKeyCreation(string lockPath)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return new FileStream(lockPath, OwnerOnly(FileMode.OpenOrCreate));
+            }
+            catch (IOException) when (attempt < 400)
+            {
+                Thread.Sleep(25);
+            }
+        }
+    }
+
+    private static FileStreamOptions OwnerOnly(FileMode mode)
+    {
+        var options = new FileStreamOptions { Mode = mode, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return options;
+    }
+
     private static byte[] ReadMachineKeyFile(string keyPath)
     {
-        // Another process may still be writing the file it just created; an empty read is that, not a key.
+        // A program of an older version may still be writing the file it just created.
         for (var attempt = 0; ; attempt++)
         {
             try
@@ -877,7 +914,10 @@ public static class CryptoUtils
             catch (IOException) when (attempt < 20)
             {
             }
-            if (attempt >= 20) throw new ExecutionException("The ETL-SQL machine key file is unreadable or incomplete.");
+            if (attempt >= 20)
+                throw new ExecutionException(
+                    $"The ETL-SQL machine key file is unreadable or incomplete: {keyPath}. Restore it from a backup. " +
+                    "If the file is empty and there is no backup, delete it and ETL-SQL creates a new key; values protected with a lost key cannot be read again.");
             Thread.Sleep(25);
         }
     }
@@ -901,11 +941,62 @@ public static class CryptoUtils
         return SHA256.HashData(Encoding.UTF8.GetBytes(key));
     }
     /// <summary>
+    /// Encrypts a file with a password as standard OpenPGP (#539), so other tools open it. The output appears
+    /// only when it is complete.
+    /// </summary>
+    public static void EncryptFileWithPgpPassword(string inputFile, string outputFile, string password, bool overwrite,
+        PgpProfile? profile = null, HashAlgorithmName? keyHash = null, string? contentName = null, CancellationToken cancellationToken = default)
+    {
+        if (File.Exists(outputFile) && !overwrite)
+            throw new ExecutionException($"Destination file already exists and OVERWRITE is OFF: {outputFile}");
+        var tempFile = outputFile + ".etlsql-encrypt-" + Guid.NewGuid().ToString("N")[..12];
+        try
+        {
+            PgpPasswordFile.Encrypt(inputFile, tempFile, password, profile ?? PgpProfile.Default, keyHash,
+                contentName ?? Path.GetFileName(inputFile), cancellationToken);
+            File.Move(tempFile, outputFile, overwrite);
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    /// <summary>
+    /// Decrypts a file that was encrypted with a password: OpenPGP from any tool, or the format of ETL-SQL
+    /// before 0.24. A wrong password or a changed file leaves no output.
+    /// </summary>
+    public static PgpDecryptResult DecryptFileWithPassword(string inputFile, string outputFile, string password, bool overwrite,
+        bool requireIntegrity = false, HashAlgorithmName? algo = null, CancellationToken cancellationToken = default)
+    {
+        if (EncryptedFile.Detect(inputFile) != EncryptedFileFormat.OpenPgp)
+        {
+            // The old format always carries an integrity check.
+            DecryptFile(inputFile, outputFile, password, overwrite, algo);
+            return new PgpDecryptResult(IntegrityProtected: true);
+        }
+
+        if (File.Exists(outputFile) && !overwrite)
+            throw new ExecutionException($"Destination file already exists and OVERWRITE is OFF: {outputFile}");
+        var tempFile = outputFile + ".etlsql-decrypt-" + Guid.NewGuid().ToString("N")[..12];
+        try
+        {
+            var result = PgpPasswordFile.Decrypt(inputFile, tempFile, password, requireIntegrity, cancellationToken);
+            File.Move(tempFile, outputFile, overwrite);
+            return result;
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    /// <summary>
     /// Encrypts a file to a PGP public key and, when <paramref name="signingKeyFile"/> is given, signs it
     /// with that private key in the same pass (ROADMAP FO11).
     /// </summary>
     public static async Task EncryptFileWithPgp(string inputFile, string outputFile, string keyFile, bool overwrite,
-        string? signingKeyFile = null, string? signingPassphrase = null)
+        string? signingKeyFile = null, string? signingPassphrase = null, PgpProfile? profile = null, string? contentName = null)
     {
         if (File.Exists(outputFile) && !overwrite)
             throw new ExecutionException($"Destination file already exists and OVERWRITE is OFF: {outputFile}");
@@ -913,20 +1004,24 @@ public static class CryptoUtils
         // PgpCore leaves a partial output when signing fails (a wrong passphrase, a public key given
         // as SIGNING_KEY), so write beside the destination and move into place only on success.
         var tempFile = outputFile + ".etlsql-encrypt-" + Guid.NewGuid().ToString("N")[..12];
+        contentName ??= Path.GetFileName(inputFile);
         try
         {
+            await PgpFactory.RequireRecipientKeyAsync(keyFile);
+            using var recipient = PgpFactory.OpenRecipientKey(keyFile);
             if (signingKeyFile == null)
             {
-                using var pgp = new PGP(new EncryptionKeys(new FileInfo(keyFile)));
-                await pgp.EncryptFileAsync(new FileInfo(inputFile), new FileInfo(tempFile));
+                using var pgp = PgpFactory.Create(new EncryptionKeys(recipient), profile);
+                await pgp.EncryptAsync(new FileInfo(inputFile), new FileInfo(tempFile), armor: profile?.Armor ?? true, name: contentName);
             }
             else
             {
                 try
                 {
-                    var keys = new EncryptionKeys(new FileInfo(keyFile), new FileInfo(signingKeyFile), signingPassphrase ?? string.Empty);
-                    using var pgp = new PGP(keys);
-                    await pgp.EncryptAndSignAsync(new FileInfo(inputFile), new FileInfo(tempFile));
+                    using var signer = File.OpenRead(signingKeyFile);
+                    var keys = new EncryptionKeys(recipient, signer, signingPassphrase ?? string.Empty);
+                    using var pgp = PgpFactory.Create(keys, profile);
+                    await pgp.EncryptAndSignAsync(new FileInfo(inputFile), new FileInfo(tempFile), armor: profile?.Armor ?? true, name: contentName);
                 }
                 catch (Exception ex) when (ex is not ExecutionException and not IOException and not OperationCanceledException)
                 {
@@ -960,8 +1055,8 @@ public static class CryptoUtils
     /// Decrypts a file using a PGP private key. With <paramref name="verifyKeyFile"/>, the file must be
     /// signed by that public key; an unsigned file, another signer or a changed file fails (ROADMAP FO11).
     /// </summary>
-    public static async Task DecryptFileWithPgp(string inputFile, string outputFile, string keyFile, string? passphrase, bool overwrite,
-        string? verifyKeyFile = null)
+    public static async Task<PgpDecryptResult> DecryptFileWithPgp(string inputFile, string outputFile, string keyFile, string? passphrase, bool overwrite,
+        string? verifyKeyFile = null, bool requireIntegrity = false)
     {
         if (File.Exists(outputFile) && !overwrite)
             throw new ExecutionException($"Destination file already exists and OVERWRITE is OFF: {outputFile}");
@@ -971,18 +1066,31 @@ public static class CryptoUtils
         // partial output (ROADMAP FO06, FO11). PgpCore writes the plaintext before it checks.
         var tempFile = outputFile + ".etlsql-decrypt-" + Guid.NewGuid().ToString("N")[..12];
         var name = Path.GetFileName(inputFile);
+        if (EncryptedFile.Detect(inputFile) is EncryptedFileFormat.Password or EncryptedFileFormat.KeyFile)
+            throw new ExecutionException($"Could not decrypt '{name}': it is in the format of ETL-SQL before 0.24, not PGP. Use the PASSWORD or KEYFILE it was encrypted with.");
+        if (PgpFactory.HoldsOnlyPublicKeys(keyFile))
+            throw new ExecutionException($"Could not decrypt '{name}': PGP_KEY '{Path.GetFileName(keyFile)}' is a public key. Reading an encrypted file needs the private key.");
+        // Old files without an integrity packet still open; the caller warns. Refuse first when asked,
+        // so nothing unauthenticated is written (TODO CR01).
+        // When the check can't tell, "required" fails closed.
+        var detected = PgpFactory.IsIntegrityProtected(inputFile);
+        if (requireIntegrity && detected != true)
+            throw new ExecutionException(detected == false
+                ? $"Could not decrypt '{name}': it has no integrity check (an old PGP format), so a change to it cannot be detected. " + PgpPasswordFile.NoIntegrityHelp
+                : $"Could not decrypt '{name}': it is not a PGP-encrypted file, or its integrity check could not be read. No output was written.");
+        var integrityProtected = detected ?? true;
         try
         {
             try
             {
                 if (verifyKeyFile == null)
                 {
-                    using var pgp = new PGP(new EncryptionKeys(new FileInfo(keyFile), passphrase ?? string.Empty));
+                    using var pgp = PgpFactory.Create(new EncryptionKeys(new FileInfo(keyFile), passphrase ?? string.Empty));
                     await pgp.DecryptFileAsync(new FileInfo(inputFile), new FileInfo(tempFile));
                 }
                 else
                 {
-                    using var pgp = new PGP(new EncryptionKeys(new FileInfo(verifyKeyFile), new FileInfo(keyFile), passphrase ?? string.Empty));
+                    using var pgp = PgpFactory.Create(new EncryptionKeys(new FileInfo(verifyKeyFile), new FileInfo(keyFile), passphrase ?? string.Empty));
                     await pgp.DecryptAndVerifyAsync(new FileInfo(inputFile), new FileInfo(tempFile));
                 }
             }
@@ -1008,6 +1116,7 @@ public static class CryptoUtils
                     "or it was changed after it was signed. No output was written.");
             }
             File.Move(tempFile, outputFile, overwrite);
+            return new PgpDecryptResult(integrityProtected);
         }
         finally
         {
@@ -1025,7 +1134,8 @@ public static class CryptoUtils
         string outputFile,
         string signingKeyFile,
         string? passphrase,
-        bool overwrite)
+        bool overwrite,
+        PgpProfile? profile = null)
     {
         if (!File.Exists(inputFile))
             throw new ExecutionException($"Source file for SIGN FILE does not exist: {Path.GetFileName(inputFile)}");
@@ -1040,10 +1150,10 @@ public static class CryptoUtils
             try
             {
                 var keys = new EncryptionKeys(new FileInfo(signingKeyFile), passphrase ?? string.Empty);
-                using var pgp = new PGP(keys);
+                using var pgp = PgpFactory.Create(keys, profile);
                 await using var input = File.OpenRead(inputFile);
                 await using var output = File.Create(tempFile);
-                await pgp.SignDetachedAsync(input, output, armor: true, headers: null);
+                await pgp.SignDetachedAsync(input, output, armor: profile?.Armor ?? true, headers: null);
             }
             catch (Exception ex) when (ex is not ExecutionException and not IOException and not OperationCanceledException)
             {
@@ -1092,7 +1202,7 @@ public static class CryptoUtils
         bool verified;
         try
         {
-            using var pgp = new PGP(keys);
+            using var pgp = PgpFactory.Create(keys);
             await using var input = File.OpenRead(inputFile);
             await using var signature = File.OpenRead(signatureFile);
             verified = await pgp.VerifyDetachedAsync(input, signature);

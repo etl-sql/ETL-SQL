@@ -35,7 +35,7 @@ public sealed class JobHistoryMetricsProvider(IJobHistoryStore store, IClusterLo
             .Where(IsCompletedSuccessfully)
             .OrderByDescending(h => h.EndTime ?? h.StartTime)
             .Take(limit)
-            .Select(h => new JobRunMetrics(h.RowsProcessed, h.RowsQuarantined, h.RowsWarned))
+            .Select(h => new JobRunMetrics(h.RowsProcessed, h.RowsQuarantined, h.RowsWarned, h.RowsValidated))
             .ToList();
     }
 
@@ -52,6 +52,20 @@ public sealed class JobHistoryMetricsProvider(IJobHistoryStore store, IClusterLo
         return jobId.IsAssigned
             ? await store.GetRecentColumnMetricsAsync(jobId, targetTable, columnName, limit)
             : Array.Empty<ColumnRunMetrics>();
+    }
+
+    public async Task<IReadOnlyList<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>> GetRecentTargetWriteMetricsAsync(
+        string? tenantId,
+        string jobName,
+        string targetKey,
+        int limit,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var jobId = await ResolveAsync(tenantId, jobName);
+        return jobId.IsAssigned
+            ? await store.GetRecentTargetWriteMetricsAsync(jobId, targetKey, limit)
+            : Array.Empty<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>();
     }
 
     public async Task<AssertJobAlertState?> GetAssertJobAlertStateAsync(

@@ -55,7 +55,7 @@ namespace ETL_SQL.Tests.Core.Core
         }
 
         [Fact]
-        public async Task ScriptMetadata_IsExtractedAndDefaultAuthorSet()
+        public async Task ScriptMetadata_IsExtractedAndDeclaredAuthorKept()
         {
             var evaluator = _serviceProvider.GetRequiredService<Evaluator>();
             string sql = @"
@@ -79,7 +79,7 @@ PRINT 'Test';";
         }
 
         [Fact]
-        public async Task MissingAuthor_DefaultsToSystemUser()
+        public async Task MissingAuthor_StaysAbsent()
         {
             var evaluator = _serviceProvider.GetRequiredService<Evaluator>();
             var parser = new Parser(new Lexer("PRINT 'Test';").Tokenize());
@@ -87,7 +87,7 @@ PRINT 'Test';";
 
             await evaluator.Evaluate(script);
 
-            Assert.Equal(Environment.UserName, evaluator.LineageTracker.GlobalMetadata["author"]);
+            Assert.False(evaluator.LineageTracker.GlobalMetadata.ContainsKey("author"));
         }
     }
 }

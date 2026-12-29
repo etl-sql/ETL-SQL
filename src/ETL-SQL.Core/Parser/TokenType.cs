@@ -97,6 +97,7 @@ public enum TokenType
     VARIABLE,   // @variableName
     STRING_LITERAL,
     NUMBER,
+    FLOAT_NUMBER, // 1e3
     DATETIME,   // Common parsed date types
 
     // Symbols / Operators
@@ -187,5 +188,9 @@ public enum TokenType
     HYPERLINK, SPARKLINE,
 
     COLON, GOTO,
+    // The body of a native EXECUTE block that the ETL-SQL lexer cannot read, kept as written.
+    NATIVE_TEXT,
+    // A character that is not part of the language. No statement accepts it.
+    UNKNOWN,
     EOF         // End of file / string
 }

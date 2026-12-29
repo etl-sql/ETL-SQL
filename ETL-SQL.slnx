@@ -45,5 +45,6 @@
     <Project Path="tests/ETL-SQL.Benchmarks/ETL-SQL.Benchmarks.csproj" />
     <Project Path="tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj" />
     <Project Path="tests/ETL-SQL.FuzzTests/ETL-SQL.FuzzTests.csproj" />
+    <Project Path="tests/ETL-SQL.WorkerChannelProbe/ETL-SQL.WorkerChannelProbe.csproj" />
   </Folder>
 </Solution>

@@ -105,7 +105,7 @@ try {
   for (const mutate of mutations) { const input = fixture(); mutate(input); merge(input, false); }
 
   // Exercise the actual worker-selection expressions and aggregate status check on PR/push/manual
-  // paths. An engine skip is allowed only on a PR; worker failures cannot yield a green gate.
+  // paths. An engine skip is allowed only on a PR that doesn't select the engine; worker failures cannot yield a green gate.
   const source = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const job = name => source.split(new RegExp(`^  ${name}:\\r?\\n`, 'm'))[1].split(/^  [\w-]+:\r?\n/m)[0];
   for (const event of ['pull_request', 'push', 'workflow_dispatch']) for (const selected of [true, false]) {
@@ -113,10 +113,12 @@ try {
       github: { event_name: event }, fromJSON: JSON.parse, contains: (items, item) => items.includes(item), always: () => true };
     for (const worker of ['build-verification', 'portal-smoke', 'engine-coverage', 'build-and-test']) {
       const expression = job(worker).match(/^    if: (.+)$/m)[1].replaceAll('needs.source-preflight', 'needs.source');
-      assert.equal(runInNewContext(expression, context), selected && (worker !== 'engine-coverage' || event !== 'pull_request'));
+      assert.equal(runInNewContext(expression, context), selected);
     }
   }
   assert.match(job('engine-coverage'), /fail-fast: false/);
+  assert.ok(!/'-Lane', 'engine'/.test(job('build-verification')), 'Only the engine workers, which secure the test folder first, run the engine lane');
+  assert.equal(job('build-and-test').match(/if: needs\.engine-coverage\.result == 'success'$/gm)?.length, 4, 'Coverage is merged and gated whenever the engine workers ran');
   assert.match(job('engine-coverage'), /group: \[1, 2, 3\]/);
   assert.match(job('build-and-test'), /MinimumLineCoverage', '70'/);
   const statusCheck = job('build-and-test').split('      - name: Require all selected build and test workers')[1]
@@ -125,11 +127,14 @@ try {
   // Portal regression must succeed when the Portal project is selected (an empty selection means
   // every project) and must be skipped when it is not.
   for (const [event, build, portal, engine, expected, regression = 'success', projects = ''] of [
-    ['push', 'success', 'success', 'success', true], ['pull_request', 'success', 'success', 'skipped', true],
+    ['push', 'success', 'success', 'success', true], ['pull_request', 'success', 'success', 'success', true],
     ['workflow_dispatch', 'success', 'success', 'success', true],
     ['push', 'failure', 'success', 'success', false], ['push', 'success', 'cancelled', 'success', false],
-    ['push', 'success', 'success', 'skipped', false], ['pull_request', 'skipped', 'success', 'skipped', false],
-    ['pull_request', 'success', 'failure', 'skipped', false], ['pull_request', 'success', 'success', 'success', false],
+    ['push', 'success', 'success', 'skipped', false], ['pull_request', 'skipped', 'success', 'success', false],
+    ['pull_request', 'success', 'failure', 'success', false], ['pull_request', 'success', 'success', 'skipped', false],
+    ['pull_request', 'success', 'success', 'failure', false], ['pull_request', 'success', 'success', 'skipped', true, 'success', '["portal"]'],
+    ['pull_request', 'success', 'success', 'success', false, 'success', '["portal"]'], ['pull_request', 'success', 'success', 'success', true, 'skipped', '["engine"]'],
+    ['pull_request', 'success', 'success', 'skipped', false, 'skipped', '["engine"]'],
     ['push', 'success', 'success', 'success', false, 'failure'], ['push', 'success', 'success', 'success', false, 'skipped'],
     ['push', 'success', 'success', 'success', true, 'success', '["portal"]'], ['push', 'success', 'success', 'success', true, 'skipped', '["engine"]'],
     ['push', 'success', 'success', 'success', false, 'success', '["engine"]'], ['push', 'success', 'success', 'success', false, 'cancelled', '["portal","engine"]'],

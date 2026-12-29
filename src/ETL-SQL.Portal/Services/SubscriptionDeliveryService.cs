@@ -39,6 +39,8 @@ public sealed class EngineSubscriptionScriptRunner(IScriptExecutor executor) : I
     public async Task<(bool Success, string? Error)> RunAsync(string scriptText, string sessionId, CancellationToken ct,
         ETL_SQL.Core.Governance.ExecutionIdentity? executionIdentity = null)
     {
+        // An unattended hosted run: statement-level retries need positive evidence of no effect (RG10).
+        using var hostedRun = ETL_SQL.Core.Execution.Effects.HostedExecution.Enter();
         var result = await executor.ExecuteTextAsync(scriptText, sessionId, ct, executionIdentity: executionIdentity);
         return (result.Success, result.Success ? null : result.ErrorMessage);
     }

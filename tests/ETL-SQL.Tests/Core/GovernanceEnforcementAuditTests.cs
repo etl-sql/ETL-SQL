@@ -28,7 +28,7 @@ public sealed class GovernanceEnforcementAuditTests
         new Dictionary<string, (Boundary, string)>(StringComparer.OrdinalIgnoreCase)
         {
             // ── Enforced against the enterprise snapshot at a named boundary ──
-            ["Security:ApprovedSafeZones"] = (Boundary.EnterpriseSnapshot, "FileSystemPolicyAuthorizer.EnforceEnterpriseRoots"),
+            ["Security:EnterpriseApprovedRoots"] = (Boundary.EnterpriseSnapshot, "FileSystemPolicyAuthorizer.EnforceEnterpriseRoots"),
             ["Security:AllowedWriteExtensions"] = (Boundary.EnterpriseSnapshot, "FileSystemPolicyAuthorizer.EnforceWriteExtensions"),
             ["Security:MaxFileOperationsPerScript"] = (Boundary.EnterpriseSnapshot, "Evaluator.IncrementOperationCount → OperationPolicyBoundary.EnforceCeiling"),
             ["Security:MaxRecursiveNestingDepth"] = (Boundary.EnterpriseSnapshot, "Evaluator.EnterRecursiveScope → OperationPolicyBoundary.EnforceCeiling"),
@@ -40,11 +40,15 @@ public sealed class GovernanceEnforcementAuditTests
             ["Security:DeniedEgressRanges"] = (Boundary.ConfigPrecedence, "InfrastructureEgressFence.EnforceHost / EnforceResolvedAddress"),
             ["Security:AllowedDockerImages"] = (Boundary.EnterpriseSnapshot, "DockerStatementHandler → ProcessPolicyRules.EnforceDockerImage"),
             ["Security:MaxParallelDegree"] = (Boundary.EnterpriseSnapshot, "SetThresholdStatementHandler → OperationPolicyBoundary.EnforceCeiling"),
+            ["Engine:MaxNativeBlockTimeoutSeconds"] = (Boundary.EnterpriseSnapshot, "NativeBlockOptionResolver.EnforceCeiling"),
+            ["Engine:MaxNativeBlockRetries"] = (Boundary.EnterpriseSnapshot, "NativeBlockOptionResolver.EnforceCeiling"),
             ["Security:MaxSmtpEmailsPerScript"] = (Boundary.EnterpriseSnapshot, "Evaluator.RecordSmtpEmailSend → OperationPolicyBoundary.EnforceCeiling"),
             ["Connectors:AllowedTypes"] = (Boundary.EnterpriseSnapshot, "ConnectorPolicyAuthorizer.EnforceAllowedTypes"),
             ["Security:RequireWhatIfForDestructiveStatements"] = (Boundary.EnterpriseSnapshot, "MutationGuardrailPolicy.Enforce (statement dispatch)"),
             ["Security:RequireTransactionForMutations"] = (Boundary.EnterpriseSnapshot, "MutationGuardrailPolicy.Enforce (statement dispatch)"),
             ["Security:RequireSpillEncryption"] = (Boundary.EnterpriseSnapshot, "SetSpillOptionStatementHandler + Evaluator startup (SpillEncryptionPolicy)"),
+            ["Security:ForbidLegacyCrypto"] = (Boundary.EnterpriseSnapshot, "FileOperationStatementHandler (PgpCryptoPolicy.LegacyOutputDecision)"),
+            ["Security:RequirePgpIntegrity"] = (Boundary.EnterpriseSnapshot, "FileOperationStatementHandler (PgpCryptoPolicy.RequireIntegrity)"),
             ["Security:AllowedExecutionModes"] = (Boundary.EnterpriseSnapshot, "OperationPolicyBoundary.EnforceAllowedExecutionMode (execution start)"),
 
             // ── Enforced via config precedence by a named local/Portal boundary ──

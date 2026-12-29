@@ -4,6 +4,7 @@ import { lstat, open, readdir, readFile, writeFile, mkdir, copyFile } from 'node
 import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isCertifiedNodeVersion, isSupportedNodeVersion, supportedNodeMajor } from './lib/node-toolchain.mjs';
 
 export const windowsHosts = Object.freeze([
     ['ETL-SQL.App', 'ETL-SQL'], ['ETL-SQL.TUI', 'ETL-SQL-TUI'],
@@ -12,7 +13,7 @@ export const windowsHosts = Object.freeze([
     ['ETL-SQL.Portal', 'ETL-SQL-Portal'], ['ETL-SQL.Orchestrator.Service', 'ETL-SQL-Service'],
 ].map(([project, executable]) => ({ project: `src/${project}/${project}.csproj`, executable: `${executable}.exe` })));
 export const windowsPublishOptions = Object.freeze({ configuration: 'Release', rid: 'win-x64',
-    selfContained: true, singleFile: true, readyToRun: true, includeNativeLibrariesForSelfExtract: true });
+    selfContained: true, singleFile: false, readyToRun: true, includeNativeLibrariesForSelfExtract: false });
 function publishOptions(readyToRun) {
     if (typeof readyToRun !== 'boolean') throw new Error('Windows publish optimization must be a boolean.');
     return { ...windowsPublishOptions, readyToRun };
@@ -53,7 +54,12 @@ async function inventory(root) {
         }
     }
     await walk();
-    for (const name of [...windowsHosts.map(host => host.executable), 'appsettings.json']) {
+    const required = ['coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll', 'ETL-SQL.Engine.dll', 'appsettings.json'];
+    for (const { executable } of windowsHosts) {
+        const stem = path.parse(executable).name;
+        required.push(executable, stem + '.dll', stem + '.deps.json', stem + '.runtimeconfig.json');
+    }
+    for (const name of required) {
         if (!files.some(file => file.path === name && file.bytes > 0)) throw new Error(`Missing Windows payload input: ${name}`);
     }
     return files;
@@ -61,7 +67,7 @@ async function inventory(root) {
 
 export async function createWindowsPayload(root, sha, version, dotnetVersion, readyToRun = true) {
     identity(sha, version);
-    if (!/^v22\.\d+\.\d+$/.test(process.version) || !/^10\.\d+\.\d+$/.test(dotnetVersion)) throw new Error('Windows payload requires Node 22 and .NET 10.');
+    if (!isSupportedNodeVersion(process.version) || !/^10\.\d+\.\d+$/.test(dotnetVersion)) throw new Error(`Windows payload requires Node ${supportedNodeMajor} and .NET 10.`);
     const value = { schemaVersion: 1, scope: 'WindowsBuildInputsOnly', sourceSha: sha, version,
         options: publishOptions(readyToRun), hosts: windowsHosts,
         toolchain: { nodeVersion: process.version, dotnetVersion }, files: await inventory(root) };
@@ -86,7 +92,7 @@ export async function verifyWindowsPayload(root, sha, version, expectedHash, rea
     const value = JSON.parse(contents);
     if (value.schemaVersion !== 1 || value.scope !== 'WindowsBuildInputsOnly' || value.sourceSha !== sha || value.version !== version ||
         !isDeepStrictEqual(value.options, publishOptions(readyToRun)) || !isDeepStrictEqual(value.hosts, windowsHosts) ||
-        !/^v22\.\d+\.\d+$/.test(value.toolchain?.nodeVersion ?? '') || !/^10\.\d+\.\d+$/.test(value.toolchain?.dotnetVersion ?? '') ||
+        !isCertifiedNodeVersion(value.toolchain?.nodeVersion) || !/^10\.\d+\.\d+$/.test(value.toolchain?.dotnetVersion ?? '') ||
         !isDeepStrictEqual(value.files, await inventory(root))) throw new Error('Windows payload identity, options or files changed.');
     return value;
 }

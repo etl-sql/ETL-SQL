@@ -21,6 +21,7 @@ WAIT UNTIL @is_ready = TRUE;
 ```
 
 ## Notes
+- The condition uses the same rule as `IF`: a number that is not 0 is true. 0, NULL and other text than `true` are not true, so the wait goes on.
 - `WAIT UNTIL condition` is the only condition-polling spelling.
 - `WAITFOR (<condition>)` has been retired.
 - Use `WAITFOR FILE UNLOCKED` for file-arrival waits.

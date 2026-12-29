@@ -32,7 +32,7 @@ public sealed class TransactionalFilePublicationTests : IDisposable
     {
         var target = Path.Combine(_directory, "out.csv");
         var stages = Enumerable.Range(0, 32)
-            .Select(_ => FileConnectorPathHelper.GetStagingFilePath(target, transactional: true))
+            .Select(_ => FileConnectorPathHelper.GetStagingFilePath(null, target))
             .ToArray();
 
         Assert.Equal(32, stages.Distinct(StringComparer.OrdinalIgnoreCase).Count());
@@ -41,14 +41,36 @@ public sealed class TransactionalFilePublicationTests : IDisposable
     }
 
     [Fact]
+    public void PlainContentOfAnEncryptedFile_IsBuiltWhereOnlyThisAccountCanReadIt()
+    {
+        var target = Path.Combine(_directory, "out.csv");
+        var folder = Path.GetDirectoryName(FileConnectorPathHelper.GetWorkFilePath(null, target, encrypted: true))!;
+
+        Assert.NotEqual(_directory, folder);
+        Assert.NotEqual(Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar), folder);
+        if (!OperatingSystem.IsWindows()) // on Windows the temporary folder itself belongs to the account
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(folder));
+
+        // Never the same folder twice, so that a name is not trusted after a temporary-folder cleaner removed it.
+        var second = FileConnectorPathHelper.GetWorkFilePath(null, target, encrypted: true);
+        Assert.NotEqual(folder, Path.GetDirectoryName(second));
+
+        File.WriteAllText(second, "plain");
+        ETL_SQL.Common.TempFileHelper.SafeDelete(second);
+        ETL_SQL.Common.TempFileHelper.SafeDelete(Path.Combine(folder, "content")); // never written
+        Assert.False(Directory.Exists(Path.GetDirectoryName(second)));
+        Assert.False(Directory.Exists(folder));
+    }
+
+    [Fact]
     public void PublishReplacesTheTargetWithoutDeletingItFirst()
     {
         var target = Path.Combine(_directory, "out.json");
         File.WriteAllText(target, "old");
-        var stage = FileConnectorPathHelper.GetStagingFilePath(target, transactional: true);
+        var stage = FileConnectorPathHelper.GetStagingFilePath(null, target);
         File.WriteAllText(stage, "new");
 
-        FileConnectorPathHelper.PublishStagedFile(stage, target, transactional: true);
+        FileConnectorPathHelper.PublishStagedFile(stage, target);
 
         Assert.Equal("new", File.ReadAllText(target));
         Assert.False(File.Exists(stage));
@@ -65,7 +87,7 @@ public sealed class TransactionalFilePublicationTests : IDisposable
         File.WriteAllText(stage, "candidate");
 
         Assert.Throws<InvalidOperationException>(() =>
-            FileConnectorPathHelper.PublishStagedFile(stage, target, transactional: true));
+            FileConnectorPathHelper.PublishStagedFile(stage, target));
         Assert.Equal("prior", File.ReadAllText(target));
         Assert.Equal("candidate", File.ReadAllText(stage));
     }
@@ -98,7 +120,7 @@ public sealed class TransactionalFilePublicationTests : IDisposable
         var values = Enumerable.Range(0, 12).Select(i => $"complete-{i}").ToArray();
         var stages = values.Select(value =>
         {
-            var stage = FileConnectorPathHelper.GetStagingFilePath(target, transactional: true);
+            var stage = FileConnectorPathHelper.GetStagingFilePath(null, target);
             File.WriteAllText(stage, value);
             return stage;
         }).ToArray();
@@ -108,7 +130,7 @@ public sealed class TransactionalFilePublicationTests : IDisposable
         {
             try
             {
-                FileConnectorPathHelper.PublishStagedFile(stage, target, transactional: true);
+                FileConnectorPathHelper.PublishStagedFile(stage, target);
                 successfulPublishes.Add(stage);
             }
             catch (IOException) { File.Delete(stage); }

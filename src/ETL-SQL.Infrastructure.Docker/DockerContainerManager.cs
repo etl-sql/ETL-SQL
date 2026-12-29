@@ -100,7 +100,7 @@ public class DockerContainerManager : IDockerManager
         if (_activeContainers.TryGetValue(key, out var activeContainer) && activeContainer.State.ToString() == "Running")
         {
             _logger.Info("Using existing session Docker container for {Key}.", name);
-            string activeConnStr = _connectionStrings.TryGetValue(key, out var cached) ? cached : GetConnectionString(activeContainer, imageName, null);
+            string activeConnStr = _connectionStrings.TryGetValue(key, out var cached) && cached.Length > 0 ? cached : GetConnectionString(activeContainer, imageName, null);
             _connectionStrings[key] = activeConnStr;
             _containerImages[key] = imageName;
             Remember(scope, name, activeConnStr);
@@ -278,7 +278,11 @@ public class DockerContainerManager : IDockerManager
                 }
             }
         }
-        catch { }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The caller starts a fresh container; keep a trace of why re-attaching did not work.
+            _logger.Debug("Could not re-attach to Docker container {ContainerName}: {ErrorType}", name, ex.GetType().Name);
+        }
         return null;
     }
 

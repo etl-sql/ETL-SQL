@@ -79,7 +79,7 @@ Cost is attributed only to the statement carrying the rules; every other stateme
 you can read the overhead directly rather than inferring it from a total.
 
 `dq_validation_ms` is measured only while profiling is on. Profiling **defaults to on**, so the
-column is normally populated; `SET PROFILE OFF` removes both the measurement and the two timestamp
+column is normally populated; `SET PROFILING OFF` removes both the measurement and the two timestamp
 reads per row that produce it. That is the lever to reach for if you are tuning the row pipeline
 itself and want the measurement out of the way.
 

@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
@@ -19,10 +20,10 @@ public class ConvertFileEncodingStatementHandler : IStatementHandler
     {
         var stmt = (ConvertFileEncodingStatement)statement;
 
-        string srcVal = (await context.EvaluateValue(stmt.Source, new Row()))?.ToString() ?? "";
-        string destVal = (await context.EvaluateValue(stmt.Destination, new Row()))?.ToString() ?? "";
-        string fromEncVal = (await context.EvaluateValue(stmt.FromEncoding, new Row()))?.ToString() ?? "";
-        string toEncVal = (await context.EvaluateValue(stmt.ToEncoding, new Row()))?.ToString() ?? "";
+        string srcVal = (await context.EvaluateOperand(stmt.Source, new Row()))?.ToString() ?? "";
+        string destVal = (await context.EvaluateOperand(stmt.Destination, new Row()))?.ToString() ?? "";
+        string fromEncVal = (await context.EvaluateOperand(stmt.FromEncoding, new Row()))?.ToString() ?? "";
+        string toEncVal = (await context.EvaluateOperand(stmt.ToEncoding, new Row()))?.ToString() ?? "";
 
         string source = context.ResolvePath(srcVal);
         string dest = context.ResolvePath(destVal);
@@ -47,7 +48,7 @@ public class ConvertFileEncodingStatementHandler : IStatementHandler
         bool overwrite = true;
         if (stmt.Overwrite != null)
         {
-            var ovr = await context.EvaluateValue(stmt.Overwrite, new Row());
+            var ovr = await context.EvaluateOperand(stmt.Overwrite, new Row());
             if (ovr != null)
             {
                 if (ovr is bool b) overwrite = b;

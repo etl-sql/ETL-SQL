@@ -10,6 +10,7 @@
     "studio-performance-budgets",
     "enterprise-certification",
     "docker-integration-tests",
+    "docker-images",
     "engine-certification",
     "msi-upgrade"
   ],
@@ -87,6 +88,12 @@
         "docker-integration-tests",
         "engine-certification"
       ],
+      "nativePackages": false
+    },
+    {
+      "name": "Dockerfiles",
+      "pattern": "^(?:.+/)?Dockerfile(?:\\.[^/]+)?$",
+      "lanes": ["docker-images"],
       "nativePackages": false
     },
     {

@@ -7,8 +7,8 @@ using ETL_SQL.Core;
 namespace ETL_SQL.Analysis.Linting.Rules;
 /// <summary>
 /// CQ-R2: Warns when a CREATE CONNECTION defines a connection name that is never
-/// referenced in any FROM clause, INSERT target, ALTER CONNECTION, or DROP CONNECTION
-/// within the same script.
+/// referenced in any FROM clause, INSERT target, ALTER CONNECTION, DROP CONNECTION, or
+/// another connection's options (such as PATH = target_dir + '/file.csv') within the same script.
 /// </summary>
 public class UnusedConnectionRule : ILintRule
 {
@@ -34,7 +34,14 @@ public class UnusedConnectionRule : ILintRule
         var used = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
         foreach (var stmt in ScriptTextEditing.Flatten(script.Statements))
         {
-            if (stmt is CreateConnectionStatement) continue;
+            if (stmt is CreateConnectionStatement cc)
+            {
+                // A connection can be built on another one: PATH = target_dir + '/file.csv'
+                // (GitHub #183). That names the other connection, so it is used.
+                foreach (var name in ConnectionOptionRefs(cc))
+                    used.Add(name);
+                continue;
+            }
             foreach (var name in CollectConnectionRefs(stmt))
                 used.Add(name);
         }
@@ -188,6 +195,16 @@ public class UnusedConnectionRule : ILintRule
 
         if (table.Subquery != null)
             names.AddRange(CollectConnectionRefs(table.Subquery));
+    }
+
+    private static IEnumerable<string> ConnectionOptionRefs(CreateConnectionStatement cc)
+    {
+        var expressions = new List<Expression>();
+        if (cc.TargetExpression != null) expressions.Add(cc.TargetExpression);
+        if (cc.Options != null) expressions.AddRange(cc.Options.Values.Where(v => v != null));
+        return expressions
+            .SelectMany(e => e.GetSourceColumns().Concat(e.GetSourceTables()))
+            .Where(name => !string.Equals(name, cc.ConnectionName, System.StringComparison.OrdinalIgnoreCase));
     }
 
     private static void AddExpressionRefs(Expression? expr, List<string> names)

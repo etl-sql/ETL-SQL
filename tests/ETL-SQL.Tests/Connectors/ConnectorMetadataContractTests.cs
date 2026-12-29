@@ -84,7 +84,7 @@ namespace ETL_SQL.Tests.Connectors
         public void FileConnector_EncryptOptionValues_AdvertiseAndAcceptAllKeySources(string name, string fileName)
         {
             var connector = Connectors.Value[name];
-            var expected = new[] { "ON", "OFF", "MACHINE", "PASSWORD", "KEYFILE", "PORTAL" };
+            var expected = new[] { "ON", "OFF", "MACHINE", "PASSWORD", "PGP_KEY", "KEYFILE", "PORTAL" };
 
             Assert.True(connector.GetSupportedOptions().TryGetValue("ENCRYPT", out var supportedValues),
                 $"{name}: GetSupportedOptions missing ENCRYPT");
@@ -116,9 +116,10 @@ namespace ETL_SQL.Tests.Connectors
                     {
                         opts["PASSWORD"] = "rf02-test-password";
                     }
-                    else if (mode.Equals("KEYFILE", StringComparison.OrdinalIgnoreCase))
+                    else if (mode.Equals("PGP_KEY", StringComparison.OrdinalIgnoreCase) ||
+                             mode.Equals("KEYFILE", StringComparison.OrdinalIgnoreCase))
                     {
-                        opts["KEYFILE"] = Path.Combine(Path.GetTempPath(), "rf02_dummy.key");
+                        opts[mode] = Path.Combine(Path.GetTempPath(), "rf02_dummy.asc");
                     }
 
                     var ds = connector.CreateDataSource(SystemExecutionContext.Instance, path, opts);

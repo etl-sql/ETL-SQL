@@ -6,6 +6,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Services;
@@ -57,14 +58,15 @@ public class CteManager(ILogger logger)
         try
         {
             // 1. Evaluate Anchor Member
-            await foreach (var batch in context.ExecuteQuery(anchor))
+            await foreach (var anchorBatch in context.ExecuteQuery(anchor))
             {
+                var batch = anchorBatch;
                 if (cte.ColumnNames != null && cte.ColumnNames.Count > 0)
                 {
                     var oldNames = batch.ColumnNames.ToList();
                     if (oldNames.Count != cte.ColumnNames.Count)
                         throw new ExecutionException($"CTE '{cte.Name}' has {cte.ColumnNames.Count} columns specified, but the anchor query returns {oldNames.Count} columns.", null, cte.Line, cte.Column);
-                    for (int i = 0; i < oldNames.Count; i++) batch.RenameColumn(oldNames[i], cte.ColumnNames[i]);
+                    batch = batch.WithColumnNames(cte.ColumnNames);
                 }
 
                 if (finalResult.ColumnNames.Count == 0) finalResult.SetColumns(batch.ColumnNames);
@@ -85,7 +87,14 @@ public class CteManager(ILogger logger)
 
             try
             {
-                while (currentStep.Rows.Count > 0 && depth < context.MaxRecursiveDepth)
+                // LIMIT without ORDER BY takes the first rows, so the recursion can stop when it has them.
+                var tail = (cte.Query as SetOperationStatement)?.Tail;
+                long? enough = tail is { LimitCount: not null, OrderBy: null, OrderByAll: false }
+                    ? Convert.ToInt64(await context.EvaluateValue(tail.LimitCount, new Row()))
+                        + (tail.Offset == null ? 0 : Convert.ToInt64(await context.EvaluateValue(tail.Offset, new Row())))
+                    : null;
+
+                while (currentStep.Rows.Count > 0 && depth < context.MaxRecursiveDepth && !(finalResult.Rows.Count >= enough))
                 {
                     depth++;
 
@@ -102,26 +111,28 @@ public class CteManager(ILogger logger)
                         foreach (var colName in currentStep.ColumnNames)
                         {
                             var val = firstRow[colName];
-                            string type = "STRING";
+                            // Any other type, and a column that starts with NULL, keeps its values as they are.
+                            string type = "ANY";
                             // Intermediate iterations use DECIMAL for every numeric column. The schema is
                             // locked from the first iteration but later iterations can produce fractional
                             // values; typing INT here would Math.Truncate them mid-recursion (TypeConverter
                             // "INT" cast) and corrupt the result. DECIMAL holds integers losslessly. The
                             // final result is re-typed below once all values are known.
-                            if (val is int || val is long || val is decimal || val is double || val is float) type = "DECIMAL";
+                            // A FLOAT stays as it is: it can be too large for DECIMAL.
+                            if (val is int || val is long || val is decimal) type = "DECIMAL";
                             else if (val is DateOnly) type = "DATE";
                             else if (val is DateTime) type = "DATETIME";
                             else if (val is bool) type = "BOOLEAN";
-                            colDefs.Add(new ColumnDefinition(colName, type, true));
+                            colDefs.Add(new ColumnDefinition(colName, type, false));
                         }
                     }
                     else if (depth == 1)
                     {
-                        foreach (var colName in currentStep.ColumnNames) colDefs.Add(new ColumnDefinition(colName, "STRING", true));
+                        foreach (var colName in currentStep.ColumnNames) colDefs.Add(new ColumnDefinition(colName, "ANY", false));
                     }
 
                     mem.SetSchema(colDefs);
-                    await mem.WriteBatches(new[] { currentStep }.ToAsyncEnumerable());
+                    await MutationGuard.WriteWorkTable(mem, new[] { currentStep }.ToAsyncEnumerable());
                     await scope.SetAsync(cte.Name, mem);
 
                     var nextStep = new DataTable();
@@ -130,7 +141,8 @@ public class CteManager(ILogger logger)
                     await foreach (var batch in context.ExecuteQuery(recursive))
                     {
                         // Aligned by index to anchor schema
-                        var alignedBatch = context.AlignColumns(new[] { batch }.ToAsyncEnumerable(), currentStep.ColumnNames.ToList());
+                        var alignedBatch = QueryMetadataHelper.AlignByPosition(
+                            context, new[] { batch }.ToAsyncEnumerable(), currentStep.ColumnNames, $"WITH {cte.Name}", cte);
                         await foreach (var aligned in alignedBatch)
                         {
                             foreach (var r in aligned.Rows)
@@ -155,6 +167,16 @@ public class CteManager(ILogger logger)
                     currentStep = nextStep;
                 }
 
+                if (tail != null)
+                {
+                    var limited = new DataTable();
+                    limited.SetColumns(finalResult.ColumnNames);
+                    await foreach (var batch in Handlers.SelectStatementHandler.ApplyTail((SetOperationStatement)cte.Query, new[] { finalResult }.ToAsyncEnumerable(), context, _logger))
+                        foreach (var row in batch.Rows) await limited.AddRowAsync(row);
+                    if (finalResult.Rows.Count >= enough) currentStep = new DataTable();
+                    finalResult = limited;
+                }
+
                 if (depth >= context.MaxRecursiveDepth && currentStep.Rows.Count > 0)
                     throw new ExecutionException($"The maximum recursion {context.MaxRecursiveDepth} has been exhausted before statement completion for CTE '{cte.Name}'.", null, cte.Line, cte.Column);
             }
@@ -172,7 +194,7 @@ public class CteManager(ILogger logger)
             // (e.g. hierarchy depths) displaying as integers while preserving any genuinely
             // fractional values as DECIMAL — without the mid-recursion truncation INT would cause.
             finalMem.SetSchema(NarrowIntegralColumns(colDefs, finalResult));
-            await finalMem.WriteBatches(new[] { finalResult }.ToAsyncEnumerable());
+            await MutationGuard.WriteWorkTable(finalMem, new[] { finalResult }.ToAsyncEnumerable());
             await scope.SetAsync(cte.Name, finalMem);
         }
         finally
@@ -185,14 +207,15 @@ public class CteManager(ILogger logger)
     private async Task EvaluateStandardCte(CteDefinition cte, IExecutionContext context, CteScope scope)
     {
         var cteResult = new DataTable();
-        await foreach (var batch in context.ExecuteQuery(cte.Query))
+        await foreach (var queryBatch in context.ExecuteQuery(cte.Query))
         {
+            var batch = queryBatch;
             if (cte.ColumnNames != null && cte.ColumnNames.Count > 0)
             {
                 var oldNames = batch.ColumnNames.ToList();
                 if (oldNames.Count != cte.ColumnNames.Count)
                     throw new ExecutionException($"CTE '{cte.Name}' has {cte.ColumnNames.Count} columns specified, but the query returns {oldNames.Count} columns.", null, cte.Line, cte.Column);
-                for (int i = 0; i < oldNames.Count; i++) batch.RenameColumn(oldNames[i], cte.ColumnNames[i]);
+                batch = batch.WithColumnNames(cte.ColumnNames);
             }
 
             if (cteResult.Schema.ColumnCount == 0) cteResult.SetColumns(batch.ColumnNames);
@@ -202,8 +225,9 @@ public class CteManager(ILogger logger)
         mem.Validator = context as IDataValidator;
         mem.ExecutionContext = context;
         mem.MaxInMemoryBatches = context.MaxInMemoryBatches;
-        mem.SetSchema(cteResult.ColumnNames.Select(c => new ColumnDefinition(c, "STRING", false)));
-        await mem.WriteBatches(new[] { cteResult }.ToAsyncEnumerable());
+        // COMPAT_BREAK: 0.24 — ANY keeps the values as the query returned them. A type name here would convert them.
+        mem.SetSchema(cteResult.ColumnNames.Select(c => new ColumnDefinition(c, "ANY", false)));
+        await MutationGuard.WriteWorkTable(mem, new[] { cteResult }.ToAsyncEnumerable());
         await scope.SetAsync(cte.Name, mem);
     }
 
@@ -235,7 +259,7 @@ public class CteManager(ILogger logger)
         foreach (var col in colDefs)
         {
             if (col.DataType == "DECIMAL" && AllValuesIntegral(rows, col.ColumnName))
-                result.Add(new ColumnDefinition(col.ColumnName, "INT", col.IsNullable));
+                result.Add(new ColumnDefinition(col.ColumnName, "INT", false) { IsNullable = col.IsNullable });
             else
                 result.Add(col);
         }
@@ -281,6 +305,8 @@ public sealed class CteScope(IExecutionContext context) : IAsyncDisposable
     private readonly IExecutionContext _context = context;
     // Name -> (the entry it shadowed, if any; the CTE result registered now). Ordered so restore is LIFO.
     private readonly List<(string Name, IDataSource? Shadowed, IDataSource Current)> _entries = [];
+    private static long _lastId;
+    private readonly long _outerId = context.CteScopeId;
     private bool _disposed;
 
     /// <summary>Registers <paramref name="source"/> under <paramref name="name"/>, disposing an earlier result of this scope.</summary>
@@ -299,12 +325,14 @@ public sealed class CteScope(IExecutionContext context) : IAsyncDisposable
             _entries.Add((name, shadowed, source));
         }
         _context.LocalSources[name] = source;
+        _context.CteScopeId = Interlocked.Increment(ref _lastId);
     }
 
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
         _disposed = true;
+        _context.CteScopeId = _outerId;
         for (int i = _entries.Count - 1; i >= 0; i--)
         {
             var (name, shadowed, current) = _entries[i];

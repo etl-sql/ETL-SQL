@@ -54,7 +54,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "minLength": 1
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
           },
           "confidence": {
             "$ref": "#/$defs/confidence"
@@ -145,7 +145,7 @@
         },
         "connector_type": {
           "type": "string",
-          "enum": ["FLATFILE", "MSSQL", "POSTGRES", "MYSQL", "ORACLE", "SNOWFLAKE", "BIGQUERY"]
+          "enum": ["FLATFILE", "MSSQL", "POSTGRES", "MYSQL", "ORACLE", "SNOWFLAKE", "BIGQUERY", "SQLITE"]
         },
         "format": {
           "type": "string",
@@ -219,7 +219,7 @@
         },
         "connector_type": {
           "type": "string",
-          "enum": ["FLATFILE", "MSSQL", "POSTGRES", "MYSQL", "ORACLE", "SNOWFLAKE", "BIGQUERY"]
+          "enum": ["FLATFILE", "MSSQL", "POSTGRES", "MYSQL", "ORACLE", "SNOWFLAKE", "BIGQUERY", "SQLITE"]
         },
         "format": {
           "type": "string",
@@ -238,14 +238,19 @@
           "enum": ["UTF8", "ANSI", "ASCII", "UNICODE"]
         },
         "naming_pattern": {
-          "type": "string"
+          "type": "string",
+          "description": "File name to write, optionally with date variables such as {yyyyMMdd}. When set, path is the directory the file is written to."
         },
         "path": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Without naming_pattern, the output file itself, with or without an extension; a path ending in / or \\ is then rejected because it names a directory. With naming_pattern, the directory the named file is written to. For DB_TABLE, the table or connection alias."
         },
         "has_header": {
           "type": "boolean"
+        },
+        "sheet_name": {
+          "type": "string"
         }
       }
     },

@@ -504,7 +504,7 @@ public sealed class BillionRowCertificationTests(ITestOutputHelper output)
         evaluator.WindowSpillThreshold = ReadPositiveInt("GATE_F_WINDOW_SPILL_THRESHOLD", 100_000);
         var logger = evaluator.ServiceProvider.GetRequiredService<ETL_SQL.Common.ILogger>();
         var aggregateEngine = new AggregateEngine(evaluator, logger);
-        var windowEngine = new WindowEngine(evaluator, aggregateEngine, logger);
+        var windowEngine = new WindowEngine(evaluator, aggregateEngine);
         var externalWindowEngine = new ExternalWindowEngine(evaluator, windowEngine, logger);
 
         var window = new WindowClause(

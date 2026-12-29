@@ -264,9 +264,11 @@ public sealed class ColumnExpectClauseParser
         while (true)
         {
             var negative = false;
+            var signed = false;
             if (_parser.Current.Type is TokenType.MINUS or TokenType.PLUS)
             {
                 negative = _parser.Current.Type == TokenType.MINUS;
+                signed = true;
                 _parser.Advance();
             }
 
@@ -274,6 +276,12 @@ public sealed class ColumnExpectClauseParser
             if (token.Type == TokenType.STRING_LITERAL && !negative)
             {
                 values.Add(token.Value);
+            }
+            else if (token.Type is TokenType.TRUE or TokenType.FALSE && !signed)
+            {
+                // GitHub #167: a boolean candidate is matched with the expression engine's own
+                // equality, so IN (FALSE) keeps exactly the rows EXPR col IN (FALSE) keeps.
+                values.Add(token.Type == TokenType.TRUE);
             }
             else if (token.Type == TokenType.NUMBER)
             {
@@ -283,7 +291,7 @@ public sealed class ColumnExpectClauseParser
             else
             {
                 throw Syntax(token,
-                    "IN list supports string and numeric literals only "
+                    "IN list supports string, numeric and TRUE/FALSE literals only "
                     + "(NULL is meaningless here — non-NOT NULL rules skip NULL values).");
             }
             _parser.Advance();
@@ -434,6 +442,11 @@ public sealed class ColumnExpectClauseParser
     private ColumnRule ParseComparison(CompareOp op)
     {
         _parser.Advance(); // operator
+        // GitHub #167: "= TRUE" / "= FALSE" is the one-literal IN list, so it compares the way
+        // EXPR col = FALSE does. Ordering a boolean (>=, <, …) stays refused below.
+        if (op == CompareOp.Equal && _parser.Current.Type is TokenType.TRUE or TokenType.FALSE)
+            return new InListRule(new object?[] { _parser.Advance().Type == TokenType.TRUE }) { Text = string.Empty };
+
         var negative = false;
         if (_parser.Current.Type is TokenType.MINUS or TokenType.PLUS)
         {

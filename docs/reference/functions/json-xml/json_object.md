@@ -19,7 +19,7 @@ Returns a `STRING` containing a JSON object.
 
 ## Null Behavior
 
-`NULL` values are emitted as JSON `null` values. `NULL` keys are invalid.
+`NULL` values are emitted as JSON `null` values. A `NULL` key, or a key without a value, is an error.
 
 ## Remarks
 

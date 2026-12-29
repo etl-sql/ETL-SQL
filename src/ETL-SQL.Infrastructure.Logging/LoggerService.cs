@@ -31,6 +31,18 @@ public class LoggerService : ILogger, ILoggerService, IDisposable
     public bool IsFileLogging { get; set; }
     public bool SuppressConsole { get; set; }
     public bool IsJsonMode { get; set; }
+
+    /// <summary>
+    /// Keeps standard output free for a command's own result: warnings and errors go to standard error, and
+    /// anything less is left to the log file.
+    /// </summary>
+    public bool ProblemsToStandardError { get; set; }
+
+    /// <summary>
+    /// Set by web hosts: the raw query string of the request being served. Its values are masked in the
+    /// log sinks and on the console. <see cref="OnMessage"/> feeds the caller's own output and keeps them.
+    /// </summary>
+    public Func<string?>? RequestQuery { get; set; }
     public event Action<string, string?, ConsoleColor>? OnMessage;
 
     public bool IsDebugEnabled => IsVerbose;
@@ -88,6 +100,25 @@ public class LoggerService : ILogger, ILoggerService, IDisposable
         WriteCore(LogLevel.Error, template, ex, args);
     }
 
+    public void WriteStaticDocumentation(TrustedDocumentation content, ConsoleColor color = ConsoleColor.White)
+    {
+        if (IsSilent) return;
+
+        var safeContent = SecretRedactor.RedactRuntimeSecrets(content.Text) ?? string.Empty;
+        var consoleMessage = _sessionId.Value != null
+            ? $"[{_sessionId.Value}] {safeContent}"
+            : safeContent;
+
+        if (!SuppressConsole)
+        {
+            if (color != ConsoleColor.White) Console.ForegroundColor = color;
+            Console.WriteLine(consoleMessage);
+            if (color != ConsoleColor.White) Console.ResetColor();
+        }
+
+        OnMessage?.Invoke(consoleMessage, _sessionId.Value, color);
+    }
+
     // ── Shared write path ──────────────────────────────────────────────────
     private void WriteCore(LogLevel level, string template, Exception? ex, params object?[] args)
     {
@@ -120,9 +151,19 @@ public class LoggerService : ILogger, ILoggerService, IDisposable
             argumentIndex++;
         }
         var safeException = SecretRedactor.RedactException(ex);
-        _appLogger?.Write(serilogLevel, safeException, safeTemplate, safeArgs);
-        _scriptLogger?.Write(serilogLevel, safeException, safeTemplate, safeArgs);
-        _testLogger?.Write(serilogLevel, safeException, safeTemplate, safeArgs);
+        var query = RequestQuery?.Invoke();
+        var logTemplate = safeTemplate;
+        var logArgs = safeArgs;
+        var logException = safeException;
+        if (!string.IsNullOrEmpty(query))
+        {
+            logTemplate = RequestQueryMask.MaskText(safeTemplate, query);
+            logArgs = safeArgs.Select(arg => MaskQueryValue(arg, query)).ToArray();
+            logException = RequestQueryLogProtection.MaskException(safeException, query);
+        }
+        _appLogger?.Write(serilogLevel, logException, logTemplate, logArgs);
+        _scriptLogger?.Write(serilogLevel, logException, logTemplate, logArgs);
+        _testLogger?.Write(serilogLevel, logException, logTemplate, logArgs);
 
         // 3. Console — format template and prefix SessionId when set
         var consoleMessage = safeTemplate;
@@ -135,10 +176,15 @@ public class LoggerService : ILogger, ILoggerService, IDisposable
         if (_sessionId.Value != null) consoleMessage = $"[{_sessionId.Value}] {consoleMessage}";
         if (safeException != null) consoleMessage += $"{Environment.NewLine}Exception: {safeException.Message}";
 
-        if (((!IsSilent || level == LogLevel.Error) && !SuppressConsole) || (level == LogLevel.Error && !IsJsonMode))
+        if (ProblemsToStandardError)
+        {
+            if (level is LogLevel.Warning or LogLevel.Error)
+                Console.Error.WriteLine(RequestQueryMask.MaskText(consoleMessage, query));
+        }
+        else if (((!IsSilent || level == LogLevel.Error) && !SuppressConsole) || (level == LogLevel.Error && !IsJsonMode))
         {
             if (color != ConsoleColor.White) Console.ForegroundColor = color;
-            Console.WriteLine(consoleMessage);
+            Console.WriteLine(RequestQueryMask.MaskText(consoleMessage, query));
             if (color != ConsoleColor.White) Console.ResetColor();
         }
 
@@ -164,8 +210,17 @@ public class LoggerService : ILogger, ILoggerService, IDisposable
 
         var fields = (state as IEnumerable<KeyValuePair<string, object?>>)?.ToList();
         var template = fields?.FirstOrDefault(p => p.Key == "{OriginalFormat}").Value as string;
-        var arguments = fields?.Where(p => p.Key != "{OriginalFormat}")
-            .Select(p => SecretRedactor.IsSensitiveKey(p.Key) ? SecretRedactor.Mask : RedactLogArgument(p.Value)).ToArray();
+        var values = fields?.Where(p => p.Key != "{OriginalFormat}").Select(p => (p.Key,
+            Value: SecretRedactor.IsSensitiveKey(p.Key) ? SecretRedactor.Mask : RedactLogArgument(p.Value))).ToList();
+        var arguments = values?.Select(p => p.Value).ToArray();
+        var tokens = TemplateParser.Parse(template ?? string.Empty).Tokens.OfType<PropertyToken>().ToList();
+        if (values != null && !tokens.Any(token => token.IsPositional))
+        {
+            // Bind by name: a host may list its fields in another order than its template uses them.
+            var byName = values.GroupBy(p => p.Key).ToDictionary(group => group.Key, group => new Queue<object>(group.Select(p => p.Value)));
+            arguments = tokens.Select(token =>
+                byName.TryGetValue(token.PropertyName, out var queue) && queue.TryDequeue(out var value) ? value : "<null>").ToArray();
+        }
         if (template == null)
         {
             template = "{State}";
@@ -173,6 +228,13 @@ public class LoggerService : ILogger, ILoggerService, IDisposable
         }
         sink.Write((LogEventLevel)Math.Clamp((int)level, 0, 5), SecretRedactor.RedactException(exception),
             SecretRedactor.Redact(template) ?? string.Empty, arguments!);
+    }
+
+    private static object MaskQueryValue(object arg, string query)
+    {
+        var text = arg.ToString() ?? string.Empty;
+        var masked = RequestQueryMask.MaskText(text, query);
+        return masked == text ? arg : masked;
     }
 
     private static object RedactLogArgument(object? arg)
@@ -305,15 +367,26 @@ public class LoggerService : ILogger, ILoggerService, IDisposable
     {
         if (days <= 0) return;
         var cutoff = DateTime.Now.AddDays(-days);
-        try
+        IEnumerable<string> files;
+        try { files = Directory.EnumerateFiles(directory, pattern).ToList(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            foreach (var file in Directory.EnumerateFiles(directory, pattern))
+            return; // no log directory yet, or not listable: nothing to purge
+        }
+
+        // Per file: one log still held open (often today's) must not stop the purge of older ones.
+        foreach (var file in files)
+        {
+            try
             {
                 if (File.GetLastWriteTime(file) < cutoff)
                     File.Delete(file);
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue; // retried at the next purge
+            }
         }
-        catch { }
     }
 
     public void Dispose()

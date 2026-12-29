@@ -43,4 +43,16 @@ public sealed class ProcessJobResultDiagnosticsTests
         Assert.Contains("login failed", result.ErrorMessage);
         Assert.DoesNotContain("private-envelope-password", result.ErrorMessage);
     }
+
+    [Fact]
+    public void ParseResult_ReadsValidatedRows_AndKeepsAnOlderRunnersMissingCountUnknown()
+    {
+        var reported = ProcessJobExecutor.ParseResult(
+            0, "{\"type\":\"done\",\"exitCode\":0,\"rowsProcessed\":40,\"rowsValidated\":4}", "", 0, 0);
+        var older = ProcessJobExecutor.ParseResult(
+            0, "{\"type\":\"done\",\"exitCode\":0,\"rowsProcessed\":40}", "", 0, 0);
+
+        Assert.Equal(4, reported.RowsValidated);
+        Assert.Null(older.RowsValidated);
+    }
 }

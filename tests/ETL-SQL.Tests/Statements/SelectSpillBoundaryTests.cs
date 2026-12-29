@@ -101,8 +101,8 @@ public class SelectSpillBoundaryTests
         var result = await Query(evaluator, "SELECT TOP 2 WITH TIES id, score FROM #t ORDER BY score DESC;");
 
         Assert.Equal(4, result.Rows.Count);
-        Assert.Equal(100m, result.Rows[0]["score"]);
-        Assert.All(result.Rows.Skip(1), row => Assert.Equal(90m, row["score"]));
+        Assert.Equal(100, result.Rows[0]["score"]);
+        Assert.All(result.Rows.Skip(1), row => Assert.Equal(90, row["score"]));
     }
 
     // Note: there is intentionally no DISTINCT "SpillOrFail throws" governor test. Unlike the join

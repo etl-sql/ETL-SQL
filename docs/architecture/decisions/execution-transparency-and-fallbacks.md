@@ -168,10 +168,11 @@ the correctness baseline and the recovery path for unsupported shapes.
    `scripts/Summarize-PlanFallbacks.ps1` aggregates legacy fallback-summary strings and structured
    per-operator fallback entries by candidate path and reason code, carries elapsed/spill/row/
    peak-memory cost context, then emits ranked JSON/Markdown outputs. Scale-certification and Gate F
-   metric JSON provide summary fields for operator-run evidence. The checked-in representative
-   ranking fixture and generated outputs live under
-   `certification-results/plan-fallback-ranking/latest/`; `scripts/Test-PlanFallbackRanking.ps1`
-   protects structured and legacy parsing. The current ranking evidence does not approve any new
+   metric JSON provide summary fields for operator-run evidence. The representative ranking
+   fixture and its outputs are
+   [archived](https://github.com/etl-sql/ETL-SQL/tree/73d98446ce27ea4a28e5e990552bba90f546f084/certification-results/plan-fallback-ranking/latest);
+   `scripts/Test-PlanFallbackRanking.ps1` builds its own input and protects structured and legacy
+   parsing. The current ranking evidence does not approve any new
    native-path expansion.)*
 6. **Slice F — native admission harness.** Add differential correctness requirements and crossover
    benchmarks for candidate native paths. *(Implemented: `ColumnarCrossoverBenchmarks` compares

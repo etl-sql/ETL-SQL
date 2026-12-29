@@ -72,6 +72,43 @@ internal static class BundleInspector
             entries.Select(entry => entry.Name).ToArray());
     }
 
+    public static async Task<BinaryInspection> InspectSharedAsync(string file, string name,
+        string version, string platform, CancellationToken cancellationToken)
+    {
+        var directory = Path.GetDirectoryName(file)!;
+        var host = await File.ReadAllBytesAsync(file, cancellationToken);
+        if (NativePlatform(host) != platform || host.AsSpan().IndexOf(Encoding.UTF8.GetBytes(name + ".dll\0")) < 0)
+            throw new InvalidDataException($"Apphost does not target {name} on {platform}.");
+        var assembly = await File.ReadAllBytesAsync(Path.Combine(directory, name + ".dll"), cancellationToken);
+        var (actualName, informationalVersion) = ReadAssembly(assembly);
+        if (actualName != name || informationalVersion.Split('+', 2)[0] != version)
+            throw new InvalidDataException($"Unexpected assembly {actualName} {informationalVersion}.");
+
+        var (prefix, suffix) = platform switch
+        {
+            "win-x64" => ("", ".dll"),
+            "linux-x64" => ("lib", ".so"),
+            "osx-x64" or "osx-arm64" => ("lib", ".dylib"),
+            _ => throw new InvalidDataException("Unsupported shared platform.")
+        };
+        var libraries = new[] { "hostfxr", "hostpolicy", "coreclr", "e_sqlite3" }
+            .Select(library => prefix + library + suffix).ToArray();
+        foreach (var library in libraries)
+        {
+            await using var stream = File.OpenRead(Path.Combine(directory, library));
+            var header = new byte[4096];
+            await stream.ReadExactlyAsync(header, cancellationToken);
+            if (NativePlatform(header) != platform)
+                throw new InvalidDataException($"Wrong native platform for {library}.");
+        }
+        string[] entries = [name + ".dll", name + ".deps.json", name + ".runtimeconfig.json", "System.Private.CoreLib.dll"];
+        foreach (var entry in entries)
+            if (new FileInfo(Path.Combine(directory, entry)).Length == 0)
+                throw new InvalidDataException($"Empty shared dependency {entry}.");
+        return new BinaryInspection(name, version, informationalVersion, platform,
+            Convert.ToHexStringLower(SHA256.HashData(host)), host.Length, libraries, entries);
+    }
+
     private static string NativePlatform(byte[] prefix)
     {
         if (prefix.Length < 64) throw new InvalidDataException("Truncated native binary.");

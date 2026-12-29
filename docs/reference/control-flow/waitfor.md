@@ -11,8 +11,12 @@ WAIT UNTIL condition;
 
 ## Forms
 - **DELAY** — wait for the specified duration (hours:minutes:seconds)
-- **TIME** — wait until the wall-clock reaches the given time today
+- **TIME** — wait until the wall-clock reaches the given time. If that time has passed today, it waits until tomorrow
 - **WAIT UNTIL** — condition polling; this is separate from `WAITFOR`
+
+## Notes
+- A delay or time is `hh:mm`, `hh:mm:ss` or `hh:mm:ss.fff`, and is less than 24 hours. Any other value, such as `'3'`, `'24:00:00'` or NULL, is an error.
+- Repeat a delay in a `WHILE` loop to wait 24 hours or longer.
 
 ## Examples
 ```sql

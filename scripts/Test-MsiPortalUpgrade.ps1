@@ -21,7 +21,7 @@
          release.
 
     Every check is reported; the script exits non-zero when any failed. Mutates the machine:
-    elevated, on a disposable runner with no ETL-SQL installed. Node 22 must be on PATH.
+    elevated, on a disposable runner with no ETL-SQL installed. Node 26 must be on PATH.
 
 .EXAMPLE
     .\scripts\Test-MsiPortalUpgrade.ps1 -PreviousMsi .\ETL-SQL-v0.22.0-x64-Setup.msi -CurrentMsi .\ETL-SQL-v0.23.0.msi
@@ -442,13 +442,18 @@ try {
         }
 
         # Rollback uninstalls the candidate and installs the previous release (v0.22.0), whose CLI does
-        # not yet support `admin restore --in-place`. Stage the candidate's self-contained single-file
+        # not yet support `admin restore --in-place`. Stage the candidate's self-contained
         # CLI under private scratch before uninstalling it so rollback restores with the candidate's
         # `admin restore` instead of copying files by hand.
         $candidateCliDir = Join-Path $privateBackupRoot 'candidate-cli'
         New-Item -ItemType Directory -Force -Path $candidateCliDir | Out-Null
         $candidateCli = Join-Path $candidateCliDir 'ETL-SQL.exe'
-        Copy-Item -LiteralPath (Join-Path $installDir 'ETL-SQL.exe') -Destination $candidateCli -Force
+        # Keep the runtime with the CLI across uninstall. Never copy operator configuration or state.
+        foreach ($file in Get-ChildItem -LiteralPath $installDir -File -Force) {
+            if ($file.Name -match '^(ETL-SQL\.exe|ETL-SQL\.(deps|runtimeconfig)\.json|.+\.dll)$') {
+                Copy-Item -LiteralPath $file.FullName -Destination $candidateCliDir -ErrorAction Stop
+            }
+        }
 
         # 3. Roll back: the MSI refuses a downgrade, so uninstall the candidate (its data is kept),
         #    install the previous release, and restore the pre-upgrade backup via `admin restore`.

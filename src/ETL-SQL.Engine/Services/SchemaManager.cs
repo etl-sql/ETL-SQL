@@ -6,6 +6,8 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Services;
@@ -21,12 +23,47 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
 
     // Index name -> the in-memory table it is on. An in-memory table keeps its indexes by column,
     // not by name, so without this DROP INDEX and REINDEX could not tell a real index from a typo.
-    private readonly Dictionary<string, string> _memoryIndexes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, MemoryIndex> _memoryIndexes = new(StringComparer.OrdinalIgnoreCase);
+
+    // The indexes that ALTER TABLE changed in the open transaction, the last one on top.
+    private readonly Stack<(string Name, MemoryIndex Index)> _indexesBeforeAlter = new();
+
+    private sealed record MemoryIndex(string Table, List<string> Columns, bool IsUnique);
 
     private void ForgetIndexesOf(string table)
     {
-        foreach (var index in _memoryIndexes.Where(e => e.Value.Equals(table, StringComparison.OrdinalIgnoreCase)).Select(e => e.Key).ToList())
+        foreach (var index in _memoryIndexes.Where(e => e.Value.Table.Equals(table, StringComparison.OrdinalIgnoreCase)).Select(e => e.Key).ToList())
             _memoryIndexes.Remove(index);
+    }
+
+    /// <summary>The indexes to save with a temp table.</summary>
+    internal List<SavedIndex> IndexesOf(string table, InMemoryDataSource source) =>
+        _memoryIndexes.Where(e => e.Value.Table.Equals(table, StringComparison.OrdinalIgnoreCase) && e.Value.Columns.All(source.Schema.ContainsKey))
+            .Select(e => new SavedIndex(e.Key, e.Value.Columns, e.Value.IsUnique)).ToList();
+
+    internal async Task RestoreIndexesAsync(string table, InMemoryDataSource source, IEnumerable<SavedIndex> indexes)
+    {
+        foreach (var index in indexes) await CreateMemoryIndexAsync(source, index.Name, new MemoryIndex(table, index.Columns, index.IsUnique));
+    }
+
+    /// <summary>ALTER TABLE renamed a column, or dropped it when <paramref name="newName"/> is null.</summary>
+    internal void ChangeIndexedColumn(string table, string column, string? newName)
+    {
+        bool Is(string name) => name.Equals(column, StringComparison.OrdinalIgnoreCase);
+        foreach (var (name, index) in _memoryIndexes.Where(e => e.Value.Table.Equals(table, StringComparison.OrdinalIgnoreCase) && e.Value.Columns.Exists(Is)).ToList())
+        {
+            if (_evaluator.TranCount > 0) _indexesBeforeAlter.Push((name, index));
+            if (newName == null) _memoryIndexes.Remove(name);
+            else _memoryIndexes[name] = index with { Columns = index.Columns.ConvertAll(c => Is(c) ? newName : c) };
+        }
+    }
+
+    internal void ForgetIndexChanges() => _indexesBeforeAlter.Clear();
+
+    /// <summary>A rollback brings the table from before ALTER TABLE back, with its indexes.</summary>
+    internal void UndoIndexChanges()
+    {
+        while (_indexesBeforeAlter.TryPop(out var before)) _memoryIndexes[before.Name] = before.Index;
     }
 
     /// <summary>
@@ -51,6 +88,14 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
     {
         string connName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;
         bool isTemp = stmt.TargetTable.TableName.StartsWith("#") && stmt.TargetTable.ConnectionName == null;
+        // A table of this session: a temp table, a table variable, or a table with a plain name and no connection.
+        var hasSource = connections.TryGetValue(connName, out var existing);
+        var isSessionTable = stmt.TargetTable.ConnectionName == null && existing is (InMemoryDataSource or AppendOnlyColumnDataSource);
+        // COMPAT_BREAK: 0.24.0 — CREATE TABLE on a file connection did nothing (#398).
+        if (hasSource && !isTemp && !isSessionTable && existing is not IDatabaseSource or IFileBackedDataSource)
+            throw new ExecutionException(
+                $"CREATE TABLE cannot create a table on the connection {connName}, because it is not a database. Write rows to it with SELECT ... INTO or INSERT INTO, or create a temp table such as #{stmt.TargetTable.TableName}.",
+                null, stmt.Line, stmt.Column);
 
         if (_evaluator.IsWhatIf)
         {
@@ -62,11 +107,21 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
         // replaced by the overwrite below, so they need no explicit drop.)
         if (stmt.OrReplace && !isTemp && connections.TryGetValue(connName, out var toReplace) && toReplace is IDatabaseSource replaceSql)
         {
-            await foreach (var _ in replaceSql.ExecuteRawSql($"DROP TABLE IF EXISTS {_evaluator.GetSqlTableName(stmt.TargetTable, replaceSql.Dialect)};", null, _evaluator.CancellationToken)) { }
+            await foreach (var _ in MutationGuard.Statement(replaceSql, () => replaceSql.ExecuteRawSql($"DROP TABLE IF EXISTS {_evaluator.GetSqlTableName(stmt.TargetTable, replaceSql.Dialect)};", null, _evaluator.CancellationToken))) { }
         }
 
-        if (isTemp || !connections.ContainsKey(connName))
+        if (isTemp || isSessionTable || !connections.ContainsKey(connName))
         {
+            // COMPAT_BREAK: 0.24.0 — IF NOT EXISTS replaced an existing table with an empty one (#380).
+            if (stmt.IfNotExists && connections.ContainsKey(connName)) return;
+            // COMPAT_BREAK: 0.24.0 — a second CREATE TABLE replaced the table, and its rows were lost (#389).
+            if (!stmt.OrReplace && connections.ContainsKey(connName))
+                throw new ExecutionException(
+                    $"The table {connName} exists. Use DROP TABLE first, or CREATE OR REPLACE TABLE to replace it and its rows. CREATE TABLE IF NOT EXISTS keeps it.",
+                    null, stmt.Line, stmt.Column);
+            foreach (var column in stmt.Columns) ETL_SQL.Core.Data.TypeConverter.RequireKnown(column.DataType);
+            if (stmt.Columns.Find(column => column.IsIdentity) is { } identity) RequireNumberType(identity);
+
             if (isTemp && !connections.ContainsKey(connName))
                 LiveObjectLimits.EnsureTempTableCapacity(_evaluator);
 
@@ -77,7 +132,10 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
                     segmentRowCapacity: _evaluator.BatchSize,
                     memoryArbiter: ((IExecutionContext)_evaluator).MemoryArbiter,
                     tableConstraints: stmt.TableConstraints,
-                    segmentByteCapacity: ((IExecutionContext)_evaluator).EffectiveBatchTargetBytes);
+                    segmentByteCapacity: ((IExecutionContext)_evaluator).EffectiveBatchTargetBytes)
+                {
+                    ExecutionContext = _evaluator
+                };
                 return;
             }
             var mem = new InMemoryDataSource();
@@ -90,10 +148,22 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
         {
             if (connections.TryGetValue(connName, out var conn) && conn is IDatabaseSource sqlConn)
             {
-                var cols = stmt.Columns.Select(c => $"{c.ColumnName} {c.DataType}{(c.IsIdentity ? " IDENTITY" : "")}{(c.DefaultExpression != null ? $" DEFAULT {c.DefaultExpression.ToSql()}" : "")}");
-                await foreach (var _ in sqlConn.ExecuteRawSql($"CREATE TABLE {_evaluator.GetSqlTableName(stmt.TargetTable, sqlConn.Dialect)} (\n  {string.Join(",\n  ", cols)}\n);", null, _evaluator.CancellationToken)) { }
+                var sql = DatabaseTableDefinition.Compile(stmt, sqlConn.Dialect, _evaluator);
+                await foreach (var _ in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql(sql, null, _evaluator.CancellationToken))) { }
             }
         }
+    }
+
+    private static void RequireNumberType(ColumnDefinition identity)
+    {
+        var type = ETL_SQL.Core.Data.TypeCatalog.Find(identity.DataType)?.ValueType;
+        var isWhole = type == typeof(int) || type == typeof(long) || type == typeof(short) || type == typeof(byte)
+            || type == typeof(decimal) && !identity.DataType.Equals("MONEY", StringComparison.OrdinalIgnoreCase)
+                && (!identity.DataType.Contains(',') || identity.DataType.Replace(" ", "").EndsWith(",0)", StringComparison.Ordinal));
+        if (!isWhole)
+            throw new ExecutionException(
+                $"IDENTITY column '{identity.ColumnName}' needs a whole-number type, such as INT or BIGINT, not {identity.DataType}.",
+                null, identity.Line, identity.Column);
     }
 
     private static bool IsColumnarEligible(CreateTableStatement statement)
@@ -143,7 +213,7 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
             if (conn is IDatabaseSource sqlConn)
             {
                 var ifExists = stmt.IfExists ? "IF EXISTS " : "";
-                await foreach (var _ in sqlConn.ExecuteRawSql($"DROP TABLE {ifExists}{_evaluator.GetSqlTableName(stmt.TargetTable, sqlConn.Dialect)};", null, _evaluator.CancellationToken)) { }
+                await foreach (var _ in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql($"DROP TABLE {ifExists}{_evaluator.GetSqlTableName(stmt.TargetTable, sqlConn.Dialect)};", null, _evaluator.CancellationToken))) { }
             }
             else
             {
@@ -218,9 +288,9 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
             }
             if (connections.TryGetValue(connName, out var connection) && connection is InMemoryDataSource or AppendOnlyColumnDataSource)
             {
-                if (_memoryIndexes.TryGetValue(stmt.IndexName, out var owner) && owner.Equals(connName, StringComparison.OrdinalIgnoreCase))
+                if (_memoryIndexes.TryGetValue(stmt.IndexName, out var index) && index.Table.Equals(connName, StringComparison.OrdinalIgnoreCase))
                 {
-                    _memoryIndexes.Remove(stmt.IndexName);
+                    await DropMemoryIndexAsync(stmt.IndexName, index, connections);
                     _logger.WriteLine($"Index {stmt.IndexName} dropped from {connName}", ConsoleColor.Yellow);
                 }
                 else if (!stmt.IfExists)
@@ -231,19 +301,20 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
             else if (connection is IDatabaseSource sqlConn)
             {
                 var ifExists = stmt.IfExists ? "IF EXISTS " : "";
-                await foreach (var _ in sqlConn.ExecuteRawSql($"DROP INDEX {ifExists}{stmt.IndexName} ON {_evaluator.GetSqlTableName(stmt.Table, sqlConn.Dialect)};", null, _evaluator.CancellationToken)) { }
+                await foreach (var _ in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql($"DROP INDEX {ifExists}{stmt.IndexName} ON {_evaluator.GetSqlTableName(stmt.Table, sqlConn.Dialect)};", null, _evaluator.CancellationToken))) { }
             }
         }
         else
         {
-            if (_memoryIndexes.TryGetValue(stmt.IndexName, out var owner))
+            if (_memoryIndexes.TryGetValue(stmt.IndexName, out var index))
             {
+                var owner = index.Table;
                 if (_evaluator.IsWhatIf)
                 {
                     _logger.WriteLine($"WHAT IF: Would drop index {stmt.IndexName} from {owner}", ConsoleColor.Yellow);
                     return;
                 }
-                _memoryIndexes.Remove(stmt.IndexName);
+                await DropMemoryIndexAsync(stmt.IndexName, index, connections);
                 _logger.WriteLine($"Index {stmt.IndexName} dropped from {owner}", ConsoleColor.Yellow);
                 return;
             }
@@ -262,7 +333,7 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
                         continue;
                     }
                     var ifExists = stmt.IfExists ? "IF EXISTS " : "";
-                    await foreach (var _ in sqlConn.ExecuteRawSql($"DROP INDEX {ifExists}{stmt.IndexName};", null, _evaluator.CancellationToken)) { }
+                    await foreach (var _ in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql($"DROP INDEX {ifExists}{stmt.IndexName};", null, _evaluator.CancellationToken))) { }
                     executedAny = true;
                 }
             }
@@ -271,6 +342,29 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
             {
                 throw new ExecutionException($"Unknown index '{stmt.IndexName}' at Line {stmt.Line}. No in-memory table has an index of that name, and no database connection is open to ask.");
             }
+        }
+    }
+
+    // COMPAT_BREAK: 0.24 — a unique index of two columns made each of them unique (#430).
+    private async Task CreateMemoryIndexAsync(InMemoryDataSource table, string name, MemoryIndex index)
+    {
+        if (index.IsUnique) await table.CreateIndexAsync(index.Columns, true, _evaluator.CancellationToken);
+        else foreach (var column in index.Columns) await table.CreateIndexAsync([column], false, _evaluator.CancellationToken);
+        _memoryIndexes[name] = index;
+    }
+
+    /// <summary>Removes the index from the table too, so that a unique index stops refusing rows (#430).</summary>
+    private async Task DropMemoryIndexAsync(string name, MemoryIndex index, IDictionary<string, IDataSource> connections)
+    {
+        _memoryIndexes.Remove(name);
+        if (!connections.TryGetValue(index.Table, out var source) || source is not InMemoryDataSource table) return;
+
+        if (index.IsUnique) table.DropIndex(index.Columns);
+        else foreach (var column in index.Columns) table.DropIndex([column]);
+        foreach (var other in _memoryIndexes.Values.Where(other => other.Table.Equals(index.Table, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (other.IsUnique) await table.CreateIndexAsync(other.Columns, true, _evaluator.CancellationToken);
+            else foreach (var column in other.Columns) await table.CreateIndexAsync([column], false, _evaluator.CancellationToken);
         }
     }
 
@@ -288,16 +382,14 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
 
         if (connection is InMemoryDataSource mem)
         {
-            foreach (var col in stmt.Columns) mem.CreateIndex(col, stmt.IsUnique);
-            _memoryIndexes[stmt.IndexName] = connName;
+            await CreateMemoryIndexAsync(mem, stmt.IndexName, new MemoryIndex(connName, stmt.Columns, stmt.IsUnique));
             _logger.WriteLine($"Index {stmt.IndexName} created on {connName} ({string.Join(", ", stmt.Columns)})", ConsoleColor.Green);
         }
         else if (connection is AppendOnlyColumnDataSource)
         {
             var mutable = (InMemoryDataSource)await TempTableStorageRouter.EnsureMutableAsync(
                 _evaluator, connName, connection, "CREATE INDEX");
-            foreach (var col in stmt.Columns) mutable.CreateIndex(col, stmt.IsUnique);
-            _memoryIndexes[stmt.IndexName] = connName;
+            await CreateMemoryIndexAsync(mutable, stmt.IndexName, new MemoryIndex(connName, stmt.Columns, stmt.IsUnique));
             _logger.WriteLine($"Index {stmt.IndexName} created on {connName} ({string.Join(", ", stmt.Columns)})", ConsoleColor.Green);
         }
         else

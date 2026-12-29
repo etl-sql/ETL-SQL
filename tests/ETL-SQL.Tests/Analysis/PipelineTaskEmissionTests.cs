@@ -233,14 +233,14 @@ public class PipelineTaskEmissionTests
     /// The one finding a kind is allowed to introduce, because it is true of every statement of that
     /// kind and no emitted form can avoid it.
     ///
-    /// <para>The engine materialises a MERGE's whole match set, and FullyMaterializingDml says so on
+    /// <para>The engine materialises a MERGE's whole match set, and the linter says so (FULL_REWRITE) on
     /// every MERGE, however it is written. The upsert reads from a staged <c>#temp</c>, which is the
     /// mitigation the warning recommends; the task editor repeats the caveat so the author meets it
     /// before a large run. Any other finding on an upsert still fails.</para>
     /// </summary>
     private static readonly Dictionary<PipelineTaskKind, string> ExpectedFindings = new()
     {
-        [PipelineTaskKind.Upsert] = "FullyMaterializingDml",
+        [PipelineTaskKind.Upsert] = "FULL_REWRITE",
     };
 
     private static Script Parse(string script) =>

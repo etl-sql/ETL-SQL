@@ -4,26 +4,17 @@ using ETL_SQL.Core;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
-/// Handles the SET SHOW_SECRETS ON/OFF statement (alias: SET SHOW_PASSWORD), toggling secret visibility in output.
+/// Handles <c>SET SHOW_SECRETS OFF</c> (alias <c>SET SHOW_PASSWORD OFF</c>), a deprecated no-op.
+/// The parser rejects <c>ON</c>; nothing here changes how protected values are displayed.
 /// </summary>
+// COMPAT_BREAK: 0.24 — the statement no longer toggles anything; masking is always on.
 public class SetShowPasswordStatementHandler : IStatementHandler
 {
     public Type SupportedStatementType => typeof(SetShowPasswordStatement);
 
     public Task Execute(Statement statement, IExecutionContext context)
     {
-        var stmt = (SetShowPasswordStatement)statement;
-        context.ShowPassword = stmt.Enabled;
-
-        if (stmt.Enabled)
-        {
-            context.Log("Warning: SHOW_SECRETS is ON. Sensitive values may appear in results, logs, diagnostics, and exported output.", ConsoleColor.Yellow);
-        }
-        else if (context.IsVerbose)
-        {
-            context.Log("SHOW_SECRETS set to OFF");
-        }
-
+        context.Log(SetShowPasswordStatement.DeprecatedOffMessage, ConsoleColor.Yellow);
         return Task.CompletedTask;
     }
 }

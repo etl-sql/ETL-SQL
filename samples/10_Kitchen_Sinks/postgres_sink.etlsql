@@ -16,7 +16,7 @@ EXECUTE db BEGIN
 END;
 
 SELECT 1 AS id, 'Hello' AS val INTO #push;
-INSERT INTO db.kitchen_sink SELECT * FROM #push;
+INSERT INTO db.kitchen_sink (id, val) SELECT id, val FROM #push;
 
 PRINT 'Querying Postgres...';
 SELECT * FROM db.kitchen_sink;

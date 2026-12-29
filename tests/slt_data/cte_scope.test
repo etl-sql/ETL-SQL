@@ -12,7 +12,7 @@ WITH c AS (SELECT 99 AS x) SELECT x FROM c;
 99
 
 # A later statement cannot read the CTE by name.
-statement error
+statement error Unknown source: c
 SELECT x FROM c;
 
 # A CTE named like a #temp table shadows it only for its statement.
@@ -33,7 +33,7 @@ SELECT id, v FROM #t;
 statement ok
 WITH d AS (SELECT 1 AS id) DELETE FROM #t WHERE id IN (SELECT id FROM d);
 
-statement error
+statement error Unknown source: d
 SELECT id FROM d;
 
 query II
@@ -48,14 +48,14 @@ WITH RECURSIVE n AS (SELECT 1 AS k UNION ALL SELECT k + 1 FROM n WHERE k < 3) SE
 ----
 3
 
-statement error
+statement error Unknown source: n
 SELECT k FROM n;
 
 # A failing statement still removes its CTE.
-statement error
+statement error Unknown column 'nope'
 WITH f AS (SELECT 1 AS x) SELECT nope FROM f;
 
-statement error
+statement error Unknown source: f
 SELECT x FROM f;
 
 # The same CTE name can be used again by the next statement.

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Portal.Data;
@@ -37,6 +36,15 @@ namespace ETL_SQL.Portal.Services
         {
             var existing = await _tenantScope.Query(_db)
                 .FirstOrDefaultAsync(d => d.Name == metadata.Name);
+            // This context may have loaded the row long ago; only its current state counts here.
+            if (existing != null)
+                await _db.Entry(existing).ReloadAsync();
+            if (existing != null && _db.Entry(existing).State == EntityState.Detached)
+                existing = null;
+
+            EnsureUnchanged(metadata, existing);
+            var isNew = existing == null;
+            var previousPath = existing?.ParquetFilePath ?? "";
 
             if (existing == null)
             {
@@ -52,6 +60,7 @@ namespace ETL_SQL.Portal.Services
             else
             {
                 _log.LogInformation("Updating dataset: {FolderPath}/{Name}", metadata.FolderPath, metadata.Name);
+                existing.Version = checked(existing.Version + 1);
             }
 
             existing.ParquetFilePath = ResolveDatasetPathOrThrow(metadata.ParquetFilePath);
@@ -89,9 +98,56 @@ namespace ETL_SQL.Portal.Services
             existing.FolderPath = metadata.FolderPath;   // mutable display metadata — a moved dataset updates its folder
             existing.UpdatedAt = DateTime.UtcNow;
 
-            await _db.SaveChangesAsync();
+            if (!isNew)
+            {
+                // A key rotation changes these without a new version, so they are always written
+                // together, including a value that looks unchanged from here.
+                var entry = _db.Entry(existing);
+                entry.Property(d => d.ParquetFilePath).IsModified = true;
+                entry.Property(d => d.AtRestKeyVersion).IsModified = true;
+                entry.Property(d => d.EncryptionMode).IsModified = true;
+            }
+
+            await SaveRegistrationAsync(existing, isNew);
+            metadata.Id = existing.Id;
+            metadata.Version = existing.Version;
+
+            if (ResolveDatasetPathOrNull(previousPath) is { Length: > 0 } replaced
+                && !replaced.Equals(existing.ParquetFilePath, StringComparison.OrdinalIgnoreCase))
+                DatasetFileVersions.Supersede(replaced, _log);
+
             await EnsureAuthorGrantsAsync(existing);
             return existing.Id;
+        }
+
+        /// <summary>Refuses a write that began before the dataset's current state was stored.</summary>
+        private static void EnsureUnchanged(DatasetMetadata metadata, Dataset? current)
+        {
+            var replacedSinceRead = metadata.Id != 0 && current?.Id != metadata.Id;
+            var changedSinceRead = metadata.Version is long version && current?.Version != version;
+            // Allocating a row for a new dataset must not blank one that already holds data.
+            var alreadyHoldsData = metadata.Id == 0
+                && string.IsNullOrWhiteSpace(metadata.ParquetFilePath)
+                && !string.IsNullOrWhiteSpace(current?.ParquetFilePath);
+            if (replacedSinceRead || changedSinceRead || alreadyHoldsData)
+                throw new DatasetChangedException(metadata.Name);
+        }
+
+        private async Task SaveRegistrationAsync(Dataset dataset, bool isNew)
+        {
+            try
+            {
+                await _db.SaveChangesAsync();
+            }
+            catch (Exception ex)
+            {
+                // Left tracked, the failed change would be sent again by the next save on this context.
+                _db.Entry(dataset).State = EntityState.Detached;
+                if (ex is DbUpdateConcurrencyException
+                    || (isNew && ex is DbUpdateException && await Exists(dataset.Name)))
+                    throw new DatasetChangedException(dataset.Name, ex);
+                throw;
+            }
         }
 
         /// <summary>
@@ -148,7 +204,9 @@ namespace ETL_SQL.Portal.Services
 
         public async Task<DatasetMetadata?> Lookup(string name, string callerPermissions = "")
         {
+            // Not tracked: the path and key version must be the stored ones, not an earlier copy.
             var d = await _tenantScope.Query(_db)
+                .AsNoTracking()
                 .Include(x => x.OwningReport)
                 .Include(x => x.Acls)
                 .Include(x => x.UserAcls)
@@ -196,20 +254,21 @@ namespace ETL_SQL.Portal.Services
 
         public async Task SetStale(string name)
         {
-            var d = await _tenantScope.Query(_db)
-                .FirstOrDefaultAsync(x => x.Name == name);
-            if (d != null)
-            {
-                d.LastRefresh = null;
-                await _db.SaveChangesAsync();
-                _log.LogInformation("Dataset marked as stale: {Name}", name);
-            }
+            // One column, so a refresh that finishes at the same moment cannot be undone or refused.
+            var marked = await _tenantScope.Query(_db)
+                .Where(x => x.Name == name)
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.LastRefresh, (DateTime?)null));
+            if (marked == 0) return;
+
+            await ReloadTrackedAsync(_db, x => x.Name == name && x.TenantId == _tenantScope.TenantId);
+            _log.LogInformation("Dataset marked as stale: {Name}", name);
         }
 
         public async Task<IEnumerable<DatasetMetadata>> ListAll(string callerPermissions)
         {
             var caller = CallerContext.Parse(callerPermissions);
             var list = await _tenantScope.Query(_db)
+                .AsNoTracking()
                 .Include(d => d.OwningReport)
                 .Include(d => d.Acls)
                 .Include(d => d.UserAcls)
@@ -230,9 +289,17 @@ namespace ETL_SQL.Portal.Services
                 .FirstOrDefaultAsync(x => x.Name == name);
             if (d != null)
             {
-                var managedPath = ResolveDatasetPathOrNull(d.ParquetFilePath);
+                // A caller that prepared a version check keeps it; otherwise use the current row.
+                if (_db.Entry(d).State == EntityState.Unchanged)
+                    await _db.Entry(d).ReloadAsync();
+                if (_db.Entry(d).State == EntityState.Detached)
+                    return;
+
+                var managedPath = ResolveDatasetPathOrNull(await _tenantScope.Query(_db)
+                    .Where(x => x.Id == d.Id).Select(x => x.ParquetFilePath).FirstOrDefaultAsync() ?? "");
                 _db.Datasets.Remove(d);
                 await _db.SaveChangesAsync();
+                await DatasetFileVersions.DeleteAllAsync(_db, _tenantScope.DatasetStorageRoot(_config), d.Id, _log);
 
                 if (!string.IsNullOrWhiteSpace(managedPath))
                 {
@@ -253,6 +320,28 @@ namespace ETL_SQL.Portal.Services
 
                 _log.LogInformation("Dataset deleted: {Name}", name);
             }
+        }
+
+        public async Task DeleteUnfinishedAsync(int datasetId, string name)
+        {
+            var removed = await _tenantScope.Query(_db)
+                .Where(x => x.Id == datasetId && x.Name == name && x.ParquetFilePath == "")
+                .ExecuteDeleteAsync();
+            if (removed == 0) return;
+
+            foreach (var entry in _db.ChangeTracker.Entries<Dataset>().Where(e => e.Entity.Id == datasetId).ToList())
+                entry.State = EntityState.Detached;
+            await DatasetFileVersions.DeleteAllAsync(_db, _tenantScope.DatasetStorageRoot(_config), datasetId, _log);
+            _log.LogInformation("Unfinished dataset removed: {Name}", name);
+        }
+
+        /// <summary>Brings tracked copies up to date after a statement that bypassed the change tracker.</summary>
+        internal static async Task ReloadTrackedAsync(
+            PortalDbContext db, Func<Dataset, bool> matches, CancellationToken ct = default)
+        {
+            foreach (var entry in db.ChangeTracker.Entries<Dataset>().ToList())
+                if (entry.State == EntityState.Unchanged && matches(entry.Entity))
+                    await entry.ReloadAsync(ct);
         }
 
         public async Task RegisterRefreshJobAsync(
@@ -368,13 +457,17 @@ namespace ETL_SQL.Portal.Services
 
         public string BuildDatasetFilePath(int datasetId, string name)
         {
-            var safeName = Regex.Replace(
-                name.TrimStart('&', '#'), @"[^\w\-]", "_", RegexOptions.None).ToLowerInvariant();
-
             // Suffix with the stable Id so moving/renaming a dataset never rewrites its file.
             var rootPath = _tenantScope.DatasetStorageRoot(_config);
             Directory.CreateDirectory(rootPath);
-            return Path.Combine(rootPath, $"{safeName}_{datasetId}.parquet");
+            return Path.Combine(rootPath, $"{DatasetFileVersions.SafeName(name)}_{datasetId}.parquet");
+        }
+
+        public string NewDatasetFilePath(int datasetId, string name)
+        {
+            var rootPath = _tenantScope.DatasetStorageRoot(_config);
+            Directory.CreateDirectory(rootPath);
+            return DatasetFileVersions.NewPath(rootPath, name, datasetId);
         }
 
         private string ResolveDatasetPathOrThrow(string path)
@@ -488,7 +581,8 @@ namespace ETL_SQL.Portal.Services
                 RowCount = d.RowCount,
                 ColumnSchema = d.ColumnSchema,
                 CreatedAt = d.CreatedAt,
-                UpdatedAt = d.UpdatedAt
+                UpdatedAt = d.UpdatedAt,
+                Version = d.Version
             };
         }
 

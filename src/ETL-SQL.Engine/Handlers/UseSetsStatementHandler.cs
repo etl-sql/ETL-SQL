@@ -37,7 +37,7 @@ public class UseSetsStatementHandler : IStatementHandler
             if (!context.VarContext.ContainsVariable(varName))
                 context.VarContext.DeclareVariable(varName, value);
             else
-                context.VarContext.SetVariable(varName, value);
+                context.VarContext.SetVariable(varName, SetVariableStatementHandler.ToDeclaredType(context, varName, value));
         }
 
         context.Log($"Applied set !{stmt.Name} — {set.Assignments.Count} variable(s) set.");

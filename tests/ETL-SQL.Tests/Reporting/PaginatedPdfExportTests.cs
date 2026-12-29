@@ -170,6 +170,134 @@ public sealed class PaginatedPdfExportTests
         Assert.Equal(2, withBreak);
     }
 
+    /// <summary>
+    /// A break after a visual starts a new page for what follows it. After the last visual nothing
+    /// follows, so it must not add a page: Studio's "break after details" sets it on the detail
+    /// table, which usually ends the report, and the PDF ended on a page holding only the header and
+    /// footer bands. Found by the ST61 print-layout journey.
+    /// </summary>
+    [Fact]
+    public async Task ABreakAfterTheLastVisual_AddsNoBlankPage()
+    {
+        static VisualManifest BreakingAfter(VisualManifest visual)
+        {
+            visual.PrintLayout = new PrintLayoutOverrideManifest { PageBreakAfter = true };
+            return visual;
+        }
+
+        var exporter = new ReportPdfExporter();
+        var betweenTables = PageCount(await exporter.ExportAsync(
+            PaginatedManifest([BreakingAfter(DetailTable("first", 3)), DetailTable("second", 3)]), PdfExportOptions.Static));
+        var afterTheLast = PageCount(await exporter.ExportAsync(
+            PaginatedManifest([DetailTable("first", 3), BreakingAfter(DetailTable("second", 3))]), PdfExportOptions.Static));
+
+        Assert.Equal(2, betweenTables);
+        Assert.Equal(1, afterTheLast);
+    }
+
+    /// <summary>
+    /// A group-summary MATRIX prints its groups and totals as text. Static export drew it through the
+    /// chart path as a picture of its raw source rows, so the PDF held neither text nor the totals the
+    /// browser shows (ST65, split from ST62).
+    /// </summary>
+    [Fact]
+    public async Task AGroupSummaryMatrix_PrintsItsGroupTotalsAsText()
+    {
+        var matrix = new VisualManifest
+        {
+            Name = "group_summary",
+            VisualType = "MATRIX",
+            Columns = ["ProductName", "Category", "Price"],
+            Rows =
+            [
+                ["Widget Alpha", "Hardware", "12.5"],
+                ["Widget Beta", "Hardware", "27.5"],
+                ["Gadget Delta", "Electronics", "45.25"],
+            ],
+            Options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["mapping:row"] = "Category",
+                ["mapping:value"] = "Price",
+                ["GRAND_TOTAL"] = "ON",
+            },
+        };
+        matrix.ChartConfig = ETL_SQL.Reporting.Builders.MatrixPivotBuilder.Build(matrix);
+
+        var pdf = await new ReportPdfExporter().ExportAsync(PaginatedManifest([matrix]), PdfExportOptions.Static);
+
+        using var stream = new MemoryStream(pdf);
+        using var document = PdfReader.Open(stream, PdfDocumentOpenMode.Import);
+        var text = string.Join(' ', Enumerable.Range(0, document.PageCount).Select(index => PageText(document.Pages[index])));
+        var words = Regex.Replace(text, @"\s+", " ");
+        Assert.Contains("Category Price", words, StringComparison.Ordinal);
+        Assert.Contains("Hardware 40", words, StringComparison.Ordinal);
+        Assert.Contains("Electronics 45.25", words, StringComparison.Ordinal);
+        Assert.Contains("85.25", words, StringComparison.Ordinal);
+        Assert.DoesNotContain("Widget", words, StringComparison.Ordinal);
+    }
+
+    /// <summary>MX01: a seven-digit MATRIX total prints every digit, not 1.23457E+06.</summary>
+    [Fact]
+    public async Task AMatrixTotal_PrintsEveryDigit()
+    {
+        var matrix = new VisualManifest
+        {
+            Name = "big_matrix",
+            VisualType = "MATRIX",
+            Columns = ["Region", "Amount"],
+            Rows = [["North", "1234567.25"], ["North", "0.25"]],
+            Options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["mapping:row"] = "Region",
+                ["mapping:value"] = "Amount",
+                ["GRAND_TOTAL"] = "ON",
+            },
+        };
+        matrix.ChartConfig = ETL_SQL.Reporting.Builders.MatrixPivotBuilder.Build(matrix);
+
+        var pdf = await new ReportPdfExporter().ExportAsync(PaginatedManifest([matrix]), PdfExportOptions.Static);
+
+        using var stream = new MemoryStream(pdf);
+        using var document = PdfReader.Open(stream, PdfDocumentOpenMode.Import);
+        var text = string.Join(' ', Enumerable.Range(0, document.PageCount).Select(index => PageText(document.Pages[index])));
+        var digits = Regex.Replace(text, @"[\s,]", "");
+        Assert.Contains("1234567.5", digits, StringComparison.Ordinal);
+        Assert.DoesNotContain("E+", text, StringComparison.Ordinal);
+    }
+
+    /// <summary>MX02: row totals and subtotals print in the static PDF, as the browser shows them.</summary>
+    [Fact]
+    public async Task AMatrixWithRowTotalsAndSubtotals_PrintsThem()
+    {
+        var matrix = new VisualManifest
+        {
+            Name = "sales",
+            VisualType = "MATRIX",
+            Columns = ["Region", "City", "Quarter", "Amount"],
+            Rows = [["North", "Oslo", "Q1", "10"], ["North", "Oslo", "Q2", "5"], ["North", "Bergen", "Q1", "20"]],
+            Options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["mapping:row"] = "Region",
+                ["mapping:row2"] = "City",
+                ["mapping:col"] = "Quarter",
+                ["mapping:value"] = "Amount",
+                ["ROW_TOTAL"] = "ON",
+                ["SUBTOTALS"] = "ON",
+            },
+        };
+        matrix.ChartConfig = ETL_SQL.Reporting.Builders.MatrixPivotBuilder.Build(matrix);
+
+        var pdf = await new ReportPdfExporter().ExportAsync(PaginatedManifest([matrix]), PdfExportOptions.Static);
+
+        using var stream = new MemoryStream(pdf);
+        using var document = PdfReader.Open(stream, PdfDocumentOpenMode.Import);
+        var text = string.Join(' ', Enumerable.Range(0, document.PageCount).Select(index => PageText(document.Pages[index])));
+        var words = Regex.Replace(text, @"\s+", " ");
+        Assert.Contains("Q1 Q2 Total", words, StringComparison.Ordinal);
+        Assert.Contains("Oslo 10 5 15", words, StringComparison.Ordinal);
+        Assert.Contains("North Total 30 5 35", words, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AVisualExcludedFromPrint_DoesNotReachTheExport()
     {

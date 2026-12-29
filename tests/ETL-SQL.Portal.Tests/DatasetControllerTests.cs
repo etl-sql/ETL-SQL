@@ -1259,7 +1259,8 @@ public class DatasetControllerTests : IClassFixture<PortalWebFactory>
             new Dictionary<string, string>
             {
                 ["ENCRYPT"] = "PASSWORD",
-                ["PASSWORD"] = HostedPortalFactory.DefaultAtRestKey
+                ["PASSWORD"] = HostedPortalFactory.DefaultAtRestKey,
+                [ETL_SQL.Core.Common.EncryptionOptions.DatasetFileOption] = "ON"
             });
         var batch = new ETL_SQL.Data.DataTable();
         batch.ColumnNames.AddRange(new[] { "ID", "Name" });

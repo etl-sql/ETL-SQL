@@ -5,6 +5,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Parser;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -17,6 +18,9 @@ namespace ETL_SQL.Engine.Handlers;
 /// </summary>
 public class RefreshDatasetStatementHandler(ILogger logger) : IStatementHandler
 {
+    /// <summary>What a register entry names: the statement, never a path.</summary>
+    private const string OperationName = "REFRESH DATASET";
+
     private readonly ILogger _logger = logger;
     public Type SupportedStatementType => typeof(RefreshDatasetStatement);
 
@@ -52,11 +56,17 @@ public class RefreshDatasetStatementHandler(ILogger logger) : IStatementHandler
                 "The dataset may have been created by an older version of the engine.",
                 null, stmt.Line, stmt.Column);
 
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would refresh dataset '{stmt.DatasetName}'.", ConsoleColor.Yellow);
+            return;
+        }
+
         _logger.Debug("REFRESH DATASET '{Name}': re-materialising from source query...", stmt.DatasetName);
 
         // ── 1. Parse and re-execute the stored source SQL ─────────────────
         var tokens = new Lexer(existing.SourceQuery).Tokenize();
-        var parser = new Parser(tokens);
+        var parser = new Parser(tokens, existing.SourceQuery);
         var sourceStmt = new StatementParser(parser).ParseStatement();
 
         Statement selectInto;
@@ -74,8 +84,8 @@ public class RefreshDatasetStatementHandler(ILogger logger) : IStatementHandler
         var rowCount = context.Telemetry.LastStatementRowsProcessed;
 
         // ── 2. Re-write Parquet with machine-bound encryption ─────────────
-        var parquetPath = registry.BuildDatasetFilePath(existing.Id, stmt.DatasetName);
-        using var fileTransaction = DatasetFileTransaction.Create(parquetPath);
+        var parquetPath = registry.NewDatasetFilePath(existing.Id, stmt.DatasetName);
+        using var fileTransaction = DatasetFileTransaction.Create(parquetPath, OperationName);
         var connAlias = $"__ds_write_{Guid.NewGuid():N}__";
 
         var encOptions = new Dictionary<string, Expression>
@@ -88,7 +98,8 @@ public class RefreshDatasetStatementHandler(ILogger logger) : IStatementHandler
         var connStmt = new CreateConnectionStatement(
             connAlias, "PARQUET",
             new LiteralExpression(fileTransaction.StagingPath, TokenType.STRING_LITERAL),
-            encOptions);
+            encOptions)
+        { IsDatasetFile = true };
 
         var insertStmt = new InsertStatement(
             new TableReference("FILE", null, null, connAlias),
@@ -108,7 +119,15 @@ public class RefreshDatasetStatementHandler(ILogger logger) : IStatementHandler
         existing.AtRestKeyVersion = datasetKey.Version;
         existing.LastRefresh = DateTime.UtcNow;
         existing.RowCount = rowCount;
-        await registry.RegisterOrUpdate(existing);
+        try
+        {
+            await MutationGuard.RegisterDatasetAsync(registry, existing);
+        }
+        catch (DatasetChangedException ex)
+        {
+            DatasetFileTransaction.Cleanup(parquetPath);
+            throw new ExecutionException($"REFRESH DATASET: {ex.Message}", null, stmt.Line, stmt.Column);
+        }
         fileTransaction.Complete();
 
         context.Log($"Dataset '{stmt.DatasetName}' refreshed ({rowCount:N0} rows).");

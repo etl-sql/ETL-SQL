@@ -66,6 +66,71 @@ public sealed class FileSystemPolicyAuthorizer(SecurityService securityService)
     }
 
     /// <summary>
+    /// Checks what is inside a folder before a statement takes the folder as a whole. The folder's own path
+    /// can be allowed while something in it is not: a protected or blocked path, or a script, which no
+    /// statement may change. Call it before the change starts, so a refusal leaves everything as it was.
+    /// </summary>
+    /// <param name="followLinks">True when the statement reads what a link points to, as a ZIP archive does.</param>
+    /// <param name="newLocation">Where the content will be, for a move.</param>
+    public void AuthorizeDirectoryContent(
+        IExecutionContext context,
+        AuthorizedFileSystemPath directory,
+        bool followLinks = false,
+        AuthorizedFileSystemPath? newLocation = null)
+    {
+        var snapshot = RefreshSnapshotAtBoundary(context);
+        var pending = new Stack<string>([directory.CanonicalPath]);
+        var linkTargets = new HashSet<string>(StringComparer.Ordinal);
+        while (pending.TryPop(out var folder))
+        {
+            if (!Directory.Exists(folder)) continue;
+            foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos())
+            {
+                context.CancellationToken.ThrowIfCancellationRequested();
+                // A reparse point without a target is an ordinary file, such as a deduplicated one.
+                var isLink = entry.Attributes.HasFlag(FileAttributes.ReparsePoint) && entry.LinkTarget != null;
+                RequireAllowedContent(context, snapshot, directory, entry.FullName, entry is DirectoryInfo, isLink);
+                if (newLocation != null)
+                    RequireAllowedContent(context, snapshot, newLocation, Path.Combine(newLocation.CanonicalPath,
+                        Path.GetRelativePath(directory.CanonicalPath, entry.FullName)), entry is DirectoryInfo, isLink);
+
+                if (!isLink)
+                {
+                    if (entry is DirectoryInfo) pending.Push(entry.FullName);
+                }
+                else if (followLinks)
+                {
+                    var target = Authorize(context, entry.FullName, directory.Access, validateFileType: false).CanonicalPath;
+                    if (!linkTargets.Add(target)) continue;
+                    if (entry is FileInfo) RequireAllowedContent(context, snapshot, directory, target, isDirectory: false, isLink: false);
+                    pending.Push(target);
+                }
+            }
+        }
+    }
+
+    private void RequireAllowedContent(IExecutionContext context, ExecutionPolicySnapshot snapshot,
+        AuthorizedFileSystemPath directory, string path, bool isDirectory, bool isLink)
+    {
+        try
+        {
+            // COMPAT_BREAK: 0.24.0 — only ETL-SQL's own files and blocked paths were refused. For a link, its own
+            // place counts here, not its target.
+            if (isLink) securityService.ValidateNeverAllowed(path);
+            else securityService.ValidatePath(path);
+            if (IsMutation(directory.Access)) securityService.ValidateWriteAccess(path);
+            if (isDirectory) return;
+            securityService.ValidateAdministratorFileType(path);
+            EnforceWriteExtensions(snapshot, path, directory.Access);
+        }
+        catch (SecurityException ex)
+        {
+            throw new FileSystemPolicyDeniedException(OperationPolicyDecision.Deny(snapshot, PolicyKey(directory.Access),
+                Sanitize(path, path), EffectiveConstraint(snapshot, directory.Access), ex.Message), ex);
+        }
+    }
+
+    /// <summary>
     /// Opens the authorized file for reading and verifies the OS-resolved final path of the
     /// opened handle still matches the authorized canonical target (link-race re-check).
     /// </summary>
@@ -241,7 +306,7 @@ public sealed class FileSystemPolicyAuthorizer(SecurityService securityService)
     /// root-prefix checks while evading extension checks), and trailing dot/space segments
     /// (which Win32 strips at open time, defeating extension and script-immutability checks).
     /// </summary>
-    private static void RejectNonCanonicalWindowsForms(string path)
+    internal static void RejectNonCanonicalWindowsForms(string path)
     {
         if (!OperatingSystem.IsWindows()) return;
 
@@ -276,7 +341,7 @@ public sealed class FileSystemPolicyAuthorizer(SecurityService securityService)
     {
         if (!snapshot.IsEnrolled) return;
         var roots = snapshot.GovernedValues
-            .Where(pair => pair.Key.StartsWith("Security:ApprovedSafeZones:",
+            .Where(pair => pair.Key.StartsWith("Security:EnterpriseApprovedRoots:",
                 StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(pair.Value))
             .Select(pair => SecurityService.ResolvePathSymlinks(Path.GetFullPath(pair.Value!)))
             .ToArray();

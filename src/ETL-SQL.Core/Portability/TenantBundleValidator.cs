@@ -105,14 +105,18 @@ public static class TenantBundleValidator
             findings.Add(new TenantBundleFinding(
                 "bundle.signature.unverified", "Error", TenantBundle.SignatureFileName,
                 "A signature was required but no operator public key was supplied to verify it " +
-                "against. The presence of a signature file proves nothing on its own."));
+                "against. The presence of a signature file proves nothing on its own. Pass --operator-key " +
+                "with the operator's published key, or --allow-unsigned for a bundle you moved yourself."));
             return new TenantBundleValidationResult(null, findings);
         }
 
         var manifestJson = await File.ReadAllTextAsync(manifestPath, ct).ConfigureAwait(false);
         foreach (var marker in ForbiddenManifestMarkers)
         {
-            if (manifestJson.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            // PEM headers are always uppercase, so "PRIVATE KEY" matches case-sensitively. Prose
+            // such as "private keys are not exported" in an exclusion reason is not key material.
+            var comparison = marker == "PRIVATE KEY" ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            if (manifestJson.Contains(marker, comparison))
             {
                 findings.Add(new TenantBundleFinding(
                     "bundle.manifest.secret-material", "Error", TenantBundle.ManifestFileName,
@@ -220,6 +224,15 @@ public static class TenantBundleValidator
                         || !manifest.Components.Any(x => x.LogicalId == item.ContainerLogicalId)))
                     findings.Add(new TenantBundleFinding("bundle.inventory.content-missing", "Error", item.StableId,
                         "An included inventory row has no matching component or chunk index."));
+            // The reverse direction: every chunk index must be an included inventory item, so a bundle
+            // cannot carry content its inventory does not declare.
+            foreach (var content in manifest.ChunkedContent ?? [])
+                if (!inventoryById.TryGetValue(content.StableId, out var item)
+                    || item.Disposition != TenantInventoryDisposition.Included
+                    || content.TotalLength != item.ByteLength
+                    || !string.Equals(content.ContentSha256, item.Sha256, StringComparison.OrdinalIgnoreCase))
+                    findings.Add(new TenantBundleFinding("bundle.inventory.chunk-undeclared", "Error", content.StableId,
+                        "A chunk index has no included inventory row with the same length and hash."));
             if (manifest.ExportMode == TenantBundleExportMode.FinalCutoverDelta
                 && manifest.DeclaredConsistencyPoint?.MutationsFenced != true)
                 findings.Add(new TenantBundleFinding("bundle.cutover.unfenced", "Error", "exportMode",

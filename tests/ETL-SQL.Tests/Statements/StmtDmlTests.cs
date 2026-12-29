@@ -22,7 +22,7 @@ namespace ETL_SQL.Tests.Statements
 
             var res = await ev.ExecuteQuery(Parse("SELECT * FROM #T1;").Statements[0]).FirstAsync();
             Assert.Single(res.Rows);
-            Assert.Equal(1m, res.Rows[0]["ID"]);
+            Assert.Equal(1, res.Rows[0]["ID"]);
         }
 
         [Fact]
@@ -48,7 +48,7 @@ namespace ETL_SQL.Tests.Statements
             await ev.Evaluate(Parse("UPDATE #T SET V = 10 WHERE V = 1;"));
 
             var res = await ev.ExecuteQuery(Parse("SELECT V FROM #T;").Statements[0]).FirstAsync();
-            Assert.Equal(10m, res.Rows[0]["V"]);
+            Assert.Equal(10, res.Rows[0]["V"]);
         }
 
         [Fact]

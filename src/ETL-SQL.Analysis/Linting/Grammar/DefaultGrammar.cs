@@ -379,7 +379,7 @@ public static class DefaultGrammar
             var conn = metadata.GetConnector(connectorType);
             if (conn != null)
             {
-                return conn.GetSupportedOptions().Keys;
+                return conn.GetSupportedOptions().Keys.Append(LineageName.Option);
             }
         }
         return new[] { "PATH", "HEADER", "DELIMITER", "COMPRESS", "ENCRYPT", "PASSWORD", "ALGORITHM" };
@@ -435,7 +435,10 @@ public static class DefaultGrammar
                 return match.Groups[1].Value;
             }
         }
-        catch { }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
+        {
+            return null; // pathological input: no match rather than a stalled linter
+        }
         return null;
     }
 
@@ -1600,7 +1603,7 @@ public static class DefaultGrammar
 
             // ON/OFF options (e.g. SET WHAT_IF ON, SET PROFILING OFF, etc.)
             var onOffOptions = new[] {
-                "WHAT_IF", "PROFILING", "PROFILE", "SHOW_SECRETS", "SHOW_PASSWORD",
+                "WHAT_IF", "PROFILING", "PROFILE",
                 "ALLOW_PLAINTEXT_SECRETS", "NO_SAVE_SENSITIVE", "NO_SAVE_CONNECTION",
                 "CONNECTION_ENCRYPTION", "PERSIST", "SPILL_ENCRYPTION", "SPILL_COMPRESSION",
                 "TELEMETRY", "INTERACTIVE_MODE", "CASE_SENSITIVE", "LINEAGE",
@@ -1620,6 +1623,17 @@ public static class DefaultGrammar
                 var optEqualsNode = new StateNode("SET_" + opt + "_EQUALS");
                 optNode.AddTokenTransition(TokenType.EQUALS, optEqualsNode, "=");
                 optEqualsNode.AddTransitionTo("ON", tree.Root, SuggestionType.Keyword);
+                optEqualsNode.AddTransitionTo("OFF", tree.Root, SuggestionType.Keyword);
+            }
+
+            // COMPAT_BREAK: 0.24 — SHOW_SECRETS / SHOW_PASSWORD accept only the deprecated OFF; ON is rejected.
+            foreach (var opt in new[] { "SHOW_SECRETS", "SHOW_PASSWORD" })
+            {
+                var optNode = new StateNode("SET_" + opt);
+                setNode.AddTransitionTo(opt, optNode, SuggestionType.Keyword);
+                optNode.AddTransitionTo("OFF", tree.Root, SuggestionType.Keyword);
+                var optEqualsNode = new StateNode("SET_" + opt + "_EQUALS");
+                optNode.AddTokenTransition(TokenType.EQUALS, optEqualsNode, "=");
                 optEqualsNode.AddTransitionTo("OFF", tree.Root, SuggestionType.Keyword);
             }
 
@@ -1825,6 +1839,7 @@ public static class DefaultGrammar
                  !t.Value.Equals("WITH", StringComparison.OrdinalIgnoreCase) &&
                  !t.Value.Equals("AT", StringComparison.OrdinalIgnoreCase) &&
                  !t.Value.Equals("BEGIN", StringComparison.OrdinalIgnoreCase) &&
+                 !t.Value.Equals("OPTION", StringComparison.OrdinalIgnoreCase) &&
                  t.Type != TokenType.SEMICOLON &&
                  tree.GetStartNode(t.Value) == null,
             execParamsNode,
@@ -1836,6 +1851,7 @@ public static class DefaultGrammar
                  !t.Value.Equals("WITH", StringComparison.OrdinalIgnoreCase) &&
                  !t.Value.Equals("AT", StringComparison.OrdinalIgnoreCase) &&
                  !t.Value.Equals("BEGIN", StringComparison.OrdinalIgnoreCase) &&
+                 !t.Value.Equals("OPTION", StringComparison.OrdinalIgnoreCase) &&
                  t.Type != TokenType.SEMICOLON &&
                  tree.GetStartNode(t.Value) == null,
             execParamsNode,
@@ -1858,6 +1874,28 @@ public static class DefaultGrammar
             execIntoTable,
             "<temp_table>"
         ));
+        // Further capture slots, and the parentheses after a slot: capture variables or dynamic SQL text.
+        var execIntoParen = new StateNode("EXEC_INTO_PAREN");
+        execIntoTable.AddTokenTransition(TokenType.COMMA, execInto, ",");
+        const string intoDepth = "ExecIntoParenDepth";
+        static int IntoDepth(TokenWalker walker) => walker.StateBag.TryGetValue(intoDepth, out var depth) ? (int)depth : 0;
+        execIntoTable.AddTokenTransition(TokenType.LPAREN, execIntoParen, "(",
+            onTransition: (_, walker) => walker.StateBag[intoDepth] = 1);
+        execIntoParen.AddTokenTransition(TokenType.LPAREN, execIntoParen, "(",
+            onTransition: (_, walker) => walker.StateBag[intoDepth] = IntoDepth(walker) + 1);
+        execIntoParen.AddTransition(new StateTransition(
+            t => t.Type is not (TokenType.LPAREN or TokenType.RPAREN or TokenType.SEMICOLON),
+            execIntoParen,
+            "<capture_variable>"
+        ));
+        execIntoParen.AddTransition(new StateTransition(
+            t => t.Type == TokenType.RPAREN, execIntoParen, ")", null, null,
+            (_, walker) => walker.StateBag[intoDepth] = IntoDepth(walker) - 1,
+            contextCondition: (_, walker) => IntoDepth(walker) > 1));
+        execIntoParen.AddTransition(new StateTransition(
+            t => t.Type == TokenType.RPAREN, execIntoTable, ")", null, null,
+            (_, walker) => walker.StateBag.Remove(intoDepth),
+            contextCondition: (_, walker) => IntoDepth(walker) == 1));
 
         // Optional WITH (params)
         var execWith = new StateNode("EXEC_WITH");
@@ -1884,7 +1922,9 @@ public static class DefaultGrammar
         execWithParen.AddTokenTransition(TokenType.RPAREN, execWithEnd, ")");
 
         execWithParams.AddTransition(new StateTransition(
-            t => t.Type != TokenType.SEMICOLON && !t.Value.Equals("AT", StringComparison.OrdinalIgnoreCase) && !t.Value.Equals("BEGIN", StringComparison.OrdinalIgnoreCase),
+            t => t.Type != TokenType.SEMICOLON && !t.Value.Equals("AT", StringComparison.OrdinalIgnoreCase)
+                 && !t.Value.Equals("BEGIN", StringComparison.OrdinalIgnoreCase)
+                 && !t.Value.Equals("OPTION", StringComparison.OrdinalIgnoreCase),
             execWithParams,
             "<parameter_token>"
         ));
@@ -1985,6 +2025,23 @@ public static class DefaultGrammar
         execWithEnd.AddTransitionTo("INTO", execInto, SuggestionType.Keyword);
         execWithParams.AddTransitionTo("INTO", execInto, SuggestionType.Keyword);
         execAtConn.AddTransitionTo("WITH", execWith, SuggestionType.Keyword);
+
+        // OPTION (TIMEOUT_SECONDS = n, RETRY = n) after INTO / WITH / AT and before BEGIN (TODO NT01-NT03).
+        // Added before the extension tail so the keyword wins over its wildcard.
+        var execOption = new StateNode("EXEC_OPTION");
+        var execOptionParen = new StateNode("EXEC_OPTION_PAREN");
+        var execOptionEnd = new StateNode("EXEC_OPTION_END");
+        foreach (var fromNode in new[] { execAfterTarget, execParamsNode, execIntoTable, execWithEnd, execWithParams, execAtConn })
+            fromNode.AddTransitionTo("OPTION", execOption, SuggestionType.Keyword);
+        execOption.AddTokenTransition(TokenType.LPAREN, execOptionParen, "(");
+        execOptionParen.AddTransition(new StateTransition(
+            t => t.Type != TokenType.RPAREN && t.Type != TokenType.SEMICOLON,
+            execOptionParen,
+            "<option_token>"
+        ));
+        execOptionParen.AddTokenTransition(TokenType.RPAREN, execOptionEnd, ")");
+        AddBeginTransitions(execOptionEnd);
+        AddStartKeywordTransitions(execOptionEnd);
 
         // EXECUTE TOOL can continue after WITH (...) with clauses such as EXPECT SCHEMA (...).
         // Keep this tail permissive: the grammar tree supplies completion/state guidance while

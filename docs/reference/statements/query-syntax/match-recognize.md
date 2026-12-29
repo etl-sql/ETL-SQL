@@ -16,6 +16,7 @@ MATCH_RECOGNIZE (
     <measure_expression_1> AS <alias_1>,
     <measure_expression_2> AS <alias_2>
   [ONE ROW PER MATCH | ALL ROWS PER MATCH]
+  [AFTER MATCH SKIP PAST LAST ROW | AFTER MATCH SKIP TO NEXT ROW]
   PATTERN (<pattern_expression>)
   DEFINE
     <variable_1> AS <boolean_condition_1>,
@@ -43,17 +44,29 @@ MATCH_RECOGNIZE (
 | `?` (Optional) | `A?` | Matches zero or one occurrence of `A` |
 | Quantifier `{n,m}` | `A{3,5}` | Matches between `n` and `m` repetitions of `A` |
 | Quantifier `{n,}` | `A{3,}` | Matches at least `n` repetitions of `A` |
+| Quantifier `{n}` | `A{3}` | Matches exactly `n` repetitions of `A` |
+| Quantifier `{,m}` | `A{,3}` | Matches at most `m` repetitions of `A` |
+
+Each variable takes as many rows as it can. It gives rows back when the rest of the pattern does not match, as in a regular expression. Groups in parentheses, `|`, and quantifiers such as `+?` are errors.
+
+A variable that is not in `DEFINE` matches every row.
 
 ---
 
 ## Navigation & Aggregate Functions
 
-Inside `MEASURES` and `DEFINE`, contextual navigation functions inspect row state within the match:
+`MEASURES` reads the rows of the match:
 
-- **`FIRST(column)`** — Value of the column in the first row of the matched pattern.
-- **`LAST(column)`** — Value of the column in the final row of the matched pattern.
-- **`PREV(column)`** — Value of the column in the immediately preceding row within the partition.
-- **`NEXT(column)`** — Value of the column in the immediately succeeding row within the partition.
+- **`FIRST(column)`**, **`LAST(column)`** — The value in the first or last row of the match. `FIRST(A.column)` uses only the rows of the variable `A`.
+- **`MAX(column)`**, **`COUNT(*)`** and other aggregates — Use every row of the match. `MAX(A.column)` and `COUNT(A.*)` use only the rows of `A`.
+- **`A.column`** — The value in the last row of `A`, or `NULL` when `A` has no row in the match.
+
+`DEFINE` tests one row, and can look at its neighbours:
+
+- **`PREV(column [, n])`** — The value one row (or `n` rows) before, within the partition.
+- **`NEXT(column [, n])`** — The value one row (or `n` rows) after, within the partition.
+
+With `ALL ROWS PER MATCH`, `A.column` uses the rows up to the current row. `FIRST`, `LAST` and aggregates always use the whole match.
 
 ---
 
@@ -145,6 +158,7 @@ FROM #detected_incidents;
 
 - **In-Memory Partitioning**: `MATCH_RECOGNIZE` executes in memory over sorted partition windows. Filter extraneous noise rows upstream using `WHERE` to minimize memory overhead.
 - **Output Cardinality**: Defaults to `ONE ROW PER MATCH`. Unmatched records are excluded from the output.
+- **Next match**: The search goes on after the last row of a match. With `AFTER MATCH SKIP TO NEXT ROW`, it goes on after the first row, so matches can overlap.
 
 ---
 

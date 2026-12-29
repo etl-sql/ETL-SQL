@@ -640,6 +640,53 @@ namespace ETL_SQL.Tests.Reporting
         // ── 2b: EXPORT → PUBLISH round-trip (move between portals) ─────────────────
 
         [Fact]
+        public async Task Preview_ChangesNoDatasetAndWritesNoFile()
+        {
+            var root = Directory.CreateTempSubdirectory("etlsql_ds_whatif_").FullName;
+            try
+            {
+                var registry = new SingleDatasetRegistry(ownerUserId: 1, root: root);
+                async Task Go(string sql)
+                {
+                    var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+                    evaluator.DatasetRegistry = registry;
+                    evaluator.DatasetCallerContext = "IsAdmin=true";
+                    evaluator.DatasetAtRestKey = "cG9ydGFsLXdoYXRpZi1hdC1yZXN0LWtleQ==";
+                    await evaluator.Evaluate(Parse(sql));
+                }
+                string Out(string name) => Path.Combine(root, name).Replace('\\', '/');
+                const string key = "ENCRYPT = PASSWORD PASSWORD = 'transport-pw'";
+                const string tags = "/* @owner: DataOps; @steward: s@example.com; @contact: d@example.com; @classification: internal; @quality: gold */ ";
+
+                await Go("SET WHAT_IF ON; CREATE DATASET &fresh AS (SELECT 1 AS v);");
+                Assert.Equal(0, registry.RegisterCalls);
+                Assert.Empty(Directory.GetFiles(root));
+
+                await Go($"CREATE DATASET &sales AS (SELECT 1 AS v); EXPORT DATASET &sales TO '{Out("real.etlds")}' {key};");
+                var calls = registry.RegisterCalls;
+                var stored = registry.Stored("&sales");
+                var (path, refreshed) = (stored.ParquetFilePath, stored.LastRefresh);
+                var files = Directory.GetFiles(root).Order().ToArray();
+                var bytes = await File.ReadAllBytesAsync(path);
+
+                await Go("SET WHAT_IF ON; REFRESH DATASET &sales;");
+                await Go("SET WHAT_IF ON; CREATE OR REPLACE DATASET &sales AS (SELECT 2 AS v);");
+                await Go($"SET WHAT_IF ON; EXPORT DATASET &sales TO '{Out("preview.etlds")}' {key};");
+                await Go($"{tags}SET WHAT_IF ON; PUBLISH DATASET &imported FROM '{Out("real.etlds")}' INTO '/imports' ACCESS PUBLIC {key};");
+
+                Assert.Equal(calls, registry.RegisterCalls);
+                Assert.Null(registry.LastPublishAudit);
+                Assert.Equal((path, refreshed), (registry.Stored("&sales").ParquetFilePath, registry.Stored("&sales").LastRefresh));
+                Assert.Equal(files, Directory.GetFiles(root).Order().ToArray());
+                Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        [Fact]
         public async Task ExportThenPublish_AcrossPortals_RoundTrips()
         {
             var rootA = Path.Combine(Path.GetTempPath(), "etlsql_ds_pa_" + Guid.NewGuid().ToString("N")[..8]);

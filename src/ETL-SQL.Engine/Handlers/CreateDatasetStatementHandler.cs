@@ -7,6 +7,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -22,6 +23,9 @@ namespace ETL_SQL.Engine.Handlers;
 /// </summary>
 public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
 {
+    /// <summary>What a register entry names: the statement, never a path.</summary>
+    private const string OperationName = "CREATE DATASET";
+
     private readonly ILogger _logger = logger;
     public Type SupportedStatementType => typeof(CreateDatasetStatement);
 
@@ -54,6 +58,7 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
         }
 
         // ── 3. Staleness check — skip source query if cached data is fresh ─────
+        DatasetMetadata? existing = null;
         if (registry != null)
         {
             var callerCtx = (context as Evaluator)?.DatasetCallerContext ?? "";
@@ -67,7 +72,7 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
                     $"{DatasetLifecycleVerb(stmt.Mode)} DATASET '{stmt.TempTableName}' requires editor or owner permission.",
                     null, stmt.Line, stmt.Column);
 
-            var existing = await registry.Lookup(stmt.TempTableName, callerCtx);
+            existing = await registry.Lookup(stmt.TempTableName, callerCtx);
             if (IsFreshEnough(existing, stmt.Ttl))
             {
                 await context.EnsureCatalogMetadataImportedAsync(stmt.SourceQuery.GetSourceTables());
@@ -110,8 +115,27 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
                 TagGovernanceRuntimePolicy.CollectDatasetTags(stmt, context),
                 stmt.Line,
                 stmt.Column);
+        }
 
-            await PersistToPortal(stmt, registry, folderPath, rowCount, context);
+        // The preview above left no rows to store, so a stored dataset would lose its own.
+        if (registry != null && !context.IsWhatIf)
+        {
+            try
+            {
+                await PersistToPortal(stmt, registry, existing, folderPath, rowCount, context);
+            }
+            catch (DatasetChangedException ex)
+            {
+                // Two runs of one report often define the same dataset at once. The stored result of the
+                // other run is as good as this one, which still has its own rows; anything else is refused.
+                var callerCtx = (context as Evaluator)?.DatasetCallerContext ?? "";
+                if (!IsSameDefinition(await registry.Lookup(stmt.TempTableName, callerCtx), stmt))
+                    throw new ExecutionException(
+                        $"{DatasetLifecycleVerb(stmt.Mode)} DATASET: {ex.Message}", null, stmt.Line, stmt.Column);
+                _logger.Warning(
+                    "Dataset '{Name}' was stored by another run while this one was working; that result was kept.",
+                    stmt.TempTableName);
+            }
         }
 
         // ── 6. Register AST in report context (for ManifestBuilder) ───────────
@@ -119,8 +143,11 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
         await context.EnsureCatalogMetadataImportedAsync(stmt.SourceQuery.GetSourceTables());
         new LineageManager(context.LineageTracker).RecordCreateDatasetLineage(stmt);
 
-        context.Log(
-            $"Dataset '{stmt.TempTableName}' {(IsUpsertMode(stmt.Mode) ? "updated" : "created")}.");
+        if (context.IsWhatIf)
+            context.Log($"WHAT IF: Would {(IsUpsertMode(stmt.Mode) ? "update" : "create")} dataset '{stmt.TempTableName}'.", ConsoleColor.Yellow);
+        else
+            context.Log(
+                $"Dataset '{stmt.TempTableName}' {(IsUpsertMode(stmt.Mode) ? "updated" : "created")}.");
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -152,15 +179,23 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
         return existing.LastRefresh.Value + ttl.Value > DateTime.UtcNow;
     }
 
+    private static bool IsSameDefinition(DatasetMetadata? stored, CreateDatasetStatement stmt) =>
+        stored != null
+        && !string.IsNullOrWhiteSpace(stored.ParquetFilePath)
+        && stored.SourceQuery == stmt.SourceQuery.ToSql()
+        && stored.AccessLevel == stmt.AccessLevel
+        && stored.Ttl == stmt.Ttl
+        && stored.RefreshInterval == stmt.RefreshInterval;
+
+    /// <param name="existing">The dataset as it was before the source query ran, so that data stored since is not replaced by older data.</param>
     private async Task PersistToPortal(
-        CreateDatasetStatement stmt, IDatasetRegistry registry,
+        CreateDatasetStatement stmt, IDatasetRegistry registry, DatasetMetadata? existing,
         string folderPath, long rowCount, IExecutionContext context)
     {
-        var callerCtx = (context as Evaluator)?.DatasetCallerContext ?? "";
-        var existing = await registry.Lookup(stmt.TempTableName, callerCtx);
         var metadata = new DatasetMetadata
         {
             Id = existing?.Id ?? 0,
+            Version = existing?.Version,
             Name = stmt.TempTableName,
             FolderPath = folderPath,
             OwningReportId = (context as Evaluator)?.DatasetOwningReportId,
@@ -180,9 +215,9 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
         metadata.AtRestKeyVersion = datasetKey.Version;
 
         var allocatedNewRow = existing == null;
-        var id = existing?.Id ?? await registry.RegisterOrUpdate(metadata);
-        var parquetPath = registry.BuildDatasetFilePath(id, stmt.TempTableName);
-        using var fileTransaction = DatasetFileTransaction.Create(parquetPath);
+        var id = existing?.Id ?? await MutationGuard.RegisterDatasetAsync(registry, metadata);
+        var parquetPath = registry.NewDatasetFilePath(id, stmt.TempTableName);
+        using var fileTransaction = DatasetFileTransaction.Create(parquetPath, OperationName);
 
         try
         {
@@ -196,16 +231,18 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
 
             metadata.Id = id;
             metadata.ParquetFilePath = parquetPath;
-            await registry.RegisterOrUpdate(metadata);
+            await MutationGuard.RegisterDatasetAsync(registry, metadata);
             fileTransaction.Complete();
         }
-        catch
+        catch (Exception ex)
         {
+            if (ex is DatasetChangedException)
+                DatasetFileTransaction.Cleanup(parquetPath);
             if (allocatedNewRow)
             {
                 try
                 {
-                    await registry.Delete(stmt.TempTableName);
+                    await MutationGuard.DeleteUnfinishedDatasetAsync(registry, id, stmt.TempTableName);
                 }
                 catch
                 {
@@ -260,7 +297,8 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
         var connStmt = new CreateConnectionStatement(
             connAlias, "PARQUET",
             new LiteralExpression(parquetPath, TokenType.STRING_LITERAL),
-            BuildParquetOptions(stmt, includeCompression: true, resolvedAtRestKey));
+            BuildParquetOptions(stmt, includeCompression: true, resolvedAtRestKey))
+        { IsDatasetFile = true };
 
         var insertStmt = new InsertStatement(
             new TableReference("FILE", null, null, connAlias),
@@ -289,7 +327,8 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
             BuildParquetOptions(
                 stmt,
                 includeCompression: false,
-                datasetKey.Password));
+                datasetKey.Password))
+        { IsDatasetFile = true };
 
         var selectStmt = new SelectStatement(
             new List<SelectColumn> { new(new IdentifierExpression("*"), null, null) },
@@ -351,9 +390,6 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
 
         return opts;
     }
-
-    private static string MakeSafeAlias(string name) =>
-        Regex.Replace(name.TrimStart('&', '#'), @"[^\w]", "_").ToLowerInvariant();
 
     private static TimeSpan? ParseDuration(string? duration)
     {

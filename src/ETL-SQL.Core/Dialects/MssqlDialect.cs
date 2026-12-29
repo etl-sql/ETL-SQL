@@ -24,6 +24,13 @@ public class MssqlDialect : DefaultSqlDialect
         if (funcName == "LENGTH" && arguments.Count == 1)
             return $"LEN({compileArg(arguments[0])})";
 
+        if (funcName is "HOUR" or "MINUTE" or "SECOND" && arguments.Count == 1)
+            return $"DATEPART({funcName}, {compileArg(arguments[0])})";
+
+        var nativeName = funcName switch { "CEIL" => "CEILING", "LN" => "LOG", "POW" => "POWER", "LISTAGG" => "STRING_AGG", _ => null };
+        if (nativeName != null)
+            return base.RewriteFunctionCall(nativeName, arguments, compileArg);
+
         if (funcName == "TRUNC" && arguments.Count == 1)
             return $"CAST({compileArg(arguments[0])} AS DATE)";
 
@@ -64,4 +71,10 @@ public class MssqlDialect : DefaultSqlDialect
         }
         return sql;
     }
+
+    public override string FormatIdentity(ColumnDefinition column) =>
+        $"IDENTITY({column.IdentitySeed}, {column.IdentityStep})";
+
+    public override string FormatCreateTableIfNotExists(string name, string definition) =>
+        $"IF OBJECT_ID(N'{name.Replace("'", "''")}', N'U') IS NULL CREATE TABLE {name} {definition};";
 }

@@ -99,7 +99,7 @@ Treat missing `owner`, `steward`, `contact`, `classification`, or `quality` on p
 
 ## Governance Gates
 
-ETL-SQL enforces tag-driven governance at authoring and publish boundaries:
+ETL-SQL checks stewardship rules at specific authoring and publish boundaries:
 
 - `LINT` flags public datasets that are missing `@owner`, `@steward`, `@contact`, `@classification`, or `@quality`.
 - `LINT` flags public datasets carrying `@classification=confidential` or `@classification=restricted`.
@@ -112,7 +112,8 @@ Private datasets can carry protected classifications, but they still need comple
 
 ## Finding Protected Data
 
-Query `eng.protected_data` as the first audit step when you need to find where PII, PHI, PCI, sensitive, confidential, or restricted data appears in extracts and reports.
+Query `eng.protected_data` as a first audit step for fields previously identified by recorded
+protection and classification tags.
 
 ```sql
 SELECT * INTO #protected_data
@@ -152,6 +153,10 @@ FROM #protected_review;
 ```
 
 Suggestions are review findings only. They are derived from column names, source-column names, catalog metadata hints, and supported sampled-value callers, and they never set `@pii`, `@phi`, `@pci`, `@sensitive`, or `@classification` automatically.
+
+The [CLI schema scanner](../../reference/cli/scan.md) suggests tags from source schema metadata.
+For value-level masking apply an explicit operation such as
+[`MASK_PII`](../../reference/transform/mask_pii.md) to the selected columns.
 
 The packaged starter report at `samples/08_Reporting/protected_data_audit.rptsql` builds a dashboard from `eng.protected_data`, `eng.missing_tags`, and optional Portal steward-impact audit events.
 

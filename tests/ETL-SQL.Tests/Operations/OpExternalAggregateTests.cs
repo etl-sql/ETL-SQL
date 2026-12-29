@@ -530,5 +530,45 @@ namespace ETL_SQL.Tests.Operations.Operations
                 Assert.Empty(newDirs);
             }
         }
+
+        [Fact]
+        public void DeterministicPartitionIndex_IsStableAndHonorsNormalizationSemantics()
+        {
+            var p1 = ExternalAggregateEngine.ComputeDeterministicPartitionIndex(
+                0, [CompoundKey.NormalizeValue("Alpha"), CompoundKey.NormalizeValue(42m)], 32);
+            var p2 = ExternalAggregateEngine.ComputeDeterministicPartitionIndex(
+                0, [CompoundKey.NormalizeValue("ALPHA"), CompoundKey.NormalizeValue(42.00m)], 32);
+            Assert.Equal(p1, p2);
+            Assert.InRange(p1, 0, 31);
+
+            var spread = Enumerable.Range(0, 32)
+                .Select(i => ExternalAggregateEngine.ComputeDeterministicPartitionIndex(0, [CompoundKey.NormalizeValue(i)], 32))
+                .Distinct()
+                .Count();
+            Assert.True(spread >= 16, $"Expected reasonable partition spread across 32 keys, got {spread}.");
+        }
+
+        [Fact]
+        public void WithSetIndex_UsesSchemaBackedRowWithoutDynamicDictionaryFallback()
+        {
+            var schema = new TableSchema(["grp", "bucket", "val"]);
+            schema.AddAlias("src.grp", 0);
+            var source = new Row(schema, ["G1", "B2", 99m]);
+
+            TableSchema? lastSource = null;
+            TableSchema? cachedTagged = null;
+            int setIdxSlot = -1;
+
+            var tagged0 = ExternalAggregateEngine.WithSetIndex(source, 0, ref lastSource, ref cachedTagged, ref setIdxSlot);
+            var tagged3 = ExternalAggregateEngine.WithSetIndex(source, 3, ref lastSource, ref cachedTagged, ref setIdxSlot);
+
+            Assert.False(tagged0.HasDynamicColumns);
+            Assert.False(tagged3.HasDynamicColumns);
+            Assert.Same(tagged0.Schema, tagged3.Schema);
+            Assert.Equal("G1", tagged0["src.grp"]);
+            Assert.Equal(0, Convert.ToInt32(tagged0["__SET_IDX"]));
+            Assert.Equal(3, Convert.ToInt32(tagged3["__SET_IDX"]));
+            Assert.Equal(99m, Convert.ToDecimal(tagged3["val"]));
+        }
     }
 }

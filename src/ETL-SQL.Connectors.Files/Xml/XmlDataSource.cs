@@ -9,6 +9,7 @@ using System.Threading;
 using System.Xml;
 using System.Xml.Linq;
 using ETL_SQL.Common;
+using ETL_SQL.Connectors.Files;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
@@ -20,24 +21,28 @@ namespace ETL_SQL.Connectors.Xml
     /// Data source implementation for reading and writing XML files.
     /// Supports XPath-style root selection, file compression (ZIP), and encryption.
     /// </summary>
-    public class XmlDataSource : IDatabaseSource
+    public class XmlDataSource : IDatabaseSource, IFileBackedDataSource
     {
         private readonly string _filePath;
+        private readonly string _givenPath;
         private readonly string? _rootPath;
         private readonly bool _compress;
         private readonly Encoding _encoding = Encoding.UTF8;
         private readonly bool _trim = true;
         private readonly EncryptionOptions _encryption;
+
+        /// <summary>The file to read: <see cref="_filePath"/>, or an encrypted file under an older name (#539).</summary>
+        private string ReadPath => _encryption.ReadPath(_filePath, _givenPath, _compress);
         private readonly Dictionary<string, string>? _options;
         private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
-        private readonly bool _transactional = false;
 
         public string Path => _filePath;
         public Dictionary<string, string>? Options => _options;
 
         public IDataSource WithTable(string tableName) => this;
         public string ConnectorType => "XML";
+        public WriteContract Writes => WriteContract.StagedFile;
 
         public XmlDataSource(IExecutionContext context, string filePath, Dictionary<string, string>? options = null)
         {
@@ -48,25 +53,16 @@ namespace ETL_SQL.Connectors.Xml
             if (options != null)
             {
                 _rootPath = options.TryGetValue("ROOT_PATH", out var rp) ? rp : null;
-                if (options.TryGetValue("COMPRESS", out var comp)) _compress = comp.ToUpperInvariant() == "ON";
-                if (options.TryGetValue("ENCODING", out var enc))
-                {
-                    _encoding = enc.ToUpperInvariant() switch
-                    {
-                        "ANSI" or "LATIN1" => Encoding.GetEncoding("ISO-8859-1"),
-                        "UTF8" => Encoding.UTF8,
-                        "UTF16" or "UNICODE" => Encoding.Unicode,
-                        _ => Encoding.GetEncoding(enc)
-                    };
-                }
-                if (options.TryGetValue("TRIM", out var tr)) _trim = tr.ToUpperInvariant() == "ON" || tr.ToUpperInvariant() == "TRUE";
-                if (options.TryGetValue("TRANSACTIONAL", out var tx)) _transactional = tx.ToUpperInvariant() == "ON" || tx.ToUpperInvariant() == "TRUE";
+                _compress = FileOptionValues.IsOn(options, "COMPRESS", _compress);
+                _encoding = FileOptionValues.Encoding(options, _encoding);
+                _trim = FileOptionValues.IsOn(options, "TRIM", _trim);
             }
 
-            _encryption = new EncryptionOptions(options);
+            _encryption = new EncryptionOptions(options, context);
 
             var resolvedPath = context.ResolvePath(filePath.Trim('\'', '\"', ' ', '\t', '\r', '\n'));
-            _filePath = FileConnectorPathHelper.CoerceFilePathExtension(resolvedPath, _encryption.Enabled, _compress);
+            _givenPath = resolvedPath;
+            _filePath = _encryption.NameFor(resolvedPath, _compress);
 
             // Security Hardening: Defense in depth
             context.SecurityService.ValidatePath(_filePath);
@@ -81,10 +77,10 @@ namespace ETL_SQL.Connectors.Xml
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            if (!System.IO.File.Exists(_filePath)) yield break;
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureExists(ReadPath); // #181: missing or directory is an error, not zero rows
 
-            Func<Stream> opener = () => FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xml");
+            Func<Stream> opener = () => FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
 
             try
             {
@@ -282,14 +278,6 @@ namespace ETL_SQL.Connectors.Xml
             return reader.Depth;
         }
 
-        private void DeleteTempFiles(IEnumerable<string> tempFiles)
-        {
-            foreach (var tempFile in tempFiles.Reverse())
-            {
-                TempFileHelper.SafeDelete(tempFile, _logger);
-            }
-        }
-
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
@@ -307,7 +295,7 @@ namespace ETL_SQL.Connectors.Xml
                 singleXml = enumerator.Current.Rows.FirstOrDefault()?[0]?.ToString();
             }
 
-            string tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+            string tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
             string? publicationFile = null;
             string? zippedTemp = null;
             try
@@ -373,7 +361,7 @@ namespace ETL_SQL.Connectors.Xml
                                         }
                                         current = sub;
                                     }
-                                    current.Add(new XElement(parts.Last(), val));
+                                    current.Add(new XElement(parts.Last(), ETL_SQL.Core.Data.ListValue.Of(val)?.ToString() ?? val));
                                 }
                                 rowElem.WriteTo(writer);
                             }
@@ -388,34 +376,25 @@ namespace ETL_SQL.Connectors.Xml
                 if (_compress)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
-                    zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
-                    using (var zip = System.IO.Compression.ZipFile.Open(zippedTemp, System.IO.Compression.ZipArchiveMode.Create))
-                    {
-                        string entryName = System.IO.Path.GetFileName(_filePath);
-                        if (entryName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                            entryName = entryName.Substring(0, entryName.Length - 4);
-                        else if (entryName.EndsWith(".pgp", StringComparison.OrdinalIgnoreCase))
-                            entryName = entryName.Substring(0, entryName.Length - 4);
-
-                        zip.CreateEntryFromFile(tempFile, entryName);
-                    }
+                    zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
+                    FileConnectorPathHelper.WriteZip(zippedTemp, tempFile, _filePath, _givenPath, ".xml", _encryption);
                     fileToEncrypt = zippedTemp;
                 }
 
                 if (_encryption.Enabled)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
-                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
-                    await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken);
+                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
+                    await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken, _filePath);
                     fileToEncrypt = publicationFile;
                 }
 
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToEncrypt, _filePath, _transactional);
+                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToEncrypt, _filePath);
 
                 if (zippedTemp != null && System.IO.File.Exists(zippedTemp))
                 {
-                    try { System.IO.File.Delete(zippedTemp); } catch { /* best effort */ }
+                    TempFileHelper.SafeDelete(zippedTemp, _logger);
                 }
             }
             finally
@@ -435,10 +414,10 @@ namespace ETL_SQL.Connectors.Xml
         /// </summary>
         private async Task<List<XElement>?> ReadExistingRowElementsAsync(string[] pathParts, CancellationToken cancellationToken)
         {
-            if (!System.IO.File.Exists(_filePath) || new System.IO.FileInfo(_filePath).Length == 0) return null;
+            if (!System.IO.File.Exists(ReadPath) || new System.IO.FileInfo(ReadPath).Length == 0) return null;
 
             XDocument document;
-            await using (var stream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".xml"))
+            await using (var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath))
             using (var textReader = new StreamReader(stream, _encoding))
             {
                 document = await XDocument.LoadAsync(textReader, LoadOptions.None, cancellationToken);
@@ -461,7 +440,7 @@ namespace ETL_SQL.Connectors.Xml
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
-            if (!System.IO.File.Exists(_filePath)) return Enumerable.Empty<string>();
+            if (!System.IO.File.Exists(ReadPath)) return Enumerable.Empty<string>();
             try
             {
                 await using var enumerator = ReadBatches(1, effectiveCancellationToken).GetAsyncEnumerator(effectiveCancellationToken);
@@ -482,6 +461,17 @@ namespace ETL_SQL.Connectors.Xml
             await WriteBatches(AsyncEnumerable.Empty<DataTable>());
         }
 
+        void IFileBackedDataSource.EnsureReadable()
+        {
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureOpenable(ReadPath);
+        }
+
+        // COMPAT_BREAK: 0.24 — a replaced file used to be emptied before the new rows were read.
+
+        Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken) =>
+            FileSourceAcquisition.EmptyFileReadSchemaAsync(this, ReadPath, cancellationToken);
+
         public async ValueTask DisposeAsync()
         {
             await Task.CompletedTask;
@@ -498,15 +488,9 @@ namespace ETL_SQL.Connectors.Xml
             IEnumerable<object?>? parameters,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            if (sql.Trim().ToUpperInvariant().StartsWith("SELECT * FROM ROOT"))
-            {
-                await foreach (var batch in ReadBatches(10000, cancellationToken).WithCancellation(cancellationToken))
-                    yield return batch;
-            }
-            else
-            {
-                throw new ExecutionException("Xml connector only supports 'SELECT * FROM ROOT' as native SQL.");
-            }
+            FileNativeSql.EnsureWholeRead(sql, parameters, "XML", "SELECT * FROM ROOT");
+            await foreach (var batch in ReadBatches(10000, cancellationToken).WithCancellation(cancellationToken))
+                yield return batch;
         }
 
         public string ConnectionString => _filePath;

@@ -44,12 +44,12 @@ namespace ETL_SQL.Tests.Statements
             Assert.NotNull(results);
             Assert.True(results.Rows.Count >= 2);
 
-            var countRow = results.Rows.FirstOrDefault(r => r["variable_name"].ToString() == "@count");
+            var countRow = results.Rows.FirstOrDefault(r => r["variable_name"]?.ToString() == "@count");
             Assert.NotNull(countRow);
             Assert.Equal(42m, Convert.ToDecimal(countRow["value"]));
             Assert.Equal("Global", countRow["scope"]);
 
-            var nameRow = results.Rows.FirstOrDefault(r => r["variable_name"].ToString() == "@name");
+            var nameRow = results.Rows.FirstOrDefault(r => r["variable_name"]?.ToString() == "@name");
             Assert.NotNull(nameRow);
             Assert.Equal("Chuck", nameRow["value"]);
         }
@@ -58,7 +58,6 @@ namespace ETL_SQL.Tests.Statements
         public async Task TestShowVariables_MasksSensitiveVariables()
         {
             var eval = await GetEvaluator();
-            eval.ShowPassword = false; // Ensure masking is on
 
             var sql = @"
                 DECLARE @secret STRING = 'my-password' PASSWORD;
@@ -68,29 +67,32 @@ namespace ETL_SQL.Tests.Statements
             await eval.Evaluate(Parse(sql));
 
             var results = eval.LastResult;
-            var secretRow = results.Rows.FirstOrDefault(r => r["variable_name"].ToString() == "@secret");
+            Assert.NotNull(results);
+            var secretRow = results!.Rows.FirstOrDefault(r => r["variable_name"]?.ToString() == "@secret");
             Assert.NotNull(secretRow);
-            Assert.Equal("*******", secretRow["value"]);
+            Assert.Equal("********", secretRow["value"]);
             Assert.Equal(true, secretRow["is_sensitive"]);
         }
 
         [Fact]
-        public async Task TestShowVariables_ShowsSensitiveVariables_WhenExplicitlyEnabled()
+        [Trait("CompatBreak", "0.24")]
+        public async Task TestShowVariables_KeepsSensitiveVariablesMasked_AfterShowSecretsOff()
         {
             var eval = await GetEvaluator();
-            eval.ShowPassword = true;
 
             var sql = @"
-                DECLARE @secret STRING = 'my-password' PASSWORD;
+                DECLARE @secret STRING = 'synthetic-show-off' PASSWORD;
+                SET SHOW_SECRETS OFF;
                 SELECT * FROM eng.variables;
             ";
 
             await eval.Evaluate(Parse(sql));
 
             var results = eval.LastResult;
-            var secretRow = results.Rows.FirstOrDefault(r => r["variable_name"].ToString() == "@secret");
+            Assert.NotNull(results);
+            var secretRow = results!.Rows.FirstOrDefault(r => r["variable_name"]?.ToString() == "@secret");
             Assert.NotNull(secretRow);
-            Assert.Equal("my-password", secretRow["value"]);
+            Assert.Equal("********", secretRow["value"]);
         }
 
         [Fact]
@@ -133,8 +135,8 @@ namespace ETL_SQL.Tests.Statements
             var results = eval.LastResult;
             Assert.NotNull(results);
             // Should only contain @inner because Procedures push a new scope
-            Assert.Contains(results.Rows, r => r["variable_name"].ToString() == "@inner");
-            Assert.DoesNotContain(results.Rows, r => r["variable_name"].ToString() == "@outer");
+            Assert.Contains(results.Rows, r => r["variable_name"]?.ToString() == "@inner");
+            Assert.DoesNotContain(results.Rows, r => r["variable_name"]?.ToString() == "@outer");
         }
 
         [Fact]

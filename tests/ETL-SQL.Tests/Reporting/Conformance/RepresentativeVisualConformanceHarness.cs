@@ -143,7 +143,7 @@ public static class RepresentativeVisualConformanceHarness
         services.AddSingleton<IFunctionRegistry, FunctionRegistry>();
         services.AddSingleton<ILineageTracker, LineageTracker>();
         services.AddSingleton<IDockerManager>(new Mock<IDockerManager>().Object);
-        services.AddSingleton<ISessionStateManager>(new SessionStateManager(logger, sec, new Mock<Microsoft.Extensions.Configuration.IConfiguration>().Object, new SqliteSessionMetadataStoreFactory(), null));
+        services.AddSingleton<ISessionStateManager>(new SessionStateManager(logger, new Mock<Microsoft.Extensions.Configuration.IConfiguration>().Object, new SqliteSessionMetadataStoreFactory(), null));
         services.AddSingleton<ILanguageHelpRegistry, LanguageHelpRegistry>();
         services.AddSingleton<EvaluatorComponentRegistry>();
         services.AddSingleton<IReportContext, ReportRegistry>();

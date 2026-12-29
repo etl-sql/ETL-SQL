@@ -1,61 +1,32 @@
-# ETL-SQL Development TODO List
+# TODO.md — retired
 
-The execution ledger for v0.23.1. Finished work is recorded in `CHANGELOG.md`, release
-notes, and the linked design and evidence records. Deferred work stays in [ROADMAP.md](ROADMAP.md).
+Work is tracked in **GitHub Issues** and the **ETL-SQL Product Development** GitHub Project
+(PO direction, 2026-12-15). See [work management in AGENTS.md](AGENTS.md#work-management--github-issues-and-the-project).
+Do not add work here. Restricted security work is tracked generically in GitHub
+(`[Security] v0.24.0 restricted work item SW-NN`); its detail stays in restricted custody.
 
-## v0.23.1 Release — run on the final candidate
+Release evidence for the active release follows the [release checklist](docs/releases/release-checklist.md)
+and the [enterprise evidence checklist](docs/architecture/decisions/enterprise-release-evidence-checklist.md).
 
-Follow the [release checklist](docs/releases/release-checklist.md) and the
-[enterprise evidence checklist](docs/architecture/decisions/enterprise-release-evidence-checklist.md).
+## Reconciliation record (2026-12-15)
 
-- [ ] Finalize the date, [release notes](docs/releases/v0.23.1.md), and CHANGELOG entry before
-  freezing the release commit.
-- [ ] Verify applicable hosted CI, CodeQL, MSI, native and DEB runs for the final candidate.
-  Run Release Evidence and a release dry run on that commit.
-- [ ] Verify installed XT08 under the restricted Windows service account on the final candidate MSI.
-  Retain the MSI hash and receipts for initial activation, rotation, tamper refusal, rejected
-  reapproval, rollback, and an empty child-process ledger.
-  [Qualification procedure](docs/architecture/decisions/external-tool-use-and-artifact-approval.md#qualify-the-installed-orchestrator)
-- [ ] Run each applicable delivery path and record the deployment-profile claims backed by the
-  candidate evidence.
-- [ ] Verify notices, inventory, secret scanning, SBOM, checksums, attestations, release notes
-  and upgrade guidance for the candidate.
-- [ ] After the owner explicitly authorizes publication, complete Tag Release, GitHub Release,
-  and Marketplace verification. Record the release timeline against the eight-hour goal.
+Every open entry of the last operational version was matched to its authoritative tracking before
+this file was retired. The full text is in git history (`git log -p -- TODO.md`).
 
-## v0.23.0 follow-ups
-
-- [ ] Reconcile the actual release timeline against the eight-hour goal and record any missing
-  evidence against the published commit.
-- [ ] **DOC10 VS Code Get Started walkthrough (owner).** On a fresh install of the Marketplace build,
-  run `etlsql.getStarted` and verify that the steps open the sample, run it, preview the dashboard,
-  and open the cookbooks. S
-
-## Tier 1 — release reliability
-
-### 1.2 Release reliability and merge gates
-
-[Release reliability plan](docs/architecture/roadmaps/release-reliability-plan.md) ·
-[Enforced Merge Gates roadmap](ROADMAP.md#release-engineering--enforced-merge-gates-and-a-github-first-contributor-workflow)
-
-| ID | Remaining work | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| RG01 | Require `Merge Gate` on `main` and `release/*` through a GitHub ruleset. Drop the per-job checks it replaces and prove that a PR which skips a required lane is blocked. | — | S |
-| RG03 | Run a clean-clone Node 22 build and time a docs-only push. | — | S |
-| RG04 | Verify the first dependency and Action update PRs pass RG01. | RG01 | S |
-
-## Tier 2 — next
-
-### 2.1 PR regression lane
-
-| ID | Remaining work | Depends on | Size |
-| :--- | :--- | :--- | :--- |
-| RG02 | Prove the regression lane catches a PR whose only change is a failing test outside the smoke filters. | RG01 | M |
-
-## Tier 3 — if time allows
-
-### 3.1 Performance watch
-
-- [ ] **Unexplained allocation noise.** Smoke join and aggregate allocations vary by 2–3 MB
-  between runs and can trip the 2% warning. Standard cube allocation is bimodal, at about
-  1,150 or 2,010 MB per sample. Identify the cause.
+| Former entry | Disposition |
+| :--- | :--- |
+| v0.24.0 product communication acceptance (RC-DOC1–3, RC-SPEC, RC-CLAIMS) and DOC16 | Tracked: #230 |
+| 1.0 QA pilot batches: #158, #160, #162, #163, #165, #167 | Completed (issues closed) |
+| 1.0 QA pilot batches: #159, #161, #164, #166 | Tracked: those issues |
+| 1.0 private security release gate | Restricted, tracked in restricted custody |
+| 1.1 README demo GIFs and HY07 media cleanup | Tracked: #221 |
+| 1.2 RG04, RG07 | Tracked: #219 |
+| 1.2 RG08 pre-existing test failures | Tracked: #263 (FTP, BigQuery emulator, ODBC) and #292 (the rest) |
+| 1.2 RG09, RG10 | Restricted, tracked through #274; detail moved to restricted custody |
+| 1.3 HY11 | Tracked: #220 |
+| 1.5 EX11 | Tracked: #212 |
+| 1.9 NT04, NT05 | Completed: #213, #214 (independently reviewed, closed) |
+| 1.10 CR01–CR07 | Completed and accepted (second-agent review 2026-12-04) |
+| 1.11 MR01, MR02–MR04, SC01–SC02, NM02 | Tracked: #215, #217, #216, #218 |
+| 1.12 CR10, PV06, PV07 | Missing; created as #289, #290, #291 |
+| 2.7 DOC16 | Tracked: #230 |

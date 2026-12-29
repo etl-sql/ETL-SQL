@@ -23,6 +23,23 @@ namespace ETL_SQL.Tests.Analysis
         }
 
         [Fact]
+        public async Task UpdateValidatesOnlyKnownTempColumnsAtAssignmentPosition()
+        {
+            var linter = new Linter();
+            linter.AddRule(new SchemaValidationRule());
+            var script = Parse("""
+                CREATE TABLE #items (id INT);
+                UPDATE #items SET ID = 1, missing = 2 WHERE id = 0;
+                UPDATE #external SET id = 1 WHERE id = 0;
+                """);
+            var results = await linter.AnalyzeAsync(script, new DefaultLintContext { Metadata = new MockFileMetadataProvider() });
+            var warning = Assert.Single(results, r => r.Message.Contains("not found in target table"));
+            Assert.Contains("missing", warning.Message);
+            Assert.Equal(2, warning.LineNumber);
+            Assert.Equal(27, warning.ColumnNumber);
+        }
+
+        [Fact]
         public async Task TestInsertIntoMissingFile_NoWarning()
         {
             var linter = new Linter();

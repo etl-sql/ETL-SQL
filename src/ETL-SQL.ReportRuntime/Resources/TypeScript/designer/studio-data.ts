@@ -5,6 +5,10 @@
  * Snapshot metadata, local filtering, and host-backed sample loading for Studio.
  */
 
+export interface StudioChartPainterHook {
+    paintRenderPlan(plan: unknown, opts: { width: number; height: number; isDark: boolean }): string | null;
+}
+
 export type ColumnDescriptor = string | { name?: string; columnName?: string; type?: string; dataType?: string; [key: string]: unknown } | null | undefined;
 
 export type StudioColumnType = 'text' | 'number' | 'date';
@@ -60,6 +64,7 @@ export interface ManifestVisual {
     rows?: unknown[][];
     columns?: string[];
     nativeSvg?: string;
+    renderPlan?: Record<string, unknown>;
     [key: string]: unknown;
 }
 
@@ -173,7 +178,17 @@ export function updateSnapshotPackageFromManifest(context: StudioDataContext, ma
         const columns = Array.isArray(visual?.columns) ? visual.columns : [];
         if (rows.length) sampleRows[key] = rows;
         if (columns.length) columnsByVisual[key] = columns;
-        if (visual?.nativeSvg) visualSvgs[key] = visual.nativeSvg;
+        if (visual?.nativeSvg) {
+            visualSvgs[key] = visual.nativeSvg;
+        } else if (visual?.renderPlan && typeof globalThis !== 'undefined') {
+            const hook = (globalThis as { __etlsqlStudioChartPainter__?: StudioChartPainterHook }).__etlsqlStudioChartPainter__;
+            const painted = hook?.paintRenderPlan(visual.renderPlan, {
+                width: 480,
+                height: 280,
+                isDark: Boolean((visual.renderPlan as { dark?: boolean }).dark),
+            });
+            if (painted) visualSvgs[key] = painted;
+        }
     });
 
     const representative = [...visuals]

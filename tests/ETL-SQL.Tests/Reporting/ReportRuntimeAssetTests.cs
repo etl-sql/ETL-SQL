@@ -29,7 +29,8 @@ namespace ETL_SQL.Tests.Reporting
             Assert.Contains("collapsedRows", js);
             Assert.Contains("collapsedCols", js);
             Assert.Contains("matrix-toggle", js);
-            Assert.Matches(@"case 'MATRIX':\s+renderMatrix\(card, visual\);", js);
+            // Content renders into the card's .visual-body, below or beside its .visual-header.
+            Assert.Matches(@"case 'MATRIX':\s+renderMatrix\(body, visual\);", js);
             Assert.Contains("visual.highlightRows.map(rowKey)", js);
             Assert.Contains("function applyNativeHighlight", js);
             Assert.Contains("const hasCrossHighlights", js);
@@ -66,8 +67,9 @@ namespace ETL_SQL.Tests.Reporting
             Assert.Contains("function attachDetailSurface", js);
             Assert.Contains("postParameters({ '@hover_value': value }, true)", js);
             Assert.DoesNotContain("if (tooltip) card.title = tooltip", js);
-            Assert.Contains("card.style.borderRadius = borderRadius", js);
-            Assert.Contains("card.style.boxShadow", js);
+            // Card chrome is set through --visual-* custom properties the stylesheet reads.
+            Assert.Contains("card.style.setProperty('--visual-radius', borderRadius", js);
+            Assert.Contains("card.style.setProperty('--visual-shadow'", js);
             Assert.Contains("input.setAttribute('aria-label', label.textContent)", js);
         }
 
@@ -118,7 +120,7 @@ namespace ETL_SQL.Tests.Reporting
 
             Assert.DoesNotContain("renderChart(", js);
             Assert.Contains("function renderMissingChartPayload", js);
-            Assert.Matches(@":\s+renderMissingChartPayload\(card, visual\);\s+break;", js);
+            Assert.Matches(@":\s+renderMissingChartPayload\(body, visual\);\s+break;", js);
             Assert.Contains("el.setAttribute('role', 'status')", js);
             Assert.Contains(".missing-chart-payload", css);
         }

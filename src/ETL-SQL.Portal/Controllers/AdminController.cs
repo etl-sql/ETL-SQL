@@ -125,6 +125,10 @@ public class AdminController(
         {
             result = await datasetKeyRotation.RotateAsync(cancellationToken);
         }
+        catch (DatasetRotationInProgressException ex)
+        {
+            return Conflict(new { error = ex.Message });
+        }
         catch (InvalidOperationException ex)
         {
             return BadRequest(new { error = ex.Message });
@@ -272,6 +276,9 @@ public class AdminController(
         IdentityResult result;
         if (config.SharedTenancy.Enabled)
         {
+            // Identity's own name check does not run here. A row filter treats 'jane ' and 'jane' as one user (#463).
+            if (string.IsNullOrWhiteSpace(req.Username) || req.Username != req.Username.Trim())
+                return BadRequest(new { errors = new[] { "A user name is required, and it cannot start or end with a space." } });
             var normalizedName = userManager.NormalizeName(user.UserName!);
             if (await TenantUsers.AnyAsync(candidate => candidate.NormalizedUserName == normalizedName, cancellationToken))
                 return Conflict(new { error = $"User '{req.Username}' already exists" });
@@ -1880,7 +1887,6 @@ public class AdminController(
         [FromQuery] string? action = null,
         [FromQuery] int? userId = null)
     {
-        // COMPAT_BREAK: 0.10
         var cancellationToken = HttpContext.RequestAborted;
         audit.Stage(CurrentUserId, "EXPORT_AUDIT_LOG", "AuditLog", null,
             $"action={action ?? "*"};userId={userId?.ToString() ?? "*"}");

@@ -8,6 +8,7 @@
  *
  * Auto-refreshes when the .rptsql file is saved.
  */
+import { bundledBin } from './shadowCopy';
 import * as vscode from 'vscode';
 import * as cp from 'child_process';
 import * as path from 'path';
@@ -15,6 +16,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as nodeCrypto from 'crypto';
 import * as logger from './logger';
+import { trackProcess } from './ownProcesses';
 import { escapeHtml } from './htmlEscape';
 import { isAllowedDrillReport, resolveDrillReport } from './drillTarget';
 
@@ -233,7 +235,7 @@ export class ReportPreviewPanel {
             cancellable: false
         }, async () => {
             return new Promise<void>((resolve, reject) => {
-                const proc = cp.spawn(exe, args, { shell: false, cwd: this._resolveExecutionCwd() });
+                const proc = trackProcess(cp.spawn(exe, args, { shell: false, cwd: this._resolveExecutionCwd() }));
                 let stderr = '';
                 proc.stderr.on('data', d => {
                     stderr += d.toString();
@@ -300,7 +302,7 @@ export class ReportPreviewPanel {
             }
         }
 
-        const proc = cp.spawn(exe, args, { shell: false, cwd: this._resolveExecutionCwd() });
+        const proc = trackProcess(cp.spawn(exe, args, { shell: false, cwd: this._resolveExecutionCwd() }));
         let stderr = '';
         proc.stderr.on('data', d => { stderr += d.toString(); });
         proc.on('error', err => {
@@ -340,7 +342,7 @@ export class ReportPreviewPanel {
         // 1. Try bundled path first (search for both ETL-SQL-Report.exe and ETL-SQL-Report)
         const possibleExtensions = os.platform() === 'win32' ? ['.exe', ''] : ['', '.exe'];
         for (const ext of possibleExtensions) {
-            const bundledPath = path.join(this._extensionUri.fsPath, 'bin', `ETL-SQL-Report${ext}`);
+            const bundledPath = path.join(bundledBin(this._extensionUri.fsPath), `ETL-SQL-Report${ext}`);
             if (fs.existsSync(bundledPath)) {
                 this._ensureExecutable(bundledPath);
                 return { exe: bundledPath, baseArgs: [] };

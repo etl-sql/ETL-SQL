@@ -284,17 +284,6 @@ namespace ETL_SQL.LanguageServer.Tests
             Assert.True(observedFetches >= 2, "A stale valid cache-hit should trigger another background refresh.");
         }
 
-        private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 5000)
-        {
-            await LoadAwareWait.UntilAsync(
-                "language-server metadata refresh condition",
-                _ => Task.FromResult(condition()),
-                observed => observed,
-                TimeSpan.FromMilliseconds(timeoutMs),
-                TimeSpan.FromMilliseconds(20),
-                observed => $"condition={observed}");
-        }
-
         [Fact]
         public async Task SchemaCache_WritesEncryptedDataToDisk_AndLoadsItSuccessfully()
         {
@@ -327,7 +316,7 @@ namespace ETL_SQL.LanguageServer.Tests
                 var refreshMethod = typeof(MetadataManager).GetMethod("RefreshSchemaInternalAsync",
                     System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
                 Assert.NotNull(refreshMethod);
-                await (Task)refreshMethod.Invoke(manager, new object[] { connName, connStr, null });
+                await (Task)refreshMethod.Invoke(manager, new object?[] { connName, connStr, null })!;
 
                 // Assert 1: A cache file exists in the directory
                 var files = Directory.GetFiles(tempDir);

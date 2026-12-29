@@ -21,7 +21,7 @@ Returns the padded string. If `string` is already longer than `length`, it is tr
 
 ## Null Behavior
 
-Returns `NULL` when `string` or `length` is `NULL`.
+Returns `NULL` when any argument is `NULL`.
 
 ## Examples
 

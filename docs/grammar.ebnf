@@ -94,7 +94,6 @@ statement = select_statement
           | docker_statement
           | pivot_statement
           | unpivot_statement
-          | crypt_file_statement
           | reindex_statement
           | export_statement
           | job_control_statement
@@ -201,6 +200,7 @@ assert_table_option = ( ( "IGNORE_ORDER" | "ORDERED" ) "=" ( "TRUE" | "FALSE" ) 
                     | ( "IGNORE_COLUMNS" "=" string_literal )
                     | ( "MESSAGE" "=" string_literal ) ;
 job_metric_predicate = "ROW_COUNT" ( job_comparison_operator number | "WITHIN" number [ "SIGMA" ] "OF" "HISTORICAL" )
+                     | ( "ROWS_WRITTEN" | "ROWS_QUARANTINED" ) "(" table_reference ")" ( job_comparison_operator number | "WITHIN" number [ "SIGMA" ] "OF" "HISTORICAL" )
                      | ( "QUARANTINE_PERCENT" | "WARN_PERCENT" ) ( job_comparison_operator number | "WITHIN" number [ "SIGMA" ] "OF" "HISTORICAL" )
                      | "NULL_PERCENT" "(" table_column_reference ")" ( job_comparison_operator number | "WITHIN" number [ "SIGMA" ] "OF" "HISTORICAL" )
                      | "FRESHNESS" "(" table_column_reference ")" job_comparison_operator retention_literal ;
@@ -212,12 +212,13 @@ return_statement = "RETURN" [ expression ] ;
 break_statement = "BREAK" ;
 continue_statement = "CONTINUE" ;
 help_statement = "HELP" [ identifier [ identifier ] ] ;
-use_statement = "USE" ( "DOCKER" "(" expression ")" [ "AS" identifier ] | "PASSWORD" ( "=" string_literal | "PROMPT" )
+use_statement = "USE" ( "DOCKER" "(" expression ")" [ "AS" identifier ] | "PASSWORD" ( "=" string_literal | [ "=" ] variable_name | "PROMPT" )
               | "DATASET" dataset_name | "SETS" "!" identifier ) ;
 require_statement = "REQUIRE" ">=" string_literal ;
 lint_statement = "LINT" [ string_literal ] ;
 test_connection_statement = "TEST" "CONNECTION" identifier [ "INTO" temp_table_name ] ;
 temp_table_name = "#" identifier ;
+additional_temp_table_name = "#" additional_identifier ;
 file_transfer_statement = "SEND" "FILE" expression "TO" expression "AT" identifier
                           [ "WITH" "(" send_file_option { "," send_file_option } ")" ]
                         | "RECEIVE" "FILE" "FROM" expression "TO" expression "AT" identifier
@@ -229,21 +230,44 @@ email_statement = "SEND" "EMAIL" "TO" expression "FROM" expression "SUBJECT" exp
 email_value_list = expression | "[" [ expression_list ] "]" ;
 file_operation_statement = ( "COPY" | "MOVE" | "RENAME" ) "FILE" expression [ "TO" [ "DIRECTORY" ] expression ]
                            [ file_operation_options ] [ "AT" identifier [ file_operation_options ] ]
-                         | ( "COMPRESS" | "DECOMPRESS" ) "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ archive_options ] [ "AT" identifier ]
+                         | "COMPRESS" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ compress_file_options ] [ "AT" identifier ]
+                         | "DECOMPRESS" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ decompress_file_options ] [ "AT" identifier ]
                          | "DELETE" "FILE" [ "IF" "EXISTS" ] expression [ "AT" identifier ]
-                         | "ENCRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ encrypt_key_clause ] [ transform_options ] [ "AT" identifier ]
-                         | "SIGN" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] "PGP_KEY" expression [ password_clause ] [ "WITH" "(" "OVERWRITE" "=" expression ")" ]
-                         | "DECRYPT" "FILE" expression [ "TO" expression ] [ decrypt_key_clause ] [ transform_options ] [ "AT" identifier ] ;
-archive_options = "WITH" "(" archive_option { "," archive_option } ")" ;
-archive_option = ( "OVERWRITE" | "DELETE_SOURCE" | "FORMAT" | "PATTERN" ) "=" expression ;
-transform_options = "WITH" "(" transform_option { "," transform_option } ")" ;
-transform_option = ( "OVERWRITE" | "DELETE_SOURCE" ) "=" expression ;
+                         | "ENCRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ password_clause ] [ crypt_file_options ] [ "AT" identifier ]
+                         | "ENCRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] password_clause pgp_password_options [ "AT" identifier ]
+                         | "ENCRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] "PGP_KEY" expression [ pgp_encrypt_options ] [ "AT" identifier ]
+                         | "ENCRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] "PGP_KEY" expression "SIGNING_KEY" expression [ "SIGNING_PASSWORD" expression ] [ pgp_encrypt_sign_options ] [ "AT" identifier ]
+                         | "SIGN" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] "PGP_KEY" expression [ password_clause ] [ sign_options ]
+                         | "DECRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] [ password_clause | "KEYFILE" expression [ password_clause ] ] [ crypt_file_options ] [ "AT" identifier ]
+                         | "DECRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] password_clause pgp_decrypt_options [ "AT" identifier ]
+                         | "DECRYPT" "FILE" expression [ "TO" [ "DIRECTORY" ] expression ] "PGP_KEY" expression [ password_clause ] [ "VERIFY_KEY" expression ] [ pgp_decrypt_options ] [ "AT" identifier ] ;
+compress_file_options = "WITH" "(" compress_file_option { "," compress_file_option } ")" ;
+compress_file_option = ( "OVERWRITE" | "DELETE_SOURCE" | "FORMAT" ) "=" expression ;
+decompress_file_options = "WITH" "(" decompress_file_option { "," decompress_file_option } ")" ;
+decompress_file_option = ( "OVERWRITE" | "DELETE_SOURCE" | "FORMAT" | "PATTERN" ) "=" expression ;
+compress_directory_options = "WITH" "(" compress_directory_option { "," compress_directory_option } ")" ;
+compress_directory_option = ( "OVERWRITE" | "FORMAT" ) "=" expression ;
+decompress_directory_options = "WITH" "(" decompress_directory_option { "," decompress_directory_option } ")" ;
+decompress_directory_option = ( "OVERWRITE" | "FORMAT" | "PATTERN" ) "=" expression ;
+crypt_file_options = "WITH" "(" crypt_file_option { "," crypt_file_option } ")" ;
+crypt_file_option = ( "OVERWRITE" | "DELETE_SOURCE" ) "=" expression ;
+pgp_password_options = "WITH" "(" pgp_password_option { "," pgp_password_option } ")" ;
+pgp_password_option = crypt_file_option | ( "PGP_ARMOR" | "PGP_ALLOW_LEGACY" ) "=" expression
+                    | "PGP_CIPHER" "=" ( "'AES256'" | "'AES192'" | "'AES128'" | "'CAMELLIA256'" | "'TRIPLEDES'" | variable_name )
+                    | "PGP_COMPRESSION" "=" ( "'NONE'" | "'ZIP'" | "'ZLIB'" | "'BZIP2'" | variable_name ) ;
+pgp_encrypt_options = "WITH" "(" pgp_encrypt_option { "," pgp_encrypt_option } ")" ;
+pgp_encrypt_option = crypt_file_option | ( "PGP_ARMOR" | "PGP_ALLOW_LEGACY" ) "=" expression
+                   | "PGP_CIPHER" "=" ( "'AES256'" | "'AES192'" | "'AES128'" | "'CAMELLIA256'" | "'RECIPIENT'" | "'TRIPLEDES'" | variable_name )
+                   | "PGP_COMPRESSION" "=" ( "'NONE'" | "'ZIP'" | "'ZLIB'" | "'BZIP2'" | variable_name ) ;
+pgp_encrypt_sign_options = "WITH" "(" pgp_encrypt_sign_option { "," pgp_encrypt_sign_option } ")" ;
+pgp_encrypt_sign_option = pgp_encrypt_option | pgp_hash_option ;
+pgp_hash_option = "PGP_HASH" "=" ( "'SHA512'" | "'SHA384'" | "'SHA256'" | "'SHA1'" | variable_name ) ;
+pgp_decrypt_options = "WITH" "(" pgp_decrypt_option { "," pgp_decrypt_option } ")" ;
+pgp_decrypt_option = crypt_file_option | "PGP_REQUIRE_INTEGRITY" "=" expression ;
+sign_options = "WITH" "(" sign_option { "," sign_option } ")" ;
+sign_option = ( "OVERWRITE" | "PGP_ARMOR" | "PGP_ALLOW_LEGACY" ) "=" expression | pgp_hash_option ;
 overwrite_option = "WITH" "(" "OVERWRITE" "=" expression ")" ;
 password_clause = "PASSWORD" ( "(" expression ")" | expression ) ;
-encrypt_key_clause = password_clause | "KEYFILE" expression
-                   | "PGP_KEY" expression [ "SIGNING_KEY" expression [ "SIGNING_PASSWORD" expression ] ] ;
-decrypt_key_clause = password_clause | "KEYFILE" expression [ password_clause ]
-                   | "PGP_KEY" expression [ password_clause ] [ "VERIFY_KEY" expression ] ;
 file_operation_options = "WITH" "(" file_operation_option { "," file_operation_option } ")" ;
 file_operation_option = ( "OVERWRITE" | "DATE_SUFFIX" | "SUFFIX_SEPARATOR" ) "=" expression ;
 convert_encoding_statement = "CONVERT" "FILE" "ENCODING" string_literal "TO" string_literal "WITH" "(" "FROM_ENCODING" "=" string_literal "," "TO_ENCODING" "=" string_literal ")" ;
@@ -277,9 +301,11 @@ local_drop_kind = "CONNECTION" | "PROCEDURE" | "FUNCTION" | "VIEW" | "VISUAL" | 
 create_directory_statement = "CREATE" "DIRECTORY" expression [ "WITH" "(" "OVERWRITE" "=" expression ")" ] [ "AT" identifier ] ;
 directory_operation_statement = ( "COPY" | "MOVE" | "RENAME" ) "DIRECTORY" expression [ "TO" expression ]
                                 [ directory_operation_options ] [ "AT" identifier [ directory_operation_options ] ]
-                              | ( "COMPRESS" | "DECOMPRESS" ) "DIRECTORY" expression [ "TO" expression ]
-                                [ archive_options ] [ "AT" identifier ]
-                              | "DELETE" "DIRECTORY" [ "IF" "EXISTS" ] expression [ "AT" identifier ]
+                              | "COMPRESS" "DIRECTORY" expression [ "TO" expression ]
+                                [ compress_directory_options ] [ "AT" identifier ]
+                              | "DECOMPRESS" "DIRECTORY" expression [ "TO" expression ]
+                                [ decompress_directory_options ] [ "AT" identifier ]
+                              | "DELETE" "DIRECTORY" [ "IF" "EXISTS" ] expression [ "AT" identifier ] [ "WITH" "(" "RECURSIVE" "=" expression ")" ]
                               | "DELETE" "DIRECTORY_CONTENTS" expression [ "WITH" "(" "RECURSIVE" "=" expression ")" ]
                               | ( "ENCRYPT" | "DECRYPT" ) "DIRECTORY" expression [ "TO" expression ] [ password_clause ]
                                 [ directory_operation_options ] [ "AT" identifier ] ;
@@ -297,7 +323,7 @@ set_option_statement = "SET" set_boolean_option [ "=" ] ( "ON" | "OFF" )
 set_boolean_option = "PROFILE" | "PROFILING" | "WHAT_IF" | "WITH_PROMPT" | "SHOW_SECRETS" | "ALLOW_PLAINTEXT_SECRETS" | "NO_SAVE_SENSITIVE" | "NO_SAVE_CONNECTION" | "CONNECTION_ENCRYPTION" | "PERSIST" | "SPILL_ENCRYPTION" | "SPILL_COMPRESSION" ;
 set_threshold_option = "JOIN_SPILL_THRESHOLD" | "TEMP_TABLE_SPILL_THRESHOLD" | "WINDOW_SPILL_THRESHOLD" | "EXTERNAL_HASH_PARTITIONS" | "EXTERNAL_SORT_CHUNK_SIZE" | "BATCHSIZE" | "MAX_RECURSIVE_DEPTH" | "MAX_IN_MEMORY_BATCHES" | "FOREACH_PAGE_SIZE" | "MAX_MESSAGES" | "MAX_FILE_OPERATIONS" | "MAX_PARALLEL_DEGREE" | "MAX_STRING_RESULT_SIZE" | "REGEX_MATCH_TIMEOUT" | "MAX_GROUPING_SETS" | "MAX_SESSION_SIZE" | "MAX_LAST_RESULT_ROWS" | "MAX_GENERATE_ROWS" | "MAX_SMTP_EMAILS_PER_SCRIPT" | "MAX_INTERNAL_OPERATIONS" | "TELEMETRY" | "INTERACTIVE_MODE" | "CASE_SENSITIVE" | "DATA_QUALITY_DRY_RUN" | "LINEAGE" | "LINEAGE_NAMESPACE" | "LINEAGE_IMPORT_CATALOG" | "TRUNCATE_STRING" | "SKIP_ERROR" | "OPERATOR_MEMORY_GRANT" | "CONNECTION_PREVIEW_LIMIT" ;
 
-alter_statement = "ALTER" "TABLE" table_reference "ADD" identifier data_type [ "DEFAULT" expression ]
+alter_statement = "ALTER" "TABLE" table_reference "ADD" identifier table_data_type [ "DEFAULT" expression ]
                 | "ALTER" "CONNECTION" identifier "AS" identifier "(" [ connection_options ] ")"
                 | "ALTER" "PROCEDURE" identifier "AS" block_statement
                 | "ALTER" "FUNCTION" identifier "(" ")" "RETURNS" data_type "AS" block_statement
@@ -309,7 +335,7 @@ alter_statement = "ALTER" "TABLE" table_reference "ADD" identifier data_type [ "
                 | "ALTER" "JOB" identifier ( "ADD" | "REMOVE" ) "NOTIFICATION" identifier "ON" job_outcome
                 | "ALTER" "SCHEDULE" identifier "SET" "CRON" "=" string_literal
                 | "ALTER" "NOTIFICATION" identifier "SET" "TO" string_literal
-                | "ALTER" "USER" string_literal "SET" "ROLE" "=" identifier
+                | "ALTER" "USER" string_literal "SET" alter_user_option { "," alter_user_option }
                 | "ALTER" "FOLDER" string_literal "RENAME" "TO" string_literal
                 | "ALTER" "DATASET" string_literal "IN" "FOLDER" string_literal "SET"
                   ( dataset_patch_option { "," dataset_patch_option } | "(" dataset_patch_option { "," dataset_patch_option } ")" )
@@ -340,7 +366,6 @@ docker_statement = ( "START" | "STOP" | "PAUSE" | "CLOSE" ) ( "ALL" "DOCKER" | "
 pivot_statement = "PIVOT" table_reference "ON" pivot_columns "USING" identifier "(" ( "*" | identifier ) ")" [ "GROUP" "BY" column_list ] ;
 pivot_columns = identifier [ "IN" "(" expression_list ")" ] | identifier "," column_list ;
 unpivot_statement = "UNPIVOT" table_reference "ON" column_list "INTO" "NAME" identifier "VALUE" identifier ;
-crypt_file_statement = ( "ENCRYPT" | "DECRYPT" ) "FILE" string_literal "TO" string_literal ;
 reindex_statement = "REINDEX" [ identifier ] ;
 export_statement = "EXPORT" "SCRIPT" string_literal "TO" string_literal
                  | "EXPORT" "PORTAL" "CONFIGURATION" "TO" string_literal
@@ -381,7 +406,7 @@ import_lineage_statement = "IMPORT" "LINEAGE" "FOR" [ "TABLE" ] table_reference 
 create_table_statement = "CREATE" [ "OR" "REPLACE" ] "TABLE" [ "IF" "NOT" "EXISTS" ] table_reference "(" table_column { "," table_column } ")" ;
 table_column = identifier table_data_type { column_constraint } ;
 table_data_type = identifier [ "(" ( number | "MAX" ) [ "," ( number | "+" | "-" ) ] ")" ] ;
-column_constraint = "IDENTITY" [ "(" expression [ "," expression ] ")" ] | "PRIMARY" "KEY" | "UNIQUE"
+column_constraint = "IDENTITY" [ "(" [ "-" ] number [ "," [ "-" ] number ] ")" ] | "PRIMARY" "KEY" | "UNIQUE"
                   | [ "NOT" ] "NULL" | "DEFAULT" expression | "CHECK" "(" expression ")"
                   | "REFERENCES" table_reference "(" identifier ")" ;
 create_view_statement = "CREATE" [ "OR" ( "REPLACE" | "ALTER" ) ] "VIEW" identifier "AS" select_statement ;
@@ -392,8 +417,10 @@ create_notification_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "NOTIF
 create_index_statement = "CREATE" [ "UNIQUE" ] "INDEX" identifier "ON" table_reference "(" column_list ")" ;
 create_ssh_key_pair_statement = "CREATE" "SSH_KEY_PAIR" ( "(" expression [ "," expression [ "," expression [ "," expression [ "," expression ] ] ] ] ")"
                               | expression [ "WITH" "(" ssh_key_option { "," ssh_key_option } ")" ] ) ;
-ssh_key_option = ( "BITS" | "ALGORITHM" | "PASSPHRASE" | "COMMENT" ) "=" expression ;
-create_pgp_key_pair_statement = "CREATE" "PGP_KEY_PAIR" string_literal ;
+ssh_key_option = ( "BITS" | "ALGORITHM" | "PASSPHRASE" | "COMMENT" | "OVERWRITE" ) "=" expression ;
+create_pgp_key_pair_statement = "CREATE" "PGP_KEY_PAIR" ( "(" expression [ "," expression [ "," expression [ "," expression ] ] ] ")"
+                              | expression [ "WITH" "(" pgp_key_option { "," pgp_key_option } ")" ] ) ;
+pgp_key_option = ( "BITS" | "IDENTITY" | "PASSPHRASE" | "OVERWRITE" ) "=" expression ;
 create_sets_statement = "CREATE" "SETS" "!" identifier "BEGIN"
                         { ( variable_name "=" expression [ "," | ";" ] | "SET" "WITH_PROMPT" ( "ON" | "OFF" ) [ ";" ] ) } "END" ;
 create_template_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "TEMPLATE" identifier "AS" "(" identifier "=" report_option_value { "," identifier "=" report_option_value } ")" ;
@@ -430,8 +457,20 @@ create_binding_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "BINDING" i
 run_script_statement = "RUN" "SCRIPT" expression [ "WITH" "(" parameter_assignments ")" ] ;
 parameter_assignments = variable_name "=" expression [ "OUTPUT" ] { "," variable_name "=" expression [ "OUTPUT" ] } ;
 
-execute_statement = ( "EXECUTE" | "EXEC" ) identifier [ "INTO" table_reference ] "BEGIN"
+execute_statement = ( "EXECUTE" | "EXEC" ) identifier [ "INTO" native_capture_target ]
+                    [ "WITH" "(" native_with_parameters ")" ] [ native_execution_options ] "BEGIN"
                     ( json_document | { execute_inner_command [ ";" ] } ) "END" ;
+native_capture_target = native_capture_table | "_"
+                      | { "_" "," } native_retained_slot { "," ( "_" | additional_temp_table_name ) [ native_capture_variables ] } ;
+native_retained_slot = temp_table_name [ native_capture_variables ] | "_" native_capture_variables ;
+native_capture_variables = "(" capture_variable_name { "," capture_variable_name } ")" ;
+capture_variable_name = variable_name ;
+native_capture_table = identifier { "." identifier } | temp_table_name | dataset_name ;
+native_with_parameters = named_parameter_list | expression_list ;
+native_execution_options = "OPTION" "(" ( native_timeout_option [ "," native_retry_option ] | native_retry_option [ "," native_timeout_option ] ) ")" ;
+native_timeout_option = "TIMEOUT_SECONDS" "=" expression ;
+native_retry_option = "RETRY" "=" expression ;
+named_parameter_list = identifier "=" expression { "," additional_identifier "=" expression } ;
 json_document = json_object | json_array ;
 json_object = [ "{" ] [ json_member { "," json_member } ] [ "}" ] ;
 json_member = ( identifier | string_literal | variable_name ) ":" json_value ;
@@ -484,20 +523,22 @@ portal_legacy_alter_folder = "ALTER" "FOLDER" string_literal "MOVE" "TO" string_
 portal_legacy_alter_report = "ALTER" "REPORT" string_literal "SET" portal_report_patch { "," portal_report_patch } ;
 portal_report_patch = ( "FOLDER" | "DESCRIPTION" ) "=" string_literal ;
 portal_legacy_create_user = "CREATE" "USER" string_literal "WITH" "(" "EMAIL" "=" string_literal "," "ROLE" "=" ( identifier | string_literal ) ")" ;
+alter_user_option = ( "PASSWORD" | "ROLE" | "EMAIL" ) "=" expression | "ENABLE" | "DISABLE" ;
 portal_legacy_alter_user = "ALTER" "USER" string_literal "SET" "(" portal_user_patch { "," portal_user_patch } ")" ;
 portal_user_patch = "PASSWORD" "=" expression | "ACTIVE" "=" ( "ON" | "OFF" ) ;
 execute_tool_statement = ( "EXECUTE" | "EXEC" ) "TOOL" string_literal
                          [ "FROM" table_reference ] [ "INTO" table_reference ]
                          [ "WITH" "(" identifier "=" expression { "," identifier "=" expression } ")" ]
                          [ "EXPECT" "SCHEMA" "(" identifier data_type [ "NOT" "NULL" ] { "," identifier data_type [ "NOT" "NULL" ] } ")" ] ;
-execute_expression_statement = ( "EXECUTE" | "EXEC" ) "(" expression ")" [ "AT" expression ] [ "INTO" table_reference ]
-                               [ "WITH" "(" expression_list ")" ] ;
-execute_procedure_statement = ( "EXECUTE" | "EXEC" ) qualified_identifier [ expression [ "OUTPUT" | "INPUT" ] { "," expression [ "OUTPUT" | "INPUT" ] } ] ;
+execute_expression_statement = ( "EXECUTE" | "EXEC" ) "(" expression ")" [ "AT" expression [ "INTO" native_capture_target ] | "INTO" table_reference ]
+                               [ "WITH" "(" native_with_parameters ")" ] [ native_execution_options ] ;
+execute_procedure_statement = ( "EXECUTE" | "EXEC" ) qualified_identifier [ expression [ "OUTPUT" | "INPUT" ] { "," expression [ "OUTPUT" | "INPUT" ] } ]
+                              [ "INTO" native_capture_target ] ;
 
 column_list = identifier { "," identifier } ;
 expression_list = expression { "," expression } ;
 
-merge_statement = "MERGE" [ "INTO" ] table_reference [ "AS" identifier ] "USING" table_reference [ "AS" identifier ] "ON" expression merge_when_clause { merge_when_clause } [ output_clause ] ;
+merge_statement = "MERGE" [ "INTO" ] table_reference [ "AS" identifier ] "USING" ( table_reference | "(" query_expression ")" ) [ "AS" identifier ] "ON" expression merge_when_clause { merge_when_clause } [ output_clause ] ;
 merge_files_statement = "MERGE" "FILES" expression "TO" expression
                         [ "WITH" "(" ( "HEADER" | "OVERWRITE" ) "=" expression { "," ( "HEADER" | "OVERWRITE" ) "=" expression } ")" ] ;
 merge_when_clause = "WHEN" "MATCHED" [ "AND" expression ] "THEN" ( "UPDATE" "SET" assignment_list | "DELETE" )
@@ -509,48 +550,62 @@ with_statement = with_clause statement ;
 cte_definition = identifier [ "(" column_list ")" ] "AS" "(" query_expression ")" ;
 
 query_expression = [ with_clause ] query_body ;
-query_body = query_term { set_operator query_term } ;
+query_body = query_term | query_term set_operator { query_term set_operator } last_query_term ;
 query_term = select_body | "(" query_expression ")" ;
-select_statement = query_term { set_operator query_term } ;
-select_body = "SELECT" [ "DISTINCT" | "ALL" ] [ top_clause ] select_list
+last_query_term = last_select_body | "(" query_expression ")" ;
+select_statement = query_term | query_term set_operator { query_term set_operator } last_query_term ;
+select_body = "SELECT" [ "DISTINCT" | "ALL" ] [ top_clause ] select_core
+              [ order_by_clause ] [ row_limit_clause ] [ sample_clause ] { on_failure_clause }
+            | "SELECT" [ "DISTINCT" | "ALL" ] select_core order_by_clause fetch_with_ties [ sample_clause ] { on_failure_clause } ;
+last_select_body = "SELECT" [ "DISTINCT" | "ALL" ] [ top_clause ] select_core [ sample_clause ] { on_failure_clause }
+                 | "SELECT" [ "DISTINCT" | "ALL" ] [ top_count ] select_core [ order_by_clause ] [ row_limit_clause ] { on_failure_clause }
+                 | "SELECT" [ "DISTINCT" | "ALL" ] select_core order_by_clause fetch_with_ties { on_failure_clause } ;
+select_core = select_list
               [ "INTO" table_reference ]
-              [ "FROM" from_reference { "," [ "LATERAL" ] from_reference } { join_clause } ]
+              [ "FROM" from_reference { join_clause | shared_column_join } { "," [ "LATERAL" ] from_reference { join_after_comma | shared_join_after_comma } } ]
               [ "WHERE" expression ]
               [ "GROUP" "BY" ( "ALL" | "ROLLUP" "(" expression_list ")" | "CUBE" "(" expression_list ")"
                                | "GROUPING" "SETS" "(" grouping_set { "," grouping_set } ")"
                                | grouping_expression { "," grouping_expression } [ "," ] ) ]
               [ "HAVING" expression ]
               [ "WINDOW" named_window { "," additional_named_window } ]
-              [ "QUALIFY" expression ]
-              [ "ORDER" "BY" ( "ALL" [ "ASC" | "DESC" ] | order_list [ "," ] ) ]
-              [ row_limit_clause ]
-              [ "USING" "SAMPLE" number ( "PERCENT" | "ROWS" ) [ "REPEATABLE" "(" number ")" ] ]
-              { on_failure_clause } ;
+              [ "QUALIFY" expression ] ;
+order_by_clause = "ORDER" "BY" ( "ALL" [ "ASC" | "DESC" ] | order_list [ "," ] ) ;
+sample_clause = "USING" "SAMPLE" number ( "PERCENT" | "ROWS" ) [ "REPEATABLE" "(" number ")" ] ;
 on_failure_clause = "ON" "FAILURE" ( "THROW"
                   | "WARN" [ "TO" table_reference [ "WITH" "(" "RETENTION" "=" retention_literal ")" ] ]
                   | "QUARANTINE" "TO" table_reference [ "WITH" failure_options ] ) ;
 failure_options = "(" ( "RETENTION" "=" retention_literal [ "," "HANDLING" "=" ( "SCRIPT" | "STEWARD" ) ]
                 | "HANDLING" "=" ( "SCRIPT" | "STEWARD" ) [ "," "RETENTION" "=" retention_literal ] ) ")" ;
 retention_literal = string_literal ;
-top_clause = "TOP" ( number | variable_name | "(" ( number | variable_name ) ")" ) [ "PERCENT" ] [ "WITH" "TIES" ] ;
+top_count = "TOP" ( number | variable_name | "(" ( number | variable_name ) ")" ) [ "PERCENT" ] ;
+top_clause = top_count [ "WITH" "TIES" ] ;
 row_limit_clause = "LIMIT" ( number | variable_name ) [ "OFFSET" expression [ "ROW" | "ROWS" ] ]
-                 | [ "OFFSET" expression [ "ROW" | "ROWS" ] ] "FETCH" ( "FIRST" | "NEXT" ) expression ( "ROW" | "ROWS" ) "ONLY"
+                 | [ "OFFSET" expression [ "ROW" | "ROWS" ] ] "FETCH" ( "FIRST" | "NEXT" ) [ expression ] ( "ROW" | "ROWS" ) "ONLY"
                  | "OFFSET" expression [ "ROW" | "ROWS" ] ;
-set_operator = "UNION" [ "ALL" | "BY" "NAME" ] | "EXCEPT" | "INTERSECT" | "MINUS" ;
+fetch_with_ties = [ "OFFSET" expression [ "ROW" | "ROWS" ] ] "FETCH" ( "FIRST" | "NEXT" ) [ expression ] ( "ROW" | "ROWS" ) "WITH" "TIES" ;
+set_operator = "UNION" [ "ALL" | "DISTINCT" | "BY" "NAME" ] | ( "EXCEPT" | "INTERSECT" | "MINUS" ) [ "ALL" | "DISTINCT" ] ;
 grouping_set = "(" [ expression_list ] ")" ;
 named_window = identifier "AS" "(" window_clause ")" ;
 additional_named_window = additional_identifier "AS" "(" window_clause ")" ;
 
-join_clause = [ "INNER" [ join_hint ] ] "JOIN" [ "LATERAL" ] from_reference "ON" expression
+join_clause = join_after_comma | ( "RIGHT" | "FULL" ) [ "OUTER" ] [ join_hint ] "JOIN" from_reference "ON" expression ;
+join_after_comma = [ "INNER" [ join_hint ] ] "JOIN" [ "LATERAL" ] from_reference "ON" expression
             | "LEFT" [ "OUTER" ] [ join_hint ] "JOIN" [ "LATERAL" ] from_reference "ON" expression
             | "LEFT" ( "SEMI" | "ANTI" | "FUZZY" ) "JOIN" from_reference "ON" expression
-            | ( "RIGHT" [ "OUTER" ] [ join_hint ] | "FULL" [ "OUTER" ] [ join_hint ] | join_hint | "SEMI" | "ANTI" | "FUZZY"
+            | ( join_hint | "SEMI" | "ANTI" | "FUZZY"
               | "ASOF" [ "LEFT" [ "OUTER" ] | "INNER" ] ) "JOIN" from_reference "ON" expression
             | ( "CROSS" ( "JOIN" [ "LATERAL" ] | "APPLY" ) | "OUTER" "APPLY" ) from_reference [ "ON" expression ] ;
+shared_column_join = shared_join_after_comma
+                   | ( "RIGHT" | "FULL" ) [ "OUTER" ] [ join_hint ] "JOIN" from_reference "USING" "(" identifier { "," additional_identifier } ")"
+                   | "NATURAL" ( "RIGHT" | "FULL" ) [ "OUTER" ] "JOIN" from_reference ;
+shared_join_after_comma = [ "INNER" [ join_hint ] | "LEFT" [ "OUTER" ] [ join_hint ] | [ "LEFT" ] ( "SEMI" | "ANTI" ) ]
+                          "JOIN" from_reference "USING" "(" identifier { "," additional_identifier } ")"
+                        | "NATURAL" [ "INNER" | "LEFT" [ "OUTER" ] ] "JOIN" from_reference ;
 join_hint = "HASH" | "LOOP" | "MERGE" ;
 
 select_list = select_item { "," select_item } [ "," ] ;
-select_item = "*" { "EXCLUDE" "(" column_list ")" | "REPLACE" "(" expression "AS" identifier { "," expression "AS" identifier } ")"
+select_item = [ identifier "." ] "*" { "EXCLUDE" "(" column_list ")" | "REPLACE" "(" expression "AS" identifier { "," expression "AS" identifier } ")"
                   | "RENAME" "(" identifier "AS" identifier { "," identifier "AS" identifier } ")" }
             | expression [ [ "AS" ] identifier ] { column_expect_clause } ;
 
@@ -578,7 +633,7 @@ from_reference = from_primary { table_operator }
                  [ "WITH" object_options ] [ "NOT" "INDEXED" | "INDEXED" "BY" ( identifier | string_literal ) ] ;
 from_primary = ( json_table_reference | table_name [ "(" [ expression_list ] ")" ] | "(" query_expression ")" ) [ [ "AS" ] identifier ]
              | "(" "VALUES" "(" expression_list ")" { "," "(" expression_list ")" } ")" [ "AS" ] identifier [ "(" column_list ")" ] ;
-json_table_reference = "JSON_TABLE" "(" expression "," expression "COLUMNS" "(" json_table_column { "," json_table_column } ")" ")" ;
+json_table_reference = ( "JSON_TABLE" | "XMLTABLE" ) "(" expression "," expression "COLUMNS" "(" json_table_column { "," json_table_column } ")" ")" ;
 table_operator = "PIVOT" "(" pivot_aggregate "FOR" identifier "IN" "(" expression_list ")" ")" [ [ "AS" ] identifier ]
                | "UNPIVOT" "(" identifier "FOR" identifier "IN" "(" column_list ")" ")" [ [ "AS" ] identifier ]
                | "MATCH_RECOGNIZE" "(" [ match_recognize_clause { match_recognize_clause } ] ")" [ [ "AS" ] identifier ] ;
@@ -632,6 +687,7 @@ and_expression = not_expression { "AND" not_expression } ;
 not_expression = [ "NOT" ] comparison_expression ;
 comparison_expression = coalesce_expression { comparison_suffix } ;
 comparison_suffix = comparison_operator coalesce_expression
+                  | ( "=" | "<>" | "!=" | ">" | "<" | ">=" | "<=" ) ( "ANY" | "SOME" | "ALL" ) "(" query_expression ")"
                   | [ "NOT" ] "IN" ( "(" [ expression_list | query_expression ] ")" | coalesce_expression )
                   | [ "NOT" ] ( "LIKE" | "ILIKE" )
                     ( ( "ANY" | "ALL" ) "(" expression_list ")" | coalesce_expression [ "ESCAPE" coalesce_expression ] )
@@ -642,11 +698,12 @@ shift_expression = additive_expression { ( "<<" | ">>" ) additive_expression } ;
 additive_expression = multiplicative_expression { ( "+" | "-" | "||" ) multiplicative_expression } ;
 multiplicative_expression = json_expression { ( "*" | "/" | "%" ) json_expression } ;
 json_expression = postfix_expression { ( "->" | "->>" ) postfix_expression } ;
-postfix_expression = primary_expression [ "AT" "TIME" "ZONE" primary_expression ] ;
+postfix_expression = primary_expression { "AT" "TIME" "ZONE" primary_expression } ;
 primary_expression = literal
                    | qualified_identifier
                    | variable_name { "." identifier }
                    | "?"
+                   | positional_parameter
                    | function_call
                    | cast_expression
                    | case_expression
@@ -657,7 +714,7 @@ primary_expression = literal
                    | "(" ( query_expression | expression { "," expression } ) ")"
                    | ( "+" | "-" ) primary_expression ;
 
-literal = string_literal | number_literal | "NULL" | "TRUE" | "FALSE" | "ON" | "OFF" | "CURRENT_TIMESTAMP" | "CURRENT_DATE" | "CURRENT_TIME" | "SYSDATE" ;
+literal = string_literal | number_literal | float_literal | "NULL" | "TRUE" | "FALSE" | "ON" | "OFF" | "CURRENT_TIMESTAMP" | "CURRENT_DATE" | "CURRENT_TIME" | "SYSDATE" ;
 comparison_operator = "=" | "<>" | "!=" | ">" | "<" | ">=" | "<=" | "~" | "~*" ;
 cast_expression = ( "CAST" | "TRY_CAST" ) "(" expression "AS" data_type ")" ;
 case_expression = "CASE" [ expression ] "WHEN" expression "THEN" expression { "WHEN" expression "THEN" expression } [ "ELSE" expression ] "END" ;
@@ -665,17 +722,19 @@ list_expression = "[" [ expression_list ] "]" ;
 exists_expression = "EXISTS" "(" query_expression ")" ;
 qualified_identifier = identifier { "." ( identifier | "*" ) } ;
 special_sql_expression = "SUBSTRING" "(" expression ( "FROM" expression [ "FOR" expression ] | "," expression [ "," expression ] ) ")"
-                       | "POSITION" "(" expression "IN" expression ")"
+                       | "POSITION" "(" multiplicative_expression { ( "+" | "-" ) multiplicative_expression } "IN" expression ")"
                        | "EXTRACT" "(" identifier "FROM" expression ")"
                        | "OVERLAY" "(" expression "PLACING" expression "FROM" expression [ "FOR" expression ] ")"
                        | "TRIM" "(" expression ")"
                        | "TRIM" "(" [ "LEADING" | "TRAILING" | "BOTH" ] [ expression ] "FROM" expression ")" ;
-json_table_column = identifier ( "FOR" "ORDINALITY" | data_type [ "EXISTS" ] "PATH" expression ) ;
+json_table_column = identifier ( "FOR" "ORDINALITY" | data_type [ "EXISTS" ] "PATH" expression { "DEFAULT" expression "ON" ( "EMPTY" | "ERROR" ) } ) ;
 
 function_call = identifier "(" [ [ "ALL" ] "*" | [ "DISTINCT" | "ALL" ] expression_list ] ")"
                 [ "FILTER" "(" "WHERE" expression ")" ]
                 [ "OVER" ( identifier | "(" window_clause ")" ) ]
-                [ "WITHIN" "GROUP" "(" "ORDER" "BY" order_list ")" ] ;
+                [ "WITHIN" "GROUP" "(" "ORDER" "BY" order_list ")" ]
+              | ( "FIRST_VALUE" | "LAST_VALUE" | "NTH_VALUE" | "LAG" | "LEAD" ) "(" expression [ "," expression ] ")"
+                ( "IGNORE" | "RESPECT" ) "NULLS" "OVER" ( identifier | "(" window_clause ")" ) ;
 window_clause = [ base_window_name ] [ "PARTITION" "BY" expression_list ] [ "ORDER" "BY" order_list ] [ window_frame_clause ] ;
 base_window_name = identifier ;
 grouping_expression = expression ;
@@ -943,6 +1002,12 @@ report_clause = identifier [ "=" expression | "(" report_options ")" ] ;
 number = digit { digit } ;
 string_literal = "'" { any_char_except_quote | "''" } "'" ;
 number_literal = digit { digit } [ "." digit { digit } ] ;
+/* 1e3: a FLOAT number. */
+float_literal = number_literal ( "e" | "E" ) [ "+" | "-" ] digit { digit } ;
+/* ?1, ?2: one-based positional parameter of EXECUTE ... WITH, lexed as one token. */
+positional_parameter = "?" digit { digit } ;
+/* ?name: named parameter of EXECUTE ... WITH (name = expr) in native SQL blocks. */
+named_parameter = "?" ( letter | "_" ) { letter | digit | "_" } ;
 
 letter = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K" | "L" | "M"
        | "N" | "O" | "P" | "Q" | "R" | "S" | "T" | "U" | "V" | "W" | "X" | "Y" | "Z"

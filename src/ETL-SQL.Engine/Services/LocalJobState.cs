@@ -1,0 +1,96 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using ETL_SQL.Common;
+using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
+using ETL_SQL.Core.Governance;
+
+namespace ETL_SQL.Engine.Services;
+
+/// <summary>
+/// The state of a run that is not an Orchestrator job: a <c>.etlstate</c> file next to the script that was started
+/// (<see cref="IExecutionContext.JobStateScriptPath"/>). A script that it calls reads and saves the same state (#605).
+/// </summary>
+internal static class LocalJobState
+{
+    private static readonly JsonSerializerOptions s_indented = new() { WriteIndented = true };
+
+    /// <summary>
+    /// The saved value, or null. A key that the started script does not have is read from the file of the script that
+    /// runs now: before 0.24 a called script read only that file, so an existing mark must still count.
+    /// </summary>
+    /// <exception cref="FileSystemPolicyDeniedException">The file access rules refuse a state file.</exception>
+    /// <exception cref="ExecutionException">
+    /// A state file is there but can't be read. The run must not go on as if nothing was saved: it would load every row again.
+    /// </exception>
+    public static string? Read(IExecutionContext context, string key)
+    {
+        return ReadFile(context, context.JobStateScriptPath, key) ?? ReadFile(context, context.CurrentScriptPath, key);
+    }
+
+    private static string? ReadFile(IExecutionContext context, string? scriptPath, string key)
+    {
+        if (string.IsNullOrEmpty(scriptPath)) return null;
+        var stateFile = Path.ChangeExtension(scriptPath, ".etlstate");
+        try
+        {
+            return ReadAll(context, stateFile)?.GetValueOrDefault(key);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        {
+            throw new ExecutionException(
+                $"The saved state in '{stateFile}' could not be read: {ex.Message} Without it, the run would load all rows "
+                + "again. Correct the file, or delete it to start from the beginning.", ex);
+        }
+    }
+
+    /// <summary>
+    /// Adds the changes of a run that ended without an error to the state file next to its script.
+    /// </summary>
+    /// <exception cref="ExecutionException">
+    /// The state was not saved. The run fails, because the next one starts from the old state and loads the same rows again.
+    /// </exception>
+    public static void Save(IExecutionContext context, IReadOnlyDictionary<string, string> changes)
+    {
+        if (string.IsNullOrEmpty(context.CurrentScriptPath)) return;
+        if (HostedExecution.IsChildProcess)
+        {
+            // Not a run of a job, or a sandbox that can't reach the job's state (#613).
+            context.Logger.Warning("The saved state of this run is not kept (WATERMARK, SET_JOB_STATE): the next run starts without it.");
+            return;
+        }
+
+        var stateFile = Path.ChangeExtension(context.CurrentScriptPath, ".etlstate");
+        try
+        {
+            var scriptDir = Path.GetDirectoryName(Path.GetFullPath(context.CurrentScriptPath));
+            if (string.IsNullOrEmpty(scriptDir) || !SafePath.IsWithinRoot(scriptDir, stateFile))
+                throw new ExecutionException("Refusing to write local job state outside the current script directory.");
+            context.SecurityService.ValidateWriteAccess(stateFile);
+
+            var state = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in ReadAll(context, stateFile) ?? []) state[key] = value;
+            foreach (var (key, value) in changes) state[key] = value;
+            File.WriteAllText(stateFile, JsonSerializer.Serialize(state, s_indented));
+        }
+        catch (Exception ex)
+        {
+            throw new ExecutionException(
+                $"The state of this run could not be saved in '{stateFile}': {ex.Message} Rows that the run has already "
+                + "written stay there. Correct this before the next run, or that run can load the same rows again.", ex);
+        }
+    }
+
+    /// <summary>Everything a state file holds, or null without one. The script's own path does not allow this file.</summary>
+    public static Dictionary<string, string>? ReadAll(IExecutionContext context, string stateFile)
+    {
+        var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
+        var allowed = authorizer.Authorize(context, stateFile, FileSystemAccessKind.Read, validateFileType: false);
+        if (!File.Exists(allowed.CanonicalPath)) return null;
+        using var stream = authorizer.OpenValidatedRead(context, allowed);
+        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream);
+    }
+}

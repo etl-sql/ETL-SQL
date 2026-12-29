@@ -86,6 +86,11 @@ namespace ETL_SQL.App
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "ETL-SQL", "Sessions");
             AddDir(sessionRoot, "Persistent sessions and spill data");
+            // Orchestrator tenant sessions sit beside the shared root (ProcessJobExecutor).
+            var tenantSessionRoot = config["Session:TenantRoot"];
+            if (string.IsNullOrWhiteSpace(tenantSessionRoot))
+                tenantSessionRoot = Path.TrimEndingDirectorySeparator(sessionRoot) + "-tenants";
+            AddDir(tenantSessionRoot, "Persistent tenant sessions (Orchestrator)");
 
             return Deduplicate(targets);
         }

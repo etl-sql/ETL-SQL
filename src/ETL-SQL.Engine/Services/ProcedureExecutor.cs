@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Handlers;
 
 namespace ETL_SQL.Engine.Services;
 /// <summary>
@@ -29,11 +30,11 @@ public sealed class ProcedureExecutor(VariableScopeManager scopeManager, IExecut
 
             if (!_scopeManager.TryGetFunction(f.FunctionName, out var funcStmt) || funcStmt == null)
             {
-                throw new ExecutionException($"Unknown function: {f.FunctionName}. If this is a database-specific function, check that the query is being pushed down to the remote source (e.g. by avoiding local-only operations like joins with CSV files).");
+                throw FunctionNames.Unknown(f);
             }
 
-            var localVars = BuildParameterDictionary(funcStmt.Parameters, args.Select(v => ((string?)null, v, (string?)null)).ToList());
-            _context.VarContext.PushScope(localVars);
+            var localVars = BuildParameterDictionary($"Function {funcStmt.FunctionName}", funcStmt.Parameters, args.Select(v => ((string?)null, v, (string?)null)).ToList());
+            _context.VarContext.PushScope(localVars, TypesOf(funcStmt.Parameters));
             scopePushed = true;
             object? result = null;
             try
@@ -44,7 +45,7 @@ public sealed class ProcedureExecutor(VariableScopeManager scopeManager, IExecut
             {
                 result = ex.Value;
             }
-            return result;
+            return _context.EvaluationContext.CastToType(result, funcStmt.ReturnType);
         }
         finally
         {
@@ -70,9 +71,9 @@ public sealed class ProcedureExecutor(VariableScopeManager scopeManager, IExecut
                 throw new ExecutionException($"Procedure not found: {name}");
             }
 
-            var localVars = BuildParameterDictionary(procStmt.Parameters, args);
+            var localVars = BuildParameterDictionary($"Procedure {procStmt.ProcedureName}", procStmt.Parameters, args);
             var outputs = OutputBindings(procStmt.Parameters, args);
-            _context.VarContext.PushScope(localVars);
+            _context.VarContext.PushScope(localVars, TypesOf(procStmt.Parameters));
             scopePushed = true;
             try
             {
@@ -86,8 +87,10 @@ public sealed class ProcedureExecutor(VariableScopeManager scopeManager, IExecut
             // The pushed scope is localVars itself, so it holds each parameter's final value.
             _context.VarContext.PopScope();
             scopePushed = false;
-            foreach (var (parameter, callerVariable) in outputs)
-                _context.VarContext.SetVariable(callerVariable, localVars.GetValueOrDefault(parameter));
+            // All values are converted first, so that an error changes no variable.
+            var values = outputs.Select(o => (o.CallerVariable,
+                Value: SetVariableStatementHandler.ToDeclaredType(_context, o.CallerVariable, localVars.GetValueOrDefault(o.Parameter)))).ToList();
+            foreach (var (callerVariable, value) in values) _context.VarContext.SetVariable(callerVariable, value);
         }
         finally
         {
@@ -120,13 +123,16 @@ public sealed class ProcedureExecutor(VariableScopeManager scopeManager, IExecut
     /// <summary>
     /// Builds a name-to-value dictionary from a parameter list and argument values (positional or named).
     /// </summary>
-    private static Dictionary<string, object?> BuildParameterDictionary(
-        IReadOnlyList<ParameterDefinition> parameters, IReadOnlyList<(string? Name, object? Value, string? OutputVariable)> args)
+    private Dictionary<string, object?> BuildParameterDictionary(
+        string routine, IReadOnlyList<ParameterDefinition> parameters, IReadOnlyList<(string? Name, object? Value, string? OutputVariable)> args)
     {
         var vars = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
 
-        // Initialize with nulls or default values
-        foreach (var p in parameters) vars[p.Name] = null;
+        // COMPAT_BREAK: 0.24 — a wrong number of arguments and unknown names were ignored, and a missing one was NULL (#421).
+        if (args.Count(a => a.Name == null) > parameters.Count)
+            throw new ExecutionException($"{routine} has {parameters.Count} parameters, but the call has {args.Count} arguments.");
+        if (args.FirstOrDefault(a => a.Name != null && !parameters.Any(p => p.Name.Equals(a.Name, StringComparison.OrdinalIgnoreCase))).Name is { } unknown)
+            throw new ExecutionException($"{routine} has no parameter {unknown}.");
 
         // 1. First, apply positional arguments
         int pos = 0;
@@ -145,7 +151,21 @@ public sealed class ProcedureExecutor(VariableScopeManager scopeManager, IExecut
             vars[arg.Name!] = arg.Value;
         }
 
+        if (parameters.FirstOrDefault(p => !vars.ContainsKey(p.Name)) is { } missing)
+            throw new ExecutionException($"{routine} needs a value for the parameter {missing.Name}. Pass NULL if there is none.");
+
+        // COMPAT_BREAK: 0.24 — a parameter, a function result and an OUTPUT value kept the type of the value (#426).
+        foreach (var parameter in parameters)
+            vars[parameter.Name] = _context.EvaluationContext.CastToType(vars[parameter.Name], parameter.DataType);
         return vars;
+    }
+
+    /// <summary>The types of the parameters, so that SET in the body converts to them.</summary>
+    private static Dictionary<string, VariableMetadata> TypesOf(IReadOnlyList<ParameterDefinition> parameters)
+    {
+        var types = new Dictionary<string, VariableMetadata>(StringComparer.OrdinalIgnoreCase);
+        foreach (var parameter in parameters) types[parameter.Name] = new VariableMetadata { DataType = parameter.DataType };
+        return types;
     }
 }
 

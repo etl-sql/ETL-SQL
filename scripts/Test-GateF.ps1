@@ -480,7 +480,7 @@ try {
                 '-NoProfile', '-File', (Join-Path $PSScriptRoot 'Test-ScaleCertification.ps1'),
                 '-Tier', 'Huge', '-Scenario', 'TempTableSpill',
                 '-RowCountScale', $scale.ToString([Globalization.CultureInfo]::InvariantCulture),
-                '-OutDir', $tempOut, '-SkipBuild'
+                '-OutDir', $tempOut, '-SkipBuild', '-AdaptiveGcHeaps'
             ) (Join-Path $outRoot 'temp-table-round-trip.log') (Join-Path $outRoot 'temp-table-round-trip.err.log') $result
             Set-Content -LiteralPath $resultKey -Value $runKey -Encoding ASCII
         } else {

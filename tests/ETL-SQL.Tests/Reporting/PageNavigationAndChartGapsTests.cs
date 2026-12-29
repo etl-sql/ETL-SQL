@@ -89,7 +89,8 @@ CREATE PAGE Overview AS DASHBOARD (
             Assert.NotNull(page.MobileLayout);
             Assert.Equal("A / B", page.MobileLayout.Structure);
             Assert.Equal("640", page.MobileLayout.Breakpoint);
-            Assert.Equal("V1", page.MobileLayout.SlotMap["A"]);
+            Assert.NotNull(page.MobileLayout.SlotMap);
+            Assert.Equal("V1", page.MobileLayout.SlotMap!["A"]);
 
             Assert.NotNull(page.Options);
             Assert.Equal("url(/assets/bg.png)", page.Options["BACKGROUND_IMAGE"]);
@@ -406,7 +407,8 @@ CREATE PAGE P AS DASHBOARD (STRUCTURE = 'A', MAP ('A' = SalesTrend));
             var visual = (await service.GetManifestAsync()).Visuals.Single(v => v.Name == "SalesTrend");
             Assert.Null(visual.Error);
             var svg = new SvgChartRenderer().Render(visual);
-            var annotation = svg[svg.IndexOf("class='plot-annotation-point'", StringComparison.Ordinal)..];
+            Assert.NotNull(svg);
+            var annotation = svg![svg.IndexOf("class='plot-annotation-point'", StringComparison.Ordinal)..];
             Assert.Contains("#dc2626", annotation[..Math.Min(annotation.Length, 600)], StringComparison.OrdinalIgnoreCase);
         }
         finally

@@ -19,6 +19,7 @@ sqlPreviewMarkup
 } from './studio-authoring-ui.js';
 
 export interface StudioAuthoringReportContext {
+    readonly activeContext: () => any;
     readonly dialog: StudioAuthoringDialogElements;
     readonly feedback: StudioAuthoringFeedback;
     readonly getActiveDocument: () => any;
@@ -33,6 +34,7 @@ export interface StudioAuthoringReportContext {
     readonly studioDialog: <T = any>({ kicker, title, wide }: { kicker: string; title: string; wide?: boolean; }, controller: (api: StudioAuthoringDialogApi) => void) => Promise<T | null>;
     readonly uniqueVisualName: (design: any, base: string) => string;
     readonly visualSourceBinding: () => { dataset: string | null; options: Record<string, string>; };
+    readonly visualSourceClause: (source: unknown) => string;
 }
 
 export function createStudioAuthoringReport(hostContext: StudioAuthoringReportContext) {
@@ -57,6 +59,29 @@ export function createStudioAuthoringReport(hostContext: StudioAuthoringReportCo
      * Edit on one would silently do nothing.
      */
     async function runParameterStep(): Promise<void> {
+        const columns = hostContext.guidedColumnNames();
+        const snapshotSource = (): string | null => {
+            const raw = hostContext.activeContext()?.snapshot?.source;
+            return raw ? String(raw).trim() : null;
+        };
+
+        const filteredDatasetName = (source: string): string => {
+            if (source.startsWith('&')) return source;
+            const tablePart = source.includes('.') ? source.split('.').pop() || 'data' : source.replace(/^#/, '');
+            const clean = tablePart.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^_+|_+$/g, '') || 'data';
+            return `&filtered_${clean}`;
+        };
+
+        const filterPredicateSql = (draft: any): string => {
+            const param = `@${parameterName(draft.name)}`;
+            const col = String(draft.filterColumn || '').trim();
+            const initial = String(draft.initial || '').trim();
+            if (draft.allWildcard && initial) {
+                return `(${param} = ${initial} OR ${col} = ${param})`;
+            }
+            return `${col} = ${param}`;
+        };
+
         const draftFor = (parameter: any) => ({
             original: parameter?.name ?? null,
             name: parameterName(parameter?.name ?? 'region'),
@@ -65,6 +90,8 @@ export function createStudioAuthoringReport(hostContext: StudioAuthoringReportCo
             prompt: parameter?.isInput ?? true,
             required: parameter?.isRequired ?? false,
             sensitive: parameter?.isSensitive ?? false,
+            filterColumn: '',
+            allWildcard: true,
         });
 
         const declarationSql = (draft: any) => {
@@ -74,7 +101,14 @@ export function createStudioAuthoringReport(hostContext: StudioAuthoringReportCo
                 draft.prompt ? ' INPUT' : '',
                 draft.required ? ' REQUIRED' : '',
             ].join('');
-            return `DECLARE @${parameterName(draft.name)} ${draft.type.trim() || 'VARCHAR'}${initial}${flags};`;
+            const decl = `DECLARE @${parameterName(draft.name)} ${draft.type.trim() || 'VARCHAR'}${initial}${flags};`;
+            const source = snapshotSource();
+            if (draft.filterColumn && source) {
+                const dsName = filteredDatasetName(source);
+                const pred = filterPredicateSql(draft);
+                return `${decl}\nCREATE DATASET ${dsName} AS (\n  SELECT * FROM ${source} WHERE ${pred}\n);`;
+            }
+            return decl;
         };
 
         await hostContext.studioDialog({ kicker: 'Step 2 · Define parameters', title: 'Report parameters', wide: true }, api => {
@@ -159,14 +193,26 @@ export function createStudioAuthoringReport(hostContext: StudioAuthoringReportCo
                             Require a value before the report runs (REQUIRED)</label>
                         <label class="etlsql-studio-guided-check"><input type="checkbox" data-parameter-sensitive ${draft.sensitive ? 'checked' : ''}>
                             Hide the value as a secret (PASSWORD)</label>
+                        ${columns.length && snapshotSource() ? `
+                        <label class="etlsql-studio-guided-field"><span>Filter data by column (optional)</span>
+                            <select data-parameter-filter-column>
+                                <option value="">(None — declare parameter only)</option>
+                                ${columns.map(col => `<option value="${escapeHtml(col)}" ${draft.filterColumn === col ? 'selected' : ''}>${escapeHtml(col)}</option>`).join('')}
+                            </select></label>
+                        ${draft.filterColumn ? `
+                        <label class="etlsql-studio-guided-check"><input type="checkbox" data-parameter-all-wildcard ${draft.allWildcard ? 'checked' : ''}>
+                            Match all rows when default (${escapeHtml(draft.initial.trim() || "'All'")}) is selected</label>` : ''}` : ''}
                         <p class="etlsql-studio-guided-hint">Text defaults need quotes, exactly as they appear in the script.</p>`
                         + (collides ? guidedNoteMarkup('Another parameter already uses that name.', 'warning') : '')
                         + sqlPreviewMarkup(declarationSql(draft),
                             isEdit
                                 ? `Rewrites the declaration of ${draft.name} in place. Queries and visuals that already `
                                   + 'reference it keep working; a changed type or default takes effect on the next run.'
-                                : `Declares ${draft.name} near the top of the script. Nothing uses it until you reference `
-                                  + 'it in a dataset query, a filter, or a slicer.'),
+                                : draft.filterColumn && snapshotSource()
+                                    ? `Declares @${parameterName(draft.name)} and creates a filtered dataset ${filteredDatasetName(snapshotSource()!)} `
+                                      + `that subsequent report bands automatically bind to.`
+                                    : `Declares ${draft.name} near the top of the script. Nothing uses it until you reference `
+                                      + 'it in a dataset query, a filter, or a slicer.'),
                     actions: [
                         { id: 'back', label: 'Back', run: paintList },
                         {
@@ -178,25 +224,40 @@ export function createStudioAuthoringReport(hostContext: StudioAuthoringReportCo
                         },
                     ],
                     wire: host => {
-                        const bind = (selector: string, read: (el: HTMLInputElement) => void) => {
+                        const refreshPreviewInPlace = () => {
+                            const code = host.querySelector('pre code');
+                            if (code) code.textContent = declarationSql(draft);
+                        };
+                        const bindText = (selector: string, read: (el: HTMLInputElement) => void) => {
+                            const el = host.querySelector(selector);
+                            el?.addEventListener('input', event => {
+                                read(asInput(event.target));
+                                refreshPreviewInPlace();
+                            });
+                        };
+                        const bindChange = (selector: string, read: (el: HTMLInputElement | HTMLSelectElement) => void) => {
                             const el = host.querySelector(selector);
                             el?.addEventListener('change', event => {
-                                read(asInput(event.target));
+                                read(event.target as HTMLInputElement | HTMLSelectElement);
                                 paintForm(draft);
                             });
                         };
-                        bind('[data-parameter-name]', input => { draft.name = input.value; });
-                        bind('[data-parameter-type]', input => { draft.type = input.value; });
-                        bind('[data-parameter-initial]', input => { draft.initial = input.value; });
-                        bind('[data-parameter-prompt]', input => { draft.prompt = input.checked; });
-                        bind('[data-parameter-required]', input => { draft.required = input.checked; });
-                        bind('[data-parameter-sensitive]', input => { draft.sensitive = input.checked; });
+                        bindText('[data-parameter-name]', input => { draft.name = input.value; });
+                        bindText('[data-parameter-type]', input => { draft.type = input.value; });
+                        bindText('[data-parameter-initial]', input => { draft.initial = input.value; });
+                        bindChange('[data-parameter-prompt]', input => { draft.prompt = asInput(input).checked; });
+                        bindChange('[data-parameter-required]', input => { draft.required = asInput(input).checked; });
+                        bindChange('[data-parameter-sensitive]', input => { draft.sensitive = asInput(input).checked; });
+                        bindChange('[data-parameter-filter-column]', select => { draft.filterColumn = asSelect(select).value; });
+                        bindChange('[data-parameter-all-wildcard]', input => { draft.allWildcard = asInput(input).checked; });
                     },
                 });
             };
 
             const apply = async (draft: any) => {
                 const name = `@${parameterName(draft.name)}`;
+                const source = snapshotSource();
+                const boundDatasetName = draft.filterColumn && source ? filteredDatasetName(source) : null;
                 api.busy(true);
                 const written = await hostContext.mutate(draft.original ? `Edit parameter ${draft.original}` : `Add parameter ${name}`, design => {
                     design.parameters ||= [];
@@ -216,12 +277,41 @@ export function createStudioAuthoringReport(hostContext: StudioAuthoringReportCo
                         : -1;
                     if (at >= 0) design.parameters[at] = next;
                     else design.parameters.push(next);
+
+                    if (boundDatasetName && source) {
+                        design.datasets ||= [];
+                        const pred = filterPredicateSql(draft);
+                        const existingIdx = design.datasets.findIndex(
+                            (ds: any) => String(ds.name || '').toLowerCase() === boundDatasetName.toLowerCase());
+                        if (existingIdx >= 0) {
+                            const existing = design.datasets[existingIdx];
+                            const existingQuery = String(existing.query || '').trim().replace(/;\s*$/, '');
+                            if (!existingQuery.toLowerCase().includes(name.toLowerCase())) {
+                                const joiner = /\bWHERE\b/i.test(existingQuery) ? ' AND ' : ' WHERE ';
+                                existing.query = `${existingQuery}${joiner}${pred}`;
+                            }
+                        } else {
+                            design.datasets.push({
+                                id: `studio_ds_${Date.now().toString(36)}`,
+                                name: boundDatasetName,
+                                query: `SELECT * FROM ${source} WHERE ${pred}`,
+                                ttl: null,
+                            });
+                        }
+                    }
                     return name;
                 });
                 api.busy(false);
                 if (written) {
-                    hostContext.feedback.notify(`${written} is declared. Reference it in a dataset query to filter on it.`,
-                        { title: draft.original ? 'Parameter saved' : 'Parameter added', tone: 'success' });
+                    if (boundDatasetName) {
+                        const ctx = hostContext.activeContext();
+                        if (ctx?.snapshot) ctx.snapshot.source = boundDatasetName;
+                        hostContext.feedback.notify(`${written} is bound to dataset ${boundDatasetName}.`,
+                            { title: draft.original ? 'Parameter saved' : 'Parameter added', tone: 'success' });
+                    } else {
+                        hostContext.feedback.notify(`${written} is declared. Reference it in a dataset query to filter on it.`,
+                            { title: draft.original ? 'Parameter saved' : 'Parameter added', tone: 'success' });
+                    }
                 }
                 await load();
             };
@@ -260,12 +350,33 @@ export function createStudioAuthoringReport(hostContext: StudioAuthoringReportCo
         if (!await hostContext.requireDataSample('Step 3 · Groups + details')) return;
         const columns = hostContext.guidedColumnNames();
         const numeric = hostContext.guidedNumericColumns();
+        const sampledSource = String(hostContext.activeContext()?.snapshot?.source || '').trim();
+        const availableSources: string[] = [];
+        const addSource = (candidate: string | null | undefined) => {
+            const clean = String(candidate || '').trim();
+            if (clean && !availableSources.some(s => s.toLowerCase() === clean.toLowerCase())) {
+                availableSources.push(clean);
+            }
+        };
+        const currentDesign = hostContext.shell.designerState();
+        for (const ds of (currentDesign?.datasets || [])) {
+            addSource(ds?.name);
+        }
+        const scriptText = hostContext.shell.getScriptText() || '';
+        for (const match of scriptText.matchAll(/\bINTO\s+(#[A-Za-z_][A-Za-z0-9_]*)\b/gi)) {
+            addSource(match[1]);
+        }
+        addSource(sampledSource);
+
+        const defaultSource = sampledSource || availableSources[0] || '';
         const draft: {
+            source: string;
             group: string;
             measure: string;
             includeMatrix: boolean;
             detail: string[];
         } = {
+            source: defaultSource,
             group: columns[0] || '',
             measure: numeric[0] || columns[0] || '',
             includeMatrix: true,
@@ -276,6 +387,10 @@ export function createStudioAuthoringReport(hostContext: StudioAuthoringReportCo
                 lede: 'A paginated report repeats a <strong>detail</strong> row per record, optionally under a <strong>group</strong> summary. '
                     + 'The matrix pivots one field against a measure; the table lists the rows themselves.',
                 body: `
+                    ${availableSources.length > 0 ? `
+                    <label class="etlsql-studio-guided-field"><span>Data source</span>
+                        <select data-details-source>${availableSources.map(source =>
+                            `<option value="${escapeHtml(source)}" ${draft.source === source ? 'selected' : ''}>${escapeHtml(source)}</option>`).join('')}</select></label>` : ''}
                     <label class="etlsql-studio-guided-check">
                         <input type="checkbox" data-details-matrix ${draft.includeMatrix ? 'checked' : ''}>
                         Add a group summary (MATRIX) above the detail rows</label>
@@ -295,14 +410,18 @@ export function createStudioAuthoringReport(hostContext: StudioAuthoringReportCo
                     + mutationExplanationMarkup(
                         `Appends ${draft.includeMatrix ? 'a matrix summarising ' + draft.measure + ' by ' + draft.group + ' and ' : ''}`
                         + `a detail table printing ${draft.detail.length} column${draft.detail.length === 1 ? '' : 's'} `
-                        + 'below whatever the page already holds. Existing visuals are not moved or rewritten.')
+                        + `from ${draft.source || 'the sampled data'} below whatever the page already holds. Existing visuals are not moved or rewritten.`)
                     + (draft.detail.length ? '' : guidedNoteMarkup('Pick at least one detail column, or the table has nothing to print.', 'warning')),
                 actions: [
                     { id: 'cancel', label: 'Cancel', run: () => api.close(null) },
                     {
                         id: 'add', label: 'Add bands', primary: true, disabled: !draft.detail.length, run: async () => {
                             api.busy(true);
-                            const binding = hostContext.visualSourceBinding();
+                            const binding = draft.source
+                                ? (draft.source.startsWith('&')
+                                    ? { dataset: draft.source, options: {} as Record<string, string> }
+                                    : { dataset: null, options: { inline_source: hostContext.visualSourceClause(draft.source) } })
+                                : hostContext.visualSourceBinding();
                             const added = await hostContext.mutate('Add group and detail bands', design => {
                                 const page = design.pages[0];
                                 page.mode = 'Paginated';
@@ -340,6 +459,7 @@ export function createStudioAuthoringReport(hostContext: StudioAuthoringReportCo
                     },
                 ],
                 wire: host => {
+                    host.querySelector('[data-details-source]')?.addEventListener('change', event => { draft.source = asSelect(event.target).value; paint(); });
                     host.querySelector('[data-details-matrix]')?.addEventListener('change', event => { draft.includeMatrix = asInput(event.target).checked; paint(); });
                     host.querySelector('[data-details-group]')?.addEventListener('change', event => { draft.group = asSelect(event.target).value; });
                     host.querySelector('[data-details-measure]')?.addEventListener('change', event => { draft.measure = asSelect(event.target).value; });

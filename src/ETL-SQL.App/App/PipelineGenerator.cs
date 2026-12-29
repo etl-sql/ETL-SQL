@@ -8,6 +8,8 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Common;
+using ETL_SQL.Core.Parser;
 
 namespace ETL_SQL.App
 {
@@ -19,28 +21,29 @@ namespace ETL_SQL.App
             {
                 if (!File.Exists(schemaPath))
                 {
-                    logger.WriteLine($"Schema file not found: {schemaPath}", ConsoleColor.Red);
+                    logger.WriteLine("The specification file does not exist or is inaccessible.", ConsoleColor.Red);
                     return 1;
                 }
 
-                logger.WriteLine($"Reading schema JSON: {schemaPath}");
                 var jsonContent = await File.ReadAllTextAsync(schemaPath);
 
                 var options = new JsonSerializerOptions
                 {
                     PropertyNameCaseInsensitive = true,
-                    ReadCommentHandling = JsonCommentHandling.Skip,
-                    AllowTrailingCommas = true,
                     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
                 };
 
-                var spec = JsonSerializer.Deserialize<SpecPipeline>(jsonContent, options);
-                if (spec == null)
+                using var document = JsonDocument.Parse(jsonContent, new JsonDocumentOptions
                 {
-                    logger.WriteLine("Failed to deserialize the JSON schema specification.", ConsoleColor.Red);
+                    CommentHandling = JsonCommentHandling.Skip,
+                    AllowTrailingCommas = true
+                });
+                if (ContainsNull(document.RootElement))
+                {
+                    logger.WriteLine("Specification values cannot be null. Omit optional fields that have no value.", ConsoleColor.Red);
                     return 1;
                 }
-                HydrateReviewMetadata(spec, jsonContent);
+                var spec = document.RootElement.Deserialize<SpecPipeline>(options)!;
 
                 var validationErrors = SpecPipelineValidator.Validate(spec);
                 if (validationErrors.Count > 0)
@@ -54,190 +57,84 @@ namespace ETL_SQL.App
                 }
 
                 var outputDir = Path.GetDirectoryName(outputPath) ?? "";
-                if (!string.IsNullOrEmpty(outputDir) && !Directory.Exists(outputDir))
+                var specFileName = Path.GetFileName(schemaPath);
+                var scripts = new List<(string Path, string Code)>();
+                if (spec.Datasets != null)
                 {
-                    Directory.CreateDirectory(outputDir);
-                }
-
-                if (spec.Datasets != null && spec.Datasets.Count > 0)
-                {
-                    logger.WriteLine($"Compiling multi-dataset master pipeline: '{spec.PipelineName}' ({spec.Datasets.Count} datasets)");
-
-                    var masterFileNameWithoutExtension = Path.GetFileNameWithoutExtension(outputPath);
-                    var modulesDirName = $"{masterFileNameWithoutExtension}_modules";
+                    var modulesDirName = $"{Path.GetFileNameWithoutExtension(outputPath)}_modules";
                     var modulesDirPath = Path.Combine(outputDir, modulesDirName);
-
-                    if (!Directory.Exists(modulesDirPath))
-                    {
-                        Directory.CreateDirectory(modulesDirPath);
-                    }
-
-                    // 1. Generate individual sub-modules
                     foreach (var ds in spec.Datasets)
                     {
                         var dsName = ds.Name ?? "unnamed_dataset";
-                        logger.WriteLine($"  -> Compiling sub-module: '{dsName}'");
 
                         var subSpec = new SpecPipeline
                         {
                             PipelineName = dsName,
                             Metadata = spec.Metadata,
+                            Confidence = ds.Confidence,
+                            SourceEvidence = ds.SourceEvidence,
                             Source = ds.Source,
                             Destination = ds.Destination,
                             Schema = ds.Schema
                         };
 
-                        var subEtlSql = CompilePipeline(subSpec, Path.GetFileName(schemaPath));
                         var subOutputPath = Path.Combine(modulesDirPath, $"{dsName}.etlsql");
                         // Defense in depth: even though dataset names are validated to a safe identifier
                         // format, confirm the normalized module path cannot escape the modules directory
                         // before writing.
                         EnsureWithinDirectory(modulesDirPath, subOutputPath);
-                        await File.WriteAllTextAsync(subOutputPath, subEtlSql, Encoding.UTF8);
+                        scripts.Add((subOutputPath, CompilePipeline(subSpec, specFileName)));
                     }
-
-                    // 2. Generate Master Runner
-                    var masterEtlSql = CompileMasterPipeline(spec, modulesDirName, Path.GetFileName(schemaPath));
-                    await File.WriteAllTextAsync(outputPath, masterEtlSql, Encoding.UTF8);
-
-                    logger.WriteLine($"Multi-dataset pipeline successfully compiled.", ConsoleColor.Green);
-                    logger.WriteLine($"  Master Script: {outputPath}", ConsoleColor.Green);
-                    logger.WriteLine($"  Modules Directory: {modulesDirPath}", ConsoleColor.Green);
+                    scripts.Add((outputPath, CompileMasterPipeline(spec, modulesDirName, specFileName)));
                 }
                 else
                 {
-                    logger.WriteLine($"Compiling single-dataset pipeline: '{spec.PipelineName}'");
-                    var etlSqlCode = CompilePipeline(spec, Path.GetFileName(schemaPath));
-                    await File.WriteAllTextAsync(outputPath, etlSqlCode, Encoding.UTF8);
-                    logger.WriteLine($"ETL-SQL script successfully generated: {outputPath}", ConsoleColor.Green);
+                    scripts.Add((outputPath, CompilePipeline(spec, specFileName)));
                 }
 
+                // Rules supplied in JSON can contain SQL. Parse every output before creating any files.
+                foreach (var (_, code) in scripts)
+                {
+                    var parsed = new Parser(new Lexer(code).Tokenize(), code).Parse();
+                    if (parsed.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+                    {
+                        logger.WriteLine("The generated template contains invalid ETL-SQL syntax. Review the expressions and rules in the specification.", ConsoleColor.Red);
+                        return 1;
+                    }
+                }
+
+                foreach (var (path, code) in scripts)
+                {
+                    var directory = Path.GetDirectoryName(path);
+                    if (!string.IsNullOrEmpty(directory))
+                        Directory.CreateDirectory(directory);
+                    await File.WriteAllTextAsync(path, code, Encoding.UTF8);
+                }
+                logger.WriteLine("ETL-SQL starter script generated.", ConsoleColor.Green);
                 return 0;
+            }
+            catch (JsonException ex)
+            {
+                var position = ex.LineNumber is long line && ex.BytePositionInLine is long offset
+                    ? $" (line {line + 1}, byte {offset + 1})"
+                    : "";
+                logger.WriteLine($"The specification JSON is invalid or does not match the expected fields and types{position}. Check the contract, including column nullability.", ConsoleColor.Red);
+                return 1;
             }
             catch (Exception ex)
             {
-                logger.WriteLine($"Error compiling pipeline: {ex.Message}", ConsoleColor.Red);
-                logger.WriteLine(ex.ToString(), ConsoleColor.DarkGray);
+                logger.WriteLine($"Could not generate the script ({ex.GetType().Name}). Check the specification and output location.", ConsoleColor.Red);
                 return 1;
             }
         }
 
-        private static void HydrateReviewMetadata(SpecPipeline spec, string jsonContent)
+        private static bool ContainsNull(JsonElement value) => value.ValueKind switch
         {
-            using var document = JsonDocument.Parse(jsonContent, new JsonDocumentOptions
-            {
-                AllowTrailingCommas = true,
-                CommentHandling = JsonCommentHandling.Skip
-            });
-
-            var root = document.RootElement;
-            HydrateReviewMetadata(spec, root);
-
-            if (root.TryGetProperty("source", out var sourceElement) && spec.Source != null)
-                HydrateReviewMetadata(spec.Source, sourceElement);
-
-            if (root.TryGetProperty("destination", out var destinationElement) && spec.Destination != null)
-                HydrateReviewMetadata(spec.Destination, destinationElement);
-
-            if (root.TryGetProperty("schema", out var schemaElement) && schemaElement.ValueKind == JsonValueKind.Array && spec.Schema != null)
-                HydrateColumnReviewMetadata(spec.Schema, schemaElement);
-
-            if (root.TryGetProperty("datasets", out var datasetsElement) && datasetsElement.ValueKind == JsonValueKind.Array && spec.Datasets != null)
-            {
-                var count = Math.Min(spec.Datasets.Count, datasetsElement.GetArrayLength());
-                for (var i = 0; i < count; i++)
-                {
-                    var dataset = spec.Datasets[i];
-                    var datasetElement = datasetsElement[i];
-                    HydrateReviewMetadata(dataset, datasetElement);
-
-                    if (datasetElement.TryGetProperty("source", out var datasetSourceElement) && dataset.Source != null)
-                        HydrateReviewMetadata(dataset.Source, datasetSourceElement);
-
-                    if (datasetElement.TryGetProperty("destination", out var datasetDestinationElement) && dataset.Destination != null)
-                        HydrateReviewMetadata(dataset.Destination, datasetDestinationElement);
-
-                    if (datasetElement.TryGetProperty("schema", out var datasetSchemaElement) && datasetSchemaElement.ValueKind == JsonValueKind.Array && dataset.Schema != null)
-                        HydrateColumnReviewMetadata(dataset.Schema, datasetSchemaElement);
-                }
-            }
-        }
-
-        private static void HydrateReviewMetadata(SpecPipeline spec, JsonElement element)
-        {
-            spec.Confidence = ReadConfidence(element);
-            spec.SourceEvidence = ReadEvidence(element);
-        }
-
-        private static void HydrateReviewMetadata(SpecDataset spec, JsonElement element)
-        {
-            spec.Confidence = ReadConfidence(element);
-            spec.SourceEvidence = ReadEvidence(element);
-        }
-
-        private static void HydrateReviewMetadata(SpecSource spec, JsonElement element)
-        {
-            spec.Confidence = ReadConfidence(element);
-            spec.SourceEvidence = ReadEvidence(element);
-        }
-
-        private static void HydrateReviewMetadata(SpecDestination spec, JsonElement element)
-        {
-            spec.Confidence = ReadConfidence(element);
-            spec.SourceEvidence = ReadEvidence(element);
-        }
-
-        private static void HydrateColumnReviewMetadata(List<SpecColumn> columns, JsonElement schemaElement)
-        {
-            var count = Math.Min(columns.Count, schemaElement.GetArrayLength());
-            for (var i = 0; i < count; i++)
-            {
-                var column = columns[i];
-                var columnElement = schemaElement[i];
-                column.Confidence = ReadConfidence(columnElement);
-                column.SourceEvidence = ReadEvidence(columnElement);
-            }
-        }
-
-        private static double? ReadConfidence(JsonElement element)
-        {
-            if (element.TryGetProperty("confidence", out var confidenceElement) && confidenceElement.ValueKind == JsonValueKind.Number)
-                return confidenceElement.GetDouble();
-
-            return null;
-        }
-
-        private static List<SpecEvidence>? ReadEvidence(JsonElement element)
-        {
-            if (!element.TryGetProperty("source_evidence", out var evidenceElement) || evidenceElement.ValueKind != JsonValueKind.Array)
-                return null;
-
-            var evidence = new List<SpecEvidence>();
-            foreach (var item in evidenceElement.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.Object) continue;
-                evidence.Add(new SpecEvidence
-                {
-                    Document = ReadString(item, "document"),
-                    Page = ReadInt(item, "page"),
-                    Section = ReadString(item, "section"),
-                    OriginalFieldName = ReadString(item, "original_field_name"),
-                    Text = ReadString(item, "text")
-                });
-            }
-
-            return evidence;
-        }
-
-        private static string? ReadString(JsonElement element, string propertyName)
-            => element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.String
-                ? value.GetString()
-                : null;
-
-        private static int? ReadInt(JsonElement element, string propertyName)
-            => element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number)
-                ? number
-                : null;
+            JsonValueKind.Null => true,
+            JsonValueKind.Object => value.EnumerateObject().Any(property => ContainsNull(property.Value)),
+            JsonValueKind.Array => value.EnumerateArray().Any(ContainsNull),
+            _ => false
+        };
 
         private static string CompileMasterPipeline(SpecPipeline spec, string modulesDirName, string specFileName)
         {
@@ -302,21 +199,17 @@ namespace ETL_SQL.App
             var format = spec.Destination?.Format ?? "CSV";
             var resolvedDestType = ResolveConnectorType(connType, format);
 
-            var defaultExt = "csv";
-            if (resolvedDestType.Equals("EXCEL", StringComparison.OrdinalIgnoreCase)) defaultExt = "xlsx";
-            else if (resolvedDestType.Equals("JSON", StringComparison.OrdinalIgnoreCase)) defaultExt = "json";
-            else if (resolvedDestType.Equals("XML", StringComparison.OrdinalIgnoreCase)) defaultExt = "xml";
-            else if (resolvedDestType.Equals("PARQUET", StringComparison.OrdinalIgnoreCase)) defaultExt = "parquet";
-            else if (resolvedDestType.Equals("AVRO", StringComparison.OrdinalIgnoreCase)) defaultExt = "avro";
-
-            var namingPattern = spec.Destination?.NamingPattern ?? $"{pipelineName}_output.{defaultExt}";
-            var hasDatePattern = namingPattern.Contains("{yyyy") || namingPattern.Contains("{HH");
+            // GitHub #182: naming_pattern alone decides what destination.path names. With one, the
+            // path is the directory the named file is written to; without one, the path is the
+            // file itself, with or without an extension. No filename is invented.
+            var namingPattern = spec.Destination?.NamingPattern;
+            var hasDatePattern = namingPattern != null && (namingPattern.Contains("{yyyy") || namingPattern.Contains("{HH"));
 
             if (hasDatePattern)
             {
                 sb.AppendLine("-- 2. DYNAMIC FILENAME GENERATION");
-                var cleanPattern = namingPattern;
-                if (namingPattern.Contains("{yyyyMMdd}"))
+                var cleanPattern = namingPattern!;
+                if (namingPattern!.Contains("{yyyyMMdd}"))
                 {
                     cleanPattern = cleanPattern.Replace("{yyyyMMdd}", "' + @DateStr + '");
                     sb.AppendLine($"DECLARE @DateStr VARCHAR(8);");
@@ -353,27 +246,36 @@ namespace ETL_SQL.App
 
             if (isFileDest)
             {
-                sb.AppendLine($"-- Base directory connection context (isolates physical drive paths)");
-                sb.AppendLine($"CREATE CONNECTION target_dir AS DIRECTORY('{path}');");
-
-                var fileRef = hasDatePattern ? "target_dir + '/' + @FileName" : $"target_dir + '/{namingPattern}'";
+                // GitHub #182: without a naming_pattern the path is the file; wrapping it in
+                // DIRECTORY() created a folder with the file's name. The validator rejects a path
+                // that ends in a separator here, since it names a directory but no file.
+                string fileRef;
+                if (namingPattern == null)
+                {
+                    fileRef = $"'{EscapeSqlString(path)}'";
+                }
+                else
+                {
+                    sb.AppendLine($"-- Base directory connection context (isolates physical drive paths)");
+                    sb.AppendLine($"CREATE CONNECTION target_dir AS DIRECTORY('{EscapeSqlString(path)}');");
+                    fileRef = hasDatePattern ? "target_dir + '/' + @FileName" : $"target_dir + '/{namingPattern}'";
+                }
 
                 if (resolvedDestType.Equals("FLATFILE", StringComparison.OrdinalIgnoreCase))
                 {
                     sb.AppendLine($"CREATE CONNECTION outbound_dest AS FLATFILE(");
                     sb.AppendLine($"    PATH = {fileRef},");
-                    sb.AppendLine($"    FORMAT = '{format}',");
+                    // GitHub #183: FLATFILE's FORMAT is DELIMITED or FIXED; the spec's CSV/TSV/PIPE
+                    // is the delimiter, named so FLATFILE reads it ('\t' is two characters, not a tab).
+                    sb.AppendLine("    FORMAT = 'DELIMITED',");
 
+                    // FLATFILE's option is HEADER = ON|OFF; HAS_HEADER was ignored (GitHub #182).
                     var hasHeader = spec.Destination?.HasHeader ?? true;
-                    sb.AppendLine($"    HAS_HEADER = {(hasHeader ? "TRUE" : "FALSE")},");
+                    sb.AppendLine($"    HEADER = {(hasHeader ? "ON" : "OFF")},");
 
-                    var delim = spec.Destination?.Delimiter?.ToLower();
-                    if (delim == "pipe")
-                        sb.AppendLine("    DELIMITER = '|',");
-                    else if (delim == "tab")
-                        sb.AppendLine("    DELIMITER = '\\t',");
-                    else if (delim == "comma")
-                        sb.AppendLine("    DELIMITER = ',',");
+                    var delimiterName = ToDelimiterName(spec.Destination?.Delimiter, format);
+                    if (delimiterName != null)
+                        sb.AppendLine($"    DELIMITER = '{delimiterName}',");
 
                     var enc = spec.Destination?.Encoding ?? "UTF8";
                     sb.AppendLine($"    ENCODING = '{enc}'");
@@ -434,9 +336,8 @@ namespace ETL_SQL.App
                 {
                     var col = spec.Schema[i];
                     var comma = (i == spec.Schema.Count - 1) ? "" : ",";
-                    var sourceName = string.IsNullOrWhiteSpace(col.SourceName) ? $"raw_{col.ColumnName}" : col.SourceName;
-                    var extractionNote = GetExtractionNote(col);
-                    sb.AppendLine($"    {sourceName,-28} AS {col.ColumnName}{extractionNote}{comma}");
+                    var sourceName = string.IsNullOrWhiteSpace(col.SourceName) ? col.ColumnName : col.SourceName;
+                    sb.AppendLine($"    {sourceName,-28} AS {col.ColumnName}{comma}");
                 }
             }
             sb.AppendLine("INTO #staging");
@@ -465,13 +366,19 @@ namespace ETL_SQL.App
             sb.Indent(1).AppendLine("-- 6. TRANSFORMATION, CASTING & DATA QUALITY RULES");
             sb.Indent(1).AppendLine("SELECT");
             var rejectPolicy = spec.Source?.RejectPolicy?.ToLowerInvariant() ?? "fail_batch";
+
+            // GitHub #182: UNIQUE on a key says duplicates are rejected, which is what "reject" (and
+            // no stated policy) means. Under allow, first_wins and last_wins the spec keeps or
+            // resolves duplicates, so the rule would contradict it: first/last_wins deduplicate below.
+            var duplicatePolicy = spec.Source?.DuplicatePolicy?.ToLowerInvariant();
+            var keyUniqueness = duplicatePolicy is null or "reject";
             if (spec.Schema != null)
             {
                 for (int i = 0; i < spec.Schema.Count; i++)
                 {
                     var col = spec.Schema[i];
                     var castExpr = GetCastingExpression(col);
-                    var expectClause = GetExpectClause(col, rejectPolicy);
+                    var expectClause = GetExpectClause(col, rejectPolicy, keyUniqueness);
                     var comment = GetInlineComment(col);
                     var comma = (i == spec.Schema.Count - 1) ? "" : ",";
                     sb.Indent(2).AppendLine(
@@ -529,9 +436,11 @@ namespace ETL_SQL.App
             }
             sb.AppendLine();
 
+            var outputTable = AppendDuplicatePolicy(sb, spec, duplicatePolicy);
+
             // 7. Output generation & lineage logging
             sb.Indent(1).AppendLine("-- 7. PIPELINE INHERITED DATA GOVERNANCE");
-            sb.Indent(1).AppendLine("INSERT TAG FOR TABLE #cleaned_data (");
+            sb.Indent(1).AppendLine($"INSERT TAG FOR TABLE {outputTable} (");
             sb.Indent(2).AppendLine($"pipeline_source = '{specFileName}',");
             sb.Indent(2).AppendLine($"owner = '{owner}',");
             sb.Indent(2).AppendLine($"classification = '{classification}'");
@@ -539,7 +448,10 @@ namespace ETL_SQL.App
             sb.AppendLine();
 
             sb.Indent(1).AppendLine("-- 8. OUTBOUND UPLOAD");
-            sb.Indent(1).AppendLine($"SELECT * INTO outbound_dest FROM #cleaned_data;");
+            var outputColumns = spec.Schema is { Count: > 0 }
+                ? string.Join(", ", spec.Schema.Select(c => c.ColumnName))
+                : "*";
+            sb.Indent(1).AppendLine($"SELECT {outputColumns} INTO outbound_dest FROM {outputTable};");
             sb.AppendLine();
 
             sb.Indent(1).AppendLine("PRINT 'Pipeline execution completed successfully.';");
@@ -660,16 +572,23 @@ namespace ETL_SQL.App
             if (resolvedType.Equals("FLATFILE", StringComparison.OrdinalIgnoreCase))
             {
                 var path = string.IsNullOrWhiteSpace(source.Path) ? "C:/Inbound/vendor_feed.csv" : source.Path;
-                sb.AppendLine("CREATE CONNECTION src_file AS FLATFILE(");
-                sb.AppendLine($"    PATH = '{EscapeSqlString(path)}',");
-                sb.AppendLine($"    FORMAT = '{EscapeSqlString(format)}',");
-                if (!string.IsNullOrWhiteSpace(source.Delimiter))
-                    sb.AppendLine($"    DELIMITER = '{EscapeSqlString(ToDelimiterLiteral(source.Delimiter))}',");
+                var options = new List<string>
+                {
+                    $"PATH = '{EscapeSqlString(path)}'",
+                    "FORMAT = 'DELIMITED'",
+                };
+                var delimiterName = ToDelimiterName(source.Delimiter, format);
+                if (delimiterName != null)
+                    options.Add($"DELIMITER = '{delimiterName}'");
                 if (source.HasHeader.HasValue)
-                    sb.AppendLine($"    HAS_HEADER = {(source.HasHeader.Value ? "TRUE" : "FALSE")},");
+                    options.Add($"HEADER = {(source.HasHeader.Value ? "ON" : "OFF")}");
                 if (!string.IsNullOrWhiteSpace(source.Encoding))
-                    sb.AppendLine($"    ENCODING = '{EscapeSqlString(source.Encoding)}',");
+                    options.Add($"ENCODING = '{EscapeSqlString(source.Encoding)}'");
+
+                // GitHub #183: options are comma-separated with none after the last one.
+                sb.AppendLine("CREATE CONNECTION src_file AS FLATFILE(");
                 sb.AppendLine("    -- Review header_rows, skip_rows, null_tokens, and fixed-width layout before running.");
+                sb.AppendLine("    " + string.Join(",\n    ", options));
                 sb.AppendLine(");");
                 return;
             }
@@ -732,16 +651,6 @@ namespace ETL_SQL.App
             return "FROM src_db.public.raw_table;";
         }
 
-        private static string GetExtractionNote(SpecColumn col)
-        {
-            var notes = new List<string>();
-            AddDetail(notes, "pos", col.StartPosition?.ToString());
-            AddDetail(notes, "width", col.Width?.ToString());
-            AddDetail(notes, "date", col.DateFormat);
-            if (notes.Count == 0) return "";
-            return $" /* {string.Join(", ", notes)} */";
-        }
-
         private static bool HasColumnSourceMetadata(SpecColumn col)
             => !string.IsNullOrWhiteSpace(col.SourceName)
                || col.StartPosition.HasValue
@@ -763,14 +672,23 @@ namespace ETL_SQL.App
                 details.Add($"{label}={value}");
         }
 
-        private static string ToDelimiterLiteral(string delimiter)
-            => delimiter.ToLowerInvariant() switch
+        /// <summary>
+        /// The FLATFILE DELIMITER name for a spec delimiter, else for the spec format (TSV, PIPE).
+        /// Null leaves FLATFILE's comma default, and for "none", which has no delimiter to name.
+        /// </summary>
+        private static string? ToDelimiterName(string? delimiter, string? format)
+            => delimiter?.ToLowerInvariant() switch
             {
-                "comma" => ",",
-                "tab" => "\\t",
-                "pipe" => "|",
-                "none" => "",
-                _ => delimiter
+                "comma" => "COMMA",
+                "tab" => "TAB",
+                "pipe" => "PIPE",
+                "none" => null,
+                _ => format?.ToUpperInvariant() switch
+                {
+                    "TSV" => "TAB",
+                    "PIPE" => "PIPE",
+                    _ => null
+                }
             };
 
         private static string EscapeSqlString(string value) => value.Replace("'", "''");
@@ -859,7 +777,43 @@ namespace ETL_SQL.App
         /// generator that emitted them as comment tags would produce scripts whose quality rules
         /// silently do nothing, which is the failure the clause form exists to prevent.
         /// </summary>
-        private static string GetExpectClause(SpecColumn col, string? rejectPolicy = null)
+        /// <summary>
+        /// first_wins / last_wins keep one row per key with DEDUPLICATE, in arrival order (GitHub
+        /// #182). Returns the table the rest of the script reads. Without a key there is nothing to
+        /// deduplicate on, so the script says so rather than guessing.
+        /// </summary>
+        private static string AppendDuplicatePolicy(StringBuilder sb, SpecPipeline spec, string? duplicatePolicy)
+        {
+            // COMPAT_BREAK: 0.24 — first_wins and last_wins used to generate a uniqueness rule.
+            var keep = duplicatePolicy switch { "first_wins" => "FIRST", "last_wins" => "LAST", _ => null };
+            if (keep == null) return "#cleaned_data";
+
+            var keys = (spec.Source?.PrimaryKeys is { Count: > 0 } primaryKeys
+                    ? primaryKeys.OfType<string>()
+                    : spec.Schema?.Where(c => c.IsKey == true).Select(c => c.ColumnName).OfType<string>() ?? Enumerable.Empty<string>())
+                .Where(k => !string.IsNullOrWhiteSpace(k))
+                .ToList();
+            if (keys.Count == 0)
+            {
+                sb.Indent(1).AppendLine($"-- [USER TODO] WARNING: duplicate_policy '{duplicatePolicy}' needs source.primary_keys or an is_key column.");
+                sb.Indent(1).AppendLine("-- No deduplication was generated; duplicate rows are written as they arrive.");
+                sb.AppendLine();
+                return "#cleaned_data";
+            }
+
+            sb.Indent(1).AppendLine($"-- 6b. DUPLICATE POLICY: {duplicatePolicy} keeps the {keep.ToLowerInvariant()} row per key, in arrival order.");
+            sb.Indent(1).AppendLine("-- [USER TODO]: add ORDER_BY = '<column> DESC' if first/last should follow a column, such as a timestamp.");
+            sb.Indent(1).AppendLine("TRANSFORM #deduplicated_data");
+            sb.Indent(1).AppendLine("FROM #cleaned_data");
+            sb.Indent(1).AppendLine("USING DEDUPLICATE (");
+            sb.Indent(2).AppendLine($"KEY_COLS = '{EscapeSqlString(string.Join(", ", keys))}',");
+            sb.Indent(2).AppendLine($"KEEP = '{keep}'");
+            sb.Indent(1).AppendLine(");");
+            sb.AppendLine();
+            return "#deduplicated_data";
+        }
+
+        private static string GetExpectClause(SpecColumn col, string? rejectPolicy = null, bool keyUniqueness = true)
         {
             var rules = new List<string>();
             if (col.ExpectRules != null && col.ExpectRules.Count > 0)
@@ -877,7 +831,7 @@ namespace ETL_SQL.App
                 if (col.IsKey == true)
                 {
                     if (!rules.Contains("NOT NULL")) rules.Add("NOT NULL");
-                    if (!rules.Contains("UNIQUE")) rules.Add("UNIQUE");
+                    if (keyUniqueness && !rules.Contains("UNIQUE")) rules.Add("UNIQUE");
                 }
                 if (!string.IsNullOrWhiteSpace(col.ValidationRegex))
                 {
@@ -994,7 +948,7 @@ namespace ETL_SQL.App
         // appear in a generated module filename, RUN SCRIPT path, or PRINT literal, so it forbids
         // path separators ('/' '\'), traversal ('.'), quotes, and newlines by construction.
         internal static readonly Regex DatasetNameRegex =
-            new(@"^[A-Za-z][A-Za-z0-9_-]{0,63}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+            new(@"^[A-Za-z][A-Za-z0-9_-]{0,63}\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         // Windows reserved device names cannot be used as bare filenames even with a safe charset.
         private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
@@ -1049,6 +1003,11 @@ namespace ETL_SQL.App
             "fail_batch", "quarantine", "warn"
         };
 
+        private static readonly HashSet<string> FailActions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "THROW", "WARN", "QUARANTINE"
+        };
+
         public static List<string> Validate(SpecPipeline spec)
         {
             var errors = new List<string>();
@@ -1069,16 +1028,13 @@ namespace ETL_SQL.App
                 RequireText(spec.Metadata.Owner, "metadata.owner", errors);
             }
 
-            var hasDatasets = spec.Datasets is { Count: > 0 };
-            var hasRootDataset = spec.Source != null || spec.Destination != null || spec.Schema is { Count: > 0 };
-
-            if (hasDatasets && hasRootDataset)
+            if (spec.Datasets != null)
             {
-                errors.Add("Use either root-level destination/schema or datasets[], not both.");
-            }
-            else if (hasDatasets)
-            {
-                ValidateDatasets(spec.Datasets!, errors);
+                if (spec.Source != null || spec.Destination != null || spec.Schema != null)
+                    errors.Add("Use either root-level destination/schema or datasets[], not both.");
+                if (spec.Datasets.Count == 0)
+                    errors.Add("datasets must contain at least one dataset.");
+                ValidateDatasets(spec.Datasets, errors);
             }
             else
             {
@@ -1116,13 +1072,13 @@ namespace ETL_SQL.App
         {
             if (!DatasetNameRegex.IsMatch(name))
             {
-                errors.Add($"{path} '{name}' is not a valid dataset identifier. Use a letter followed by letters, digits, '_' or '-' (max 64 chars); path separators, quotes, and whitespace are not allowed.");
+                errors.Add($"{path} is not a valid dataset identifier. Use a letter followed by letters, digits, '_' or '-' (max 64 chars).");
                 return;
             }
 
             if (ReservedDeviceNames.Contains(name))
             {
-                errors.Add($"{path} '{name}' is a reserved device name and cannot be used as a module name.");
+                errors.Add($"{path} is a reserved device name and cannot be used as a module name.");
             }
         }
 
@@ -1156,19 +1112,19 @@ namespace ETL_SQL.App
         {
             ValidateReviewMetadata(path, source.Confidence, source.SourceEvidence, errors);
 
-            if (!string.IsNullOrWhiteSpace(source.ConnectorType))
+            if (source.ConnectorType != null)
                 RequireEnum(source.ConnectorType, $"{path}.connector_type", errors, ConnectorTypes);
 
-            if (!string.IsNullOrWhiteSpace(source.Format))
+            if (source.Format != null)
                 RequireEnum(source.Format, $"{path}.format", errors, Formats);
 
-            if (!string.IsNullOrWhiteSpace(source.Delimiter))
+            if (source.Delimiter != null)
                 RequireEnum(source.Delimiter, $"{path}.delimiter", errors, Delimiters);
 
-            if (!string.IsNullOrWhiteSpace(source.TextQualifier))
+            if (source.TextQualifier != null)
                 RequireEnum(source.TextQualifier, $"{path}.text_qualifier", errors, TextQualifiers);
 
-            if (!string.IsNullOrWhiteSpace(source.Encoding))
+            if (source.Encoding != null)
                 RequireEnum(source.Encoding, $"{path}.encoding", errors, Encodings);
 
             if (source.HeaderRows.HasValue && source.HeaderRows < 0)
@@ -1177,10 +1133,10 @@ namespace ETL_SQL.App
             if (source.SkipRows.HasValue && source.SkipRows < 0)
                 errors.Add($"{path}.skip_rows must be zero or greater.");
 
-            if (!string.IsNullOrWhiteSpace(source.DuplicatePolicy))
+            if (source.DuplicatePolicy != null)
                 RequireEnum(source.DuplicatePolicy, $"{path}.duplicate_policy", errors, DuplicatePolicies);
 
-            if (!string.IsNullOrWhiteSpace(source.RejectPolicy))
+            if (source.RejectPolicy != null)
                 RequireEnum(source.RejectPolicy, $"{path}.reject_policy", errors, RejectPolicies);
 
             if (source.PrimaryKeys is { Count: > 0 } && source.PrimaryKeys.Any(string.IsNullOrWhiteSpace))
@@ -1195,13 +1151,24 @@ namespace ETL_SQL.App
             RequireEnum(destination.Format, $"{path}.format", errors, Formats);
             RequireText(destination.Path, $"{path}.path", errors);
 
-            if (!string.IsNullOrWhiteSpace(destination.Delimiter))
+            // GitHub #182: without a naming_pattern a file destination's path is the output file,
+            // so a path ending in a separator names a directory and no file.
+            // COMPAT_BREAK: 0.24 — such a path used to get a default file name.
+            if (destination.NamingPattern == null
+                && string.Equals(destination.ConnectorType, "FLATFILE", StringComparison.OrdinalIgnoreCase)
+                && destination.Path is { Length: > 0 } destinationPath
+                && (destinationPath.EndsWith('/') || destinationPath.EndsWith('\\')))
+            {
+                errors.Add($"{path}.path ends with a path separator, so it names a directory. Set {path}.naming_pattern to the file name to write there, or give the output file's path.");
+            }
+
+            if (destination.Delimiter != null)
                 RequireEnum(destination.Delimiter, $"{path}.delimiter", errors, Delimiters);
 
-            if (!string.IsNullOrWhiteSpace(destination.TextQualifier))
+            if (destination.TextQualifier != null)
                 RequireEnum(destination.TextQualifier, $"{path}.text_qualifier", errors, TextQualifiers);
 
-            if (!string.IsNullOrWhiteSpace(destination.Encoding))
+            if (destination.Encoding != null)
                 RequireEnum(destination.Encoding, $"{path}.encoding", errors, Encodings);
         }
 
@@ -1239,13 +1206,13 @@ namespace ETL_SQL.App
                     {
                         _ = new Regex(column.ValidationRegex);
                     }
-                    catch (ArgumentException ex)
+                    catch (ArgumentException)
                     {
-                        errors.Add($"{columnPath}.validation_regex is not a valid regular expression: {ex.Message}");
+                        errors.Add($"{columnPath}.validation_regex is not a valid regular expression.");
                     }
                 }
 
-                if (!string.IsNullOrWhiteSpace(column.MappingType))
+                if (column.MappingType != null)
                     RequireEnum(column.MappingType, $"{columnPath}.mapping_type", errors, MappingTypes);
 
                 if (column.StartPosition.HasValue && column.StartPosition <= 0)
@@ -1257,8 +1224,14 @@ namespace ETL_SQL.App
                 if (column.AllowedValues is { Count: > 0 } && column.AllowedValues.Any(string.IsNullOrWhiteSpace))
                     errors.Add($"{columnPath}.allowed_values cannot contain blank values.");
 
-                if (column.NullTokens is { Count: > 0 } && column.NullTokens.Any(t => t == null))
-                    errors.Add($"{columnPath}.null_tokens cannot contain null values.");
+                if (column.FailAction != null)
+                    RequireEnum(column.FailAction, $"{columnPath}.fail_action", errors, FailActions);
+
+                if (column.ExpectRules?.Any(string.IsNullOrWhiteSpace) == true)
+                    errors.Add($"{columnPath}.expect_rules cannot contain blank values.");
+
+                if (column.FailRules?.Any(string.IsNullOrWhiteSpace) == true)
+                    errors.Add($"{columnPath}.fail_rules cannot contain blank values.");
             }
         }
 
@@ -1300,7 +1273,7 @@ namespace ETL_SQL.App
             }
 
             if (!allowed.Contains(value))
-                errors.Add($"{path} has unsupported value '{value}'. Allowed values: {string.Join(", ", allowed.OrderBy(v => v))}.");
+                errors.Add($"{path} has an unsupported value. Allowed values: {string.Join(", ", allowed.OrderBy(v => v))}.");
         }
     }
 
@@ -1514,6 +1487,8 @@ namespace ETL_SQL.App
         [JsonPropertyName("scale")]
         public int? Scale { get; set; }
 
+        // COMPAT_BREAK: 0.24. The published contract requires an explicit nullability decision.
+        [JsonRequired]
         [JsonPropertyName("nullable")]
         public bool Nullable { get; set; }
 

@@ -18,7 +18,7 @@ WHERE tag_name = 'owner';
 | `target_column` | Target column associated with the tag, or `NULL` for table/script-level tags. |
 | `operation` | Lineage operation that produced the metadata row. |
 | `tag_name` | Tag key. |
-| `tag_value` | Tag value. |
+| `tag_value` | Tag value. A value that is recognized as a secret, or whose tag has a name such as `password` or `api_token`, shows as `********`. |
 | `scope` | Tag scope: `script`, `table`, or `column`. |
 | `line` | Source line for the lineage record, when available. |
 | `source_file` | Source file for the lineage record, when available. |

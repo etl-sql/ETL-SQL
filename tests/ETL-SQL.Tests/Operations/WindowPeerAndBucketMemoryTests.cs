@@ -93,7 +93,8 @@ public class WindowPeerAndBucketMemoryTests
         {
             var distinctFv = grpGroup.Select(r => r["fv"]?.ToString()).Distinct().ToList();
             Assert.Single(distinctFv);
-            Assert.Contains(distinctFv[0], tagsByGroup[grpGroup.Key]);
+            Assert.NotNull(distinctFv[0]);
+            Assert.Contains(distinctFv[0]!, tagsByGroup[grpGroup.Key]);
         }
         foreach (var row in rows)
             Assert.Equal(Convert.ToDecimal(oracle[Convert.ToDecimal(row["id"])]["total_val"]), Convert.ToDecimal(row["total_val"]));
@@ -133,8 +134,10 @@ public class WindowPeerAndBucketMemoryTests
             var distinctLv = grpGroup.Select(r => r["lv"]?.ToString()).Distinct().ToList();
             Assert.Single(distinctFv);
             Assert.Single(distinctLv);
-            Assert.Contains(distinctFv[0], tagsByGroup[grpGroup.Key]);
-            Assert.Contains(distinctLv[0], tagsByGroup[grpGroup.Key]);
+            Assert.NotNull(distinctFv[0]);
+            Assert.NotNull(distinctLv[0]);
+            Assert.Contains(distinctFv[0]!, tagsByGroup[grpGroup.Key]);
+            Assert.Contains(distinctLv[0]!, tagsByGroup[grpGroup.Key]);
         }
         foreach (var row in rows)
         {

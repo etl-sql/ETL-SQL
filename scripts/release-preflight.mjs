@@ -14,6 +14,7 @@ export const sourceChecks = [
   ['flaky-delays', 'check-flaky-test-delays.mjs'],
   ['shell-line-endings', 'check-shell-line-endings.js'],
   ['comment-policy', 'check-ai-slop-comments.mjs'],
+  ['repo-hygiene', 'check-repo-hygiene.mjs'],
   ['secret-scan', 'scan-secrets.js'],
 ].map(([id, script, ...args]) => ({ id, command: process.execPath, args: [`scripts/${script}`, ...args] }));
 sourceChecks.push({ id: 'test-inventory', command: 'pwsh', args: ['-NoProfile', '-File', 'scripts/Get-TestLaneInventory.ps1', '-FailOnIssues'] });
@@ -33,6 +34,7 @@ releaseAutomationChecks.push({ id: 'test-msi-progress', command: process.execPat
 releaseAutomationChecks.push({ id: 'test-candidate-supervisor', command: process.execPath, args: ['scripts/checks/test-candidate-supervisor.mjs'] });
 releaseAutomationChecks.push({ id: 'test-test-retry', command: process.execPath, args: ['scripts/checks/test-test-retry.mjs'] });
 releaseAutomationChecks.push({ id: 'test-actionlint-download', command: process.execPath, args: ['scripts/checks/test-actionlint-download.mjs'] });
+releaseAutomationChecks.push({ id: 'test-repo-hygiene', command: process.execPath, args: ['scripts/checks/test-repo-hygiene.mjs'] });
 sourceChecks.push(...releaseAutomationChecks);
 // Ordinary branch work may keep draft notes. Tag publication must use finalized metadata.
 if (process.env.ETLSQL_RELEASE_TAG) sourceChecks.push({ id: 'final-release-metadata', command: process.execPath,

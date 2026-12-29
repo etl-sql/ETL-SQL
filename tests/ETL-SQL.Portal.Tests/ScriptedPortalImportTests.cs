@@ -54,6 +54,42 @@ public sealed class ScriptedPortalImportTests
             SystemExecutionContext.Instance.Logger);
     }
 
+    /// <summary>Answers as the engine does for a protected variable: a mask unless a credential is asked for.</summary>
+    private sealed class ProtectedEvalContext : SystemExecutionContext
+    {
+        public override ValueTask<object?> EvaluateValue(Expression? expr, Row context, bool decryptSensitive = false) =>
+            new(expr is not LiteralExpression lit ? null
+                : decryptSensitive ? lit.Value : ETL_SQL.Core.Data.ProtectedValue.Protect(lit.Value));
+    }
+
+    [Fact]
+    public async Task AProtectedPassword_IsStoredOnlyAsAHash_AndSignsIn()
+    {
+        using var factory = new PortalWebFactory();
+        var connector = await ConnectAsAdminAsync(factory);
+        var context = new ProtectedEvalContext();
+        var user = $"user_{Guid.NewGuid().ToString("N")[..8]}";
+        const string first = "Synthetic@12345!", second = "Synthetic@67890!";
+
+        await connector.ExecuteAdminStatementAsync(
+            new CreatePortalUserStatement(user, $"{user}@test.local", Secret(first), "Viewer", null, null, null), context);
+        await AssertPassword(first);
+        await connector.ExecuteAdminStatementAsync(new AlterPortalUserStatement(user, null, null, null, Secret(second)), context);
+        await AssertPassword(second);
+
+        async Task AssertPassword(string password)
+        {
+            using var http = factory.CreateClient();
+            (await http.PostAsJsonAsync("/api/auth/login", new { username = user, password })).EnsureSuccessStatusCode();
+            using var scope = factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+            var stored = await db.Users.AsNoTracking().SingleAsync(u => u.UserName == user);
+            Assert.False(string.IsNullOrEmpty(stored.PasswordHash));
+            Assert.DoesNotContain(password, System.Text.Json.JsonSerializer.Serialize(stored));
+            Assert.DoesNotContain(password, System.Text.Json.JsonSerializer.Serialize(await db.AuditLogs.AsNoTracking().ToListAsync()));
+        }
+    }
+
     [Fact]
     public async Task Replay_IsIdempotent_CreateOrSkip()
     {
@@ -133,6 +169,66 @@ public sealed class ScriptedPortalImportTests
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         Assert.False(await db.Users.AnyAsync(u => u.UserName == $"nosecret_{suffix}"));
+    }
+
+    [Fact]
+    public async Task UnresolvedSecretReferencePassword_FailsClosed_AndIsNeverStoredAsThePassword()
+    {
+        using var factory = new PortalWebFactory();
+        var connector = await ConnectAsAdminAsync(factory);
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+
+        // Policy-compliant on purpose: the Portal would accept it, and the account's password would
+        // be the reference text anyone reading the script can see.
+        var stmt = new CreatePortalUserStatement($"ref_{suffix}", $"ref_{suffix}@test.local",
+            Secret("SECRET:Imported-Password-1"), "Viewer", null, null, null);
+
+        var ex = await Assert.ThrowsAsync<ETL_SQL.Core.Common.Exceptions.ExecutionException>(
+            () => connector.ExecuteAdminStatementAsync(stmt, new LiteralEvalContext()));
+        Assert.Contains("was not resolved", ex.Message);
+        await Assert.ThrowsAsync<ETL_SQL.Core.Common.Exceptions.ExecutionException>(
+            () => connector.PlanAdminStatementAsync(stmt, new LiteralEvalContext { IsWhatIf = true }));
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        Assert.False(await db.Users.AnyAsync(u => u.UserName == $"ref_{suffix}"));
+    }
+
+    [Fact]
+    public async Task DryRun_OfAWholeScript_SeesObjectsItsEarlierStatementsWouldCreate()
+    {
+        using var factory = new PortalWebFactory();
+        var connector = await ConnectAsAdminAsync(factory);
+        var ctx = new LiteralEvalContext { IsWhatIf = true };
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var statements = new Statement[]
+        {
+            new CreatePortalGroupStatement($"grp_{suffix}", null, null, null),
+            new CreatePortalUserStatement($"user_{suffix}", $"user_{suffix}@test.local",
+                Secret("Imported@12345!"), "Viewer", null, null, null),
+            new AddUserToPortalGroupStatement($"user_{suffix}", $"grp_{suffix}"),
+            new CreatePortalFolderStatement($"/folder_{suffix}"),
+            new GrantPortalPermissionStatement($"/folder_{suffix}", $"grp_{suffix}", PortalFolderPermission.Read),
+        };
+
+        var plan = new List<string?>();
+        foreach (var stmt in statements)
+            plan.Add(await connector.PlanAdminStatementAsync(stmt, ctx));
+
+        Assert.All(plan, line => Assert.Contains("would", line));
+        Assert.Contains($"would add 'user_{suffix}' to group 'grp_{suffix}'", plan[2]);
+        Assert.Contains("would grant", plan[4]);
+
+        // Still a dry run: nothing exists, and a reference to something no statement creates still fails.
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+            Assert.False(await db.Groups.AnyAsync(g => g.Name == $"grp_{suffix}"));
+            Assert.False(await db.Folders.AnyAsync(f => f.Path == $"/folder_{suffix}"));
+        }
+        await Assert.ThrowsAsync<ETL_SQL.Core.Common.Exceptions.ExecutionException>(() =>
+            connector.PlanAdminStatementAsync(
+                new GrantPortalPermissionStatement($"/folder_{suffix}", $"absent_{suffix}", PortalFolderPermission.Read), ctx));
     }
 
     [Fact]

@@ -1,6 +1,8 @@
 using System;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Engine.Services;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -15,7 +17,16 @@ public class UsePasswordStatementHandler : IStatementHandler
     public Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (UsePasswordStatement)statement;
-        if (stmt.Prompt)
+        if (stmt.VariableName != null)
+        {
+            // The password a caller hands over. From a public variable it would already be readable.
+            if (context.VarContext.GetVariable(stmt.VariableName) is not ProtectedValue password)
+                throw new ExecutionException(
+                    $"USE PASSWORD {stmt.VariableName} needs a variable that is declared protected and has a value, " +
+                    $"for example DECLARE {stmt.VariableName} STRING PASSWORD INPUT.");
+            context.ScriptPassword = ProtectedValue.Reveal(password, RevealCapability.Credential)?.ToString();
+        }
+        else if (stmt.Prompt)
         {
             var promptProvider = context.ServiceProvider.GetService<IPasswordPromptProvider>()
                 ?? ConsolePasswordPromptProvider.Instance;

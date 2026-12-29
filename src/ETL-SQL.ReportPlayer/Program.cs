@@ -6,6 +6,7 @@ using System.Net;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Orchestrator;
@@ -106,7 +107,13 @@ else
 }
 
 // ── Logging via LoggerService ──────────────────────────────────────
-var loggerService = new ETL_SQL.Common.LoggerService();
+// Query values may be protected parameters the engine has not classified yet, so no log ever gets them.
+builder.Services.AddHttpContextAccessor();
+RequestQueryCapture.Register(builder.Services);
+// A report session keeps its parameters, so a later request can log what an earlier one supplied.
+var parameterValues = new RetainedQueryValues(() => RequestQueryCapture.Current);
+builder.Services.AddRequestQueryLogProtection(parameterValues.Query);
+var loggerService = new ETL_SQL.Common.LoggerService { RequestQuery = parameterValues.Query };
 loggerService.InitializeAppLogger(
     builder.Configuration["Logging:AppLog:Directory"] ?? "logs/player",
     int.TryParse(builder.Configuration["Logging:AppLog:RetentionDays"], out var rd) ? rd : 30,
@@ -117,6 +124,8 @@ builder.Services.AddSingleton<ETL_SQL.Common.ILogger>(loggerService);
 builder.Services.AddSingleton<ETL_SQL.Common.ILoggerService>(loggerService);
 
 builder.Services.AddEtlSqlEngine(builder.Configuration);
+builder.Services.AddSingleton<ETL_SQL.Engine.Services.IPasswordPromptProvider>(
+    ETL_SQL.Engine.Services.NonInteractivePasswordPromptProvider.Instance);
 
 var app = builder.Build();
 
@@ -232,6 +241,7 @@ if (multiMode)
         {
             if (q.Key.StartsWith("@"))
             {
+                parameterValues.Retain(q.Value.ToString());
                 await svc.SetParameterAsync(q.Key, q.Value.ToString());
             }
         }
@@ -247,6 +257,7 @@ if (multiMode)
         var body = await JsonSerializer.DeserializeAsync<ParameterUpdateRequest>(ctx.Request.Body, webOptions);
         if (body == null || string.IsNullOrWhiteSpace(body.Name))
             return Results.BadRequest("name is required");
+        parameterValues.Retain(body.Value);
         return BrowserManifest(await svc.SetParameterAsync(body.Name, body.Value ?? "", body.IsInteraction));
     });
 
@@ -259,7 +270,8 @@ if (multiMode)
         if (body == null) return Results.BadRequest("body is required");
         var updates = (body.Params ?? new List<ParameterUpdateRequest>())
             .Where(p => !string.IsNullOrWhiteSpace(p.Name))
-            .Select(p => (p.Name!, p.Value ?? ""));
+            .Select(p => (p.Name!, p.Value ?? "")).ToList();
+        updates.ForEach(update => parameterValues.Retain(update.Item2));
         return BrowserManifest(await svc.SetParametersAsync(updates, body.IsInteraction, body.PageName, body.SourceVisual));
     });
 
@@ -294,6 +306,7 @@ if (multiMode)
         if (svc == null) return Results.NotFound();
         var body = await JsonSerializer.DeserializeAsync<RunScriptRequest>(ctx.Request.Body, webOptions);
         if (body == null || string.IsNullOrEmpty(body.ScriptPath)) return Results.BadRequest("ScriptPath is required");
+        foreach (var value in body.Parameters?.Values ?? Enumerable.Empty<string>()) parameterValues.Retain(value);
         var result = await svc.RunScriptAsync(body.ScriptPath, body.Parameters ?? new());
         return Results.Json(new { message = result.Message, refresh = result.Refresh }, noCache);
     });
@@ -336,14 +349,7 @@ if (multiMode)
         var svc = fac.GetService(name);
         if (svc == null) return Results.NotFound();
         var manifest = await svc.GetManifestAsync();
-        var url = BuildAbsoluteUrl(ctx, "/reports/" + WebUtility.UrlEncode(name));
-        var bytes = await new ReportPdfExporter(logger: loggerService).ExportAsync(manifest, new PdfExportOptions
-        {
-            Mode = PdfExportMode.Auto,
-            Host = url,
-            BrowserPath = builder.Configuration["ReportPlayer:PdfExport:BrowserPath"],
-            Warn = message => Console.WriteLine("PDF export: " + message)
-        }, ctx.RequestAborted);
+        var bytes = await ExportStaticPdfAsync(manifest, ctx.RequestAborted);
         var filename = SanitizeFilename(manifest.Title ?? name) + "_" + DateTime.UtcNow.ToString("yyyyMMdd") + ".pdf";
         return Results.File(bytes, "application/pdf", filename);
     });
@@ -361,6 +367,7 @@ else
         {
             if (q.Key.StartsWith("@"))
             {
+                parameterValues.Retain(q.Value.ToString());
                 await svc.SetParameterAsync(q.Key, q.Value.ToString());
             }
         }
@@ -372,6 +379,7 @@ else
         var body = await JsonSerializer.DeserializeAsync<ParameterUpdateRequest>(ctx.Request.Body, webOptions);
         if (body == null || string.IsNullOrWhiteSpace(body.Name))
             return Results.BadRequest("name is required");
+        parameterValues.Retain(body.Value);
         return BrowserManifest(await svc.SetParameterAsync(body.Name, body.Value ?? "", body.IsInteraction));
     });
 
@@ -381,7 +389,8 @@ else
         if (body == null) return Results.BadRequest("body is required");
         var updates = (body.Params ?? new List<ParameterUpdateRequest>())
             .Where(p => !string.IsNullOrWhiteSpace(p.Name))
-            .Select(p => (p.Name!, p.Value ?? ""));
+            .Select(p => (p.Name!, p.Value ?? "")).ToList();
+        updates.ForEach(update => parameterValues.Retain(update.Item2));
         return BrowserManifest(await svc.SetParametersAsync(updates, body.IsInteraction, body.PageName, body.SourceVisual));
     });
 
@@ -407,6 +416,7 @@ else
     {
         var body = await JsonSerializer.DeserializeAsync<RunScriptRequest>(ctx.Request.Body, webOptions);
         if (body == null || string.IsNullOrEmpty(body.ScriptPath)) return Results.BadRequest("ScriptPath is required");
+        foreach (var value in body.Parameters?.Values ?? Enumerable.Empty<string>()) parameterValues.Retain(value);
         var result = await svc.RunScriptAsync(body.ScriptPath, body.Parameters ?? new());
         return Results.Json(new { message = result.Message, refresh = result.Refresh }, noCache);
     });
@@ -451,13 +461,7 @@ else
     app.MapGet("/api/export/pdf", async (HttpContext ctx, DashboardService svc) =>
     {
         var manifest = await svc.GetManifestAsync();
-        var bytes = await new ReportPdfExporter(logger: loggerService).ExportAsync(manifest, new PdfExportOptions
-        {
-            Mode = PdfExportMode.Auto,
-            Host = BuildAbsoluteUrl(ctx, "/"),
-            BrowserPath = builder.Configuration["ReportPlayer:PdfExport:BrowserPath"],
-            Warn = message => Console.WriteLine("PDF export: " + message)
-        }, ctx.RequestAborted);
+        var bytes = await ExportStaticPdfAsync(manifest, ctx.RequestAborted);
         var filename = SanitizeFilename(manifest.Title ?? Path.GetFileNameWithoutExtension(scriptPath) ?? "report")
             + "_" + DateTime.UtcNow.ToString("yyyyMMdd") + ".pdf";
         return Results.File(bytes, "application/pdf", filename);
@@ -566,20 +570,19 @@ if (idleTimeoutMinutes > 0)
     var idleTimeout = TimeSpan.FromMinutes(idleTimeoutMinutes);
     _ = Task.Run(async () =>
     {
-        try
+        // Shutdown ends the wait without throwing; the loop condition then stops the watcher.
+        while (!lifetime.ApplicationStopping.IsCancellationRequested)
         {
-            while (!lifetime.ApplicationStopping.IsCancellationRequested)
+            await Task.Delay(TimeSpan.FromSeconds(60), lifetime.ApplicationStopping)
+                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (lifetime.ApplicationStopping.IsCancellationRequested) break;
+            var idle = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - Interlocked.Read(ref lastActivityTicks));
+            if (idle >= idleTimeout)
             {
-                await Task.Delay(TimeSpan.FromSeconds(60), lifetime.ApplicationStopping);
-                var idle = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - Interlocked.Read(ref lastActivityTicks));
-                if (idle >= idleTimeout)
-                {
-                    Console.WriteLine($"[ReportPlayer] No activity for {idle.TotalMinutes:F0} min — shutting down.");
-                    lifetime.StopApplication();
-                }
+                Console.WriteLine($"[ReportPlayer] No activity for {idle.TotalMinutes:F0} min — shutting down.");
+                lifetime.StopApplication();
             }
         }
-        catch (OperationCanceledException) { }
     });
     Console.WriteLine($"[ReportPlayer] Will auto-shutdown after {idleTimeoutMinutes} min of inactivity.");
 }
@@ -593,7 +596,11 @@ if (!noBrowser)
         System.Diagnostics.Process.Start(
             new System.Diagnostics.ProcessStartInfo { FileName = actualUrl, UseShellExecute = true });
     }
-    catch { /* non-critical — user can copy the URL from stdout */ }
+    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException)
+    {
+        // Non-critical: the URL is already on stdout.
+        Console.WriteLine($"[ReportPlayer] Could not open a browser ({ex.Message}). Open {actualUrl} yourself.");
+    }
 }
 
 await app.WaitForShutdownAsync();
@@ -660,9 +667,10 @@ const string SharedCss = @"
     border-radius: 4px; background: #5470c6; color: white; cursor: pointer; font-size: 0.9em; }
   .filter-wrapper .filter-apply:hover { background: #3a56a8; }
   @media (max-width: 768px) {
-    .page-grid { grid-template-areas: none !important; grid-template-columns: 1fr !important;
-                 grid-template-rows: none !important; }
-    .page-grid > div { grid-area: auto !important; }
+    /* A MOBILE_LAYOUT brings its own areas and columns (#596). */
+    .page-grid { grid-template-rows: none !important; }
+    .page-grid:not([data-active-layout='MOBILE']) { grid-template-areas: none !important; grid-template-columns: 1fr !important; }
+    .page-grid:not([data-active-layout='MOBILE']) > div { grid-area: auto !important; }
     .page-grid .visual-card { flex: none; }
     .chart-wrapper { height: 240px !important; flex: none !important; }
     .nav-bar { flex-direction: column; }
@@ -711,12 +719,18 @@ static bool IsTrustedLocalRequest(HttpRequest request)
     return true;
 }
 
-static string BuildAbsoluteUrl(HttpContext ctx, string path)
-{
-    var scheme = ctx.Request.Scheme;
-    var host = ctx.Request.Host.ToString();
-    return scheme + "://" + host + path;
-}
+// The player renders PDFs from the manifest with the native SVG/PDF exporter. It used to try a
+// headless browser on its own page first (AUTO): on any machine with Chrome or Edge installed that
+// printed the page before the client runtime drew the report, returning a blank PDF without warning.
+Task<byte[]> ExportStaticPdfAsync(ReportManifest manifest, CancellationToken cancellationToken) =>
+    new ReportPdfExporter(logger: loggerService).ExportAsync(
+        manifest,
+        new PdfExportOptions
+        {
+            Mode = PdfExportMode.Static,
+            Warn = message => Console.WriteLine("PDF export: " + message)
+        },
+        cancellationToken);
 
 static string SanitizeFilename(string name)
 {

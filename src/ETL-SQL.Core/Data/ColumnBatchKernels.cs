@@ -191,15 +191,15 @@ public static class ColumnBatchKernels
         byte[]? constantUtf8 = null;
         var canCompareEncodedEquality = comparison is ColumnComparison.Equal or ColumnComparison.NotEqual
             && constant is string constantString
-            && !decimal.TryParse(constantString, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out _)
+            && !NumberText.TryParse(constantString, System.Globalization.NumberStyles.Number, out _)
             && !EvaluationUtils.TryToDateTime(constantString, out _);
         if (canCompareEncodedEquality)
-            constantUtf8 = Encoding.UTF8.GetBytes((string)constant);
+            constantUtf8 = Encoding.UTF8.GetBytes(ValueComparison.Comparable((string)constant));
 
         return Select(batch.RowCount, input, index =>
         {
             if (column.IsNull(index)) return false;
-            var encodedValue = column.GetUtf8Bytes(index);
+            var encodedValue = ValueComparison.Comparable(column.GetUtf8Bytes(index));
             if (constantUtf8 != null
                 && (caseSensitive || IsAscii(encodedValue) && IsAscii(constantUtf8)))
             {

@@ -30,8 +30,6 @@ namespace ETL_SQL.App
         // almost the same in two places is worse than none — it yields two artifacts that look
         // equally safe and are not. These forwarders keep the call sites here unchanged.
 
-        private const string RedactedMarker = ETL_SQL.Core.Common.SupportBundleRedactor.RedactedMarker;
-
         /// <inheritdoc cref="ETL_SQL.Core.Common.SupportBundleRedactor.IsSecretKey"/>
         internal static bool IsSecretKey(string key) =>
             ETL_SQL.Core.Common.SupportBundleRedactor.IsSecretKey(key);
@@ -346,10 +344,13 @@ namespace ETL_SQL.App
         private static string Hash(string value) =>
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 
-        private static void CopyRecentLogs(string staging, IConfiguration? config)
+        internal static void CopyRecentLogs(string staging, IConfiguration? config)
         {
             const int maxFilesPerDir = 10;
             var logsDir = Path.Combine(staging, "logs");
+            // Logs that could not be copied are named in logs/SKIPPED.txt, so support knows the
+            // bundle is incomplete instead of assuming nothing was logged.
+            var skipped = new List<string>();
 
             var sources = new[]
             {
@@ -378,10 +379,23 @@ namespace ETL_SQL.App
                             var text = File.ReadAllText(file.FullName);
                             File.WriteAllText(Path.Combine(dest, file.Name), RedactDiagnosticText(text));
                         }
-                        catch { /* skip locked/unreadable log files */ }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            // A file name can hold control characters (newlines on Unix); clean it so one entry stays one line.
+                            skipped.Add($"{label}/{RedactDiagnosticText(ETL_SQL.Core.Common.LogSanitizer.Clean(file.Name)!)}: {ex.GetType().Name}");
+                        }
                     }
                 }
-                catch { /* a missing or inaccessible log dir is non-fatal for the bundle */ }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                {
+                    skipped.Add($"{label} (log directory): {ex.GetType().Name}");
+                }
+            }
+
+            if (skipped.Count > 0)
+            {
+                Directory.CreateDirectory(logsDir);
+                File.WriteAllLines(Path.Combine(logsDir, "SKIPPED.txt"), skipped);
             }
         }
 

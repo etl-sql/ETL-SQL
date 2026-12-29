@@ -61,7 +61,9 @@ public sealed class RemoteConnectorReviewTests
         {
             ["HOST"] = "ftp.example.com",
             ["USER"] = "u",
-            ["PASSWORD"] = "p"
+            ["PASSWORD"] = "p",
+            // A login without TLS needs the opt-out since 0.24 (TODO CR02).
+            ["ALLOW_PLAINTEXT_AUTH"] = "ON"
         });
 
         Assert.Equal("ftp://ftp.example.com", source.Path);

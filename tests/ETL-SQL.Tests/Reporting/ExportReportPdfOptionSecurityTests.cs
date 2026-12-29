@@ -80,6 +80,24 @@ public class ExportReportPdfOptionSecurityTests : IDisposable
     }
 
     [Theory]
+    [InlineData("AUTO")]
+    [InlineData("hosted")]
+    [InlineData("BROWSER")]
+    public void BrowserBackedPdfModesAreDeprecated(string mode)
+    {
+        var warning = ETL_SQL.ReportBuilder.ExportReportStatementHandler.PdfModeDeprecation(mode);
+
+        Assert.NotNull(warning);
+        Assert.Contains($"PDF_MODE = {mode.ToUpperInvariant()} is deprecated", warning);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("STATIC")]
+    public void StaticPdfModeIsNotDeprecated(string? mode) =>
+        Assert.Null(ETL_SQL.ReportBuilder.ExportReportStatementHandler.PdfModeDeprecation(mode));
+
+    [Theory]
     [InlineData("file:///C:/Windows/win.ini")]
     [InlineData("about:blank")]
     public async Task ExporterRefusesNonHttpNavigationForEveryCaller(string host)

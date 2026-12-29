@@ -6,20 +6,27 @@ ETL-SQL provides structured execution logging for command-line runs, automated s
 
 > **Applies to:** every deployment profile (Solo, Team, Enterprise, SaaS).
 
-## Enabling Logs via the CLI
+## Where a CLI run writes files
 
-Use the `--log` flag with `etl-sql run`:
+Every `etl-sql run` writes these, with or without `--log`:
+
+| What | Default location | Change it with |
+| :--- | :--- | :--- |
+| Script log, one per run | `logs/<script>_<yyyyMMdd_HHmmss>-.log` in the current directory | `--log <directory>` |
+| Application log, one per day | `logs/app/etlsql-<yyyyMMdd>.log` in the current directory | `Logging:AppLog:Directory` |
+| Session state | `%LOCALAPPDATA%\ETL-SQL\Sessions\<id>` (local application data folder on Linux and macOS) | `Session:Root` |
 
 ```bash
-# 1. Log to the default directory (logs/scripts/script_YYYYMMDD.log)
-etl-sql run nightly_etl.etlsql --log
-
-# 2. Log to a custom directory
-etl-sql run nightly_etl.etlsql --log C:\ETL\Logs\
-
-# 3. Log to an explicit file path
-etl-sql run nightly_etl.etlsql --log /var/log/etl/nightly-custom.log
+# Write the script log to another directory
+etl-sql run nightly_etl.etlsql --log C:\ETL\Logs
 ```
+
+`--log` takes a directory, not a file name: `--log nightly.log` creates a folder called `nightly.log`.
+
+Every CLI run saves its session when the script finishes. Start a script with `SET PERSIST OFF;` to skip that.
+Unused sessions are
+[cleaned up automatically](../../administration/orchestration/sessions-and-variables.md#session-cleanup).
+A plain run isn't added to the job history unless you pass `--record` or turn on `Engine:AuditAdHocRuns`.
 
 ---
 
@@ -40,7 +47,7 @@ Configure global log rotation, maximum file size limits, and retention periods i
 }
 ```
 
-- **`Directory`**: The default filesystem root where log files are stored.
+- **`Directory`**: The script log folder for hosts that don't set one. `etl-sql run` always sets one, `logs` or the `--log` directory, so it doesn't use this value.
 - **`DefaultRetentionDays`**: Automatically purges log files older than the specified age.
 - **`FileSizeLimitMb`**: Splits log files when size exceeds the threshold.
 

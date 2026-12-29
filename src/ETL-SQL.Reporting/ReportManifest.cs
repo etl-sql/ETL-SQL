@@ -270,6 +270,11 @@ namespace ETL_SQL.Reporting
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? NativeSvg { get; set; }
 
+        /// <summary>Compact browser-safe render plan for the client-side 1:1 chart painter.</summary>
+        [JsonPropertyName("renderPlan")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ChartRenderPlan? RenderPlan { get; set; }
+
         /// <summary>Bounded responsive layout metadata consumed by the browser ResizeObserver.</summary>
         [JsonPropertyName("layout")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

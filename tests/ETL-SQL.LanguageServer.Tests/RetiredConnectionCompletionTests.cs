@@ -27,6 +27,7 @@ public class RetiredConnectionCompletionTests
         var service = new LanguageService(metadata.Object);
         var suggestions = await service.GetSuggestionsAsync(new SuggestionContext { ScriptBefore = sql, FullScript = sql });
         Assert.Equal(supported, suggestions.Any(value => value.Type == SuggestionType.OptionName && value.Text == "HEADER"));
+        Assert.Equal(supported, suggestions.Any(value => value.Type == SuggestionType.OptionName && value.Text == "LINEAGE_NAME"));
     }
 
     [Theory]

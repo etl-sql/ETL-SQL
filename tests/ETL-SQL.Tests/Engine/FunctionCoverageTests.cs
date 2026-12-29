@@ -680,7 +680,7 @@ namespace ETL_SQL.Tests.Engine
         {
             var eval = Eval();
             await eval.Evaluate(Parse("DECLARE @r INT = LENGTH(GENERATE_SERIES(1, 5));"));
-            Assert.Equal(5m, eval.GetVariable("@r"));
+            Assert.Equal(5, eval.GetVariable("@r"));
         }
 
         // ── APPEND_TO_LIST / ADD_TO_LIST ──────────────────────────────────────
@@ -694,7 +694,7 @@ namespace ETL_SQL.Tests.Engine
                 SET @list = APPEND_TO_LIST(@list, 'c');
                 DECLARE @len INT = LENGTH(@list);
             "));
-            Assert.Equal(3m, eval.GetVariable("@len"));
+            Assert.Equal(3, eval.GetVariable("@len"));
         }
 
         [Fact]
@@ -706,7 +706,7 @@ namespace ETL_SQL.Tests.Engine
                 SET @list = REMOVE_FROM_LIST(@list, 'b');
                 DECLARE @len INT = LENGTH(@list);
             "));
-            Assert.Equal(2m, eval.GetVariable("@len"));
+            Assert.Equal(2, eval.GetVariable("@len"));
         }
 
         [Fact]
@@ -718,7 +718,7 @@ namespace ETL_SQL.Tests.Engine
                 SET @list = SORT_LIST(@list);
                 DECLARE @len INT = LENGTH(@list);
             "));
-            Assert.Equal(3m, eval.GetVariable("@len"));
+            Assert.Equal(3, eval.GetVariable("@len"));
         }
     }
 }

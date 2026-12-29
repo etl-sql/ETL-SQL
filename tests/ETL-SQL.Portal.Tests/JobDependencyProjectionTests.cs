@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -13,6 +14,7 @@ using ETL_SQL.Portal.Models;
 using ETL_SQL.Portal.Services;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -281,9 +283,30 @@ public sealed class JobDependencyProjectionTests : IDisposable
         Assert.IsType<NotFoundObjectResult>(await controller.GetJobDependencies("does_not_exist"));
     }
 
+    [Fact]
+    public async Task GetJobDependencies_IncludesJobsAfterTheFirstPage()
+    {
+        var template = new JobDefinitionDto(
+            "job", "SELECT 1;", 60, "MINUTE", null, null, null, true, 0, 30, null, "Warn");
+        var handler = new FakeOrchestratorHandler
+        {
+            Jobs = Enumerable.Range(0, 1000)
+                .Select(i => template with { Name = $"job_{i}" })
+                .Append(template with { Name = "later_job", Options = """{"DependsOn":["job_0"]}""" })
+                .ToList()
+        };
+
+        var controller = CreateController(handler);
+        var result = Assert.IsType<OkObjectResult>(await controller.GetJobDependencies("later_job"));
+        var chain = Assert.IsType<JobDependencyChainDto>(result.Value);
+        Assert.Contains("job_0", chain.Upstream);
+        Assert.Equal(new[] { 0, 1000 }, handler.JobOffsets);
+    }
+
     private sealed class FakeOrchestratorHandler : HttpMessageHandler
     {
         public List<JobDefinitionDto> Jobs { get; init; } = [];
+        public List<int> JobOffsets { get; } = [];
         public Dictionary<string, string> Scripts { get; init; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, List<BundleVersionInfo>> BundleVersions { get; init; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<(string Bundle, int Version), List<BundleFileInfo>> BundleFiles { get; init; } = new();
@@ -292,7 +315,13 @@ public sealed class JobDependencyProjectionTests : IDisposable
         {
             var path = request.RequestUri?.AbsolutePath ?? "";
             if (path.Equals("/api/scheduled-jobs", StringComparison.OrdinalIgnoreCase))
-                return Task.FromResult(JsonResponse(Jobs));
+            {
+                var query = QueryHelpers.ParseQuery(request.RequestUri!.Query);
+                var offset = int.TryParse(query["offset"], out var skip) ? skip : 0;
+                var limit = int.TryParse(query["limit"], out var take) ? take : 1000;
+                JobOffsets.Add(offset);
+                return Task.FromResult(JsonResponse(Jobs.Skip(offset).Take(limit).ToList()));
+            }
 
             if (path.Equals("/api/scripts/content", StringComparison.OrdinalIgnoreCase))
             {

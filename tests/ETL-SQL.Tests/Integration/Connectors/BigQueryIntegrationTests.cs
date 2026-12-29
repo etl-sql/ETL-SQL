@@ -23,15 +23,12 @@ namespace ETL_SQL.Tests.Integration.Connectors
     [Trait("CertificationClass", "DockerRealIntegration")]
     public class BigQueryIntegrationTests
     {
-        private readonly BigQueryFixture _bq;
         private static SystemExecutionContext Ctx => SystemExecutionContext.Instance;
 
-        public BigQueryIntegrationTests(BigQueryFixture bq) => _bq = bq;
-
-        private BigQueryDataSource MakeDs(string? query = null) =>
+        private BigQueryDataSource MakeDs(string? table = null) =>
             new BigQueryDataSource(Ctx,
                 $"project={BigQueryFixture.TestProject};dataset={BigQueryFixture.TestDataset};",
-                null,
+                table,
                 new Dictionary<string, string>
                 {
                     ["PROJECT_ID"] = BigQueryFixture.TestProject,
@@ -58,6 +55,44 @@ namespace ETL_SQL.Tests.Integration.Connectors
             var row = Assert.Single(rows);
             Assert.Equal(1m, Convert.ToDecimal(row["value"]));
             Assert.Equal("hello", row["label"]?.ToString());
+        }
+
+        [Fact]
+        public async Task ExecuteRawSql_BindsEachMarkerForm()
+        {
+            // EX11: ?, a reused ?1 and @p0 bind natively; a ? in a string is text.
+            var ds = MakeDs();
+
+            var batches = await ds.ExecuteRawSql(
+                "SELECT ? AS a, ?1 AS a_again, @p1 AS b, '?' AS q",
+                new object?[] { 7L, "x" }).ToListAsync();
+
+            var row = Assert.Single(batches.SelectMany(b => b.Rows));
+            Assert.Equal(7m, Convert.ToDecimal(row["a"]));
+            Assert.Equal(7m, Convert.ToDecimal(row["a_again"]));
+            Assert.Equal("x", row["b"]?.ToString());
+            Assert.Equal("?", row["q"]?.ToString());
+        }
+
+        /// <summary>#260: a replacement is refused and the rows stay; the TRUNCATE that the error recommends works.</summary>
+        [Fact]
+        public async Task ARefusedReplacementKeepsTheRows_AndTruncateRemovesThem()
+        {
+            var name = $"etlsql_{Guid.NewGuid():N}";
+            var ds = MakeDs(name);
+            await ds.ExecuteRawSql($"CREATE TABLE `{BigQueryFixture.TestDataset}.{name}` (id INT64)").ToListAsync();
+            await ds.ExecuteRawSql($"INSERT INTO `{BigQueryFixture.TestDataset}.{name}` (id) VALUES (1), (2)").ToListAsync();
+
+            var error = await Assert.ThrowsAsync<ExecutionException>(() =>
+                ds.WriteBatches(ds.ExecuteRawSql("SELECT 3 AS id"), append: false));
+
+            Assert.Contains("[REPLACE_UNSAFE]", error.Message);
+            Assert.Equal(2, await CountAsync());
+            await ds.TruncateAsync();
+            Assert.Equal(0, await CountAsync());
+
+            async Task<int> CountAsync() => Convert.ToInt32(Assert.Single((await ds.ExecuteRawSql(
+                $"SELECT COUNT(*) AS n FROM `{BigQueryFixture.TestDataset}.{name}`").ToListAsync()).SelectMany(b => b.Rows))["n"]);
         }
 
         [Fact]

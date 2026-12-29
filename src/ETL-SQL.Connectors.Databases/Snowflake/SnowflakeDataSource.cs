@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
 using Snowflake.Data.Client;
@@ -172,6 +174,7 @@ namespace ETL_SQL.Connectors.Snowflake
         public bool SupportsSqlPushdown => true;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "SNOWFLAKE";
+        public WriteContract Writes => SnowflakeConnector.Contract;
 
         // COMPAT_BREAK: 0.21.0 — table views share live state and do not own transaction disposal.
         public IDataSource WithTable(string tableName) => new SnowflakeDataSource(
@@ -264,7 +267,7 @@ namespace ETL_SQL.Connectors.Snowflake
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for Snowflake data source write.");
 
-            if (!append) await TruncateAsync(effectiveCancellationToken);
+            if (!append) throw new ExecutionException(SnowflakeConnector.Contract.RefusalOf("SNOWFLAKE", WriteAction.Replace)!);
 
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             try
@@ -274,9 +277,7 @@ namespace ETL_SQL.Connectors.Snowflake
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                     if (batch.Rows.Count == 0) continue;
 
-                    var cols = string.Join(", ", batch.ColumnNames.Select(QuoteIdentifier));
-                    var parms = string.Join(", ", Enumerable.Range(0, batch.ColumnNames.Count).Select(i => $":{i}"));
-                    var sql = $"INSERT INTO {QuoteIdentifier(_tableName)} ({cols}) VALUES ({parms})";
+                    var sql = BuildInsertSql(_tableName, batch.ColumnNames);
 
                     foreach (var row in batch.Rows)
                     {
@@ -287,7 +288,7 @@ namespace ETL_SQL.Connectors.Snowflake
                         for (int i = 0; i < batch.ColumnNames.Count; i++)
                         {
                             var p = cmd.CreateParameter();
-                            p.ParameterName = i.ToString();
+                            p.ParameterName = PositionName(i);
                             p.Value = row[batch.ColumnNames[i]] ?? DBNull.Value;
                             cmd.Parameters.Add(p);
                         }
@@ -312,34 +313,62 @@ namespace ETL_SQL.Connectors.Snowflake
             string sql,
             IEnumerable<object?>? parameters,
             CancellationToken cancellationToken) =>
+            ExecuteRawSql(sql, parameters, new RawSqlExecutionOptions(), cancellationToken);
+
+        public IAsyncEnumerable<DataTable> ExecuteRawSql(
+            string sql,
+            IEnumerable<object?>? parameters,
+            RawSqlExecutionOptions options,
+            CancellationToken cancellationToken = default) =>
             ConnectorExceptionWrapper.WrapAsync(
-                ExecuteRawSqlCore(sql, parameters, cancellationToken),
+                ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "Snowflake",
                 IsSnowflakeProviderException);
+
+        /// <summary>
+        /// Translates the ETL-SQL markers (<c>?</c>, <c>?n</c>, <c>@pN</c>) to Snowflake's positional
+        /// <c>?</c>, with one binding per marker in text order, named <c>"1"</c>, <c>"2"</c>, ... as
+        /// Snowflake numbers them. A value used twice (<c>?1 ... ?1</c>) is bound twice. Positional
+        /// <c>?</c> is the form every Snowflake endpoint parses, including the emulator, which rejects
+        /// <c>:1</c>. Without values the text is sent as written.
+        /// </summary>
+        internal static (string Sql, List<(string Name, object Value)> Bindings) PrepareRawSql(
+            string sql, IEnumerable<object?>? parameters)
+        {
+            var values = parameters?.ToList() ?? [];
+            var bindings = new List<(string Name, object Value)>();
+            if (values.Count == 0) return (sql, bindings);
+
+            var translated = ParameterUtility.ProcessParameters(sql, index =>
+            {
+                bindings.Add((PositionName(bindings.Count), values[index] ?? DBNull.Value));
+                return "?";
+            }, SqlParameterDialect.Snowflake, values.Count);
+            return (translated, bindings);
+        }
 
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string sql,
             IEnumerable<object?>? parameters = null,
+            int? timeoutSeconds = null,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
+            var (commandText, bindings) = PrepareRawSql(sql, parameters);
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             try
             {
                 using var cmd = CreateCommand(conn);
-                cmd.CommandText = sql;
+                if (timeoutSeconds.HasValue) cmd.CommandTimeout = timeoutSeconds.Value;
+                cmd.CommandText = commandText;
                 if (_transactionState.Transaction != null) cmd.Transaction = _transactionState.Transaction;
 
-                int pIdx = 0;
-                if (parameters != null)
+                foreach (var (name, value) in bindings)
                 {
-                    foreach (var p in parameters)
-                    {
-                        var param = cmd.CreateParameter();
-                        param.ParameterName = pIdx++.ToString();
-                        param.Value = p ?? DBNull.Value;
-                        cmd.Parameters.Add(param);
-                    }
+                    var param = cmd.CreateParameter();
+                    param.ParameterName = name;
+                    param.Value = value;
+                    cmd.Parameters.Add(param);
                 }
 
                 using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
@@ -501,6 +530,9 @@ namespace ETL_SQL.Connectors.Snowflake
             }
         }
 
+        /// <summary>The open provider transaction, shared with clones.</summary>
+        object? ITransactionalDataSource.ActiveTransaction => _transactionState.Transaction;
+
         public Task CommitAsync() => EndTransactionAsync(commit: true);
 
         public Task RollbackAsync() => EndTransactionAsync(commit: false);
@@ -552,10 +584,10 @@ namespace ETL_SQL.Connectors.Snowflake
             }
         }
 
-        private async Task TruncateAsync(CancellationToken cancellationToken = default)
+        public async Task TruncateAsync()
         {
             if (_context != null && _context.IsWhatIf) return;
-            await foreach (var _ in ExecuteRawSql($"TRUNCATE TABLE {QuoteIdentifier(_tableName!)}", null, cancellationToken).WithCancellation(cancellationToken)) { }
+            await foreach (var _ in ExecuteRawSql($"TRUNCATE TABLE {QuoteIdentifier(_tableName!)}")) { }
         }
 
         private System.Data.Common.DbCommand CreateCommand(SnowflakeDbConnection conn)
@@ -564,6 +596,15 @@ namespace ETL_SQL.Connectors.Snowflake
             cmd.CommandTimeout = _commandTimeout;
             return cmd;
         }
+
+        internal static string BuildInsertSql(string tableName, IReadOnlyList<string> columns)
+        {
+            var names = string.Join(", ", columns.Select(QuoteIdentifier));
+            var markers = string.Join(", ", Enumerable.Repeat("?", columns.Count));
+            return $"INSERT INTO {QuoteIdentifier(tableName)} ({names}) VALUES ({markers})";
+        }
+
+        internal static string PositionName(int index) => (index + 1).ToString(CultureInfo.InvariantCulture);
 
         private static string QuoteIdentifier(string name)
         {

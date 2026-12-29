@@ -5,13 +5,15 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
 /// Handles the CREATE SSH_KEY_PAIR statement, generating cryptographic key pairs for secure file operations.
-/// Supports RSA, ECDSA, and Ed25519 algorithms with optional passphrase protection for the private key.
+/// Supports RSA (4096 bits by default, at least 3072) and ECDSA (P-256, P-384, P-521), with optional
+/// passphrase protection for the private key. Ed25519 is not supported.
 /// </summary>
 public class CreateSshKeyPairStatementHandler : IStatementHandler
 {
@@ -30,7 +32,7 @@ public class CreateSshKeyPairStatementHandler : IStatementHandler
     {
         var stmt = (CreateSshKeyPairStatement)statement;
 
-        var pathVal = (await context.EvaluateValue(stmt.Path, new Row()))?.ToString();
+        var pathVal = (await context.EvaluateOperand(stmt.Path, new Row()))?.ToString();
         if (string.IsNullOrEmpty(pathVal)) throw new ExecutionException("Path must be specified for CREATE SSH_KEY_PAIR.");
 
         string path = new FileSystemPolicyAuthorizer(context.SecurityService)
@@ -45,17 +47,18 @@ public class CreateSshKeyPairStatementHandler : IStatementHandler
 
         if (!Directory.Exists(path)) Directory.CreateDirectory(path);
 
-        int bits = 2048;
+        int? requestedBits = null;
         if (stmt.Bits != null)
         {
-            var bitsVal = await context.EvaluateValue(stmt.Bits, new Row());
-            if (bitsVal != null) bits = Convert.ToInt32(bitsVal);
+            var bitsVal = await context.EvaluateOperand(stmt.Bits, new Row());
+            if (bitsVal != null) requestedBits = Convert.ToInt32(bitsVal);
         }
+        bool overwrite = stmt.Overwrite != null && await KeyPairOptions.EvaluateOnOffAsync(stmt.Overwrite, context);
 
         string algorithm = "RSA";
         if (stmt.Algorithm != null)
         {
-            algorithm = (await context.EvaluateValue(stmt.Algorithm, new Row()))?.ToString()?.ToUpperInvariant() ?? "RSA";
+            algorithm = (await context.EvaluateOperand(stmt.Algorithm, new Row()))?.ToString()?.ToUpperInvariant() ?? "RSA";
         }
 
         string? passphrase = null;
@@ -67,7 +70,7 @@ public class CreateSshKeyPairStatementHandler : IStatementHandler
         string? comment = null;
         if (stmt.Comment != null)
         {
-            comment = (await context.EvaluateValue(stmt.Comment, new Row()))?.ToString();
+            comment = (await context.EvaluateOperand(stmt.Comment, new Row()))?.ToString();
         }
 
         _logger.WriteLine($"Generating SSH key pair ({algorithm}) at {path}...");
@@ -80,10 +83,12 @@ public class CreateSshKeyPairStatementHandler : IStatementHandler
         switch (algorithm)
         {
             case "RSA":
-                using (var rsa = RSA.Create(bits))
+                var rsaBits = KeyStrengthPolicy.RequireGeneratedRsaBits(requestedBits, "CREATE SSH_KEY_PAIR");
+                privateKeyFile = Path.Combine(path, "id_rsa");
+                publicKeyFile = privateKeyFile + ".pub";
+                KeyStrengthPolicy.RequireKeyFilesAbsent(overwrite, "CREATE SSH_KEY_PAIR", privateKeyFile, publicKeyFile);
+                using (var rsa = RSA.Create(rsaBits))
                 {
-                    privateKeyFile = Path.Combine(path, "id_rsa");
-                    publicKeyFile = privateKeyFile + ".pub";
 
                     if (string.IsNullOrEmpty(passphrase))
                     {
@@ -98,16 +103,18 @@ public class CreateSshKeyPairStatementHandler : IStatementHandler
                 break;
 
             case "ECDSA":
+                var bits = requestedBits ?? 256;
                 var curve = bits switch
                 {
                     384 => ECCurve.NamedCurves.nistP384,
                     521 => ECCurve.NamedCurves.nistP521,
                     _ => ECCurve.NamedCurves.nistP256
                 };
+                privateKeyFile = Path.Combine(path, $"id_ecdsa_{bits}");
+                publicKeyFile = privateKeyFile + ".pub";
+                KeyStrengthPolicy.RequireKeyFilesAbsent(overwrite, "CREATE SSH_KEY_PAIR", privateKeyFile, publicKeyFile);
                 using (var ecdsa = ECDsa.Create(curve))
                 {
-                    privateKeyFile = Path.Combine(path, $"id_ecdsa_{bits}");
-                    publicKeyFile = privateKeyFile + ".pub";
 
                     if (string.IsNullOrEmpty(passphrase))
                     {
@@ -125,8 +132,11 @@ public class CreateSshKeyPairStatementHandler : IStatementHandler
                 throw new ExecutionException($"Unsupported SSH key algorithm: {algorithm}. Supported: RSA, ECDSA.");
         }
 
-        await File.WriteAllTextAsync(privateKeyFile, privateKeyPem);
-        await File.WriteAllTextAsync(publicKeyFile, publicKeyPem);
+        // Owner-only, never silently replacing an existing key (TODO CR03).
+        await KeyStrengthPolicy.WritePrivateKeyAsync(privateKeyFile, privateKeyPem, overwrite);
+        await KeyStrengthPolicy.WritePublicKeyAsync(publicKeyFile, publicKeyPem, overwrite);
+        if (string.IsNullOrEmpty(passphrase))
+            _logger.Warning(KeyStrengthPolicy.NoPassphraseWarning(privateKeyFile));
 
         _logger.WriteLine($"SSH key pair generated successfully.");
         _logger.Debug("Private key saved to: {PrivateKeyFile}", privateKeyFile);

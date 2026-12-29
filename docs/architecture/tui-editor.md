@@ -274,7 +274,7 @@ Renders a single result set or all result sets stacked (compare mode).
 
 ### `PerformancePanel`
 
-Displays execution metrics sourced from `_evaluator.ProfileMetrics: List<ProfileMetric>`. Only populated when `SET PROFILING ON` is active.
+Displays execution metrics sourced from `_evaluator.ProfileMetrics: List<ProfileMetric>`. Populated while profiling is on, which is the default; `SET PROFILING OFF` stops it.
 
 **Metrics shown:**
 

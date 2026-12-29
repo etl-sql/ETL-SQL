@@ -696,7 +696,7 @@ SELECT * FROM api_conn.ENDPOINT;
             Assert.Equal("FAILURE", fileHistory[0].Status);
 
             var history2 = await PollHistoryUntilCountAsync(client, jobName2, 1);
-            Assert.Equal("SUCCESS", history2[0].Status);
+            Assert.True(history2[0].Status == "SUCCESS", $"{history2[0].Status}: {history2[0].ErrorMessage}");
         }
 
         private sealed class SecurityEventSinkScope : IDisposable

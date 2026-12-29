@@ -45,8 +45,8 @@ public sealed class RemoteTransferVerifyTests : IDisposable
 
         var localDest = Path.Combine(_tmpDir, "truncated.csv");
         // Simulate a truncated download (writes 5 bytes while remote reports 100 bytes)
-        fs.Setup(r => r.DownloadFileAsync("/data/file.csv", It.IsAny<string>(), true))
-            .Callback<string, string, bool>((_, local, _) => File.WriteAllText(local, "12345"))
+        fs.Setup(r => r.DownloadFileAsync("/data/file.csv", It.IsAny<string>(), false, It.IsAny<CancellationToken>()))
+            .Callback<string, string, bool, CancellationToken>((_, local, _, _) => File.WriteAllText(local, "12345"))
             .Returns(Task.CompletedTask);
         fs.Setup(r => r.GetFileVerificationInfoAsync("/data/file.csv", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new RemoteFileVerificationInfo(Size: 100, Md5Hex: null));
@@ -70,8 +70,8 @@ public sealed class RemoteTransferVerifyTests : IDisposable
 
         var localDest = Path.Combine(_tmpDir, "corrupt.csv");
         var payload = "exact-same-len";
-        fs.Setup(r => r.DownloadFileAsync("/data/corrupt.csv", It.IsAny<string>(), true))
-            .Callback<string, string, bool>((_, local, _) => File.WriteAllText(local, payload))
+        fs.Setup(r => r.DownloadFileAsync("/data/corrupt.csv", It.IsAny<string>(), false, It.IsAny<CancellationToken>()))
+            .Callback<string, string, bool, CancellationToken>((_, local, _, _) => File.WriteAllText(local, payload))
             .Returns(Task.CompletedTask);
         fs.Setup(r => r.GetFileVerificationInfoAsync("/data/corrupt.csv", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new RemoteFileVerificationInfo(Size: Encoding.UTF8.GetByteCount(payload), Md5Hex: "00000000000000000000000000000000"));

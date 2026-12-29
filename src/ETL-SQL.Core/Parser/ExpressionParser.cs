@@ -41,8 +41,29 @@ public partial class ExpressionParser
     /// Parses an expression starting from the lowest precedence operator (OR).
     /// </summary>
     /// <returns>The root <see cref="Expression"/> node.</returns>
-    public Expression ParseExpression()
+    public Expression ParseExpression() => Nested(ParseArrow);
+
+    // The depth of a DEFAULT expression, where NOT NULL is the next rule of the column.
+    private int _columnDefaultDepth = -1;
+
+    /// <summary>Parses the value of DEFAULT in a column definition: <c>DEFAULT 7 NOT NULL</c> is not <c>7 IS NOT NULL</c>.</summary>
+    public Expression ParseColumnDefault()
     {
+        var outer = _columnDefaultDepth;
+        _columnDefaultDepth = _expressionDepth + 1;
+        try
+        {
+            return ParseExpression();
+        }
+        finally
+        {
+            _columnDefaultDepth = outer;
+        }
+    }
+
+    private Expression Nested(Func<Expression> parse)
+    {
+        ETL_SQL.Core.Common.StackGuard.Check(_parser.Current.Line, _parser.Current.Column);
         _expressionDepth++;
         try
         {
@@ -54,7 +75,7 @@ public partial class ExpressionParser
                     _parser.Current.Column);
             }
 
-            return ParseArrow();
+            return parse();
         }
         finally
         {
@@ -111,25 +132,72 @@ public partial class ExpressionParser
     private Expression ParseOr()
     {
         var left = ParseAnd();
-        while (_parser.Match(TokenType.OR))
+        var length = 0;
+        for (; _parser.Match(TokenType.OR); length++)
         {
             var op = TokenType.OR;
             var right = ParseAnd();
             left = new BinaryExpression(left, op, right) { Line = left.Line, Column = left.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
         }
-        return left;
+        return Balance(left, length);
     }
 
     private Expression ParseAnd()
     {
         var left = ParseNot();
-        while (_parser.Match(TokenType.AND))
+        var length = 0;
+        for (; _parser.Match(TokenType.AND); length++)
         {
             var op = TokenType.AND;
             var right = ParseNot();
             left = new BinaryExpression(left, op, right) { Line = left.Line, Column = left.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
         }
-        return left;
+        return Balance(left, length);
+    }
+
+    private const int MaxOperatorsInARow = 500;
+
+    /// <summary>a + b + c is as deep as it is long, and many parts of the product walk that depth.</summary>
+    private void RequireLength(int operators)
+    {
+        if (operators > MaxOperatorsInARow)
+            throw new SyntaxException(
+                $"The expression has more than {MaxOperatorsInARow} operators in a row. Split it into smaller expressions.",
+                _parser.Current.Line, _parser.Current.Column);
+    }
+
+    private const int LongestPlainCondition = 250;
+
+    /// <summary>
+    /// Makes a balanced tree of a long run of the same AND or OR. It reads the operands in the same order and gives the
+    /// same answer, but 1,000 operands are 10 deep, not 1,000 (#361). A short run keeps its shape, because the hash of a
+    /// script depends on it.
+    /// </summary>
+    /// <param name="run">The run as parsed: each operator has the operators before it on its left.</param>
+    /// <param name="length">The number of operators.</param>
+    private static Expression Balance(Expression run, int length)
+    {
+        if (length <= LongestPlainCondition) return run;
+        var op = ((BinaryExpression)run).Operator;
+        var operands = new Expression[length + 1];
+        var ends = new (int Line, int Column)[length + 1];
+        for (int i = length; i > 0; i--)
+        {
+            var node = (BinaryExpression)run;
+            operands[i] = node.Right;
+            ends[i] = (node.EndLine, node.EndColumn);
+            run = node.Left;
+        }
+        operands[0] = run;
+        return Join(0, operands.Length);
+
+        Expression Join(int start, int end)
+        {
+            if (end - start == 1) return operands[start];
+            var middle = (start + end) / 2;
+            return new BinaryExpression(Join(start, middle), op, Join(middle, end))
+            { Line = operands[start].Line, Column = operands[start].Column, EndLine = ends[end - 1].Line, EndColumn = ends[end - 1].Column };
+        }
     }
 
     private Expression ParseNot()
@@ -137,7 +205,7 @@ public partial class ExpressionParser
         if (_parser.Match(TokenType.NOT))
         {
             var notToken = _parser.Previous;
-            var expr = ParseNot();
+            var expr = Nested(ParseNot);
             // A bare NOT EXISTS (...) is the negated EXISTS node. The operand is parsed in full first,
             // so NOT EXISTS (...) = TRUE negates the comparison, as NOT does for any other operand.
             if (expr is ExistsExpression { IsNot: false } exists)
@@ -145,6 +213,31 @@ public partial class ExpressionParser
             return new UnaryExpression(TokenType.NOT, expr) { Line = notToken.Line, Column = notToken.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
         }
         return ParseComparison();
+    }
+
+    /// <summary>Reads <c>ANY (SELECT ...)</c>, <c>SOME (SELECT ...)</c> or <c>ALL (SELECT ...)</c> after a comparison operator.</summary>
+    private SubqueryExpression? ParseQuantifiedSubquery(TokenType op)
+    {
+        var word = _parser.Current;
+        if (op is TokenType.REGEX_MATCH or TokenType.REGEX_IMATCH || _parser.Peek.Type != TokenType.LPAREN) return null;
+        if (word.Type is not (TokenType.ANY or TokenType.ALL) && !IsWord(word, "SOME")) return null;
+        // SOME (x) and ANY (x) without a query can be a call of a function that the script defines.
+        if (_parser.Peek2.Type is not (TokenType.SELECT or TokenType.WITH or TokenType.LPAREN)) return null;
+
+        _parser.Advance();
+        _parser.Consume(TokenType.LPAREN, "Expected '(' after ANY, SOME or ALL");
+        if (!_parser.IsQueryStart())
+            throw new SyntaxException("ANY, SOME and ALL need a subquery", _parser.Current.Line, _parser.Current.Column);
+        var query = _parser.ParseQuery();
+        _parser.Consume(TokenType.RPAREN, "Expected ')' after subquery");
+        return new SubqueryExpression(query)
+        {
+            Quantifier = word.Type == TokenType.ALL ? SubqueryQuantifier.All : SubqueryQuantifier.Any,
+            Line = word.Line,
+            Column = word.Column,
+            EndLine = _parser.LastTokenEndLine,
+            EndColumn = _parser.LastTokenEndColumn
+        };
     }
 
     private bool PeekAtTimeZone()
@@ -170,6 +263,11 @@ public partial class ExpressionParser
                 isNot = true;
                 if (_parser.Current.Type == TokenType.NULL)
                 {
+                    if (_expressionDepth == _columnDefaultDepth)
+                    {
+                        _parser.Backtrack();
+                        break;
+                    }
                     var nullToken = _parser.Advance();
                     left = new IsNullExpression(left, true) { Line = nullToken.Line, Column = nullToken.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
                     continue;
@@ -289,7 +387,7 @@ public partial class ExpressionParser
             {
                 // Coalesce level so `x = amount ?? 0` parses as `x = (amount ?? 0)` — ?? binds
                 // tighter than comparison on both sides. Strictly more accepting than ParseTerm.
-                var right = ParseCoalesce();
+                var right = ParseQuantifiedSubquery(op) ?? ParseCoalesce();
                 left = new BinaryExpression(left, op, right) { Line = opToken.Line, Column = opToken.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
             }
         }
@@ -338,8 +436,9 @@ public partial class ExpressionParser
     private Expression ParseShift()
     {
         var left = ParseConcat();
-        while (_parser.Current.Type == TokenType.LSHIFT || _parser.Current.Type == TokenType.RSHIFT)
+        for (int length = 1; _parser.Current.Type == TokenType.LSHIFT || _parser.Current.Type == TokenType.RSHIFT; length++)
         {
+            RequireLength(length);
             var opToken = _parser.Advance();
             var op = opToken.Type;
             var right = ParseConcat();
@@ -356,8 +455,9 @@ public partial class ExpressionParser
     private Expression ParseConcat()
     {
         var left = ParseTerm();
-        while (_parser.Current.Type == TokenType.CONCAT && _parser.Current.Value == "||")
+        for (int length = 1; _parser.Current.Type == TokenType.CONCAT && _parser.Current.Value == "||"; length++)
         {
+            RequireLength(length);
             _parser.Advance();
             var right = ParseTerm();
             left = new BinaryExpression(left, TokenType.CONCAT, right)
@@ -374,8 +474,9 @@ public partial class ExpressionParser
     private Expression ParseTerm()
     {
         var left = ParseFactor();
-        while (_parser.Current.Type == TokenType.PLUS || _parser.Current.Type == TokenType.MINUS)
+        for (int length = 1; _parser.Current.Type == TokenType.PLUS || _parser.Current.Type == TokenType.MINUS; length++)
         {
+            RequireLength(length);
             var opToken = _parser.Advance();
             var op = opToken.Type;
             var right = ParseFactor();
@@ -387,8 +488,9 @@ public partial class ExpressionParser
     private Expression ParseFactor()
     {
         var left = ParseJsonAccess();
-        while (_parser.Current.Type == TokenType.STAR || _parser.Current.Type == TokenType.SLASH || _parser.Current.Type == TokenType.MODULO)
+        for (int length = 1; _parser.Current.Type == TokenType.STAR || _parser.Current.Type == TokenType.SLASH || _parser.Current.Type == TokenType.MODULO; length++)
         {
+            RequireLength(length);
             var opToken = _parser.Advance();
             var op = opToken.Type;
             var right = ParseJsonAccess();
@@ -421,6 +523,7 @@ public partial class ExpressionParser
 
     private Expression ParsePrimary()
     {
+        ETL_SQL.Core.Common.StackGuard.Check(_parser.Current.Line, _parser.Current.Column);
         var expr = ParsePrimaryBase();
 
         // Postfix: AT TIME ZONE
@@ -433,7 +536,8 @@ public partial class ExpressionParser
                     _parser.Advance(); // consume AT
                     _parser.Advance(); // consume TIME
                     _parser.Consume(TokenType.ZONE, "Expected 'ZONE' after 'AT TIME'");
-                    var zone = ParsePrimary();
+                    // Not ParsePrimary: it would read the next AT TIME ZONE as a part of this zone (#431).
+                    var zone = ParsePrimaryBase();
                     expr = new AtTimeZoneExpression(expr, zone)
                     {
                         Line = expr.Line,
@@ -499,6 +603,13 @@ public partial class ExpressionParser
             var t = _parser.Previous;
             return new LiteralExpression(decimal.Parse(t.Value, System.Globalization.CultureInfo.InvariantCulture), TokenType.NUMBER) { Line = t.Line, Column = t.Column, EndLine = t.EndLine, EndColumn = t.EndColumn };
         }
+        if (_parser.Match(TokenType.FLOAT_NUMBER))
+        {
+            var t = _parser.Previous;
+            var number = double.Parse(t.Value, System.Globalization.CultureInfo.InvariantCulture);
+            if (!double.IsFinite(number)) throw new SyntaxException($"The number {t.Value} is too large for FLOAT", t.Line, t.Column);
+            return new LiteralExpression(number, TokenType.FLOAT_NUMBER) { Line = t.Line, Column = t.Column, EndLine = t.EndLine, EndColumn = t.EndColumn };
+        }
         if (_parser.Match(TokenType.TRUE))
         {
             var t = _parser.Previous;
@@ -549,6 +660,33 @@ public partial class ExpressionParser
             string targetType = _parser.ParseType();
             _parser.Consume(TokenType.RPAREN, "Expected ')' at end of CAST/TRY_CAST");
             return new FunctionCallExpression(funcName, new List<Expression> { expr, new LiteralExpression(targetType, TokenType.STRING_LITERAL) }) { Line = t.Line, Column = t.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
+        }
+        if (_parser.Match(TokenType.CONVERT) ||
+            (_parser.Current.Type == TokenType.IDENTIFIER &&
+             string.Equals(_parser.Current.Value, "TRY_CONVERT", StringComparison.OrdinalIgnoreCase) &&
+             _parser.Match(TokenType.IDENTIFIER)))
+        {
+            var t = _parser.Previous;
+            var isTry = t.Type != TokenType.CONVERT;
+            _parser.Consume(TokenType.LPAREN, "Expected '(' after CONVERT/TRY_CONVERT");
+            string targetType = _parser.ParseType();
+            _parser.Consume(TokenType.COMMA, "Expected ',' after target type in CONVERT/TRY_CONVERT");
+            var expr = _parser.ParseExpression();
+            Expression? style = null;
+            if (_parser.Match(TokenType.COMMA))
+                style = _parser.ParseExpression();
+            _parser.Consume(TokenType.RPAREN, "Expected ')' at end of CONVERT/TRY_CONVERT");
+
+            var typeLiteral = new LiteralExpression(targetType, TokenType.STRING_LITERAL);
+            if (style == null)
+            {
+                // Lower 2-arg CONVERT/TRY_CONVERT to CAST/TRY_CAST so engine, pushdown, lineage,
+                // and formatter all handle it uniformly (#187).
+                return new FunctionCallExpression(isTry ? "TRY_CAST" : "CAST", new List<Expression> { expr, typeLiteral })
+                { Line = t.Line, Column = t.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
+            }
+            return new FunctionCallExpression(isTry ? "TRY_CONVERT" : "CONVERT", new List<Expression> { typeLiteral, expr, style })
+            { Line = t.Line, Column = t.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
         }
         if (_parser.Match(TokenType.CASE))
         {
@@ -656,6 +794,8 @@ public partial class ExpressionParser
                     _parser.Consume(TokenType.RPAREN, "Expected ')' to close FILTER clause");
                 }
 
+                var nullsClause = ParseNullTreatment(funcCall);
+
                 if (_parser.Match(TokenType.OVER))
                 {
                     if (_parser.Current.Type == TokenType.LPAREN)
@@ -672,6 +812,10 @@ public partial class ExpressionParser
                     {
                         throw new SyntaxException("Expected window name or '(' after OVER", _parser.Current.Line, _parser.Current.Column);
                     }
+                }
+                else if (nullsClause != null)
+                {
+                    throw NullTreatmentError(nullsClause);
                 }
 
                 if (_parser.Match(TokenType.WITHIN))
@@ -747,13 +891,13 @@ public partial class ExpressionParser
         if (_parser.Match(TokenType.MINUS))
         {
             var t = _parser.Previous;
-            var expr = ParsePrimary();
+            var expr = Nested(ParsePrimary);
             return new BinaryExpression(new LiteralExpression(0m, TokenType.NUMBER), TokenType.MINUS, expr) { Line = t.Line, Column = t.Column, EndLine = expr.EndLine, EndColumn = expr.EndColumn };
         }
 
         if (_parser.Match(TokenType.PLUS))
         {
-            return ParsePrimary();
+            return Nested(ParsePrimary);
         }
 
         // Fallback: keyword tokens that are used as identifiers in expression context.
@@ -790,8 +934,32 @@ public partial class ExpressionParser
             return new IdentifierExpression(name) { Line = t.Line, Column = t.Column, EndLine = _parser.LastTokenEndLine, EndColumn = _parser.LastTokenEndColumn };
         }
 
-        throw new SyntaxException($"Expected expression primary but got {_parser.Current.Type} ('{_parser.Current.Value}')", _parser.Current.Line, _parser.Current.Column);
+        throw _parser.Unexpected($"Expected expression primary but got {_parser.Current.Type} ('{_parser.Current.Value}')");
     }
+
+    /// <summary>
+    /// Reads <c>IGNORE NULLS</c> or <c>RESPECT NULLS</c>, and returns its first token. Both words stay usable as
+    /// names, so <c>IGNORE</c> alone is an alias.
+    /// </summary>
+    private Token? ParseNullTreatment(FunctionCallExpression call)
+    {
+        var word = _parser.Current;
+        bool ignore = IsWord(word, "IGNORE");
+        if ((!ignore && !IsWord(word, "RESPECT")) || !IsWord(_parser.Peek, "NULLS")) return null;
+        if (call.FunctionName.ToUpperInvariant() is not ("FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE" or "LAG" or "LEAD"))
+            throw NullTreatmentError(word);
+
+        _parser.Advance();
+        _parser.Advance();
+        call.IgnoreNulls = ignore;
+        return word;
+    }
+
+    private static bool IsWord(Token token, string word)
+        => token.Type == TokenType.IDENTIFIER && token.Value.Equals(word, System.StringComparison.OrdinalIgnoreCase);
+
+    private static SyntaxException NullTreatmentError(Token word)
+        => new($"{word.Value.ToUpperInvariant()} NULLS is only for the window functions FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG and LEAD, before OVER", word.Line, word.Column);
 
     public WindowClause ParseWindowSpecificationBody(Token startToken)
     {

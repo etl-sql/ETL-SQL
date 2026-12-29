@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using Microsoft.Extensions.Configuration;
 
 namespace ETL_SQL.Engine.Handlers;
@@ -26,7 +27,7 @@ public class DockerStatementHandler : IStatementHandler
         if (statement is not DockerStatement dockerStmt) return;
 
 
-        var imageName = (await context.EvaluateValue(dockerStmt.ImageName, new Data.Row()))?.ToString();
+        var imageName = (await context.EvaluateOperand(dockerStmt.ImageName, new Data.Row()))?.ToString();
 
         if (string.IsNullOrEmpty(imageName))
         {

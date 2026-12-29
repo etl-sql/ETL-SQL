@@ -64,9 +64,9 @@ END CATCH
 
 ---
 
-## Example 2: Transient Network Failure Retries in Scheduled Jobs
+## Example 2: Retries in Scheduled Jobs
 
-For jobs subject to transient network blips or temporary database connection limits, configure an automatic retry policy on the Orchestrator job definition.
+Configure an automatic retry policy on the Orchestrator job definition for runs that fail before their script starts, for example when the run cannot be queued.
 
 ```sql
 -- Define schedule
@@ -82,7 +82,9 @@ CREATE JOB NightlySync FOR SCRIPT 'pipelines/nightly_sync.etlsql'
 ALTER JOB NightlySync ADD SCHEDULE DailyAtMidnight;
 ```
 
-If the script throws an error, the Orchestrator waits 60 seconds and re-executes the job up to 3 times before declaring a final failure state.
+If an attempt fails before its script starts, the Orchestrator waits 60 seconds and tries again, up to 3 times, before declaring a final failure state. An attempt that started its script is **not** retried automatically, because some of its writes or sends may already have happened. Check what it did, then rerun the job yourself. For transient network failures inside the script, use `TRY...CATCH` (Example 1).
+
+The same rule applies to retries inside a statement when the Orchestrator runs it unattended (scheduled, triggered, notification, ad-hoc API and subscription runs). A native `EXECUTE` block's `OPTION (RETRY = n)` is not used. A webhook is resent only after `408` or `429`. An API write is resent only under `IDEMPOTENCY_KEY_COLUMN` or after `408` or `429`. Runs you start yourself keep the retries you configured.
 
 ---
 

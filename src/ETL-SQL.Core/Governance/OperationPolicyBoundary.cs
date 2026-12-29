@@ -11,6 +11,8 @@ public static class OperationPolicyBoundary
 {
     public static ExecutionPolicySnapshot Refresh(IExecutionContext context, string operationLabel)
     {
+        // A job worker that lost an audit event denies every further governed operation.
+        SecurityEventRuntime.ThrowIfWorkerAuditFault();
         var snapshot = context.ExecutionPolicy ?? ExecutionPolicySnapshot.Capture(
             EnterprisePolicyRuntime.Current, Common.ProcessActor.Current,
             context.InteractiveMode ? ScriptExecutionMode.Interactive : ScriptExecutionMode.Batch,

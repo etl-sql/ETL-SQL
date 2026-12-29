@@ -207,7 +207,7 @@ public sealed class PgpSignVerifyTests : IClassFixture<PgpKeyFixture>, IDisposab
 
     [Theory]
     [InlineData("ENCRYPT FILE 'a' TO 'b' PASSWORD 'p' SIGNING_KEY 'k';", "SIGNING_KEY works with PGP_KEY only")]
-    [InlineData("ENCRYPT FILE 'a' TO 'b' KEYFILE 'k.pub' SIGNING_KEY 'k';", "SIGNING_KEY works with PGP_KEY only")]
+    [InlineData("ENCRYPT FILE 'a' TO 'b' KEYFILE 'k.pub' SIGNING_KEY 'k';", "Use PGP_KEY")]
     [InlineData("DECRYPT FILE 'a' TO 'b' KEYFILE 'k' VERIFY_KEY 'v';", "VERIFY_KEY works with PGP_KEY only")]
     [InlineData("DECRYPT FILE 'a' TO 'b' PGP_KEY 'k' SIGNING_KEY 's';", "DECRYPT FILE does not take SIGNING_KEY")]
     [InlineData("ENCRYPT FILE 'a' TO 'b' PGP_KEY 'k' VERIFY_KEY 'v';", "ENCRYPT FILE does not take VERIFY_KEY")]

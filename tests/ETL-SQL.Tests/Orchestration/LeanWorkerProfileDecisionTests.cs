@@ -52,7 +52,7 @@ public sealed class LeanWorkerProfileDecisionTests
 
         Assert.True(File.Exists(fixture));
         Assert.DoesNotContain("lean-worker-experiment", solution, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("ETL-SQL.Worker", solution, StringComparison.Ordinal);
+        Assert.DoesNotContain("ETL-SQL.Worker.csproj", solution, StringComparison.Ordinal);
         Assert.Contains("requiredPublishedSizeReductionPercent = 20", script, StringComparison.Ordinal);
         Assert.Contains("requiredColdStartOrWorkingSetReductionPercent = 15", script, StringComparison.Ordinal);
         Assert.Contains("artifactPublicationAuthorized = $false", script, StringComparison.Ordinal);

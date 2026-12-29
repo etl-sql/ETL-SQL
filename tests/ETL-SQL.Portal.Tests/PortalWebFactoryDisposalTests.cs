@@ -1,6 +1,8 @@
+using System.Runtime.CompilerServices;
 using ETL_SQL.Portal.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace ETL_SQL.Portal.Tests;
 
@@ -70,6 +72,35 @@ public sealed class PortalWebFactoryDisposalTests
             }
             Assert.False(Directory.Exists(tempDirectory), $"Disposal left factory files at {tempDirectory}.");
         }
+    }
+
+    [Fact]
+    public async Task DisposedFactories_ReleaseTheirHosts()
+    {
+        const int hostCount = 5;
+        var hosts = new List<WeakReference>();
+        for (var i = 0; i < hostCount; i++)
+            hosts.Add(await RunAndDisposeHostAsync());
+
+        for (var i = 0; i < 3; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        // Sqlite's process-wide pool timer keeps the host that first used it, and this test's own
+        // stack can keep the last one. A leak keeps all of them.
+        var alive = hosts.Count(host => host.IsAlive);
+        Assert.True(alive <= 2, $"{alive} of {hostCount} disposed Portal hosts are still in memory.");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task<WeakReference> RunAndDisposeHostAsync()
+    {
+        await using var factory = new PortalWebFactory();
+        using var client = factory.CreateClient();
+        Assert.True((await client.GetAsync("/healthz")).IsSuccessStatusCode);
+        return new WeakReference(factory.Services.GetRequiredService<IHostApplicationLifetime>());
     }
 
     [Fact]

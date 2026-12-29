@@ -26,6 +26,18 @@ public partial class Evaluator
     public Task<bool> SpillAsync() => _spillCoordinator.SpillAsync();
     public string SpillToken => $"Session_{SessionId}";
 
+    /// <inheritdoc/>
+    public void LogOncePerStatement(string key, string message)
+    {
+        if (_noticeStatement is { } statement)
+        {
+            var reported = _statementNotices.GetValue(statement, static _ => new HashSet<string>(StringComparer.Ordinal));
+            lock (reported)
+                if (!reported.Add(key)) return;
+        }
+        Log(message, ConsoleColor.Yellow);
+    }
+
     public void Log(string message, ConsoleColor color = ConsoleColor.White, bool forwardToLogger = true)
     {
         var scrubbed = Scrub(message);

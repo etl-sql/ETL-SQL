@@ -62,8 +62,11 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
 
         Assert.Equal(SandboxTerminalStatus.Succeeded, outcome.Status);
         Assert.Equal(7, outcome.Result!.RowsProcessed);
-        Assert.Equal(4096, outcome.Result.PeakMemoryBytes);
-        Assert.Equal(1.25, outcome.Result.CpuTimeSeconds);
+        // The envelope's CPU and memory are the engine's own claim; nothing was host-sampled before
+        // this instant run ended, so neither is reported (SA31).
+        Assert.Equal(0, outcome.Result.PeakMemoryBytes);
+        Assert.Equal(0, outcome.Result.CpuTimeSeconds);
+        Assert.DoesNotContain(commands.Calls, call => call.Arguments.FirstOrDefault() == "exec");
         var create = commands.Calls.Single(call => call.Arguments.FirstOrDefault() == "create").Arguments;
         AssertContainsPair(create, "--runtime", "runsc");
         AssertContainsPair(create, "--network", "none");
@@ -83,6 +86,8 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
         // The container's --memory cap bounds the run; a host RAM floor larger than the cap would
         // refuse every grant inside it.
         Assert.Contains("Orchestration__ResourceManagement__SystemMemoryFloorMB=0", create);
+        // #306: the job's heap ends below the container's own limit, so it fails with its own error.
+        Assert.Contains("DOTNET_GCHeapHardLimit=0x18000000", create);
         Assert.Contains("Security__PathProtectionMode=Defined", create);
         Assert.Contains("Security__ApprovedSafeZones__0=/workspace", create);
         Assert.Contains("Security__ApprovedSafeZones__1=/var/lib/etl-sql/sessions", create);
@@ -94,6 +99,337 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
 
         File.SetAttributes(Path.Combine(workspace.InputPath, "job.etlsql"), FileAttributes.Normal);
         await workspace.DestroyAsync();
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenOomKilledWithoutEnvelope_MarksCountersUnavailableAndSurfacesOomDiagnostic()
+    {
+        var commands = new RecordingCommands(
+            ImageEvidence(), Ok("29.6.2"), RuntimeEvidence(), Ok("container-id"), Ok("created"),
+            new SandboxCommandResult(137, "", ""),
+            Ok("true|137"),
+            Ok("container-id"), Fail("No such object: container"));
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync("PRINT 'heavy';");
+        var workspace = await Workspace().AssignAsync(Identity());
+        var provider = new DockerSandboxExecutionProvider(Options(), commands, artifacts);
+
+        var attempt = await provider.PrepareAsync(
+            Request(artifact) with { AdmissionId = "admission-oom" }, workspace, default);
+        var outcome = await attempt.RunAsync(default);
+        await attempt.DestroyAsync(default);
+
+        Assert.Equal(SandboxTerminalStatus.Failed, outcome.Status);
+        Assert.Equal(137, outcome.ExitCode);
+        Assert.NotNull(outcome.Result);
+        Assert.False(outcome.Result!.CountersAvailable);
+        Assert.Contains("out-of-memory", outcome.SanitizedDiagnostic, StringComparison.OrdinalIgnoreCase);
+
+        File.SetAttributes(Path.Combine(workspace.InputPath, "job.etlsql"), FileAttributes.Normal);
+        await workspace.DestroyAsync();
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenTheWorkerIsKilledWithoutEnvelope_ReportsAFailureWithNoCounters()
+    {
+        // SA03: a worker terminated from outside (SIGTERM, exit 143) before writing its completion
+        // envelope. Nothing it used is known, so no counter may be reported as a measured zero.
+        var commands = new RecordingCommands(
+            ImageEvidence(), Ok("29.6.2"), RuntimeEvidence(), Ok("container-id"), Ok("created"),
+            new SandboxCommandResult(143, "partial output\n", ""),
+            Ok("false|143"),
+            Ok("container-id"), Fail("No such object: container"));
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync("PRINT 'long';");
+        var workspace = await Workspace().AssignAsync(Identity());
+        var provider = new DockerSandboxExecutionProvider(Options(), commands, artifacts);
+
+        var attempt = await provider.PrepareAsync(
+            Request(artifact) with { AdmissionId = "admission-killed" }, workspace, default);
+        var outcome = await attempt.RunAsync(default);
+        await attempt.DestroyAsync(default);
+
+        Assert.Equal(SandboxTerminalStatus.Failed, outcome.Status);
+        Assert.Equal(143, outcome.ExitCode);
+        // DD TTE-1 needs the workload's own envelope; an exit code alone is not one.
+        Assert.False(outcome.EnvelopeRead);
+        var result = Assert.IsType<ScriptExecutionResult>(outcome.Result);
+        Assert.False(result.Success);
+        Assert.False(result.CountersAvailable);
+        Assert.Equal(0, result.CpuTimeSeconds);
+        Assert.Equal(0, result.PeakMemoryBytes);
+        Assert.DoesNotContain("out-of-memory", outcome.SanitizedDiagnostic ?? "", StringComparison.OrdinalIgnoreCase);
+
+        File.SetAttributes(Path.Combine(workspace.InputPath, "job.etlsql"), FileAttributes.Normal);
+        await workspace.DestroyAsync();
+    }
+
+    [Fact]
+    public async Task RunAsync_ParsesUncappedSpillTotalsAndCancelledStatus()
+    {
+        var envelope = "{\"type\":\"done\",\"exitCode\":0,\"rowsProcessed\":5,\"peakMemoryBytes\":2048," +
+                       "\"cpuTimeSeconds\":0.5,\"statementMetrics\":[{\"statement\":\"SELECT 1\",\"spilled_bytes\":10,\"spill_read_bytes\":5}]," +
+                       "\"totalSpillReadBytes\":9000,\"totalSpilledBytes\":12000}";
+        var commands = new RecordingCommands(
+            ImageEvidence(), Ok("29.6.2"), RuntimeEvidence(), Ok("container-id"), Ok("created"),
+            Ok(envelope),
+            Ok("container-id"), Fail("No such object: container"));
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync("PRINT 'spill';");
+        var workspace = await Workspace().AssignAsync(Identity());
+        var provider = new DockerSandboxExecutionProvider(Options(), commands, artifacts);
+
+        var attempt = await provider.PrepareAsync(
+            Request(artifact) with { AdmissionId = "admission-spill" }, workspace, default);
+        var outcome = await attempt.RunAsync(default);
+        await attempt.DestroyAsync(default);
+
+        Assert.Equal(SandboxTerminalStatus.Succeeded, outcome.Status);
+        Assert.True(outcome.EnvelopeRead);
+        Assert.True(outcome.Result!.CountersAvailable);
+        Assert.Equal(9000, outcome.Result.TotalSpillReadBytes);
+        Assert.Equal(12000, outcome.Result.TotalSpilledBytes);
+
+        // Also verify ParseResult fallback sets CountersAvailable=false when host and envelope both report zero.
+        var noEnvelope = ProcessJobExecutor.ParseResult(137, "", "killed", 0, 0);
+        Assert.False(noEnvelope.CountersAvailable);
+
+        File.SetAttributes(Path.Combine(workspace.InputPath, "job.etlsql"), FileAttributes.Normal);
+        await workspace.DestroyAsync();
+    }
+
+    [Theory]
+    // A script printed an envelope-shaped line, then the process was killed before the engine wrote its own.
+    [InlineData(137, "{\"type\":\"done\",\"exitCode\":0,\"cpuTimeSeconds\":0.001,\"peakMemoryBytes\":1}")]
+    [InlineData(137, "{\"success\":true,\"cpuTimeSeconds\":0.001,\"peakMemoryBytes\":1}")]
+    // An envelope naming an exit code the process did not return.
+    [InlineData(1, "{\"type\":\"done\",\"exitCode\":2,\"cpuTimeSeconds\":0.001,\"peakMemoryBytes\":1}")]
+    public void ParseResult_IgnoresAnEnvelopeThatContradictsTheExitCode(int exitCode, string envelope)
+    {
+        var parsed = ProcessJobExecutor.ParseResult(exitCode, "PRINT output\n" + envelope, "killed", 0, 0);
+
+        Assert.False(parsed.Success);
+        Assert.False(parsed.CountersAvailable);
+        Assert.Equal(0, parsed.CpuTimeSeconds);
+        Assert.Equal(0, parsed.PeakMemoryBytes);
+    }
+
+    [Fact]
+    public void ParseResult_KeepsTheCountersOfAFailedRunWhoseEnvelopeMatchesItsExitCode()
+    {
+        var parsed = ProcessJobExecutor.ParseResult(
+            1, "{\"type\":\"done\",\"exitCode\":1,\"cpuTimeSeconds\":0.25,\"peakMemoryBytes\":4096}", "boom", 0, 0);
+
+        Assert.False(parsed.Success);
+        Assert.True(parsed.CountersAvailable);
+        Assert.Equal(0.25, parsed.CpuTimeSeconds);
+        Assert.Equal(4096, parsed.PeakMemoryBytes);
+    }
+
+    [Fact]
+    public async Task RunAsync_DoesNotReportSuccessForANonZeroContainerExit()
+    {
+        var forged = "{\"type\":\"done\",\"exitCode\":0,\"rowsProcessed\":5,\"cpuTimeSeconds\":0.001}";
+        var commands = new RecordingCommands(
+            ImageEvidence(), Ok("29.6.2"), RuntimeEvidence(), Ok("container-id"), Ok("created"),
+            new SandboxCommandResult(137, forged, ""),
+            Ok("true|137"),
+            Ok("container-id"), Fail("No such object: container"));
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync("PRINT 'forged';");
+        var workspace = await Workspace().AssignAsync(Identity());
+        var provider = new DockerSandboxExecutionProvider(Options(), commands, artifacts);
+
+        var attempt = await provider.PrepareAsync(
+            Request(artifact) with { AdmissionId = "admission-forged" }, workspace, default);
+        var outcome = await attempt.RunAsync(default);
+        await attempt.DestroyAsync(default);
+
+        Assert.Equal(SandboxTerminalStatus.Failed, outcome.Status);
+        Assert.False(outcome.Result!.Success);
+        Assert.False(outcome.Result.CountersAvailable);
+        Assert.Contains("out-of-memory", outcome.SanitizedDiagnostic, StringComparison.OrdinalIgnoreCase);
+
+        File.SetAttributes(Path.Combine(workspace.InputPath, "job.etlsql"), FileAttributes.Normal);
+        await workspace.DestroyAsync();
+    }
+
+    [Fact]
+    public async Task RunAsync_MetersHostSampledCountersAndNeverTheEnvelopesClaim()
+    {
+        var commands = new RecordingCommands(
+            ImageEvidence(), Ok("29.6.2"), RuntimeEvidence(), Ok("container-id"), Ok("created"),
+            // The engine claims far less than the host saw.
+            Ok("{\"success\":true,\"rowsProcessed\":7,\"peakMemoryBytes\":1,\"cpuTimeSeconds\":0.001}"),
+            Ok("container-id"), Fail("No such object: container"))
+        {
+            SamplesBeforeExit = 3
+        };
+        commands.Samples.Enqueue(Ok("usage_usec 1500000\nuser_usec 1000000\nsystem_usec 500000\n8000000\n9000000\n"));
+        // A failed read (the exec raced the container's exit) contributes nothing.
+        commands.Samples.Enqueue(Fail("container is not running"));
+        // Counters are cumulative and peaks only rise; a later, larger read wins.
+        commands.Samples.Enqueue(Ok("usage_usec 2500000\n7000000\n12000000\n"));
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync("PRINT 'sampled';");
+        var workspace = await Workspace().AssignAsync(Identity());
+        var provider = new DockerSandboxExecutionProvider(
+            Options() with { HostCounterSampleInterval = TimeSpan.FromMilliseconds(5) }, commands, artifacts);
+
+        var attempt = await provider.PrepareAsync(
+            Request(artifact) with { AdmissionId = "admission-sampled" }, workspace, default);
+        var outcome = await attempt.RunAsync(default);
+        await attempt.DestroyAsync(default);
+
+        Assert.Equal(SandboxTerminalStatus.Succeeded, outcome.Status);
+        Assert.Equal(7, outcome.Result!.RowsProcessed);
+        Assert.Equal(2.5, outcome.Result.CpuTimeSeconds);
+        Assert.Equal(12_000_000, outcome.Result.PeakMemoryBytes);
+        var exec = commands.Calls.First(call => call.Arguments.FirstOrDefault() == "exec").Arguments;
+        Assert.Equal(
+            ["exec", "etlsql-" + workspace.AssignmentId, "cat", "/sys/fs/cgroup/cpu.stat",
+             "/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.peak"],
+            exec);
+
+        File.SetAttributes(Path.Combine(workspace.InputPath, "job.etlsql"), FileAttributes.Normal);
+        await workspace.DestroyAsync();
+    }
+
+    [Fact]
+    public async Task RunAsync_AReadThatThrowsAnythingIsOnlyAMissedRead()
+    {
+        var commands = new RecordingCommands(
+            ImageEvidence(), Ok("29.6.2"), RuntimeEvidence(), Ok("container-id"), Ok("created"),
+            Ok("{\"success\":true,\"rowsProcessed\":7}"),
+            Ok("container-id"), Fail("No such object: container"))
+        {
+            SamplesBeforeExit = 2,
+            SampleFault = new ArgumentException("an exception type the sampler does not expect")
+        };
+        commands.Samples.Enqueue(Ok("usage_usec 300000\n4000\n"));
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync("PRINT 'fault';");
+        var workspace = await Workspace().AssignAsync(Identity());
+        var provider = new DockerSandboxExecutionProvider(
+            Options() with { HostCounterSampleInterval = TimeSpan.FromMilliseconds(5) }, commands, artifacts);
+
+        var attempt = await provider.PrepareAsync(
+            Request(artifact) with { AdmissionId = "admission-fault" }, workspace, default);
+        var outcome = await attempt.RunAsync(default);
+        await attempt.DestroyAsync(default);
+
+        // The job's outcome survives the sampler's failure, with what was read before it.
+        Assert.Equal(SandboxTerminalStatus.Succeeded, outcome.Status);
+        Assert.Equal(7, outcome.Result!.RowsProcessed);
+        Assert.Equal(0.3, outcome.Result.CpuTimeSeconds);
+        Assert.Equal(4000, outcome.Result.PeakMemoryBytes);
+
+        File.SetAttributes(Path.Combine(workspace.InputPath, "job.etlsql"), FileAttributes.Normal);
+        await workspace.DestroyAsync();
+    }
+
+    [Theory]
+    // Nothing could be read at all (a cgroup v1 host, or the workload holds every pid slot).
+    [InlineData(false)]
+    // Reads worked, then stopped while the run went on.
+    [InlineData(true)]
+    public async Task RunAsync_ChargesTimeNoReadCoveredAtTheProfileLimits(bool firstReadSucceeds)
+    {
+        var commands = new RecordingCommands(
+            ImageEvidence(), Ok("29.6.2"), RuntimeEvidence(), Ok("container-id"), Ok("created"),
+            Ok("{\"success\":true,\"rowsProcessed\":7,\"peakMemoryBytes\":1,\"cpuTimeSeconds\":0.001}"),
+            Ok("container-id"), Fail("No such object: container"))
+        {
+            // The run outlasts 40 reads, at least 5 ms apart, so it goes on unread for at least
+            // 39 x 5 ms after the only read that could have succeeded.
+            SamplesBeforeExit = 40
+        };
+        if (firstReadSucceeds) commands.Samples.Enqueue(Ok("usage_usec 100000\n1000\n2000\n"));
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync("PRINT 'unread';");
+        var workspace = await Workspace().AssignAsync(Identity());
+        var provider = new DockerSandboxExecutionProvider(
+            Options() with
+            {
+                HostCounterSampleInterval = TimeSpan.FromMilliseconds(5),
+                HostCounterGracePeriod = TimeSpan.FromMilliseconds(50)
+            },
+            commands, artifacts);
+
+        var attempt = await provider.PrepareAsync(
+            Request(artifact) with { AdmissionId = "admission-unread" }, workspace, default);
+        var outcome = await attempt.RunAsync(default);
+        await attempt.DestroyAsync(default);
+
+        // The job's own outcome is untouched; only its CPU and memory are charged at the limits.
+        Assert.Equal(SandboxTerminalStatus.Succeeded, outcome.Status);
+        Assert.Equal(7, outcome.Result!.RowsProcessed);
+        Assert.Equal(512 * 1024 * 1024, outcome.Result.PeakMemoryBytes);
+        // At least 195 ms unread, less the 50 ms grace, at 1.5 cores, on top of what was read.
+        var measured = firstReadSucceeds ? 0.1 : 0;
+        Assert.InRange(outcome.Result.CpuTimeSeconds, measured + 0.145 * 1.5, measured + 60);
+
+        File.SetAttributes(Path.Combine(workspace.InputPath, "job.etlsql"), FileAttributes.Normal);
+        await workspace.DestroyAsync();
+    }
+
+    [Theory]
+    // Last read sent at 2 s, run ended at 10 s, 5 s grace: 3 s unread.
+    [InlineData(new[] { 1.0, 2.0 }, 10.0, 3.0)]
+    // Read near the end: nothing unread.
+    [InlineData(new[] { 1.0, 8.0 }, 10.0, 0.0)]
+    // A gap mid-run loses nothing: the counters are cumulative.
+    [InlineData(new[] { 1.0, 9.0 }, 10.0, 0.0)]
+    // No read ever succeeded: unread from the start.
+    [InlineData(new double[0], 10.0, 5.0)]
+    // A run shorter than the grace period is never charged.
+    [InlineData(new double[0], 4.0, 0.0)]
+    public void HostCounters_UnreadTailCountsOnlyTheEndNoReadCovered(double[] readsAt, double endAt, double unread)
+    {
+        var counters = new HostCounters();
+        foreach (var at in readsAt)
+            Assert.True(counters.Observe("usage_usec 10\n4096\n", TimeSpan.FromSeconds(at)));
+        Assert.False(counters.Observe("cat: /sys/fs/cgroup/cpu.stat: No such file", TimeSpan.FromSeconds(endAt)));
+        // A read missing either dimension does not cover the run.
+        Assert.False(counters.Observe("usage_usec 20\n", TimeSpan.FromSeconds(endAt)));
+        Assert.False(counters.Observe("4096\n", TimeSpan.FromSeconds(endAt)));
+        counters.End(TimeSpan.FromSeconds(endAt));
+
+        Assert.Equal(TimeSpan.FromSeconds(unread), counters.UnreadTail(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public void ValidateOptions_RejectsAGracePeriodShorterThanTheSampleInterval()
+    {
+        var error = Assert.Throws<ArgumentException>(() => DockerSandboxExecutionProvider.ValidateOptions(
+            Options() with
+            {
+                HostCounterSampleInterval = TimeSpan.FromSeconds(2),
+                HostCounterGracePeriod = TimeSpan.FromSeconds(1)
+            }));
+        Assert.Contains("grace period", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("", 0, 0)]
+    [InlineData("usage_usec 42\n", 42, 0)]
+    [InlineData("usage_usec -5\n-7\nmax\n", 0, 0)]
+    [InlineData("usage_usec 12x\n99999999999999999999\n", 0, 0)]
+    [InlineData("nr_periods 9\nusage_usec 10\n  300  \n200\n", 10, 300)]
+    public void HostCounters_ReadOnlyWellFormedNonNegativeValues(string output, long cpu, long peak)
+    {
+        var counters = new HostCounters();
+        counters.Observe(output);
+        Assert.Equal(cpu, counters.CpuMicroseconds);
+        Assert.Equal(peak, counters.PeakMemoryBytes);
+    }
+
+    [Fact]
+    public void ValidateOptions_RejectsANonPositiveCounterSampleInterval()
+    {
+        var error = Assert.Throws<ArgumentException>(() => DockerSandboxExecutionProvider.ValidateOptions(
+            Options() with { HostCounterSampleInterval = TimeSpan.Zero }));
+        Assert.Contains("sample interval", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -260,9 +596,10 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
 
         var create = commands.Calls.Single(call => call.Arguments.FirstOrDefault() == "create").Arguments;
         Assert.Contains(create, argument =>
-            argument.Contains("/run/secrets/capabilities", StringComparison.Ordinal)
+            argument.Contains("/var/lib/etl-sql/capabilities", StringComparison.Ordinal)
             && argument.Contains("readonly", StringComparison.Ordinal));
-        Assert.Contains("ETLSQL_CAPABILITY_ROOT=/run/secrets/capabilities", create);
+        Assert.Contains("Security__ApprovedSafeZones__2=/var/lib/etl-sql/capabilities", create);
+        Assert.Contains("ETLSQL_CAPABILITY_ROOT=/var/lib/etl-sql/capabilities", create);
         // argv and the environment are readable by anything that can see the process, so only the
         // location may travel there — never the material.
         Assert.DoesNotContain(create, argument => argument.Contains("s3cret-material", StringComparison.Ordinal));
@@ -435,6 +772,34 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
             Assert.DoesNotContain("--group-add", create);
     }
 
+    [Fact]
+    public async Task AHardenedSandboxTooSmallForItsRuntimeIsRefusedBeforeCreate()
+    {
+        var commands = new RecordingCommands(ImageEvidence(), Ok("29.6.2"), RuntimeEvidence(), Ok("container-id"), Ok("created"));
+        var artifacts = ArtifactStore();
+        var artifact = await artifacts.PutScriptAsync("SELECT 1;");
+        var request = Request(artifact);
+        var workspace = await Workspace().AssignAsync(Identity());
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new DockerSandboxExecutionProvider(Options(), commands, artifacts).PrepareAsync(
+                request with { AdmissionId = "small", Limits = request.Limits with { MaxMemoryBytes = 256L * 1024 * 1024 - 1 } },
+                workspace, default));
+
+        Assert.Contains("MaxMemoryBytes", error.Message, StringComparison.Ordinal);
+        Assert.Contains("268435456", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(commands.Calls, call => call.Arguments.FirstOrDefault() == "create");
+    }
+
+    [Theory]
+    [InlineData(128, 64)]     // a Standard sandbox may be this small
+    [InlineData(256, 128)]
+    [InlineData(384, 256)]
+    [InlineData(512, 384)]    // from here on, .NET's own default for a container
+    [InlineData(2048, 1536)]
+    public void TheHeapLimitLeavesRoomForTheRuntime(long containerMegabytes, long heapMegabytes) =>
+        Assert.Equal(heapMegabytes << 20, SandboxMemoryBudget.HeapLimitBytes(containerMegabytes << 20));
+
     private DockerSandboxExecutionOptions Options() => new()
     {
         Image = "registry.example/etl-sql@" + Digest,
@@ -536,16 +901,56 @@ public sealed class DockerSandboxExecutionProviderTests : IDisposable
     private sealed class RecordingCommands(params SandboxCommandResult[] results) : ISandboxCommandRunner
     {
         private readonly Queue<SandboxCommandResult> _results = new(results);
-        public List<(string Executable, IReadOnlyList<string> Arguments)> Calls { get; } = [];
+        private readonly List<(string Executable, IReadOnlyList<string> Arguments)> _calls = [];
+        private readonly TaskCompletionSource _sampled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _samplesTaken;
 
-        public Task<SandboxCommandResult> RunAsync(
+        public List<(string Executable, IReadOnlyList<string> Arguments)> Calls
+        {
+            get { lock (_calls) return [.. _calls]; }
+        }
+
+        /// <summary>Host counter reads (<c>docker exec</c>), answered apart from the ordered commands.</summary>
+        public Queue<SandboxCommandResult> Samples { get; } = new();
+
+        /// <summary>When set, <c>start</c> does not return until this many counter reads were answered.</summary>
+        public int SamplesBeforeExit { get; init; }
+
+        /// <summary>When set, every counter read after the queued ones throws this.</summary>
+        public Exception? SampleFault { get; init; }
+
+
+        public async Task<SandboxCommandResult> RunAsync(
             string executable,
             IReadOnlyList<string> arguments,
             CancellationToken cancellationToken = default)
         {
-            Calls.Add((executable, arguments.ToArray()));
-            if (_results.Count == 0) throw new InvalidOperationException("Unexpected command.");
-            return Task.FromResult(_results.Dequeue());
+            lock (_calls) _calls.Add((executable, arguments.ToArray()));
+            if (arguments.FirstOrDefault() == "exec")
+            {
+                SandboxCommandResult sample;
+                lock (_calls)
+                {
+                    var queued = Samples.Count > 0;
+                    sample = queued ? Samples.Dequeue() : Fail("No such container");
+                    if (++_samplesTaken >= SamplesBeforeExit) _sampled.TrySetResult();
+                    if (!queued && SampleFault is not null) throw SampleFault;
+                }
+                return sample;
+            }
+
+            SandboxCommandResult next;
+            lock (_calls)
+            {
+                if (_results.Count == 0) throw new InvalidOperationException("Unexpected command.");
+                next = _results.Dequeue();
+            }
+
+            if (SamplesBeforeExit > 0 && arguments.FirstOrDefault() == "start")
+            {
+                await _sampled.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+            }
+            return next;
         }
     }
 }

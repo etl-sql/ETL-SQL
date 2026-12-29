@@ -468,9 +468,14 @@ The shipped CLI surface is `etl-sql admin tenant export|validate|preflight|impor
 - `validate` and `preflight` are offline. They can verify the published operator signature and list
   exclusions and required logical bindings without an account on either deployment.
 - `import` requires explicit `SOURCE=TARGET` bindings, refuses collisions by default, and supports
-  `--dry-run`. Its Portal bootstrap uses an interactive administrator credential supplied only by
-  `ETLSQL_PORTAL_IMPORT_USERNAME` and `ETLSQL_PORTAL_IMPORT_PASSWORD` (the password may be a
-  `SECRET:name` reference); no mutating service-account scope exists. Imported Orchestrator objects
+  `--dry-run`. Its Portal bootstrap uses an interactive administrator credential, never a service
+  account (no mutating service-account scope exists): either a tenant administrator's access token
+  in `ETLSQL_PORTAL_IMPORT_TOKEN`, which a Shared Portal requires because it refuses password
+  sign-in, or `ETLSQL_PORTAL_IMPORT_USERNAME` and `ETLSQL_PORTAL_IMPORT_PASSWORD` on a
+  single-tenant Portal (the password may be a `SECRET:name` reference). A token's tenant must equal
+  `--tenant`, so both halves land in one tenant. User-password bindings are `SECRET:name`
+  references resolved through the machine secret provider before the bootstrap runs; an
+  unresolved reference is refused rather than sent as a password. Imported Orchestrator objects
   always remain disabled.
 
 Private key passphrases likewise stay out of argv: export reads
@@ -568,6 +573,26 @@ rollback/restore result, and isolation-negative results.
   intent only and are rebound from source object IDs after target objects are created disabled.
 - Each incremental/final delta names the immediately preceding consistency digest. Mixed-tenant,
   reordered, replayed, or post-final sequences are invalid.
+- The target keeps its own record of applied bundles per tenant in
+  `tenant_portability_applied_points` (SA33). Import checks a bundle against that record, not an
+  operator-supplied base: a delta must continue from the last applied point, from the same source
+  tenant, and nothing imports after a final cutover delta. Import claims the next slot before it
+  changes anything, so two imports of one tenant cannot both proceed. A claim left by a failed or
+  crashed import stays, because the target may be partly changed: every other bundle is refused
+  until that same bundle (same id, consistency point, mode, base and source) is re-run. A bundle without a declared consistency point (configuration-only or v1) imports as before
+  and is not recorded. The record is target evidence: it is excluded from backups and deleted when a
+  Shared tenant is purged.
+- Import reads a bundle's chunked content from the export's companion object store through
+  `TenantChunkTransfer.ImportAsync` (SA34). Every chunk's stored and plaintext hash, its index and
+  offset, and its object path (which must be the one derived from the content's tenant, operation,
+  stable id and plaintext hash) are verified into local staging, along with the whole content's
+  length and hash, before anything is written. A tampered, missing, reordered or misplaced chunk
+  refuses the bundle with nothing applied; a dry run verifies too. Every chunk index must also be an
+  included inventory item with the same length, hash and tenant, so a bundle cannot carry content its
+  inventory does not declare. Staging is owner-only. Verified content is then written
+  to the target's artifact storage (Datasets area, `portability/imported/<sha256 of stable id>.content`)
+  before the Portal and Orchestrator halves. A bundle that carries chunked content is refused when
+  no companion store is supplied; `admin tenant import` does not take one yet.
 - `ETL-SQL.TenantValidator` publishes as a self-contained single-file executable for `win-x64`,
   `linux-x64`, and `osx-arm64`; it verifies signatures, stored hashes, and—with the customer-held
   recipient private key—decrypted plaintext hashes without network or source access.

@@ -14,7 +14,7 @@ INSERT INTO stock_ticker VALUES
   ('MSFT', 2, 55.00);
 
 # V-Shape Pattern Match
-query TI
+query TIII
 SELECT * FROM stock_ticker
 MATCH_RECOGNIZE (
   PARTITION BY symbol
@@ -121,7 +121,7 @@ acct1
 B
 
 # A pattern variable with no DEFINE matches any row; DEFINE on an undeclared variable fails.
-statement error
+statement error MATCH_RECOGNIZE DEFINE names 'Z', which PATTERN does not use. Pattern variables: A
 SELECT * FROM stock_ticker
 MATCH_RECOGNIZE (
   PARTITION BY symbol

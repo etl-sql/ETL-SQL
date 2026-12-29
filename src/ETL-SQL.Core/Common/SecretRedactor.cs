@@ -41,10 +41,10 @@ public static partial class SecretRedactor
     [GeneratedRegex(@"\bsas_[A-Za-z0-9_-]{40,}", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex ServiceAccountSecretPattern();
 
-    [GeneratedRegex(@"([""']?)(PASSWORD|PWD|SECRET|SECRET_KEY|SECRETKEY|APIKEY|API_KEY|TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|CLIENTSECRET|CREDENTIAL|PRIVATEKEY|PRIVATE_KEY|PRIVATE_KEY_PASSPHRASE|PRIVATE_KEY_PWD|ACCESS_KEY|ACCESSKEY|ACCOUNT_KEY|ACCOUNTKEY|SAS_TOKEN|PASSPHRASE|SASL_PASSWORD|SASL_JAAS_CONFIG|AUTHORIZATION)(\1)\s*:\s*(?:([""'])(?:\\[\s\S]|\4\4|(?!\4)[^\\])*(\4|$)|[^,""'}\]\s;]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex(@"([""']?)(PASSWORD|PWD|SECRET|SECRET_KEY|SECRETKEY|APIKEY|API_KEY|TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|CLIENTSECRET|CREDENTIAL|PRIVATEKEY|PRIVATE_KEY|PRIVATE_KEY_PASSPHRASE|PRIVATE_KEY_PWD|ACCESS_KEY|ACCESSKEY|ACCOUNT_KEY|ACCOUNTKEY|SAS_TOKEN|PASSPHRASE|SASL_PASSWORD|SIGNING_PASSWORD|SASL_JAAS_CONFIG|AUTHORIZATION)(\1)\s*:\s*(?:([""'])(?:\\[\s\S]|\4\4|(?!\4)[^\\])*(\4|$)|[^,""'}\]\s;]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex JsonSecretPattern();
 
-    [GeneratedRegex(@"\b(PASSWORD|PWD|SECRET|SECRET_KEY|SECRETKEY|APIKEY|API_KEY|TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|CLIENTSECRET|CREDENTIAL|PRIVATEKEY|PRIVATE_KEY|PRIVATE_KEY_PASSPHRASE|PRIVATE_KEY_PWD|ACCESS_KEY|ACCESSKEY|ACCOUNT_KEY|ACCOUNTKEY|SAS_TOKEN|PASSPHRASE|SASL_PASSWORD|SASL_JAAS_CONFIG|AUTHORIZATION)\s*=\s*(?:([""'])(?:\\[\s\S]|\2\2|(?!\2)[^\\])*(\2|$)|[^'""\s,;)]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex(@"\b(PASSWORD|PWD|SECRET|SECRET_KEY|SECRETKEY|APIKEY|API_KEY|TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|CLIENTSECRET|CREDENTIAL|PRIVATEKEY|PRIVATE_KEY|PRIVATE_KEY_PASSPHRASE|PRIVATE_KEY_PWD|ACCESS_KEY|ACCESSKEY|ACCOUNT_KEY|ACCOUNTKEY|SAS_TOKEN|PASSPHRASE|SASL_PASSWORD|SIGNING_PASSWORD|SASL_JAAS_CONFIG|AUTHORIZATION)\s*=\s*(?:([""'])(?:\\[\s\S]|\2\2|(?!\2)[^\\])*(\2|$)|[^'""\s,;)]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex AssignmentSecretPattern();
 
     public static bool IsSensitiveKey(string? key)
@@ -81,6 +81,16 @@ public static partial class SecretRedactor
             || value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// The same names with masked values, for tags that a script wrote. A name such as <c>password</c> masks the whole value,
+    /// unless it only says yes or no, as in <c>has_secret: true</c>.
+    /// </summary>
+    public static Dictionary<string, string> RedactValues(IReadOnlyDictionary<string, string> values) =>
+        values.ToDictionary(
+            v => v.Key,
+            v => IsSensitiveKey(v.Key) && !string.IsNullOrEmpty(v.Value) && !bool.TryParse(v.Value, out _) ? Mask : Redact(v.Value)!,
+            (values as Dictionary<string, string>)?.Comparer);
+
     public static string? Redact(string? text)
     {
         if (string.IsNullOrEmpty(text)) return text;
@@ -106,6 +116,20 @@ public static partial class SecretRedactor
             var key = match.Groups[1].Value;
             return $"{key}={match.Groups[2].Value}{Mask}{match.Groups[3].Value}";
         });
+        foreach (var secret in RegisteredRuntimeSecrets())
+            redacted = redacted.Replace(secret, Mask, StringComparison.Ordinal);
+        return redacted;
+    }
+
+    /// <summary>
+    /// Redacts only registered runtime secret values from trusted static documentation text,
+    /// leaving static option descriptions (such as <c>PASSWORD: ...</c>) readable.
+    /// </summary>
+    public static string? RedactRuntimeSecrets(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+
+        var redacted = text;
         foreach (var secret in RegisteredRuntimeSecrets())
             redacted = redacted.Replace(secret, Mask, StringComparison.Ordinal);
         return redacted;
@@ -155,27 +179,35 @@ public static partial class SecretRedactor
 
     /// <summary>
     /// Display text for a script variable leaving the engine (IDE variable explorers, JSON run
-    /// events): SECRET and SENSITIVE variables are masked, every other value is redacted.
+    /// events, TUI panels): protected variables and unclassified runtime inputs are masked, and
+    /// every other value is redacted.
     /// </summary>
     public static string VariableDisplayValue(object? value, ETL_SQL.Data.VariableMetadata? metadata, string nullText)
     {
         if (value is null) return nullText;
-        if (metadata is { IsSecret: true } or { IsSensitive: true }) return Mask;
+        if (metadata is { ShouldMaskDisplay: true }) return Mask;
         return Redact(value.ToString()) ?? nullText;
     }
 
-    public static Exception? RedactException(Exception? exception)
+    public static Exception? RedactException(Exception? exception) =>
+        RedactException(exception, text => Redact(text) ?? string.Empty);
+
+    /// <summary>Copies an exception chain for logging, passing each message and stack trace through <paramref name="redact"/>.</summary>
+    public static Exception? RedactException(Exception? exception, Func<string, string> redact)
     {
         if (exception is null) return null;
-        return new RedactedException(exception.GetType().FullName ?? exception.GetType().Name,
-            Redact(exception.Message) ?? string.Empty,
-            Redact(exception.StackTrace),
-            RedactException(exception.InnerException));
+        return new RedactedException(
+            (exception as RedactedException)?.TypeName ?? exception.GetType().FullName ?? exception.GetType().Name,
+            redact(exception.Message),
+            exception.StackTrace is { } trace ? redact(trace) : null,
+            RedactException(exception.InnerException, redact));
     }
 
     private sealed class RedactedException : Exception
     {
         private readonly string _typeName;
+        /// <summary>The original type, kept when an already redacted exception is redacted again.</summary>
+        public string TypeName => _typeName;
         private readonly string? _redactedStackTrace;
 
         public RedactedException(string typeName, string message, string? redactedStackTrace, Exception? inner)

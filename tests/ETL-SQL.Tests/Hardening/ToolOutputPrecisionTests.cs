@@ -18,15 +18,30 @@ public class ToolOutputPrecisionTests
     [InlineData("-9007199254740993", "BIGINT")]
     [InlineData("9223372036854775807", "BIGINT")]
     [InlineData("-9223372036854775808", "BIGINT")]
-    [InlineData("79228162514264337593543950335", "BIGINT")]
-    [InlineData("-79228162514264337593543950335", "BIGINT")]
+    [InlineData("79228162514264337593543950335", "DECIMAL")]
+    [InlineData("-79228162514264337593543950335", "DECIMAL")]
     [InlineData("1234567890.1234567890123456789", "DECIMAL")]
     [InlineData("0.0000000000000000000000000001", "NUMERIC")]
     [InlineData("9.007199254740993e15", "DECIMAL")]
     public async Task OutputPreservesExactNumbers(string jsonNumber, string type)
     {
         var actual = await ReadOutputAsync(jsonNumber, type);
+        if (type == "BIGINT")
+        {
+            Assert.Equal(decimal.Parse(jsonNumber, CultureInfo.InvariantCulture), Convert.ToDecimal(Assert.IsType<long>(actual)));
+            return;
+        }
         Assert.Equal(decimal.Parse(jsonNumber, NumberStyles.Float, CultureInfo.InvariantCulture), Assert.IsType<decimal>(actual));
+    }
+
+    [Theory]
+    [InlineData("9223372036854775808")]
+    [InlineData("-9223372036854775809")]
+    public async Task BigIntRejectsOverflow(string value)
+    {
+        var error = await Assert.ThrowsAsync<ETL_SQL.Core.Common.Exceptions.ExecutionException>(
+            () => ReadOutputAsync(value, "BIGINT"));
+        Assert.IsType<OverflowException>(error.InnerException);
     }
 
     [Theory]

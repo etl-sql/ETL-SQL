@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -11,6 +12,7 @@ using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
+using ETL_SQL.Engine.Handlers;
 
 namespace ETL_SQL.Engine.Lineage
 {
@@ -151,71 +153,78 @@ namespace ETL_SQL.Engine.Lineage
             string jobNamespace = "etl-sql",
             IReadOnlyDictionary<string, string>? connectionNamespaces = null)
         {
-            var entries = tracker.GetFullLineage().ToList();
+            var entries = tracker.GetFullLineage()
+                .Where(e => !(e.TargetTable == "VARIABLE" && e.Operation is "DECLARE" or "FOR_LOOP" or "FOREACH_LOOP"))
+                .Select(e => e.Masked())
+                .ToList();
             var now = DateTime.UtcNow.ToString("O");
             var runId = Guid.NewGuid().ToString();
             var jobName = scriptName ?? "etl-sql-script";
 
-            // Index all namespace resolutions up-front
-            var nsCache = new Dictionary<string, (string ns, string name)>(StringComparer.OrdinalIgnoreCase);
-            var outputTables = new Dictionary<string, List<LineageEntry>>(StringComparer.OrdinalIgnoreCase);
-
-            // Physical descriptors the tracker resolved while the connections were open. A file
-            // dataset's identity is its path, and "pats.FILE" would otherwise export as the name
-            // "FILE" — indistinguishable from every other flat file ever exported.
-            var physicalByTable = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var entry in entries)
+            (string ns, string name) Resolve(LineageEntry entry, string table, string? physical)
             {
-                if (entry.TargetTablePhysical != null)
-                    physicalByTable[entry.TargetTable] = entry.TargetTablePhysical;
-                for (int i = 0; i < entry.SourceTables.Count; i++)
+                var alias = LineageName.AliasOf(table);
+                if (entry.LineageNameOf(table) is { } lineageName)
                 {
-                    var physical = i < entry.SourceTablesPhysical.Count ? entry.SourceTablesPhysical[i] : null;
-                    if (physical != null) physicalByTable[entry.SourceTables[i]] = physical;
+                    // The label is the name and the table, or only the name for a file.
+                    var label = physical?.StartsWith(lineageName + ".", StringComparison.OrdinalIgnoreCase) == true ? physical : table;
+                    label = label[(label.IndexOf('.') + 1)..];
+                    if (tracker.NoSaveConnection && LineageTracker.WrittenWithProject(entry, table)) label = LineageTracker.WithoutProject(label);
+                    return (LineageName.ToNamespace(lineageName), label);
                 }
-            }
 
-            (string ns, string name) Resolve(string table)
-            {
-                var resolved = ResolveNamespace(table, sessionId, connectionNamespaces);
-                if (physicalByTable.TryGetValue(table, out var descriptor)
-                    && LineageTracker.TryGetPhysicalFilePath(descriptor, out var filePath))
+                if (LineageTracker.TryGetPhysicalFilePath(physical, out var path)) return ("file://", path);
+
+                // The alias tells two databases of a script apart, which the type and the database do not.
+                if (tracker.NoSaveConnection && alias != null && !(LineageTracker.WrittenWithProject(entry, table) && table.Split('.').Length == 3))
                 {
-                    return (resolved.ns, filePath);
+                    string? bound = null;
+                    bool known = (entry.BoundNamespaces ?? connectionNamespaces)?.TryGetValue(alias, out bound) == true || physical != null;
+                    if (known && bound?.StartsWith("file://", StringComparison.OrdinalIgnoreCase) != true)
+                    {
+                        var hidden = tracker.NameInScript(entry, table);
+                        return (LineageName.TryFromNamespace(bound, out _) ? bound! : LineageName.AliasNamespace(alias), hidden[(hidden.IndexOf('.') + 1)..]);
+                    }
                 }
-                return resolved;
-            }
 
-            foreach (var entry in entries)
-            {
-                if (!outputTables.ContainsKey(entry.TargetTable))
-                    outputTables[entry.TargetTable] = new List<LineageEntry>();
-                outputTables[entry.TargetTable].Add(entry);
-
-                foreach (var src in entry.SourceTables)
+                // Older persisted entries retain their physical label but no connector scheme.
+                // Never attach a different live connection to an earlier observation.
+                if (physical != null && entry.BoundNamespaces is { Count: 0 })
                 {
-                    if (!nsCache.ContainsKey(src))
-                        nsCache[src] = Resolve(src);
+                    return ("etl-sql://external", physical);
                 }
-            }
-            foreach (var target in outputTables.Keys)
-            {
-                if (!nsCache.ContainsKey(target))
-                    nsCache[target] = Resolve(target);
+
+                if (tracker.NoSaveConnection && entry.ProjectTables?.Contains(table, StringComparer.OrdinalIgnoreCase) == true)
+                    return ("etl-sql://external", string.Join('.', table.Split('.')[^2..]));
+
+                var resolved = ResolveNamespace(table, sessionId, entry.BoundNamespaces ?? connectionNamespaces);
+                return tracker.NoSaveConnection ? WithoutPlace(resolved.ns, resolved.name) : resolved;
             }
 
-            // Pure source tables: appear as sources but never as targets
-            var inputs = nsCache
-                .Where(kv => !outputTables.ContainsKey(kv.Key))
-                .Select(kv => $"{{\"namespace\":{JsonStr(kv.Value.ns)},\"name\":{JsonStr(kv.Value.name)}}}")
+            (string ns, string name) Source(LineageEntry entry, int index) =>
+                Resolve(entry, entry.SourceTables[index], entry.SourceTablesPhysical.ElementAtOrDefault(index));
+
+            string Formula(LineageEntry entry) => tracker.FormulaToShare(entry) ?? "";
+
+            // Tells the importer that a name starts with a BigQuery project, which the "external" namespace does not say.
+            string ProjectMark(LineageEntry entry, string table) =>
+                !tracker.NoSaveConnection && entry.ProjectTables?.Contains(table, StringComparer.OrdinalIgnoreCase) == true ? ",\"etlSqlProject\":true" : "";
+
+            // OpenLineage identifies a dataset by its namespace and name. Resolve each occurrence
+            // before grouping so a later binding cannot change earlier inputs or column facets.
+            var outputTables = entries.ToLookup(e => Resolve(e, e.TargetTable, e.TargetTablePhysical));
+            var inputs = entries.SelectMany(e => e.SourceTables.Select((_, i) => Source(e, i)))
+                .Distinct()
+                .Where(dataset => !outputTables.Contains(dataset))
+                .Select(dataset => $"{{\"namespace\":{JsonStr(dataset.ns)},\"name\":{JsonStr(dataset.name)}}}")
                 .ToList();
 
-            // Output tables with columnLineage and tag facets
             var outputs = new List<string>();
-            foreach (var (target, targetEntries) in outputTables)
+            foreach (var group in outputTables)
             {
-                var (targetNs, targetName) = nsCache[target];
-                var colLineageJson = BuildColumnLineageFacet(targetEntries, sessionId, nsCache, connectionNamespaces);
+                var (targetNs, targetName) = group.Key;
+                var targetEntries = group.ToList();
+                var colLineageJson = BuildColumnLineageFacet(targetEntries, Source, Formula, ProjectMark);
                 var tagsJson = BuildTagsFacet(targetEntries);
 
                 var facetParts = new List<string>();
@@ -225,7 +234,7 @@ namespace ETL_SQL.Engine.Lineage
                 var facets = facetParts.Count > 0
                     ? $",\"facets\":{{{string.Join(",", facetParts)}}}"
                     : "";
-                outputs.Add($"{{\"namespace\":{JsonStr(targetNs)},\"name\":{JsonStr(targetName)}{facets}}}");
+                outputs.Add($"{{\"namespace\":{JsonStr(targetNs)},\"name\":{JsonStr(targetName)}{targetEntries.Select(e => ProjectMark(e, e.TargetTable)).Max()}{facets}}}");
             }
 
             var sb = new StringBuilder();
@@ -251,9 +260,9 @@ namespace ETL_SQL.Engine.Lineage
 
         private static string? BuildColumnLineageFacet(
             List<LineageEntry> entries,
-            string sessionId,
-            Dictionary<string, (string ns, string name)> nsCache,
-            IReadOnlyDictionary<string, string>? connectionNamespaces)
+            Func<LineageEntry, int, (string ns, string name)> source,
+            Func<LineageEntry, string> formula,
+            Func<LineageEntry, string, string> projectMark)
         {
             var byCol = entries
                 .Where(e => e.TargetColumn != null)
@@ -269,11 +278,9 @@ namespace ETL_SQL.Engine.Lineage
                 foreach (var entry in colGroup)
                 {
                     if (!entry.SourceTables.Any()) continue;
-                    foreach (var srcTable in entry.SourceTables)
+                    for (int i = 0; i < entry.SourceTables.Count; i++)
                     {
-                        if (!nsCache.TryGetValue(srcTable, out var srcNs))
-                            srcNs = ResolveNamespace(srcTable, sessionId, connectionNamespaces);
-
+                        var srcNs = source(entry, i);
                         var srcCols = entry.SourceColumns.Any()
                             ? entry.SourceColumns
                             : new List<string> { colGroup.Key };
@@ -281,7 +288,7 @@ namespace ETL_SQL.Engine.Lineage
                         foreach (var srcCol in srcCols)
                         {
                             var (tType, tSubtype) = MapTransformationType(entry.TransformationKind);
-                            var desc = entry.TransformationExpression ?? "";
+                            var desc = formula(entry);
                             // OpenLineage's subtype vocabulary is smaller than ours and the mapping
                             // is many-to-one — StringOperation and FunctionCall both become
                             // FUNCTION, CaseExpression and Conditional both become CONDITIONAL — so
@@ -294,7 +301,7 @@ namespace ETL_SQL.Engine.Lineage
                                 $"\"etlSqlKind\":{JsonStr(entry.TransformationKind.ToString())}," +
                                 $"\"description\":{JsonStr(desc)},\"masking\":false}}";
                             inputFields.Add(
-                                $"{{\"namespace\":{JsonStr(srcNs.ns)},\"name\":{JsonStr(srcNs.name)},\"field\":{JsonStr(srcCol)},\"transformations\":[{transformJson}]}}");
+                                $"{{\"namespace\":{JsonStr(srcNs.ns)},\"name\":{JsonStr(srcNs.name)},\"field\":{JsonStr(srcCol)}{projectMark(entry, entry.SourceTables[i])},\"transformations\":[{transformJson}]}}");
                         }
                     }
                 }
@@ -316,7 +323,7 @@ namespace ETL_SQL.Engine.Lineage
             var allTags = entries
                 .SelectMany(e => e.Metadata)
                 .GroupBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
-                .Select(g => g.Last())
+                .SelectMany(g => g.DistinctBy(kv => kv.Value))
                 .ToList();
 
             if (!allTags.Any()) return null;
@@ -381,7 +388,57 @@ namespace ETL_SQL.Engine.Lineage
             return ("etl-sql://external", tableName);
         }
 
-        public static string ResolveConnectionNamespace(string alias, IDataSource source)
+        /// <summary>A dataset without the server, the Snowflake account or the BigQuery project.</summary>
+        private static (string ns, string name) WithoutPlace(string ns, string name)
+        {
+            int schemeEnd = ns.IndexOf("://", StringComparison.Ordinal);
+            if (schemeEnd <= 0) return (ns, name);
+
+            var parts = name.Split('.');
+            switch (ns[..schemeEnd].ToLowerInvariant())
+            {
+                case "file":
+                    return (ns, name);
+                case "etl-sql":
+                    // The type of a restored connection is not known. In alias.project.dataset.table, the project is left out.
+                    return (ns, ns == "etl-sql://external" && parts.Length > 3 ? $"{parts[0]}.{parts[^2]}.{parts[^1]}" : name);
+                case "bigquery" when parts.Length > 2:
+                    name = $"{parts[^2]}.{parts[^1]}";
+                    break;
+            }
+            int authority = schemeEnd + 3;
+            int slash = ns.IndexOf('/', authority);
+            return (ns[..authority] + (slash < 0 ? "/" : ns[slash..]), name);
+        }
+
+        /// <summary>
+        /// The server and port of a HOST option, which can be a web address with a user, a password or a key. Empty when an
+        /// '@' after the path makes it unclear which part is the server.
+        /// </summary>
+        private static string ServerOf(string host)
+        {
+            int scheme = host.IndexOf("://", StringComparison.Ordinal);
+            if (scheme >= 0) host = host[(scheme + 3)..];
+            int end = host.IndexOfAny(['/', '?', '#']);
+            if (end >= 0)
+            {
+                if (host.IndexOf('@', end) >= 0) return "";
+                host = host[..end];
+            }
+            return host[(host.LastIndexOf('@') + 1)..];
+        }
+
+        private static readonly ConditionalWeakTable<IDataSource, string> Places = new();
+
+        /// <summary>What tells two databases apart: the type, server and database. It can hold a server, so it is never shown.</summary>
+        internal static string PlaceOf(IDataSource source) => Places.GetValue(source, s => LocationNamespace(s, noSaveConnection: false));
+
+        /// <summary>The namespace of a connection: its lineage name, or else its type, server and database.</summary>
+        public static string ResolveConnectionNamespace(string alias, IDataSource source, bool noSaveConnection = false) =>
+            ConnectionDeclarations.LineageNameOf(source) is { } name ? LineageName.ToNamespace(name) : LocationNamespace(source, noSaveConnection);
+
+        /// <summary>The type, server and database, also for a connection with a lineage name.</summary>
+        internal static string LocationNamespace(IDataSource source, bool noSaveConnection)
         {
             var connectorType = source.ConnectorType?.ToUpperInvariant() ?? "";
             var options = source.Options;
@@ -402,21 +459,34 @@ namespace ETL_SQL.Engine.Lineage
                 else if (options.TryGetValue("DB", out var dbValue)) database = dbValue;
             }
 
-            // Remove any trailing instance names from Server (e.g., localhost\SQLEXPRESS) or port numbers
-            var colonIdx = host.IndexOf(':');
-            if (colonIdx >= 0)
+            if (connectorType is "MSSQL" or "SQLSERVER" or "POSTGRES" or "NPSQL" or "MYSQL" or "MARIADB" or "ORACLE")
             {
-                if (port == null) port = host[(colonIdx + 1)..];
-                host = host[..colonIdx];
-            }
-            var backslashIdx = host.IndexOf('\\');
-            if (backslashIdx >= 0)
-            {
-                host = host[..backslashIdx];
+                var location = source.GetLineageLocation();
+                host = location.Server ?? host;
+                database = location.Database ?? database;
+                if (host.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase)) host = host[4..];
             }
 
-            var portSuffix = !string.IsNullOrEmpty(port) ? $":{port}" : "";
+            host = ServerOf(host);
+            if (LineageTracker.IsAddress(database)) database = null;
 
+            int separator = host.LastIndexOfAny([':', ',']);
+            if (separator > 0 && (host[separator] == ',' || host.IndexOf(':') == separator || host[separator - 1] == ']')
+                && ushort.TryParse(host[(separator + 1)..], out _))
+            {
+                port ??= host[(separator + 1)..];
+                host = host[..separator];
+            }
+            int instance = host.IndexOf('\\');
+            if (instance >= 0) host = host[..instance];
+            if (host.Contains(':') && !host.StartsWith('[')) host = $"[{host}]";
+
+            string? portSuffix = string.IsNullOrEmpty(port) ? null : $":{port}";
+            if (noSaveConnection)
+            {
+                host = "";
+                portSuffix = "";
+            }
             switch (connectorType)
             {
                 case "MSSQL":
@@ -435,11 +505,11 @@ namespace ETL_SQL.Engine.Lineage
                 case "SNOWFLAKE":
                     string? account = null;
                     options?.TryGetValue("ACCOUNT", out account);
-                    return $"snowflake://{account ?? "unknown"}/{database ?? "unknown"}";
+                    return $"snowflake://{(noSaveConnection ? "" : account ?? "unknown")}/{database ?? "unknown"}";
                 case "BIGQUERY":
                     string? project = null;
                     options?.TryGetValue("PROJECT_ID", out project);
-                    return $"bigquery://{project ?? "unknown"}/{database ?? "unknown"}";
+                    return $"bigquery://{(noSaveConnection ? "" : project ?? "unknown")}/{database ?? "unknown"}";
                 case "FLATFILE":
                 case "CSV":
                 case "EXCEL":

@@ -16,6 +16,7 @@ using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Handlers;
@@ -31,7 +32,6 @@ namespace ETL_SQL.Connectors.Orchestrator
     public sealed class OrchestratorDataSource : IPortalAdminConnection
     {
         private readonly string _baseUrl;
-        private readonly string _apiKey;
         private readonly ILogger _logger;
         private readonly HttpClient _http;
 
@@ -51,6 +51,7 @@ namespace ETL_SQL.Connectors.Orchestrator
 
         public string Path => _baseUrl;
         public string ConnectorType => "ORCHESTRATOR";
+        public WriteContract Writes => WriteContract.ReadOnly;
         public Dictionary<string, string>? Options { get; }
 
         public OrchestratorDataSource(
@@ -60,7 +61,6 @@ namespace ETL_SQL.Connectors.Orchestrator
             OrchestratorPortalCredentials? portalCredentials = null)
         {
             _baseUrl = baseUrl.TrimEnd('/');
-            _apiKey = apiKey;
             _logger = logger;
             _http = PolicyBoundHttp.CreateClient(baseAddress: new Uri(_baseUrl + "/"));
             if (!string.IsNullOrWhiteSpace(apiKey))
@@ -92,7 +92,6 @@ namespace ETL_SQL.Connectors.Orchestrator
         {
             _http = http ?? throw new ArgumentNullException(nameof(http));
             _baseUrl = http.BaseAddress?.ToString().TrimEnd('/') ?? "";
-            _apiKey = apiKey;
             _logger = logger;
             if (!string.IsNullOrWhiteSpace(apiKey))
                 _http.DefaultRequestHeaders.Add("X-Orchestrator-Key", apiKey);
@@ -189,7 +188,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                 AtTime = atTime
             };
             var content = new StringContent(JsonSerializer.Serialize(req, _json), Encoding.UTF8, "application/json");
-            var resp = await SendHttpAsync(() => _http.PostAsync("api/scheduled-jobs", content));
+            var resp = await SendHttpAsync(HttpMethod.Post, () => _http.PostAsync("api/scheduled-jobs", content));
             if (!resp.IsSuccessStatusCode)
             {
                 var body = await resp.Content.ReadAsStringAsync();
@@ -244,7 +243,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                 HashPolicy = context.ScriptHashPolicy
             };
             var content = new StringContent(JsonSerializer.Serialize(req, _json), Encoding.UTF8, "application/json");
-            var resp = await SendHttpAsync(() => _http.PostAsync("api/scheduled-jobs", content));
+            var resp = await SendHttpAsync(HttpMethod.Post, () => _http.PostAsync("api/scheduled-jobs", content));
             if (!resp.IsSuccessStatusCode)
             {
                 var body = await resp.Content.ReadAsStringAsync();
@@ -266,12 +265,12 @@ namespace ETL_SQL.Connectors.Orchestrator
                 Options = stmt.Metadata.Options
             };
             var content = new StringContent(JsonSerializer.Serialize(req, _json), Encoding.UTF8, "application/json");
-            var resp = await SendHttpAsync(() => _http.PostAsync("api/schedules", content));
+            var resp = await SendHttpAsync(HttpMethod.Post, () => _http.PostAsync("api/schedules", content));
             if (resp.StatusCode == System.Net.HttpStatusCode.Conflict &&
                 (stmt.Mode == ObjectCreationMode.CreateOrAlter || stmt.Mode == ObjectCreationMode.CreateOrReplace))
             {
                 var encoded = Uri.EscapeDataString(stmt.Name);
-                resp = await SendHttpAsync(() => _http.PutAsync($"api/schedules/{encoded}", content));
+                resp = await SendHttpAsync(HttpMethod.Put, () => _http.PutAsync($"api/schedules/{encoded}", content));
             }
             if (!resp.IsSuccessStatusCode)
             {
@@ -294,8 +293,8 @@ namespace ETL_SQL.Connectors.Orchestrator
             var encodedJob = Uri.EscapeDataString(stmt.JobName);
             var encodedSchedule = Uri.EscapeDataString(stmt.TargetName);
             var resp = stmt.Action == JobAttachmentAction.Add
-                ? await SendHttpAsync(() => _http.PostAsync($"api/scheduled-jobs/{encodedJob}/schedules/{encodedSchedule}", null))
-                : await SendHttpAsync(() => _http.DeleteAsync($"api/scheduled-jobs/{encodedJob}/schedules/{encodedSchedule}"));
+                ? await SendHttpAsync(HttpMethod.Post, () => _http.PostAsync($"api/scheduled-jobs/{encodedJob}/schedules/{encodedSchedule}", null))
+                : await SendHttpAsync(HttpMethod.Delete, () => _http.DeleteAsync($"api/scheduled-jobs/{encodedJob}/schedules/{encodedSchedule}"));
             await EnsureSuccessAsync(resp);
             _logger.WriteLine($"Schedule '{stmt.TargetName}' {(stmt.Action == JobAttachmentAction.Add ? "attached to" : "detached from")} job '{stmt.JobName}'.", ConsoleColor.Green);
         }
@@ -322,11 +321,11 @@ namespace ETL_SQL.Connectors.Orchestrator
             if (stmt.Action == JobAttachmentAction.Add)
             {
                 var content = JsonContent(new { Trigger = triggerName });
-                resp = await SendHttpAsync(() => _http.PostAsync($"api/scheduled-jobs/{encodedJob}/notifications/{encodedNotification}", content));
+                resp = await SendHttpAsync(HttpMethod.Post, () => _http.PostAsync($"api/scheduled-jobs/{encodedJob}/notifications/{encodedNotification}", content));
             }
             else
             {
-                resp = await SendHttpAsync(() => _http.DeleteAsync(
+                resp = await SendHttpAsync(HttpMethod.Delete, () => _http.DeleteAsync(
                     $"api/scheduled-jobs/{encodedJob}/notifications/{encodedNotification}?trigger={Uri.EscapeDataString(triggerName)}"));
             }
 
@@ -356,12 +355,12 @@ namespace ETL_SQL.Connectors.Orchestrator
                 stmt.Metadata.Description,
                 stmt.Metadata.Options
             };
-            var resp = await SendHttpAsync(() => _http.PostAsync("api/notifications", JsonContent(req)));
+            var resp = await SendHttpAsync(HttpMethod.Post, () => _http.PostAsync("api/notifications", JsonContent(req)));
             if (resp.StatusCode == HttpStatusCode.Conflict &&
                 (stmt.Mode == ObjectCreationMode.CreateOrAlter || stmt.Mode == ObjectCreationMode.CreateOrReplace))
             {
                 var encoded = Uri.EscapeDataString(stmt.Name);
-                resp = await SendHttpAsync(() => _http.PutAsync($"api/notifications/{encoded}", JsonContent(req)));
+                resp = await SendHttpAsync(HttpMethod.Put, () => _http.PutAsync($"api/notifications/{encoded}", JsonContent(req)));
             }
 
             await EnsureSuccessAsync(resp);
@@ -389,7 +388,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                     stmt.Metadata.Description,
                     stmt.Metadata.Options
                 };
-                resp = await SendHttpAsync(() => _http.PutAsync($"api/schedules/{encoded}", JsonContent(req)));
+                resp = await SendHttpAsync(HttpMethod.Put, () => _http.PutAsync($"api/schedules/{encoded}", JsonContent(req)));
             }
             else
             {
@@ -401,7 +400,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                     stmt.Metadata.Description,
                     stmt.Metadata.Options
                 };
-                resp = await SendHttpAsync(() => _http.PutAsync($"api/notifications/{encoded}", JsonContent(req)));
+                resp = await SendHttpAsync(HttpMethod.Put, () => _http.PutAsync($"api/notifications/{encoded}", JsonContent(req)));
             }
 
             if (resp.StatusCode == HttpStatusCode.NotFound)
@@ -423,7 +422,7 @@ namespace ETL_SQL.Connectors.Orchestrator
             var url = stmt.Kind == CatalogObjectKind.Schedule
                 ? $"api/schedules/{encoded}"
                 : $"api/notifications/{encoded}";
-            var resp = await SendHttpAsync(() => _http.DeleteAsync(url));
+            var resp = await SendHttpAsync(HttpMethod.Delete, () => _http.DeleteAsync(url));
             if (resp.StatusCode == HttpStatusCode.NotFound)
             {
                 if (stmt.IfExists)
@@ -454,7 +453,7 @@ namespace ETL_SQL.Connectors.Orchestrator
             var url = stmt.Kind == CatalogObjectKind.Schedule
                 ? $"api/schedules/{encoded}"
                 : $"api/notifications/{encoded}";
-            var resp = await SendHttpAsync(() => _http.PutAsync(url, JsonContent(new { IsEnabled = (bool?)stmt.IsEnabled })));
+            var resp = await SendHttpAsync(HttpMethod.Put, () => _http.PutAsync(url, JsonContent(new { IsEnabled = (bool?)stmt.IsEnabled })));
             if (resp.StatusCode == HttpStatusCode.NotFound)
                 throw new ExecutionException($"{verb} {kind} failed: {kind.ToLowerInvariant()} '{stmt.Name}' not found.", null, stmt.Line, stmt.Column);
 
@@ -472,13 +471,13 @@ namespace ETL_SQL.Connectors.Orchestrator
             var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var option in stmt.Options ?? [])
             {
-                var value = (await context.EvaluateValue(option.Value, new Row()))?.ToString();
+                var value = (await context.EvaluateOperand(option.Value, new Row()))?.ToString();
                 if (value is not null) options[option.Key] = value;
             }
 
             var target = stmt.TargetExpression is null
                 ? null
-                : (await context.EvaluateValue(stmt.TargetExpression, new Row()))?.ToString();
+                : (await context.EvaluateOperand(stmt.TargetExpression, new Row()))?.ToString();
 
             if (context.IsWhatIf)
             {
@@ -490,7 +489,7 @@ namespace ETL_SQL.Connectors.Orchestrator
 
             var request = new { ConnectorType = stmt.ConnectionType, Target = target, Options = options };
             var content = new StringContent(JsonSerializer.Serialize(request, _json), Encoding.UTF8, "application/json");
-            var resp = await SendHttpAsync(() =>
+            var resp = await SendHttpAsync(HttpMethod.Put, () =>
                 _http.PutAsync($"api/admin/connections/{Uri.EscapeDataString(stmt.ConnectionName)}", content));
             if (!resp.IsSuccessStatusCode)
             {
@@ -514,7 +513,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                 StringComparer.OrdinalIgnoreCase);
             foreach (var option in stmt.Options ?? [])
             {
-                var value = (await context.EvaluateValue(option.Value, new Row()))?.ToString();
+                var value = (await context.EvaluateOperand(option.Value, new Row()))?.ToString();
                 if (value is not null) options[option.Key] = value;
             }
 
@@ -525,7 +524,7 @@ namespace ETL_SQL.Connectors.Orchestrator
 
             var target = stmt.TargetExpression is null
                 ? existing.Target
-                : (await context.EvaluateValue(stmt.TargetExpression, new Row()))?.ToString();
+                : (await context.EvaluateOperand(stmt.TargetExpression, new Row()))?.ToString();
 
             if (context.IsWhatIf)
             {
@@ -541,7 +540,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                 SensitiveFields = existing.SensitiveFields
             };
             var content = new StringContent(JsonSerializer.Serialize(request, _json), Encoding.UTF8, "application/json");
-            var resp = await SendHttpAsync(() =>
+            var resp = await SendHttpAsync(HttpMethod.Put, () =>
                 _http.PutAsync($"api/admin/connections/{Uri.EscapeDataString(stmt.ConnectionName)}", content));
             if (!resp.IsSuccessStatusCode)
             {
@@ -554,7 +553,7 @@ namespace ETL_SQL.Connectors.Orchestrator
 
         private async Task TestSharedConnectionAsync(TestConnectionStatement stmt, IExecutionContext context)
         {
-            var resp = await SendHttpAsync(() =>
+            var resp = await SendHttpAsync(HttpMethod.Post, () =>
                 _http.PostAsync($"api/admin/connections/{Uri.EscapeDataString(stmt.ConnectionName)}/test", null));
             if (!resp.IsSuccessStatusCode)
             {
@@ -590,7 +589,7 @@ namespace ETL_SQL.Connectors.Orchestrator
 
             if (stmt.IfExists)
             {
-                using var probe = await SendHttpAsync(() => _http.GetAsync(url));
+                using var probe = await SendHttpAsync(HttpMethod.Get, () => _http.GetAsync(url));
                 if (probe.StatusCode == System.Net.HttpStatusCode.NotFound)
                 {
                     _logger.WriteLine(
@@ -606,7 +605,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                 return;
             }
 
-            var resp = await SendHttpAsync(() => _http.DeleteAsync(url));
+            var resp = await SendHttpAsync(HttpMethod.Delete, () => _http.DeleteAsync(url));
             if (!resp.IsSuccessStatusCode)
             {
                 var body = await resp.Content.ReadAsStringAsync();
@@ -677,7 +676,7 @@ namespace ETL_SQL.Connectors.Orchestrator
 
         private async Task FetchJobsAsync(ShowJobsStatement stmt, IExecutionContext context)
         {
-            var resp = await SendHttpAsync(() => _http.GetAsync("api/scheduled-jobs"));
+            var resp = await SendHttpAsync(HttpMethod.Get, () => _http.GetAsync("api/scheduled-jobs"));
             if (!resp.IsSuccessStatusCode)
             {
                 var body = await resp.Content.ReadAsStringAsync();
@@ -717,7 +716,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                 ? $"api/history?jobName={Uri.EscapeDataString(stmt.JobName)}"
                 : "api/history";
 
-            var resp = await SendHttpAsync(() => _http.GetAsync(url));
+            var resp = await SendHttpAsync(HttpMethod.Get, () => _http.GetAsync(url));
             if (!resp.IsSuccessStatusCode)
             {
                 var body = await resp.Content.ReadAsStringAsync();
@@ -758,7 +757,7 @@ namespace ETL_SQL.Connectors.Orchestrator
         private async Task FetchLineageHistoryForTableAsync(ShowLineageHistoryForTableStatement stmt, IExecutionContext context)
         {
             var url = $"api/lineage/history/table/{Uri.EscapeDataString(stmt.TableName)}?limit={stmt.Limit ?? 100}";
-            var resp = await SendHttpAsync(() => _http.GetAsync(url));
+            var resp = await SendHttpAsync(HttpMethod.Get, () => _http.GetAsync(url));
             if (!resp.IsSuccessStatusCode)
             {
                 var body = await resp.Content.ReadAsStringAsync();
@@ -774,7 +773,7 @@ namespace ETL_SQL.Connectors.Orchestrator
             var url = stmt.TagValue != null
                 ? $"api/lineage/history/tag/{Uri.EscapeDataString(stmt.TagKey)}?value={Uri.EscapeDataString(stmt.TagValue)}&limit={stmt.Limit ?? 100}"
                 : $"api/lineage/history/tag/{Uri.EscapeDataString(stmt.TagKey)}?limit={stmt.Limit ?? 100}";
-            var resp = await SendHttpAsync(() => _http.GetAsync(url));
+            var resp = await SendHttpAsync(HttpMethod.Get, () => _http.GetAsync(url));
             if (!resp.IsSuccessStatusCode)
             {
                 var body = await resp.Content.ReadAsStringAsync();
@@ -788,7 +787,7 @@ namespace ETL_SQL.Connectors.Orchestrator
         private async Task FetchLineageHistoryForMissingTagsAsync(ShowLineageHistoryForMissingTagsStatement stmt, IExecutionContext context)
         {
             var url = $"api/lineage/history/missing-tags?limit={stmt.Limit ?? 100}";
-            var resp = await SendHttpAsync(() => _http.GetAsync(url));
+            var resp = await SendHttpAsync(HttpMethod.Get, () => _http.GetAsync(url));
             if (!resp.IsSuccessStatusCode)
             {
                 var body = await resp.Content.ReadAsStringAsync();
@@ -803,7 +802,7 @@ namespace ETL_SQL.Connectors.Orchestrator
         {
             var path = stmt.Suggestions ? "api/lineage/history/protected-data/suggestions" : "api/lineage/history/protected-data";
             var url = $"{path}?limit={stmt.Limit ?? 100}";
-            var resp = await SendHttpAsync(() => _http.GetAsync(url));
+            var resp = await SendHttpAsync(HttpMethod.Get, () => _http.GetAsync(url));
             if (!resp.IsSuccessStatusCode)
             {
                 var body = await resp.Content.ReadAsStringAsync();
@@ -965,7 +964,7 @@ namespace ETL_SQL.Connectors.Orchestrator
 
         private async Task PublishBundleAsync(PublishBundleStatement stmt, IExecutionContext context)
         {
-            var source = (await context.EvaluateValue(stmt.SourcePath, new Row()))?.ToString()
+            var source = (await context.EvaluateOperand(stmt.SourcePath, new Row()))?.ToString()
                 ?? throw new ExecutionException("PUBLISH BUNDLE source path evaluated to null.");
             var password = stmt.PasswordMode == BundleSecretMode.Prompt
                 ? PasswordPrompt.ReadPassword($"Publish password for bundle '{stmt.BundleName}': ")
@@ -973,10 +972,11 @@ namespace ETL_SQL.Connectors.Orchestrator
 
             var preflight = await BundlePublishSupport.PreflightAsync(
                 stmt.BundleName,
-                context.ResolvePath(source),
+                source,
                 stmt.EntryPath,
                 password,
                 SecurityService.GetMachineKey(),
+                context,
                 rewriteSecrets: false);
 
             var request = new PublishBundleApiRequest(
@@ -992,7 +992,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                     stmt.Description),
                 password);
 
-            var resp = await SendHttpAsync(() => _http.PostAsJsonAsync("api/bundles", request, _json));
+            var resp = await SendHttpAsync(HttpMethod.Post, () => _http.PostAsJsonAsync("api/bundles", request, _json));
             if (!resp.IsSuccessStatusCode)
             {
                 var body = await resp.Content.ReadAsStringAsync();
@@ -1004,42 +1004,34 @@ namespace ETL_SQL.Connectors.Orchestrator
 
         private async Task ValidateBundleAsync(ValidateBundleStatement stmt, IExecutionContext context)
         {
-            var source = (await context.EvaluateValue(stmt.SourcePath, new Row()))?.ToString()
+            var source = (await context.EvaluateOperand(stmt.SourcePath, new Row()))?.ToString()
                 ?? throw new ExecutionException("VALIDATE BUNDLE source path evaluated to null.");
             var password = stmt.PasswordMode == BundleSecretMode.Prompt
                 ? PasswordPrompt.ReadPassword($"Publish password for bundle '{stmt.BundleName}': ")
                 : stmt.Password;
             var preflight = await BundlePublishSupport.PreflightAsync(
                 stmt.BundleName,
-                context.ResolvePath(source),
+                source,
                 stmt.EntryPath,
                 password,
                 SecurityService.GetMachineKey(),
+                context,
                 rewriteSecrets: false);
             _logger.WriteLine($"Bundle '{stmt.BundleName}' validated for remote publish: {preflight.Files.Count} file(s), {preflight.Dependencies.Count} dependency edge(s).", ConsoleColor.Green);
         }
 
         private async Task ExportScriptAsync(ExportScriptStatement stmt, IExecutionContext context)
         {
-            var source = (await context.EvaluateValue(stmt.SourcePath, new Row()))?.ToString()
+            var source = (await context.EvaluateOperand(stmt.SourcePath, new Row()))?.ToString()
                 ?? throw new ExecutionException("EXPORT SCRIPT source evaluated to null.");
-            var target = (await context.EvaluateValue(stmt.TargetPath, new Row()))?.ToString()
+            var target = (await context.EvaluateOperand(stmt.TargetPath, new Row()))?.ToString()
                 ?? throw new ExecutionException("EXPORT SCRIPT target evaluated to null.");
 
             if (!BundleUri.TryParse(source, out var uri) || uri == null)
                 throw new ExecutionException("EXPORT SCRIPT source must be an orch://bundle@version/path.etlsql path.");
             var version = uri.Version ?? await FetchLatestBundleVersionNumberAsync(uri.BundleName);
             var files = await GetBundleFilesAsync(uri.BundleName, version);
-            var targetDir = context.ResolvePath(target);
-            System.IO.Directory.CreateDirectory(targetDir);
-            foreach (var file in files)
-            {
-                var outPath = System.IO.Path.GetFullPath(System.IO.Path.Combine(targetDir, file.VirtualPath.Replace('/', System.IO.Path.DirectorySeparatorChar)));
-                if (!outPath.StartsWith(System.IO.Path.GetFullPath(targetDir), StringComparison.OrdinalIgnoreCase))
-                    throw new ExecutionException($"EXPORT SCRIPT refused path outside target directory: {file.VirtualPath}");
-                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(outPath)!);
-                await File.WriteAllTextAsync(outPath, file.Content);
-            }
+            var targetDir = await BundlePublishSupport.ExportFilesAsync(context, target, files);
             _logger.WriteLine($"Exported remote bundle '{uri.BundleName}' version {version} to {targetDir}. Re-enter any secrets before running recovered scripts.", ConsoleColor.Green);
         }
 
@@ -1112,7 +1104,7 @@ namespace ETL_SQL.Connectors.Orchestrator
 
         private async Task<T?> GetJsonAsync<T>(string url)
         {
-            var resp = await SendHttpAsync(() => _http.GetAsync(url));
+            var resp = await SendHttpAsync(HttpMethod.Get, () => _http.GetAsync(url));
             if (!resp.IsSuccessStatusCode)
             {
                 var body = await resp.Content.ReadAsStringAsync();
@@ -1153,7 +1145,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                 if (!context.Connections.ContainsKey(intoTable))
                     context.Connections[intoTable] = new InMemoryDataSource();
                 var destination = await context.ResolveDataSourceAsync(new TableReference(intoTable));
-                await destination.WriteBatches(new[] { table }.ToAsyncEnumerable());
+                await MutationGuard.WriteBatches(destination, new[] { table }.ToAsyncEnumerable());
             }
             else
             {
@@ -1217,7 +1209,7 @@ namespace ETL_SQL.Connectors.Orchestrator
         {
             var target = stmt.JobIdExpr is IdentifierExpression ident
                 ? ident.Name
-                : (await context.EvaluateValue(stmt.JobIdExpr, new Row()))?.ToString()?.Trim();
+                : (await context.EvaluateOperand(stmt.JobIdExpr, new Row()))?.ToString()?.Trim();
 
             if (string.IsNullOrWhiteSpace(target))
                 throw new ExecutionException("KILL JOB requires a job name or numeric HistoryId.", null, stmt.Line, stmt.Column);
@@ -1230,7 +1222,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                     return;
                 }
 
-                var runResp = await SendHttpAsync(() => _http.PostAsync($"api/job-runs/{historyId}/cancel", null));
+                var runResp = await SendHttpAsync(HttpMethod.Post, () => _http.PostAsync($"api/job-runs/{historyId}/cancel", null));
                 if (runResp.StatusCode == HttpStatusCode.NotFound)
                     throw new ExecutionException($"KILL JOB failed: run '{historyId}' not found.", null, stmt.Line, stmt.Column);
                 await EnsureSuccessAsync(runResp);
@@ -1244,7 +1236,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                 return;
             }
 
-            var jobResp = await SendHttpAsync(() => _http.PostAsync($"api/scheduled-jobs/{Uri.EscapeDataString(target)}/kill", null));
+            var jobResp = await SendHttpAsync(HttpMethod.Post, () => _http.PostAsync($"api/scheduled-jobs/{Uri.EscapeDataString(target)}/kill", null));
             if (jobResp.StatusCode == HttpStatusCode.NotFound)
                 throw new ExecutionException($"KILL JOB failed: no running instance of job '{target}' was found.", null, stmt.Line, stmt.Column);
             await EnsureSuccessAsync(jobResp);
@@ -1290,7 +1282,7 @@ namespace ETL_SQL.Connectors.Orchestrator
         private async Task TriggerJobAsync(string jobName, IExecutionContext context)
         {
             var encoded = Uri.EscapeDataString(jobName);
-            var resp = await SendHttpAsync(() => _http.PostAsync($"api/scheduled-jobs/{encoded}/trigger", null));
+            var resp = await SendHttpAsync(HttpMethod.Post, () => _http.PostAsync($"api/scheduled-jobs/{encoded}/trigger", null));
             if (resp.StatusCode == HttpStatusCode.NotFound)
                 throw new ExecutionException($"TRIGGER JOB failed: job '{jobName}' not found.");
             await EnsureSuccessAsync(resp);
@@ -1303,7 +1295,7 @@ namespace ETL_SQL.Connectors.Orchestrator
             if (!string.IsNullOrWhiteSpace(stmt.JobName))
             {
                 var encoded = Uri.EscapeDataString(stmt.JobName);
-                var resp = await SendHttpAsync(() => _http.GetAsync($"api/scheduled-jobs/{encoded}/state"));
+                var resp = await SendHttpAsync(HttpMethod.Get, () => _http.GetAsync($"api/scheduled-jobs/{encoded}/state"));
                 if (resp.StatusCode == HttpStatusCode.NotFound)
                     throw new ExecutionException($"Job '{stmt.JobName}' does not exist.", null, stmt.Line, stmt.Column);
                 await EnsureSuccessAsync(resp);
@@ -1314,7 +1306,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                 var jobs = await FetchAllScheduledJobsAsync();
                 foreach (var job in jobs)
                 {
-                    var resp = await SendHttpAsync(() => _http.GetAsync($"api/scheduled-jobs/{Uri.EscapeDataString(job.Name)}/state"));
+                    var resp = await SendHttpAsync(HttpMethod.Get, () => _http.GetAsync($"api/scheduled-jobs/{Uri.EscapeDataString(job.Name)}/state"));
                     if (resp.StatusCode == HttpStatusCode.NotFound || resp.StatusCode == HttpStatusCode.Forbidden)
                         continue;
                     await EnsureSuccessAsync(resp);
@@ -1369,7 +1361,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                     RowsProcessed = (long)message.RowsValidated
                 };
                 var encoded = Uri.EscapeDataString(message.NotificationName);
-                var resp = await SendHttpAsync(() => _http.PostAsync($"api/notifications/{encoded}/dispatch", JsonContent(req)));
+                var resp = await SendHttpAsync(HttpMethod.Post, () => _http.PostAsync($"api/notifications/{encoded}/dispatch", JsonContent(req)));
                 if (!resp.IsSuccessStatusCode)
                 {
                     var body = await resp.Content.ReadAsStringAsync();
@@ -1417,7 +1409,7 @@ namespace ETL_SQL.Connectors.Orchestrator
         }
 
         private async Task<HttpResponseMessage> SendPutWithVersionAsync<T>(string url, T body, long version) =>
-            await SendHttpAsync(() =>
+            await SendHttpAsync(HttpMethod.Put, () =>
             {
                 var request = new HttpRequestMessage(HttpMethod.Put, url)
                 {
@@ -1428,7 +1420,7 @@ namespace ETL_SQL.Connectors.Orchestrator
             });
 
         private async Task<HttpResponseMessage> SendDeleteWithVersionAsync(string url, long version) =>
-            await SendHttpAsync(() =>
+            await SendHttpAsync(HttpMethod.Delete, () =>
             {
                 var request = new HttpRequestMessage(HttpMethod.Delete, url);
                 request.Headers.TryAddWithoutValidation("If-Match", $"\"{version}\"");
@@ -1454,7 +1446,7 @@ namespace ETL_SQL.Connectors.Orchestrator
             {
                 var take = Math.Clamp(limit * 4, limit, 1000);
                 var encoded = Uri.EscapeDataString(jobName);
-                var resp = await owner.SendHttpAsync(() =>
+                var resp = await owner.SendHttpAsync(HttpMethod.Get, () =>
                     owner._http.GetAsync($"api/scheduled-jobs/{encoded}/history?limit={take}", cancellationToken));
                 if (resp.StatusCode == HttpStatusCode.NotFound)
                     return Array.Empty<JobRunMetrics>();
@@ -1467,7 +1459,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                         || h.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase)))
                     .OrderByDescending(h => h.EndTime ?? h.StartTime)
                     .Take(limit)
-                    .Select(h => new JobRunMetrics(h.RowsProcessed, h.RowsQuarantined, h.RowsWarned))
+                    .Select(h => new JobRunMetrics(h.RowsProcessed, h.RowsQuarantined, h.RowsWarned, h.RowsValidated))
                     .ToList();
             }
 
@@ -1482,6 +1474,16 @@ namespace ETL_SQL.Connectors.Orchestrator
                     $"ASSERT JOB {jobName}: historical NULL_PERCENT({columnName}) requires column run history, " +
                     "which is not exposed over an ORCHESTRATOR HTTP connection.");
 
+            public Task<IReadOnlyList<ETL_SQL.Core.Execution.Effects.TargetWriteRunMetric>> GetRecentTargetWriteMetricsAsync(
+                string? tenantId,
+                string jobName,
+                string targetKey,
+                int limit,
+                CancellationToken cancellationToken = default) =>
+                throw new ExecutionException(
+                    $"ASSERT JOB {jobName}: historical ROWS_WRITTEN/ROWS_QUARANTINED requires target write history, " +
+                    "which is not exposed over an ORCHESTRATOR HTTP connection.");
+
             public async Task<AssertJobAlertState?> GetAssertJobAlertStateAsync(
                 string? tenantId,
                 string jobName,
@@ -1489,7 +1491,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                 CancellationToken cancellationToken = default)
             {
                 var encoded = Uri.EscapeDataString(jobName);
-                var resp = await owner.SendHttpAsync(() =>
+                var resp = await owner.SendHttpAsync(HttpMethod.Get, () =>
                     owner._http.GetAsync($"api/scheduled-jobs/{encoded}/state", cancellationToken));
                 if (resp.StatusCode == HttpStatusCode.NotFound)
                     return null;
@@ -1521,7 +1523,7 @@ namespace ETL_SQL.Connectors.Orchestrator
                 var encodedJob = Uri.EscapeDataString(jobName);
                 var encodedKey = Uri.EscapeDataString(AlertStatePrefix + assertionKey);
                 var payload = JsonContent(new { Value = JsonSerializer.Serialize(state) });
-                var resp = await owner.SendHttpAsync(() =>
+                var resp = await owner.SendHttpAsync(HttpMethod.Put, () =>
                     owner._http.PutAsync($"api/scheduled-jobs/{encodedJob}/state/{encodedKey}", payload, cancellationToken));
                 if (resp.StatusCode == HttpStatusCode.NotFound)
                     return;
@@ -1530,10 +1532,19 @@ namespace ETL_SQL.Connectors.Orchestrator
             }
         }
 
-        private async Task<HttpResponseMessage> SendHttpAsync(Func<Task<HttpResponseMessage>> send)
+        /// <summary>
+        /// Every request of this class. A request with an effect-capable method is one HTTP entry
+        /// (route HTTP-ORCHESTRATOR): 408, 429 and 5xx leave it uncertain. The API takes no
+        /// idempotency key, so these entries keep DD retry unsupported for the route.
+        /// </summary>
+        private async Task<HttpResponseMessage> SendHttpAsync(HttpMethod method, Func<Task<HttpResponseMessage>> send)
         {
             await EnsureIdentityAsync();
-            try { return await send(); }
+            try
+            {
+                return await MutationGuard.SendAsync(MutationGuard.IsEffectMethod(method) ? EffectKind.Http : null, this,
+                    send, MutationGuard.HttpConclusion);
+            }
             catch (HttpRequestException ex)
             { throw new ExecutionException($"Orchestrator connection error: {SanitizeBody(ex.Message)}"); }
         }
@@ -1635,6 +1646,7 @@ namespace ETL_SQL.Connectors.Orchestrator
         private readonly string _tableName = tableName.Trim();
         public string Path => _tableName;
         public string ConnectorType => "ORCHESTRATOR";
+        public WriteContract Writes => WriteContract.ReadOnly;
         public Dictionary<string, string>? Options => null;
         public IAsyncEnumerable<DataTable> ReadBatches(int batchSize = 10000) => ReadBatches(batchSize, CancellationToken.None);
 

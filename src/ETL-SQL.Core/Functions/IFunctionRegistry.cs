@@ -11,6 +11,9 @@ public interface IFunctionRegistry
     Task<object?> ExecuteAsync(string name, List<object?> args, IExecutionContext context);
     void RegisterHelp(string name, string helpText);
     string? GetHelp(string name);
+
+    /// <summary>How many arguments the function takes, or null when that is not known.</summary>
+    FunctionSignature? GetSignature(string name) => GetHelp(name) is { } help ? FunctionSignature.Parse(name, help) : null;
     IEnumerable<string> GetRegisteredNames();
     bool IsRegistered(string name);
 }

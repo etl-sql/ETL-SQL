@@ -40,6 +40,7 @@ public static class SecretResolvableFields
         "PRIVATE_KEY_PWD",
         "PRIVATE_KEY",
         "SASL_PASSWORD",
+        "SIGNING_PASSWORD",
         "SASL_JAAS_CONFIG"
     };
 

@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 
@@ -19,11 +20,12 @@ public class SplitFileStatementHandler : IStatementHandler
     {
         var stmt = (SplitFileStatement)statement;
 
-        string srcVal = (await context.EvaluateValue(stmt.Source, new Row()))?.ToString() ?? "";
-        string destDirVal = (await context.EvaluateValue(stmt.DestinationDir, new Row()))?.ToString() ?? "";
-        string limitType = (await context.EvaluateValue(stmt.LimitType, new Row()))?.ToString() ?? "";
-        string limitValStr = (await context.EvaluateValue(stmt.LimitValue, new Row()))?.ToString() ?? "";
-        string prefix = stmt.Prefix != null ? (await context.EvaluateValue(stmt.Prefix, new Row()))?.ToString() ?? "" : "part_";
+        string srcVal = (await context.EvaluateOperand(stmt.Source, new Row()))?.ToString() ?? "";
+        string destDirVal = (await context.EvaluateOperand(stmt.DestinationDir, new Row()))?.ToString() ?? "";
+        string limitType = (await context.EvaluateOperand(stmt.LimitType, new Row()))?.ToString() ?? "";
+        var limitOperand = await context.EvaluateOperand(stmt.LimitValue, new Row());
+        string limitValStr = limitOperand?.ToString() ?? "";
+        string prefix = stmt.Prefix != null ? (await context.EvaluateOperand(stmt.Prefix, new Row()))?.ToString() ?? "" : "part_";
 
         string source = context.ResolvePath(srcVal);
         string destDir = context.ResolvePath(destDirVal);
@@ -48,7 +50,7 @@ public class SplitFileStatementHandler : IStatementHandler
         bool overwrite = true;
         if (stmt.Overwrite != null)
         {
-            var ovr = await context.EvaluateValue(stmt.Overwrite, new Row());
+            var ovr = await context.EvaluateOperand(stmt.Overwrite, new Row());
             if (ovr != null)
             {
                 if (ovr is bool b) overwrite = b;
@@ -74,7 +76,7 @@ public class SplitFileStatementHandler : IStatementHandler
         }
         else
         {
-            if (!long.TryParse(limitValStr, out limitValue) || limitValue <= 0)
+            if (!NumberText.TryToWhole(limitOperand, out limitValue) || limitValue <= 0)
                 throw new ExecutionException($"Invalid split LIMIT_VALUE for ROWS: '{limitValStr}'. Must be a positive integer.", null, stmt.Line, stmt.Column);
         }
 

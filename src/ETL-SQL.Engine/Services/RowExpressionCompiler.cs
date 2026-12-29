@@ -88,7 +88,7 @@ internal static class RowExpressionCompiler
                             {
                                 var l = eqLeft(row);
                                 var r = eqRight(row);
-                                return !IsNull(l) && !IsNull(r) && context.IsSoftEqual(l, r);
+                                return !IsNull(l) && !IsNull(r) && AreEqual(context, l, r) == true;
                             };
                             return true;
                         }
@@ -101,7 +101,7 @@ internal static class RowExpressionCompiler
                             {
                                 var l = neqLeft(row);
                                 var r = neqRight(row);
-                                return !IsNull(l) && !IsNull(r) && !context.IsSoftEqual(l, r);
+                                return !IsNull(l) && !IsNull(r) && AreEqual(context, l, r) == false;
                             };
                             return true;
                         }
@@ -176,6 +176,10 @@ internal static class RowExpressionCompiler
             => IsNull(l) || IsNull(r) ? 0 : ctx.CompareConstants(l, r);
     }
 
+    // A NULL item in a list can leave the answer unknown.
+    private static bool? AreEqual(IExecutionContext context, object? left, object? right) =>
+        ListValue.Of(left) is { } a && ListValue.Of(right) is { } b ? ListValue.AreEqual(a, b, context.IsSoftEqual) : context.IsSoftEqual(left, right);
+
     private static bool TryCompile(IExecutionContext context, Expression expression, out RowValue compiled)
     {
         switch (expression)
@@ -206,8 +210,7 @@ internal static class RowExpressionCompiler
                     return false;
                 }
 
-                var name = id.Name;
-                compiled = row => ResolveIdentifier(name, row);
+                compiled = row => ResolveIdentifier(id, row);
                 return true;
 
             case UnaryExpression unary:
@@ -223,9 +226,8 @@ internal static class RowExpressionCompiler
                     return false;
                 }
 
-                compiled = row =>
+                Func<object?, object?> test = value =>
                 {
-                    var value = inner(row);
                     var result = value == null
                         || value == DBNull.Value
                         || (value is string s
@@ -233,6 +235,7 @@ internal static class RowExpressionCompiler
                             && context.VarContext.GetVariable("NULL_AS_EMPTY")?.ToString() == "TRUE");
                     return isNull.Not ? !result : result;
                 };
+                compiled = row => ProtectedValue.Lift(inner(row), test);
                 return true;
 
             default:
@@ -243,37 +246,37 @@ internal static class RowExpressionCompiler
 
     private static bool TryCompileUnary(IExecutionContext context, UnaryExpression unary, out RowValue compiled)
     {
-        if (!TryCompile(context, unary.Expression, out var inner))
+        if (!TryCompile(context, unary.Expression, out var operand))
         {
             compiled = static _ => null;
             return false;
         }
 
-        compiled = unary.Operator switch
+        Func<object?, object?> compute = unary.Operator switch
         {
-            TokenType.NOT => row =>
+            TokenType.NOT => value =>
             {
-                var value = inner(row);
                 if (value == null || value == DBNull.Value) return null;
                 try { return !Convert.ToBoolean(value); } catch { return null; }
             }
             ,
-            TokenType.MINUS => row =>
+            TokenType.MINUS => value =>
             {
-                var value = inner(row);
                 if (value == null || value == DBNull.Value) return null;
-                try { return -Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture); } catch { return null; }
+                if (ValueComparison.IsBeyondDecimal(value)) return -NumberText.ToDouble(value);
+                try { return -NumberText.ToDecimal(value); } catch { return null; }
             }
             ,
-            TokenType.PLUS => row =>
+            TokenType.PLUS => value =>
             {
-                var value = inner(row);
                 if (value == null || value == DBNull.Value) return null;
-                try { return Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture); } catch { return value; }
+                if (ValueComparison.IsBeyondDecimal(value)) return value;
+                try { return NumberText.ToDecimal(value); } catch { return value; }
             }
             ,
             _ => static _ => null
         };
+        compiled = row => ProtectedValue.Lift(operand(row), compute);
 
         return unary.Operator is TokenType.NOT or TokenType.MINUS or TokenType.PLUS;
     }
@@ -286,50 +289,43 @@ internal static class RowExpressionCompiler
             return false;
         }
 
+        // One delegate per expression, not one per row.
+        Func<object?, object?, object?> arithmetic = (l, r) => BinaryOperatorFactory.Execute(binary.Operator, l, r);
+        Func<object?, object?, object?> equal = (l, r) => IsNull(l) || IsNull(r) ? null : AreEqual(context, l, r);
+        Func<object?, object?, object?> notEqual = (l, r) => IsNull(l) || IsNull(r) ? null : !AreEqual(context, l, r);
+
         compiled = binary.Operator switch
         {
             TokenType.AND => row =>
             {
-                var leftValue = left(row);
-                if (!IsNull(leftValue) && !Convert.ToBoolean(leftValue)) return false;
+                var isProtected = false;
+                var leftValue = Open(left(row), ref isProtected);
+                if (!IsNull(leftValue) && !Convert.ToBoolean(leftValue)) return Close(false, isProtected);
 
-                var rightValue = right(row);
-                if (!IsNull(rightValue) && !Convert.ToBoolean(rightValue)) return false;
-                if (IsNull(leftValue) || IsNull(rightValue)) return null;
-                return true;
+                var rightValue = Open(right(row), ref isProtected);
+                if (!IsNull(rightValue) && !Convert.ToBoolean(rightValue)) return Close(false, isProtected);
+                if (IsNull(leftValue) || IsNull(rightValue)) return Close(null, isProtected);
+                return Close(true, isProtected);
             }
             ,
             TokenType.OR => row =>
             {
-                var leftValue = left(row);
-                if (!IsNull(leftValue) && Convert.ToBoolean(leftValue)) return true;
+                var isProtected = false;
+                var leftValue = Open(left(row), ref isProtected);
+                if (!IsNull(leftValue) && Convert.ToBoolean(leftValue)) return Close(true, isProtected);
 
-                var rightValue = right(row);
-                if (!IsNull(rightValue) && Convert.ToBoolean(rightValue)) return true;
-                if (IsNull(leftValue) || IsNull(rightValue)) return null;
-                return false;
+                var rightValue = Open(right(row), ref isProtected);
+                if (!IsNull(rightValue) && Convert.ToBoolean(rightValue)) return Close(true, isProtected);
+                if (IsNull(leftValue) || IsNull(rightValue)) return Close(null, isProtected);
+                return Close(false, isProtected);
             }
             ,
             TokenType.PLUS or TokenType.MINUS or TokenType.STAR or TokenType.SLASH
-                or TokenType.MODULO or TokenType.LSHIFT or TokenType.RSHIFT => row =>
-            {
-                var result = BinaryOperatorFactory.Execute(binary.Operator, left(row), right(row));
-                return result;
-            }
+                or TokenType.MODULO or TokenType.LSHIFT or TokenType.RSHIFT => row => ProtectedValue.Lift(left(row), right(row), arithmetic)
             ,
-            TokenType.EQUALS => row =>
-            {
-                var leftValue = left(row);
-                var rightValue = right(row);
-                return IsNull(leftValue) || IsNull(rightValue) ? null : context.IsSoftEqual(leftValue, rightValue);
-            }
+            TokenType.EQUALS => row => ProtectedValue.Lift(left(row), right(row), equal)
             ,
-            TokenType.NOT_EQUALS => row =>
-            {
-                var leftValue = left(row);
-                var rightValue = right(row);
-                return IsNull(leftValue) || IsNull(rightValue) ? null : !context.IsSoftEqual(leftValue, rightValue);
-            }
+            TokenType.NOT_EQUALS => row => ProtectedValue.Lift(left(row), right(row), notEqual)
             ,
             TokenType.GREATER_THAN => row => Compare(context, left(row), right(row), static c => c > 0),
             TokenType.LESS_THAN => row => Compare(context, left(row), right(row), static c => c < 0),
@@ -344,10 +340,24 @@ internal static class RowExpressionCompiler
     }
 
     private static object? Compare(IExecutionContext context, object? left, object? right, Func<int, bool> predicate)
-        => IsNull(left) || IsNull(right) ? null : predicate(context.CompareConstants(left, right));
+    {
+        // CompareConstants reads the real values; only the answer needs protecting.
+        object? result = IsNull(left) || IsNull(right) ? null : predicate(context.CompareConstants(left, right));
+        return Close(result, left is ProtectedValue || right is ProtectedValue);
+    }
+
+    private static object? Open(object? value, ref bool isProtected)
+    {
+        if (value is not ProtectedValue) return value;
+        isProtected = true;
+        return ProtectedValue.Reveal(value, RevealCapability.Computation);
+    }
+
+    private static object? Close(object? result, bool isProtected) => isProtected ? ProtectedValue.Protect(result) : result;
 
     private static bool ToPredicate(object? value)
     {
+        value = ProtectedValue.Reveal(value, RevealCapability.Computation);
         if (value == null || value == DBNull.Value) return false;
         if (value is bool b) return b;
         try { return Convert.ToBoolean(value); } catch { return false; }
@@ -355,8 +365,9 @@ internal static class RowExpressionCompiler
 
     private static bool IsNull(object? value) => value == null || value == DBNull.Value;
 
-    private static object? ResolveIdentifier(string name, Row row)
+    private static object? ResolveIdentifier(IdentifierExpression id, Row row)
     {
+        var name = id.Name;
         if (row.TryGetValue(name, out var value)) return value;
 
         var schema = row.Schema;
@@ -380,7 +391,7 @@ internal static class RowExpressionCompiler
         // Same rule as ExpressionEvaluator.EvaluateIdentifier: a row that may lack columns (an
         // outer-join row with no match, a spilled row) reads NULL, any other row fails.
         if (row.MayLackColumns) return null;
-        throw EvaluationUtils.UnknownName(name, row);
+        throw EvaluationUtils.UnknownName(name, row, id.Line, id.Column);
     }
 
     internal readonly struct MatchResult

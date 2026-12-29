@@ -741,5 +741,5 @@ export function createStudioAuthoringData(hostContext: StudioAuthoringDataContex
         });
     }
 
-    return { hasDataSample, visualSourceBinding, guidedColumnNames, guidedNumericColumns, datasetBaseName, openDataWizard, runChooseDataStep, requireDataSample };
+    return { hasDataSample, visualSourceBinding, visualSourceClause, guidedColumnNames, guidedNumericColumns, datasetBaseName, openDataWizard, runChooseDataStep, requireDataSample };
 }

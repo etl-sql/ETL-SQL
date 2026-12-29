@@ -15,7 +15,7 @@ AVG(expression) OVER (...)
 
 ## Returns
 
-Returns the mean value as a decimal or floating-point result.
+Returns the mean value: a `FLOAT` for `FLOAT` input, and otherwise a `DECIMAL`, such as `3.0`.
 
 ## Null Behavior
 

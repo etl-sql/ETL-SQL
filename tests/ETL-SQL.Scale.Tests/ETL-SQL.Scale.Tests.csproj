@@ -5,8 +5,7 @@
     <IsTestProject>true</IsTestProject>
     <IsPackable>false</IsPackable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <Nullable>disable</Nullable>
-    <NoWarn>CS8632</NoWarn>
+    <Nullable>enable</Nullable>
     <CertificationRepositoryRoot Condition="'$(CertificationRepositoryRoot)' == ''">$(MSBuildThisFileDirectory)../..</CertificationRepositoryRoot>
     <CertificationSupportRoot Condition="'$(CertificationSupportRoot)' == ''">$(MSBuildThisFileDirectory)../ETL-SQL.Tests/Scale</CertificationSupportRoot>
   </PropertyGroup>
@@ -18,6 +17,7 @@
     <ProjectReference Include="$(CertificationRepositoryRoot)/src/ETL-SQL.App/ETL-SQL.App.csproj" />
     <Compile Include="ScaleCertificationTests.cs" />
     <Compile Include="ScaleTestHelpers.cs" />
+    <Compile Include="$(CertificationSupportRoot)/SpillValueCheck.cs" Link="SpillValueCheck.cs" />
     <Compile Include="$(CertificationSupportRoot)/ScenarioResourceSampler.cs" Link="ScenarioResourceSampler.cs" />
     <Compile Include="$(CertificationSupportRoot)/StreamingRowSource.cs" Link="StreamingRowSource.cs" />
   </ItemGroup>

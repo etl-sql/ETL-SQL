@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using ETL_SQL.Analysis.Lineage;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Core.Storage;
 using ETL_SQL.Portal.Data;
@@ -199,12 +200,12 @@ public class ReportScriptInspectionService(
                     e.Operation,
                     e.SourceTables.ToList(),
                     e.SourceColumns.ToList(),
-                    e.Metadata,
+                    SecretRedactor.RedactValues(e.Metadata),
                     e.Line,
                     e.TransformationKind == TransformationKind.Unknown ? null : e.TransformationKind.ToString(),
-                    e.TransformationExpression,
+                    SecretRedactor.Redact(e.TransformationExpression),
                     e.FunctionsApplied,
-                    e.DerivedFromDescriptions))
+                    SecretRedactor.Redact(e.DerivedFromDescriptions)))
                 .ToList();
         }
         catch (Exception ex)

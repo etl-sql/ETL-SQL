@@ -137,7 +137,7 @@ public sealed class StudioPipelineRunTests(StudioPipelineRunFixture fixture) : I
         Assert.Equal(version, accepted["version"]!.GetValue<long>());
 
         var run = await FollowAsync(id, runId, fixture.AdminToken);
-        Assert.Equal("SUCCESS", run["status"]!.GetValue<string>());
+        AssertSucceeded(run);
         // What ran is the saved revision: the Orchestrator hashed the text it executed.
         Assert.Equal(Sha(Script), run["scriptHash"]!.GetValue<string>());
 
@@ -191,7 +191,7 @@ public sealed class StudioPipelineRunTests(StudioPipelineRunFixture fixture) : I
         // Each run carries its own statements: the failing run's log is not the passing run's.
         var passedLog = Statements(passed);
         var failedLog = Statements(failed);
-        Assert.NotEmpty(passedLog);
+        Assert.True(passedLog.Count > 0, passed.ToJsonString());
         Assert.NotEmpty(failedLog);
         // Statement text is normalized by the Orchestrator: literals are replaced before it is kept.
         Assert.Contains(passedLog, statement => statement.Contains("> ?", StringComparison.Ordinal));
@@ -258,7 +258,7 @@ public sealed class StudioPipelineRunTests(StudioPipelineRunFixture fixture) : I
         var granted = await SubmitWhenIdle(id, version, fixture.AuthorToken);
         Assert.Equal(HttpStatusCode.Accepted, granted.StatusCode);
         var run = await FollowAsync(id, (await Body(granted))["runId"]!.GetValue<long>(), fixture.AuthorToken);
-        Assert.Equal("SUCCESS", run["status"]!.GetValue<string>());
+        AssertSucceeded(run);
     }
 
     [Fact]
@@ -422,6 +422,10 @@ public sealed class StudioPipelineRunTests(StudioPipelineRunFixture fixture) : I
             await Task.Delay(25);
         }
     }
+
+    /// <summary>A run that fails under load must say why; the status alone does not.</summary>
+    private static void AssertSucceeded(JsonObject run)
+        => Assert.True(run["status"]!.GetValue<string>() == "SUCCESS", run.ToJsonString());
 
     private async Task<JsonObject> FollowAsync(int id, long runId, string token)
     {

@@ -53,6 +53,14 @@ The portal rejects script, snapshot, map, and dataset paths that resolve outside
 > default path is classified as HA, `/healthz` returns 503 with `ha-requires-portal-postgres`, and
 > the load balancer stops routing to a node that is otherwise working.
 
+### When the Portal database can't be read at startup
+
+With SQLite, another process can hold the files of the Portal database, for example a Portal that was just killed, a backup or a virus scanner. The Portal then waits up to 30 seconds. If the database still can't be read, the Portal stops with `The Portal database could not be read`. Nothing was changed.
+
+1. Stop the process that uses `portal.db`, `portal.db-wal` or `portal.db-shm`. Do not delete these files: `portal.db-wal` can hold saved data.
+2. Check the disk.
+3. Start the Portal again. Restore a backup only if the error stays.
+
 ### Practical High Availability Configuration
 
 For a load-balanced HA deployment, every Portal and Orchestrator node must point at the same

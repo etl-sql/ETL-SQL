@@ -94,7 +94,7 @@ machine class, artifact, and non-goal list rather than making a broad billion-ro
 - Use batched loops for large-scale mutations.
 - Treat these as uncapped operations until they have a spill-backed implementation.
 
-The linter emits `FullyMaterializingDml` warnings for these statements so scripts do not accidentally rely on large-data boundedness that is not certified.
+The linter emits `WriteBehavior` warnings with the code `FULL_REWRITE` for these statements, unless the database runs the statement itself, so scripts do not accidentally rely on large-data boundedness that is not certified.
 
 ---
 

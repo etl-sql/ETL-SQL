@@ -3,6 +3,7 @@ using System.Text;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Handlers;
@@ -135,6 +136,74 @@ public class ToolLifecycleTests
         var handler = new ExecuteToolStatementHandler(new Mock<ILogger>().Object, catalog.Object, processFactory: factory);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => handler.Execute(new ExecuteToolStatement("test"), Context(cancellation.Token).Object));
         Assert.Empty(factory.Commands);
+    }
+
+    // route TOOL-PROCESS: one LocalProcess entry per launch, completed only on a zero exit.
+    [Theory]
+    [InlineData(0, EffectOutcome.Completed)]
+    [InlineData(3, EffectOutcome.Uncertain)]
+    public async Task EachToolLaunchIsOneLocalProcessEntry(int exitCode, EffectOutcome expected)
+    {
+        var register = new EffectRegister();
+        var run = Handler(new FakeFactory(new FakeProcess { Code = exitCode }));
+        using (MutationGuard.Attach(register))
+        {
+            var execution = run.Execute(new ExecuteToolStatement("test"), Context().Object);
+            if (exitCode == 0) await execution;
+            else await Assert.ThrowsAsync<ExecutionException>(() => execution);
+        }
+
+        var entry = Assert.Single(register.Entries());
+        Assert.Equal(EffectKind.LocalProcess, entry.Kind);
+        Assert.Equal("EXECUTE TOOL", entry.Target);
+        Assert.Equal(expected, entry.Outcome);
+        // COND-X5-01 / NC-X5-01: what the tool started may outlive it, completed or not.
+        Assert.Equal(RemoteContinuation.Unknown, entry.RemoteContinuation);
+    }
+
+    // NC-X5-03: a completed tool keeps remote continuation unknown in the sealed summary, also when a
+    // later send of the same attempt fails.
+    [Fact]
+    public async Task ACompletedToolKeepsRemoteContinuationUnknownAfterALaterFailure()
+    {
+        var register = new EffectRegister();
+        using (MutationGuard.Attach(register))
+        {
+            await Handler(new FakeFactory(new FakeProcess { Code = 0 })).Execute(new ExecuteToolStatement("test"), Context().Object);
+            using (MutationGuard.Begin(EffectKind.DatabaseStatement, "later")) { }
+        }
+
+        var summary = register.Seal();
+        var tool = register.Entries()[0];
+        Assert.Equal(EffectOutcome.Completed, tool.Outcome);
+        Assert.Equal(RemoteContinuation.Unknown, tool.RemoteContinuation);
+        Assert.Equal(EffectOutcome.Uncertain, register.Entries()[1].Outcome);
+        Assert.Equal(2, summary.RemoteContinuationOpen);
+    }
+
+    // NC-X5-02: without a register the tool runs as in standalone and nothing is recorded anywhere.
+    [Fact]
+    public async Task WithoutARegisterAToolRecordsNothing()
+    {
+        var bystander = new EffectRegister();
+        Assert.Null(MutationGuard.Current);
+        await Handler(new FakeFactory(new FakeProcess { Code = 0 })).Execute(new ExecuteToolStatement("test"), Context().Object);
+        Assert.Empty(bystander.Entries());
+        Assert.Null(MutationGuard.Current);
+    }
+
+    [Fact]
+    public async Task ATimedOutToolLaunchIsUncertain()
+    {
+        var register = new EffectRegister();
+        var process = new FakeProcess { BlockWait = true, Entered = new TaskCompletionSource() };
+        using (MutationGuard.Attach(register))
+            await Assert.ThrowsAsync<ExecutionException>(() => Handler(new FakeFactory(process), timeout: "1")
+                .Execute(new ExecuteToolStatement("test"), Context().Object).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        var entry = Assert.Single(register.Entries());
+        Assert.Equal(EffectOutcome.Uncertain, entry.Outcome);
+        Assert.Equal(RemoteContinuation.Unknown, entry.RemoteContinuation);
     }
 
     private static ExecuteToolStatementHandler Handler(FakeFactory factory, Dictionary<string, string?>? settings = null, ILogger? logger = null, string timeout = "60")

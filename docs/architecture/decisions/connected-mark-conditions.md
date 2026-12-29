@@ -198,6 +198,41 @@ retain their raw bound table. All descriptions name interpolation and source own
 series/facets, reversal, mixed layers, raw values, empty/two-row inputs, authoring/designer/contracts,
 lineage, PDF/Markdown, conformance and deterministic plan/SVG/terminal fixtures. LSP and Chromium
 cover the same vocabulary; the decorated 600-row/12-panel allocation, time and byte budgets pass.
+
+## Connected LINE EM nudge
+
+Single-layer unstacked Cartesian conditioned LINE with `POSITION = NUDGE (X = ..., Y = ..., UNIT = EM)`,
+linear quantitative primary X/Y scales, `NULL_HANDLING = GAP` and `INTERPOLATION = 'LINEAR'` uses
+guarded ChartSpec v14 and PlotPlan v17. Display offsets (`X * 12px`, `-Y * 12px`) translate the
+connected path segments, row symbols and captions together across resize and axis reversal without
+changing raw values, scale domains, ticks or source-owned connection presentation. Missing-coordinate
+rows remain gaps with no symbol or invented connection.
+
+AREA, BAND/DATA/JITTER placement, transposition, CONNECT/ZERO, non-linear interpolation, categorical
+COLOR series, facets and multi-layer compositions remain rejected for connected EM nudge. Validation
+verifies the exact 12px/em offsets on every row and rejects downgraded envelopes; conformance compares
+`ConnectedPosition` and `ConnectedDisplayOffsets`. `ConnectedDecorationTests` and Chromium
+`ConnectedMarkSvgTests` cover geometry, resize, axis reversal, missing coordinates, authoring,
+designer patching, lineage, PDF/Markdown, terminal output and rejected targets.
+
+## Connected LINE BAND nudge
+
+The same single-layer conditioned LINE also accepts `POSITION = NUDGE (X = ..., Y = ..., UNIT = BAND)`
+under guarded ChartSpec v17 and PlotPlan v20. X and Y are fractions of the fitted Cartesian plot
+(`X * width`, `-Y * height`), the area the resolver already sizes ordinary BAND placement from.
+Relayout recomputes the offset from the new fitted dimensions, so path segments, row symbols and
+captions move together after a resize. Axis reversal does not flip the offset, and raw values,
+domains, ticks, gaps and source-owned connection presentation are unchanged.
+
+Validation requires one translation shared by every row whose implied width and height are positive
+and fit inside the plan bounds, and rejects downgraded envelopes. The conformance projection carries
+the BAND position and offsets as it does for EM. The SVG group description names the fractions; the
+terminal path applies them to its canvas and marks the retained display placement. AREA and ribbon
+BAND nudges, DATA and JITTER placement, transposition, CONNECT/ZERO, non-linear interpolation,
+categorical COLOR series, facets and multi-layer compositions remain rejected. `ConnectedDecorationTests`
+and Chromium `ConnectedMarkSvgTests` cover geometry, resize, reversal, gaps, authoring, designer
+patching, lineage, PDF/Markdown, terminal output, tampered offsets and rejected targets.
+
 Ordinary transposed aspect LINE interpolation uses separate display-space intent in ChartSpec v11
 and PlotPlan v14; mixed conditioned/ordinary charts select that newer envelope. Ordinary transposed
 aspect AREA interpolation uses separately interpolated display-space boundaries in ChartSpec v12 and PlotPlan v15.

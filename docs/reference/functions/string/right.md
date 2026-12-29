@@ -21,6 +21,10 @@ Returns the last `count` characters. If `count` exceeds the string length, retur
 
 Returns `NULL` when `string` or `count` is `NULL`.
 
+## Remarks
+
+- An emoji such as 😀 counts as one character. Some emoji, such as flags and families, are made of several characters.
+
 ## Examples
 
 ```sql

@@ -10,14 +10,17 @@ using Amazon.S3.Model;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using IExecutionContext = ETL_SQL.Core.IExecutionContext;
 
 namespace ETL_SQL.Connectors.S3
 {
-    public class S3Connector : IRemoteFileSystem, IDataSource, IConnector, IAsyncDisposable
+    public class S3Connector : IRemoteFileSystem, IDataSource, IConnector, IAsyncDisposable, IEffectKindDeclaring
     {
-        private readonly ILogger _logger;
+        /// <summary>Its writes and remote file changes are recorded at the mutation interfaces as this kind (route S3).</summary>
+        public EffectKind WriteEffectKind => EffectKind.CloudWrite;
+
         private readonly IExecutionContext? _context;
         private IAmazonS3? _client;
 
@@ -34,16 +37,16 @@ namespace ETL_SQL.Connectors.S3
         public string Path => _bucketName;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "S3";
+        public WriteContract Writes => WriteContract.ReadOnly;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.ReadOnly;
 
         public S3Connector()
         {
-            _logger = NullLogger.Instance;
         }
 
         public S3Connector(IExecutionContext context, string connectionString, Dictionary<string, string>? options = null, IAmazonS3? client = null)
         {
             _context = context;
-            _logger = context.Logger;
             _bucketName = connectionString;
 
             if (options != null)
@@ -308,7 +311,10 @@ namespace ETL_SQL.Connectors.S3
             }
         }
 
-        public async Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true)
+        public Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true) =>
+            DownloadFileAsync(remotePath, localPath, overwrite, _context?.CancellationToken ?? default);
+
+        public async Task DownloadFileAsync(string remotePath, string localPath, bool overwrite, CancellationToken cancellationToken)
         {
             var client = GetClient();
             if (!overwrite && File.Exists(localPath))
@@ -326,7 +332,7 @@ namespace ETL_SQL.Connectors.S3
 
             try
             {
-                using var response = await client.GetObjectAsync(request);
+                using var response = await client.GetObjectAsync(request, cancellationToken);
 
                 string? dir = System.IO.Path.GetDirectoryName(localPath);
                 if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir))
@@ -334,8 +340,9 @@ namespace ETL_SQL.Connectors.S3
                     System.IO.Directory.CreateDirectory(dir);
                 }
 
-                using var fileStream = File.Create(localPath);
-                await response.ResponseStream.CopyToAsync(fileStream);
+                await using var fileStream = new FileStream(localPath,
+                    overwrite ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true);
+                await response.ResponseStream.CopyToAsync(fileStream, cancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {

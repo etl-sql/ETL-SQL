@@ -49,7 +49,7 @@ namespace ETL_SQL.Tests.Statements
         public async Task TestIntersect()
         {
             var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
-            string script = "SELECT 1 AS ID UNION ALL SELECT 2 AS ID INTERSECT SELECT 2 AS ID;";
+            string script = "(SELECT 1 AS ID UNION ALL SELECT 2 AS ID) INTERSECT SELECT 2 AS ID;";
             var resultBatches = await ev.ExecuteQuery(Parse(script).Statements[0]).ToListAsync();
             var rows = resultBatches.SelectMany(b => b.Rows).ToList();
             Assert.Single(rows);

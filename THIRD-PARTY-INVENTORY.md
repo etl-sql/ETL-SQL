@@ -11,8 +11,12 @@ About screens. It is not legal advice.
 | Component | Version | License | Project |
 | --- | --- | --- | --- |
 | actionlint | 1.7.12 | MIT | https://github.com/rhysd/actionlint |
+| ReportGenerator | 5.5.4 | Apache-2.0 | https://github.com/danielpalme/ReportGenerator |
+| Slopwatch | 0.5.0 | Apache-2.0 | https://github.com/Aaronontheweb/dotnet-slopwatch |
 
-Downloaded for workflow validation only; not redistributed with the application. Archive checksums are pinned in scripts/actionlint-lock.json.
+Development tools only; none is redistributed with the application. actionlint is downloaded for
+workflow validation with archive checksums pinned in scripts/actionlint-lock.json. The .NET tools are
+pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 
 ## Bundled Browser Assets
 
@@ -23,11 +27,11 @@ Downloaded for workflow validation only; not redistributed with the application.
 | CodeMirror @codemirror/commands 6.10.4 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | CodeMirror @codemirror/language 6.12.4 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | CodeMirror @codemirror/lint 6.9.7 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
-| CodeMirror @codemirror/search 6.7.1 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
-| CodeMirror @codemirror/state 6.7.1 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
-| CodeMirror @codemirror/view 6.43.6 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
-| Lezer @lezer/highlight 1.2.3 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://lezer.codemirror.net/ |
-| esbuild 0.25.8 | scripts/codemirror/package.json; scripts/codemirror/package-lock.json | MIT | https://esbuild.github.io/ |
+| CodeMirror @codemirror/search 6.7.2 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
+| CodeMirror @codemirror/state 6.7.6 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
+| CodeMirror @codemirror/view 6.43.15 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
+| Lezer @lezer/highlight 1.2.5 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://lezer.codemirror.net/ |
+| esbuild 0.28.2 | scripts/codemirror/package.json; scripts/codemirror/package-lock.json | MIT | https://esbuild.github.io/ |
 
 ## Direct NuGet Packages
 
@@ -35,7 +39,7 @@ Downloaded for workflow validation only; not redistributed with the application.
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | Apache.Arrow | 23.0.0 | runtime | Apache-2.0 | expression | https://arrow.apache.org/ | src/ETL-SQL.Engine/ETL-SQL.Engine.csproj; src/ETL-SQL.Portal/ETL-SQL.Portal.csproj; src/ETL-SQL.Reporting/ETL-SQL.Reporting.csproj |
 | Apache.Avro | 1.12.1 | runtime | LICENSE | file | https://avro.apache.org/ | src/ETL-SQL.Connectors.Files/ETL-SQL.Connectors.Files.csproj |
-| AWSSDK.S3 | 4.0.100.3 | runtime | Apache-2.0 | expression | https://github.com/aws/aws-sdk-net/ | src/ETL-SQL.Connectors.Cloud/ETL-SQL.Connectors.Cloud.csproj |
+| AWSSDK.S3 | 4.0.101.4 | runtime | Apache-2.0 | expression | https://github.com/aws/aws-sdk-net/ | src/ETL-SQL.Connectors.Cloud/ETL-SQL.Connectors.Cloud.csproj |
 | Azure.Storage.Blobs | 12.29.1 | runtime | MIT | expression | https://github.com/Azure/azure-sdk-for-net/blob/Azure.Storage.Blobs_12.29.1/sdk/storage/Azure.Storage.Blobs/README.md | src/ETL-SQL.Connectors.Cloud/ETL-SQL.Connectors.Cloud.csproj |
 | BenchmarkDotNet | 0.15.8 | test | MIT | expression | https://github.com/dotnet/BenchmarkDotNet | tests/ETL-SQL.Benchmarks/ETL-SQL.Benchmarks.csproj |
 | Confluent.Kafka | 2.15.0 | runtime | Apache-2.0 | expression | https://github.com/confluentinc/confluent-kafka-dotnet/ | src/ETL-SQL.Connectors.Messaging/ETL-SQL.Connectors.Messaging.csproj |
@@ -48,35 +52,35 @@ Downloaded for workflow validation only; not redistributed with the application.
 | Google.Cloud.BigQuery.V2 | 3.12.0 | runtime | Apache-2.0 | expression | https://github.com/googleapis/google-cloud-dotnet | src/ETL-SQL.Connectors.Databases/ETL-SQL.Connectors.Databases.csproj |
 | MailKit | 4.17.0 | runtime | MIT | expression | http://www.mimekit.net/ | src/ETL-SQL.Connectors.Messaging/ETL-SQL.Connectors.Messaging.csproj |
 | Microsoft.AspNetCore.Authentication.JwtBearer | 10.0.9 | runtime | MIT | expression | https://asp.net/ | src/ETL-SQL.Portal/ETL-SQL.Portal.csproj |
-| Microsoft.AspNetCore.Identity.EntityFrameworkCore | 10.0.9 | runtime | MIT | expression | https://asp.net/ | src/ETL-SQL.Portal/ETL-SQL.Portal.csproj; src/ETL-SQL.Portal.Data/ETL-SQL.Portal.Data.csproj |
+| Microsoft.AspNetCore.Identity.EntityFrameworkCore | 10.0.16 | runtime | MIT | expression | https://asp.net/ | src/ETL-SQL.Portal/ETL-SQL.Portal.csproj; src/ETL-SQL.Portal.Data/ETL-SQL.Portal.Data.csproj |
 | Microsoft.AspNetCore.Mvc.Testing | 10.0.9 | test | MIT | expression | https://asp.net/ | tests/ETL-SQL.Portal.Tests/ETL-SQL.Portal.Tests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
 | Microsoft.Data.SqlClient | 7.0.2 | runtime | MIT | expression | https://aka.ms/sqlclientproject | src/ETL-SQL.Connectors.Databases/ETL-SQL.Connectors.Databases.csproj |
 | Microsoft.Data.SqlClient.Extensions.Azure | 7.0.2 | runtime | MIT | expression | https://aka.ms/sqlclientproject | src/ETL-SQL.Connectors.Databases/ETL-SQL.Connectors.Databases.csproj |
 | Microsoft.Data.Sqlite | 10.0.9 | runtime | MIT | expression | https://docs.microsoft.com/dotnet/standard/data/sqlite/ | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.Connectors.Databases/ETL-SQL.Connectors.Databases.csproj; src/ETL-SQL.Engine/ETL-SQL.Engine.csproj; src/ETL-SQL.Infrastructure.Sqlite/ETL-SQL.Infrastructure.Sqlite.csproj; src/ETL-SQL.Orchestrator/ETL-SQL.Orchestrator.csproj |
-| Microsoft.EntityFrameworkCore.Design | 10.0.9 | runtime | MIT | expression | https://docs.microsoft.com/ef/core/ | src/ETL-SQL.Portal/ETL-SQL.Portal.csproj; src/ETL-SQL.Portal.Data/ETL-SQL.Portal.Data.csproj; src/ETL-SQL.Portal.Migrations.Postgres/ETL-SQL.Portal.Migrations.Postgres.csproj |
-| Microsoft.EntityFrameworkCore.Sqlite | 10.0.9 | runtime, test | MIT | expression | https://docs.microsoft.com/ef/core/ | src/ETL-SQL.Portal/ETL-SQL.Portal.csproj; src/ETL-SQL.Portal.Data/ETL-SQL.Portal.Data.csproj; tests/ETL-SQL.Portal.Tests/ETL-SQL.Portal.Tests.csproj |
-| Microsoft.Extensions.Configuration | 10.0.9 | runtime, development | MIT | expression | https://dot.net/ | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.Connectors.Common/ETL-SQL.Connectors.Common.csproj; src/ETL-SQL.Core/ETL-SQL.Core.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj; tools/lean-worker-experiment/ETL-SQL.Worker.csproj |
-| Microsoft.Extensions.Configuration.Abstractions | 10.0.9 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Analysis/ETL-SQL.Analysis.csproj; src/ETL-SQL.Orchestrator/ETL-SQL.Orchestrator.csproj |
-| Microsoft.Extensions.Configuration.Binder | 10.0.9 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Core/ETL-SQL.Core.csproj; src/ETL-SQL.Orchestrator/ETL-SQL.Orchestrator.csproj |
-| Microsoft.Extensions.Configuration.EnvironmentVariables | 10.0.9 | runtime, development, test | MIT | expression | https://dot.net/ | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj; tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj; tools/lean-worker-experiment/ETL-SQL.Worker.csproj |
-| Microsoft.Extensions.Configuration.Json | 10.0.9 | runtime, development | MIT | expression | https://dot.net/ | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.Core/ETL-SQL.Core.csproj; src/ETL-SQL.LanguageServer/ETL-SQL.LanguageServer.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj; tools/lean-worker-experiment/ETL-SQL.Worker.csproj |
-| Microsoft.Extensions.DependencyInjection | 10.0.9 | runtime, development, test | MIT | expression | https://dot.net/ | src/ETL-SQL.Analysis/ETL-SQL.Analysis.csproj; src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.Core/ETL-SQL.Core.csproj; src/ETL-SQL.LanguageServer/ETL-SQL.LanguageServer.csproj; src/ETL-SQL.Orchestrator/ETL-SQL.Orchestrator.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj; tests/ETL-SQL.LanguageServer.Tests/ETL-SQL.LanguageServer.Tests.csproj; tools/lean-worker-experiment/ETL-SQL.Worker.csproj |
-| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.9 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.ReportHosting/ETL-SQL.ReportHosting.csproj |
-| Microsoft.Extensions.Hosting.Abstractions | 10.0.9 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Orchestrator/ETL-SQL.Orchestrator.csproj |
-| Microsoft.Extensions.Hosting.Systemd | 10.0.9 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Orchestrator.Service/ETL-SQL.Orchestrator.Service.csproj |
-| Microsoft.Extensions.Hosting.WindowsServices | 10.0.9 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Orchestrator.Service/ETL-SQL.Orchestrator.Service.csproj; src/ETL-SQL.Portal/ETL-SQL.Portal.csproj |
-| Microsoft.Extensions.Logging | 10.0.9 | runtime, development | MIT | expression | https://dot.net/ | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.Core/ETL-SQL.Core.csproj; src/ETL-SQL.Infrastructure.Docker/ETL-SQL.Infrastructure.Docker.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj; tools/lean-worker-experiment/ETL-SQL.Worker.csproj |
-| Microsoft.Extensions.Logging.Abstractions | 10.0.9 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Orchestrator/ETL-SQL.Orchestrator.csproj |
-| Microsoft.Extensions.Logging.Console | 10.0.9 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.LanguageServer/ETL-SQL.LanguageServer.csproj |
-| Microsoft.Extensions.Logging.Debug | 10.0.9 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.LanguageServer/ETL-SQL.LanguageServer.csproj |
-| Microsoft.Extensions.Options | 10.0.9 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj |
-| Microsoft.Extensions.Options.ConfigurationExtensions | 10.0.9 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.Orchestrator/ETL-SQL.Orchestrator.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj |
-| Microsoft.NET.Test.Sdk | 18.7.0 | development, test | MIT | expression | https://github.com/microsoft/vstest | review/2026-10-01/repro/ETL-SQL.Review.Tests.csproj; tests/ETL-SQL.Benchmarks/ETL-SQL.Benchmarks.csproj; tests/ETL-SQL.FuzzTests/ETL-SQL.FuzzTests.csproj; tests/ETL-SQL.LanguageServer.Tests/ETL-SQL.LanguageServer.Tests.csproj; tests/ETL-SQL.PerfTests/ETL-SQL.PerfTests.csproj; tests/ETL-SQL.Portal.BrowserTests/ETL-SQL.Portal.BrowserTests.csproj; tests/ETL-SQL.Portal.Tests/ETL-SQL.Portal.Tests.csproj; tests/ETL-SQL.Scale.Tests/ETL-SQL.Scale.Tests.csproj; tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
+| Microsoft.EntityFrameworkCore.Design | 10.0.16 | runtime | MIT | expression | https://docs.microsoft.com/ef/core/ | src/ETL-SQL.Portal/ETL-SQL.Portal.csproj; src/ETL-SQL.Portal.Data/ETL-SQL.Portal.Data.csproj; src/ETL-SQL.Portal.Migrations.Postgres/ETL-SQL.Portal.Migrations.Postgres.csproj |
+| Microsoft.EntityFrameworkCore.Sqlite | 10.0.16 | runtime, test | MIT | expression | https://docs.microsoft.com/ef/core/ | src/ETL-SQL.Portal/ETL-SQL.Portal.csproj; src/ETL-SQL.Portal.Data/ETL-SQL.Portal.Data.csproj; tests/ETL-SQL.Portal.Tests/ETL-SQL.Portal.Tests.csproj |
+| Microsoft.Extensions.Configuration | 10.0.16 | runtime, development | MIT | expression | https://dot.net/ | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.Connectors.Common/ETL-SQL.Connectors.Common.csproj; src/ETL-SQL.Core/ETL-SQL.Core.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj; tools/lean-worker-experiment/ETL-SQL.Worker.csproj |
+| Microsoft.Extensions.Configuration.Abstractions | 10.0.16 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Analysis/ETL-SQL.Analysis.csproj; src/ETL-SQL.Orchestrator/ETL-SQL.Orchestrator.csproj |
+| Microsoft.Extensions.Configuration.Binder | 10.0.16 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Core/ETL-SQL.Core.csproj; src/ETL-SQL.Orchestrator/ETL-SQL.Orchestrator.csproj |
+| Microsoft.Extensions.Configuration.EnvironmentVariables | 10.0.16 | runtime, development, test | MIT | expression | https://dot.net/ | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj; tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj; tools/lean-worker-experiment/ETL-SQL.Worker.csproj |
+| Microsoft.Extensions.Configuration.Json | 10.0.16 | runtime, development | MIT | expression | https://dot.net/ | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.Core/ETL-SQL.Core.csproj; src/ETL-SQL.LanguageServer/ETL-SQL.LanguageServer.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj; tools/lean-worker-experiment/ETL-SQL.Worker.csproj |
+| Microsoft.Extensions.DependencyInjection | 10.0.16 | runtime, development, test | MIT | expression | https://dot.net/ | src/ETL-SQL.Analysis/ETL-SQL.Analysis.csproj; src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.Core/ETL-SQL.Core.csproj; src/ETL-SQL.LanguageServer/ETL-SQL.LanguageServer.csproj; src/ETL-SQL.Orchestrator/ETL-SQL.Orchestrator.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj; tests/ETL-SQL.LanguageServer.Tests/ETL-SQL.LanguageServer.Tests.csproj; tools/lean-worker-experiment/ETL-SQL.Worker.csproj |
+| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.16 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.ReportHosting/ETL-SQL.ReportHosting.csproj |
+| Microsoft.Extensions.Hosting.Abstractions | 10.0.16 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Orchestrator/ETL-SQL.Orchestrator.csproj |
+| Microsoft.Extensions.Hosting.Systemd | 10.0.16 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Orchestrator.Service/ETL-SQL.Orchestrator.Service.csproj |
+| Microsoft.Extensions.Hosting.WindowsServices | 10.0.16 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Orchestrator.Service/ETL-SQL.Orchestrator.Service.csproj; src/ETL-SQL.Portal/ETL-SQL.Portal.csproj |
+| Microsoft.Extensions.Logging | 10.0.16 | runtime, development | MIT | expression | https://dot.net/ | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.Core/ETL-SQL.Core.csproj; src/ETL-SQL.Infrastructure.Docker/ETL-SQL.Infrastructure.Docker.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj; tools/lean-worker-experiment/ETL-SQL.Worker.csproj |
+| Microsoft.Extensions.Logging.Abstractions | 10.0.16 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Orchestrator/ETL-SQL.Orchestrator.csproj |
+| Microsoft.Extensions.Logging.Console | 10.0.16 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.LanguageServer/ETL-SQL.LanguageServer.csproj |
+| Microsoft.Extensions.Logging.Debug | 10.0.16 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.LanguageServer/ETL-SQL.LanguageServer.csproj |
+| Microsoft.Extensions.Options | 10.0.16 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj |
+| Microsoft.Extensions.Options.ConfigurationExtensions | 10.0.16 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.Orchestrator/ETL-SQL.Orchestrator.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj |
+| Microsoft.NET.Test.Sdk | 18.7.0 | test | MIT | expression | https://github.com/microsoft/vstest | tests/ETL-SQL.Benchmarks/ETL-SQL.Benchmarks.csproj; tests/ETL-SQL.FuzzTests/ETL-SQL.FuzzTests.csproj; tests/ETL-SQL.LanguageServer.Tests/ETL-SQL.LanguageServer.Tests.csproj; tests/ETL-SQL.PerfTests/ETL-SQL.PerfTests.csproj; tests/ETL-SQL.Portal.BrowserTests/ETL-SQL.Portal.BrowserTests.csproj; tests/ETL-SQL.Portal.Tests/ETL-SQL.Portal.Tests.csproj; tests/ETL-SQL.Scale.Tests/ETL-SQL.Scale.Tests.csproj; tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
 | Microsoft.OpenApi | 3.8.0 | runtime | MIT | expression | https://github.com/Microsoft/OpenAPI.NET | src/ETL-SQL.Portal/ETL-SQL.Portal.csproj |
 | Microsoft.Playwright | 1.61.0 | test | MIT | expression | https://github.com/microsoft/playwright-dotnet | tests/ETL-SQL.Portal.BrowserTests/ETL-SQL.Portal.BrowserTests.csproj |
 | MiniExcel | 1.45.0 | runtime | Apache-2.0 | expression | https://github.com/mini-software/MiniExcel | src/ETL-SQL.Connectors.Files/ETL-SQL.Connectors.Files.csproj; src/ETL-SQL.Reporting/ETL-SQL.Reporting.csproj |
 | MongoDB.Driver | 3.10.0 | runtime | Apache-2.0 | expression | https://www.mongodb.com/docs/drivers/csharp/ | src/ETL-SQL.Connectors.Databases/ETL-SQL.Connectors.Databases.csproj |
-| Moq | 4.20.72 | development, test | BSD-3-Clause | expression | https://github.com/moq/moq | review/2026-10-01/repro/ETL-SQL.Review.Tests.csproj; tests/ETL-SQL.Benchmarks/ETL-SQL.Benchmarks.csproj; tests/ETL-SQL.FuzzTests/ETL-SQL.FuzzTests.csproj; tests/ETL-SQL.LanguageServer.Tests/ETL-SQL.LanguageServer.Tests.csproj; tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
+| Moq | 4.20.72 | test | BSD-3-Clause | expression | https://github.com/moq/moq | tests/ETL-SQL.Benchmarks/ETL-SQL.Benchmarks.csproj; tests/ETL-SQL.FuzzTests/ETL-SQL.FuzzTests.csproj; tests/ETL-SQL.LanguageServer.Tests/ETL-SQL.LanguageServer.Tests.csproj; tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
 | MySqlConnector | 2.6.1 | runtime | MIT | expression | https://mysqlconnector.net/ | src/ETL-SQL.Connectors.Databases/ETL-SQL.Connectors.Databases.csproj |
 | Neo4j.Driver | 6.2.1 | runtime | Apache-2.0 | expression | https://github.com/neo4j/neo4j-dotnet-driver | src/ETL-SQL.Connectors.Databases/ETL-SQL.Connectors.Databases.csproj |
 | Npgsql | 10.0.3 | runtime | PostgreSQL | expression | https://github.com/npgsql/npgsql | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.Connectors.Databases/ETL-SQL.Connectors.Databases.csproj; src/ETL-SQL.Orchestrator/ETL-SQL.Orchestrator.csproj |
@@ -96,25 +100,25 @@ Downloaded for workflow validation only; not redistributed with the application.
 | Serilog.Sinks.XUnit | 3.0.19 | test | MIT | expression | https://github.com/trbenning/serilog-sinks-xunit | tests/ETL-SQL.PerfTests/ETL-SQL.PerfTests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
 | SkiaSharp.NativeAssets.Linux | 3.119.2 | runtime | MIT | expression | https://go.microsoft.com/fwlink/?linkid=868515 | src/ETL-SQL.Reporting/ETL-SQL.Reporting.csproj |
 | Snappier | 1.3.1 | runtime | BSD-3-Clause | expression | https://brantburnett.github.io/Snappier/ | src/ETL-SQL.Connectors.Files/ETL-SQL.Connectors.Files.csproj |
-| Snowflake.Data | 5.7.0 | runtime | Apache-2.0 | expression | https://github.com/snowflakedb/snowflake-connector-net | src/ETL-SQL.Connectors.Databases/ETL-SQL.Connectors.Databases.csproj |
+| Snowflake.Data | 6.1.0 | runtime | Apache-2.0 | expression | https://github.com/snowflakedb/snowflake-connector-net | src/ETL-SQL.Connectors.Databases/ETL-SQL.Connectors.Databases.csproj |
 | Spectre.Console | 0.57.2 | runtime, test | MIT | expression | https://github.com/spectreconsole/spectre.console | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.Reporting/ETL-SQL.Reporting.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj; tests/ETL-SQL.Benchmarks/ETL-SQL.Benchmarks.csproj; tests/ETL-SQL.PerfTests/ETL-SQL.PerfTests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
 | SQLitePCLRaw.bundle_e_sqlite3 | 3.0.3 | runtime | Apache-2.0 | expression | https://licenses.nuget.org/Apache-2.0 | src/ETL-SQL.Infrastructure.Sqlite/ETL-SQL.Infrastructure.Sqlite.csproj |
 | SSH.NET | 2026.0.0 | runtime | MIT | expression | https://licenses.nuget.org/MIT | src/ETL-SQL.Connectors.Remote/ETL-SQL.Connectors.Remote.csproj |
 | Svg.Skia | 5.1.1 | runtime | MIT | expression | https://github.com/wieslawsoltes/Svg.Skia | src/ETL-SQL.Reporting/ETL-SQL.Reporting.csproj |
 | Swashbuckle.AspNetCore | 10.2.3 | runtime | MIT | expression | https://github.com/domaindrivendev/Swashbuckle.AspNetCore | src/ETL-SQL.Portal/ETL-SQL.Portal.csproj |
 | System.CommandLine | 2.0.9 | runtime | MIT | expression | https://github.com/dotnet/command-line-api | src/ETL-SQL.App/ETL-SQL.App.csproj; src/ETL-SQL.TUI/ETL-SQL.TUI.csproj |
-| System.Data.Odbc | 10.0.9 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Connectors.Databases/ETL-SQL.Connectors.Databases.csproj |
+| System.Data.Odbc | 10.0.16 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Connectors.Databases/ETL-SQL.Connectors.Databases.csproj |
 | System.DirectoryServices.Protocols | 8.0.2 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Connectors.Remote/ETL-SQL.Connectors.Remote.csproj |
 | System.Linq.Async | 7.0.1 | runtime, test | MIT | expression | https://github.com/dotnet/reactive | src/ETL-SQL.Core/ETL-SQL.Core.csproj; tests/ETL-SQL.Scale.Tests/ETL-SQL.Scale.Tests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
-| System.Security.Cryptography.ProtectedData | 10.0.9 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Core/ETL-SQL.Core.csproj |
+| System.Security.Cryptography.ProtectedData | 10.0.16 | runtime | MIT | expression | https://dot.net/ | src/ETL-SQL.Core/ETL-SQL.Core.csproj |
 | Testcontainers | 4.13.0 | runtime, test | MIT | expression | https://dotnet.testcontainers.org/ | src/ETL-SQL.Infrastructure.Docker/ETL-SQL.Infrastructure.Docker.csproj; tests/ETL-SQL.Portal.Tests/ETL-SQL.Portal.Tests.csproj |
 | Testcontainers.MsSql | 4.13.0 | runtime | MIT | expression | https://dotnet.testcontainers.org/ | src/ETL-SQL.Infrastructure.Docker/ETL-SQL.Infrastructure.Docker.csproj |
 | Testcontainers.MySql | 4.13.0 | runtime | MIT | expression | https://dotnet.testcontainers.org/ | src/ETL-SQL.Infrastructure.Docker/ETL-SQL.Infrastructure.Docker.csproj |
 | Testcontainers.Oracle | 4.13.0 | runtime | MIT | expression | https://dotnet.testcontainers.org/ | src/ETL-SQL.Infrastructure.Docker/ETL-SQL.Infrastructure.Docker.csproj |
 | Testcontainers.PostgreSql | 4.13.0 | runtime, test | MIT | expression | https://dotnet.testcontainers.org/ | src/ETL-SQL.Infrastructure.Docker/ETL-SQL.Infrastructure.Docker.csproj; tests/ETL-SQL.Portal.Tests/ETL-SQL.Portal.Tests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
 | TextCopy | 6.2.1 | runtime | MIT | expression | https://github.com/CopyText/TextCopy | src/ETL-SQL.TUI/ETL-SQL.TUI.csproj |
-| xunit | 2.9.3 | development, test | Apache-2.0 | expression | https://licenses.nuget.org/Apache-2.0 | review/2026-10-01/repro/ETL-SQL.Review.Tests.csproj; tests/ETL-SQL.Benchmarks/ETL-SQL.Benchmarks.csproj; tests/ETL-SQL.FuzzTests/ETL-SQL.FuzzTests.csproj; tests/ETL-SQL.LanguageServer.Tests/ETL-SQL.LanguageServer.Tests.csproj; tests/ETL-SQL.PerfTests/ETL-SQL.PerfTests.csproj; tests/ETL-SQL.Portal.BrowserTests/ETL-SQL.Portal.BrowserTests.csproj; tests/ETL-SQL.Portal.Tests/ETL-SQL.Portal.Tests.csproj; tests/ETL-SQL.Scale.Tests/ETL-SQL.Scale.Tests.csproj; tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
-| xunit.runner.visualstudio | 3.1.5 | development, test | Apache-2.0 | expression | https://licenses.nuget.org/Apache-2.0 | review/2026-10-01/repro/ETL-SQL.Review.Tests.csproj; tests/ETL-SQL.Benchmarks/ETL-SQL.Benchmarks.csproj; tests/ETL-SQL.FuzzTests/ETL-SQL.FuzzTests.csproj; tests/ETL-SQL.LanguageServer.Tests/ETL-SQL.LanguageServer.Tests.csproj; tests/ETL-SQL.PerfTests/ETL-SQL.PerfTests.csproj; tests/ETL-SQL.Portal.BrowserTests/ETL-SQL.Portal.BrowserTests.csproj; tests/ETL-SQL.Portal.Tests/ETL-SQL.Portal.Tests.csproj; tests/ETL-SQL.Scale.Tests/ETL-SQL.Scale.Tests.csproj; tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
+| xunit | 2.9.3 | test | Apache-2.0 | expression | https://licenses.nuget.org/Apache-2.0 | tests/ETL-SQL.Benchmarks/ETL-SQL.Benchmarks.csproj; tests/ETL-SQL.FuzzTests/ETL-SQL.FuzzTests.csproj; tests/ETL-SQL.LanguageServer.Tests/ETL-SQL.LanguageServer.Tests.csproj; tests/ETL-SQL.PerfTests/ETL-SQL.PerfTests.csproj; tests/ETL-SQL.Portal.BrowserTests/ETL-SQL.Portal.BrowserTests.csproj; tests/ETL-SQL.Portal.Tests/ETL-SQL.Portal.Tests.csproj; tests/ETL-SQL.Scale.Tests/ETL-SQL.Scale.Tests.csproj; tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
+| xunit.runner.visualstudio | 3.1.5 | test | Apache-2.0 | expression | https://licenses.nuget.org/Apache-2.0 | tests/ETL-SQL.Benchmarks/ETL-SQL.Benchmarks.csproj; tests/ETL-SQL.FuzzTests/ETL-SQL.FuzzTests.csproj; tests/ETL-SQL.LanguageServer.Tests/ETL-SQL.LanguageServer.Tests.csproj; tests/ETL-SQL.PerfTests/ETL-SQL.PerfTests.csproj; tests/ETL-SQL.Portal.BrowserTests/ETL-SQL.Portal.BrowserTests.csproj; tests/ETL-SQL.Portal.Tests/ETL-SQL.Portal.Tests.csproj; tests/ETL-SQL.Scale.Tests/ETL-SQL.Scale.Tests.csproj; tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj; tests/ETL-SQL.Tests/ETL-SQL.Tests.csproj |
 
 ## Direct npm Packages
 
@@ -135,28 +139,35 @@ Downloaded for workflow validation only; not redistributed with the application.
 | @vitest/coverage-v8 | ^4.1.12 | development | MIT | https://www.npmjs.com/package/@vitest/coverage-v8 | src/etl-sql-vscode/package.json |
 | @vscode/test-electron | ^3.1.0 | development | MIT | https://www.npmjs.com/package/@vscode/test-electron | src/etl-sql-vscode/package.json |
 | @vscode/vsce | 4.1.1 | development | MIT | https://www.npmjs.com/package/@vscode/vsce | scripts/vsix/package.json |
-| @vscode/webview-ui-toolkit | ^1.4.0 | runtime | MIT | https://www.npmjs.com/package/@vscode/webview-ui-toolkit | src/etl-sql-vscode/ui/package.json |
 | clsx | ^2.1.1 | runtime | MIT | https://www.npmjs.com/package/clsx | src/etl-sql-vscode/ui/package.json |
-| eslint | ^10.6.0; 10.10.0 | development | MIT | https://www.npmjs.com/package/eslint | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
+| eslint | ^10.6.0; 10.15.0 | development | MIT | https://www.npmjs.com/package/eslint | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
 | eslint-plugin-react-hooks | ^7.0.1 | development | MIT | https://www.npmjs.com/package/eslint-plugin-react-hooks | src/etl-sql-vscode/ui/package.json |
 | eslint-plugin-react-refresh | ^0.5.3 | development | MIT | https://www.npmjs.com/package/eslint-plugin-react-refresh | src/etl-sql-vscode/ui/package.json |
-| framer-motion | ^12.42.0 | runtime | MIT | https://www.npmjs.com/package/framer-motion | src/etl-sql-vscode/ui/package.json |
 | glob | ^14.0.3 | development | BlueOak-1.0.0 | https://www.npmjs.com/package/glob | src/etl-sql-vscode/package.json |
-| globals | ^17.7.0; 17.12.0 | development | MIT | https://www.npmjs.com/package/globals | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
+| globals | ^17.7.0; 17.14.0 | development | MIT | https://www.npmjs.com/package/globals | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
 | jsdom | ^29.0.2 | development | MIT | https://www.npmjs.com/package/jsdom | src/etl-sql-vscode/package.json |
 | lucide-react | ^1.21.0 | runtime | ISC | https://www.npmjs.com/package/lucide-react | src/etl-sql-vscode/ui/package.json |
 | mocha | ^11.3.0 | development | MIT | https://www.npmjs.com/package/mocha | src/etl-sql-vscode/package.json |
 | react | ^19.2.4 | runtime | MIT | https://www.npmjs.com/package/react | src/etl-sql-vscode/ui/package.json |
 | react-dom | ^19.2.4 | runtime | MIT | https://www.npmjs.com/package/react-dom | src/etl-sql-vscode/ui/package.json |
-| tailwind-merge | ^3.5.0 | runtime | MIT | https://www.npmjs.com/package/tailwind-merge | src/etl-sql-vscode/ui/package.json |
 | tailwindcss | ^4.3.1 | runtime | MIT | https://www.npmjs.com/package/tailwindcss | src/etl-sql-vscode/ui/package.json |
 | typescript | ^6.0.3; ^5.7.3; 6.0.3 | development | Apache-2.0 | https://www.npmjs.com/package/typescript | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/typecheck/package.json |
 | typescript-eslint | ^8.62.0 | development | MIT | https://www.npmjs.com/package/typescript-eslint | src/etl-sql-vscode/ui/package.json |
-| vite | ^8.3.5 | development | MIT | https://www.npmjs.com/package/vite | src/etl-sql-vscode/ui/package.json |
+| vite | ^8.3.8 | development | MIT | https://www.npmjs.com/package/vite | src/etl-sql-vscode/ui/package.json |
 | vitest | ^4.1.12 | development | MIT | https://www.npmjs.com/package/vitest | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json |
 | vscode-languageclient | ^10.0.1 | runtime | MIT | https://www.npmjs.com/package/vscode-languageclient | src/etl-sql-vscode/package.json |
 | xml2js | 0.6.2 | development | MIT | https://www.npmjs.com/package/xml2js | scripts/vsix/package.json |
 | yauzl | 3.4.0 | development | MIT | https://www.npmjs.com/package/yauzl | scripts/vsix/package.json |
+
+## SQL logic test sources
+
+Test data only. None of it is part of a release. The file hashes are in the last column.
+
+| Project | License | Revision | Files | Changed by us | Source and hash of each file |
+| :--- | :--- | :--- | ---: | ---: | :--- |
+| [SQLite sqllogictest](https://www.sqlite.org/sqllogictest) | Public domain | [c93ac416f056](https://github.com/gregrahn/sqllogictest/tree/c93ac416f05635ff5cc490009add936d9753d01d) | 229 | 4 | [PROVENANCE.json](tests/slt_data/upstream/PROVENANCE.json) |
+| [DuckDB](https://github.com/duckdb/duckdb) | MIT, [text](tests/slt_data/upstream/DUCKDB-LICENSE.txt) | [0a7e8df597f6](https://github.com/duckdb/duckdb/tree/0a7e8df597f639b8e9d582962b9ae329a76e38e9) | 30 | 24 | [DUCKDB.json](tests/slt_data/upstream/DUCKDB.json) |
+| [Apache DataFusion](https://github.com/apache/datafusion) | Apache-2.0, [text](tests/slt_data/upstream/DATAFUSION-LICENSE.txt), [text 2](tests/slt_data/upstream/DATAFUSION-NOTICE.txt) | [8a28db56bc25](https://github.com/apache/datafusion/tree/8a28db56bc254156921d3d029976093c2c513325) | 6 | 6 | [DATAFUSION.json](tests/slt_data/upstream/DATAFUSION.json) |
 
 ## Review Notes
 

@@ -24,7 +24,7 @@
 | [SET PROFILING](set-profiling.md) | Enables or disables per-statement timing collection. View results through `eng.profile`. |
 | [SET REGEX_MATCH_TIMEOUT](set-regex-match-timeout.md) | Sets the execution duration cap in milliseconds for regex evaluations to prevent denial-of-service from catastrophic backtracking. |
 | [SET REPORT](set-report.md) | Sets a report-level property for a `.rptsql` script: page metadata, branding, and the deterministic formatting every renderer uses. Unknown keys are rejected. |
-| [SET SHOW_SECRETS](set-show-secrets.md) | Controls whether SENSITIVE/ENCRYPTED variable values are unmasked in `eng.variables` output. This is a display-only setting and does not affect sav... |
+| [SET SHOW_SECRETS](set-show-secrets.md) | Removed in v0.24.0: `ON` is rejected and `OFF` is a deprecated no-op. Protected values are always masked. |
 | [SET SPILL_COMPRESSION](set-spill-compression.md) | Controls whether data buffers spilled to disk are compressed. |
 | [SET SPILL_ENCRYPTION](set-spill-encryption.md) | Controls whether data buffers spilled to local disk during heavy queries are encrypted at rest. |
 | [SET TEMP_TABLE_SPILL_THRESHOLD](set-temp-table-spill-threshold.md) | Sets the row count before a `#temp` table spills its data to disk. |

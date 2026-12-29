@@ -36,6 +36,11 @@ public interface IRemoteFileSystem : IAsyncDisposable
         return UploadFileAsync(localPath, remotePath, overwrite);
     }
     Task DownloadFileAsync(string remotePath, string localPath, bool overwrite = true);
+    Task DownloadFileAsync(string remotePath, string localPath, bool overwrite, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return DownloadFileAsync(remotePath, localPath, overwrite);
+    }
     Task DeleteFileAsync(string remotePath);
     Task<bool> FileExistsAsync(string remotePath);
     Task<bool> DirectoryExistsAsync(string remotePath);

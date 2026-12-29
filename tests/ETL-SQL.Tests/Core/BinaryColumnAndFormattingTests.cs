@@ -110,9 +110,9 @@ public class BinaryColumnAndFormattingTests
         await evaluator.Evaluate(new Parser(new Lexer(sql).Tokenize(), sql).Parse());
         var result = Assert.IsType<DataTable>(evaluator.LastResult);
         Assert.Equal(6, result.Rows.Count);
-        Assert.Equal(6m, result.Rows[0]["UserID"]);
+        Assert.Equal(6, result.Rows[0]["UserID"]);
         Assert.Equal(32, Assert.IsType<byte[]>(result.Rows[0]["EmailHash"]).Length);
-        Assert.Equal(2m, result.Rows[4]["UserID"]);
+        Assert.Equal(2, result.Rows[4]["UserID"]);
         Assert.Null(result.Rows[4]["EmailHash"]);
         Assert.True(evaluator.Telemetry.TotalSpilledBytes > 0);
     }

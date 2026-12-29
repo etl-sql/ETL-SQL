@@ -55,6 +55,29 @@ public sealed class MockDbQuerySemanticsTests
             "A summed measure came back as zero or null, so the aggregate was never computed."));
     }
 
+    // A name with a schema answered with the first table of the mock, so an INSERT named the columns of Users.
+    [Theory]
+    [InlineData("Employee")]
+    [InlineData("dbo.Employee")]
+    [InlineData("DemoDb.dbo.Employee")]
+    public async Task ASchemaBeforeTheTableNameFindsTheSameTable(string table)
+    {
+        var (columns, rows) = await QueryAsync(
+            $"INSERT INTO demo.{table} (EmpID, FirstName) VALUES (900, 'x'); SELECT TOP 1 * FROM demo.{table};");
+
+        Assert.Contains("EmpID", columns);
+        Assert.Single(rows);
+    }
+
+    [Fact]
+    public async Task ATableCreatedWithASchemaKeepsItsRows()
+    {
+        var (_, rows) = await QueryAsync(
+            "CREATE TABLE demo.dbo.Fresh (id INT, name VARCHAR(20)); INSERT INTO demo.dbo.Fresh (id, name) VALUES (1, 'a'); SELECT name FROM demo.dbo.Fresh;");
+
+        Assert.Equal("a", Assert.Single(rows)["name"]);
+    }
+
     [Fact]
     public async Task CountStar_IsAggregatedRatherThanReadAsSelectStar()
     {

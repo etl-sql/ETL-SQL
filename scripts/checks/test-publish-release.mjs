@@ -36,9 +36,18 @@ function dotnet {
         $global:Calls.Add('restore')
         $global:RestoreCount++
         $normalized=($args -join ' ').Replace('-p: ', '-p:').Split(' ')
-        foreach($option in @('-p:Configuration=Release','-p:SelfContained=true','-p:PublishSingleFile=true',"-p:PublishReadyToRun=$global:ExpectedReadyToRun",'-p:IncludeNativeLibrariesForSelfExtract=true')) {
+        foreach($option in @('-p:Configuration=Release','-p:SelfContained=true','-p:SharedVsix=true', '-p:PublishSingleFile=false',"-p:PublishReadyToRun=$global:ExpectedReadyToRun",'-p:IncludeNativeLibrariesForSelfExtract=false')) {
             if($normalized -notcontains $option){throw "Restore did not request publish inputs: $option"}
         }
+        # Record the runtime packs a self-contained restore selects, as restore does in obj/project.assets.json.
+        $rid=$args[[Array]::IndexOf($args,'-r')+1]
+        $aspnet=if($Case -eq 'pack-vulnerable' -and $global:RestoreCount -eq 8){'10.0.15'}else{'10.0.16'}
+        $packs=@(@{name="Microsoft.AspNetCore.App.Runtime.$rid";version="[$aspnet, $aspnet]"})
+        if(-not ($Case -eq 'pack-missing' -and $global:RestoreCount -eq 1)){$packs+=@{name="Microsoft.NETCore.App.Runtime.$rid";version='[10.0.16, 10.0.16]'}}
+        $obj=Join-Path (Split-Path -Parent $args[1]) 'obj'
+        $null=[IO.Directory]::CreateDirectory($obj)
+        @{project=@{frameworks=@{'net10.0'=@{frameworkReferences=@{'Microsoft.NETCore.App'=@{};'Microsoft.AspNetCore.App'=@{}};downloadDependencies=$packs}}}} |
+            ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $obj 'project.assets.json')
         $global:LASTEXITCODE=if(($Case -eq 'restore-first-failure' -and $global:RestoreCount -eq 1) -or
             ($Case -eq 'restore-last-failure' -and $global:RestoreCount -eq 8)){19}else{0}
         return
@@ -52,13 +61,21 @@ function dotnet {
        ($Case -eq 'publish-last-failure' -and $global:PublishCount -eq 8) -or
        ($Case -eq 'second-platform-failure' -and $global:PublishCount -eq 9)) { $global:LASTEXITCODE=17; return }
     $index=[Array]::IndexOf($args,'-o')
-    foreach($name in @('ETL-SQL','ETL-SQL-TUI','ETL-SQL-LSP','ETL-SQL-Report','ETL-SQL-Player','ETL-SQL-Portal','ETL-SQL-Service')) {
+    foreach($name in @('ETL-SQL','ETL-SQL-TUI','ETL-SQL-LSP','ETL-SQL-Report','ETL-SQL-Player','ETL-SQL-Editor','ETL-SQL-Portal','ETL-SQL-Service')) {
         if($Case -like '*-binary' -and $name -eq 'ETL-SQL-Service') {
             if($Case -eq 'empty-binary') { [IO.File]::WriteAllText((Join-Path $args[$index+1] $name),'') }
             if($Case -eq 'directory-binary') { [IO.Directory]::CreateDirectory((Join-Path $args[$index+1] $name)) | Out-Null }
             continue
         }
         [IO.File]::WriteAllText((Join-Path $args[$index+1] $name),'synthetic binary')
+        foreach($ext in '.dll','.deps.json','.runtimeconfig.json'){
+            [IO.File]::WriteAllText((Join-Path $args[$index+1] ($name+$ext)),'synthetic metadata')
+        }
+    }
+    foreach($lib in 'libcoreclr.so','libhostfxr.so','libhostpolicy.so','ETL-SQL.Engine.dll'){
+        if($Case -eq 'missing-runtime' -and $lib -eq 'libhostpolicy.so'){continue}
+        $value=if($Case -eq 'conflicting-runtime' -and $global:PublishCount -eq 8){'different'}else{'synthetic'}
+        [IO.File]::WriteAllText((Join-Path $args[$index+1] $lib),$value)
     }
     [IO.File]::WriteAllText((Join-Path $args[$index+1] '.public-license'),'synthetic public attribution')
     if($Case -eq 'runtime-secret') { [IO.File]::WriteAllText((Join-Path $args[$index+1] 'appsettings.secrets.json'),'synthetic runtime sentinel') }
@@ -162,10 +179,10 @@ try {
   const failures = [];
   for (const name of ['invalid-platform', 'unsupported-platform', 'duplicate-platform', 'empty-platforms', 'invalid-version',
     'archive-throw', 'archive-empty', 'archive-corrupt', 'archive-incomplete', 'archive-mismatch', 'archive-duplicate',
-    'runtime-secret', 'runtime-sidecar', 'runtime-keyring', 'missing-binary', 'empty-binary', 'directory-binary',
-    'asset-failure', 'restore-first-failure', 'restore-last-failure', 'publish-first-failure', 'publish-last-failure', 'sbom-failure', 'sbom-missing',
+    'runtime-secret', 'runtime-sidecar', 'runtime-keyring', 'conflicting-runtime', 'missing-runtime', 'missing-binary', 'empty-binary', 'directory-binary',
+    'asset-failure', 'restore-first-failure', 'restore-last-failure', 'pack-missing', 'pack-vulnerable', 'publish-first-failure', 'publish-last-failure', 'sbom-failure', 'sbom-missing',
     'sbom-invalid', 'sbom-wrong-version', 'second-platform-failure', 'checksum-failure', 'certification-failure',
-    'vsix-failure', 'vsix-nonzero', 'vsix-missing', 'vsix-empty', 'promotion-failure', 'rollback-failure', 'live-lock', 'linked-artifacts', 'linked-release',
+    'vsix-failure', 'vsix-nonzero', 'vsix-missing', 'vsix-empty', 'vsix-wrong-layout', 'promotion-failure', 'rollback-failure', 'live-lock', 'linked-artifacts', 'linked-release',
     'caller-owned-failure', 'closed-transaction', 'forged-transaction',
     'success', 'success-pr', 'success-local', 'success-uppercase', 'success Unicode é [literal]', 'success-repeat', 'success-fresh', 'vsix-success', 'success-caller-owned']) {
     const root = path.join(fixture, name);
@@ -184,11 +201,13 @@ try {
     }
     write(root, 'scripts/ReleaseOutput.Helpers.ps1', helper);
     write(root, 'scripts/ReleasePublish.Helpers.ps1', readFileSync(new URL('../ReleasePublish.Helpers.ps1', import.meta.url), 'utf8'));
-    write(root, 'scripts/publish-vsix.ps1', String.raw`param($Platform,$BinSourceDir,$OutputDir)
+    write(root, 'scripts/runtime-pack-policy.json', readFileSync(new URL('../runtime-pack-policy.json', import.meta.url), 'utf8'));
+    write(root, 'scripts/publish-vsix.ps1', String.raw`param($Platform,[switch]$SharedRuntime,$OutputDir)
+if(-not $SharedRuntime){throw 'Release VSIX must use the shared runtime'}
 if($Case -eq 'vsix-failure'){throw 'Synthetic VSIX failure'}
 if($Case -eq 'vsix-missing'){$global:LASTEXITCODE=0;return}
 $null=[IO.Directory]::CreateDirectory($OutputDir)
-$file=Join-Path $OutputDir 'fixture.vsix'
+$file=Join-Path $OutputDir $(if($Case -eq 'vsix-wrong-layout'){'fixture.vsix'}else{'fixture-shared.vsix'})
 [IO.File]::WriteAllText($file,$(if($Case -eq 'vsix-empty'){''}else{'synthetic VSIX'}))
 $global:LASTEXITCODE=if($Case -eq 'vsix-nonzero'){17}else{0}
 $file
@@ -229,11 +248,21 @@ $file
       if (name === 'live-lock') { assert.equal(outcome.liveLockRetained, true); assert.deepEqual(outcome.calls, []); }
       else assert.equal(outcome.liveLockRetained, false, 'Owned lock was abandoned');
       if (name === 'second-platform-failure') assert.equal(outcome.stagedZipCount, 1, 'First platform output not retained');
+      if (name === 'conflicting-runtime') assert.match(outcome.problem, /Shared publish content conflict/);
+      if (name === 'missing-runtime') assert.match(outcome.problem, /libhostpolicy\.so/);
       if (name.startsWith('restore-')) {
         assert.equal(outcome.calls.filter(call => call === 'restore').length, name === 'restore-first-failure' ? 1 : 8);
         assert.equal(outcome.calls.includes('dotnet'), false, 'A host was compiled before restore failure');
         assert.equal(outcome.stagedZipCount, 0, 'Restore failure created a replacement archive');
         assert.match(outcome.problem, /Publish input restore failed/);
+      }
+      if (name.startsWith('pack-')) {
+        assert.equal(outcome.calls.filter(call => call === 'restore').length, name === 'pack-missing' ? 1 : 8);
+        assert.equal(outcome.calls.includes('dotnet'), false, 'A host was compiled with a missing or vulnerable runtime pack');
+        assert.equal(outcome.stagedZipCount, 0, 'Runtime pack failure created a replacement archive');
+        assert.match(outcome.problem, name === 'pack-missing'
+          ? /Runtime pack check failed for \S+ \(linux-x64\): net10\.0 restored no Microsoft\.NETCore\.App\.Runtime\.linux-x64 pack/
+          : /Runtime pack check failed for \S+ \(linux-x64\): Microsoft\.AspNetCore\.App\.Runtime\.linux-x64 10\.0\.15 is below the patched minimum 10\.0\.16/);
       }
       if (['invalid-platform', 'unsupported-platform', 'duplicate-platform', 'empty-platforms', 'invalid-version'].includes(name)) {
         assert.equal(outcome.failed, true, `${name}: invalid input accepted`);

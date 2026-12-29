@@ -35,7 +35,7 @@ public class EvaluatorOptions
     public bool AllowLargeFileOperationCount { get; set; }
     public bool AllowDeepRecursion { get; set; }
     public bool AllowLargeStringResults { get; set; }
-    public HashSet<string> AllowedFileTypeOverrides { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> AllowedFileTypeOverrides { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
 
     // --- Engine Thresholds ---
     public int BatchSize { get; set; } = 10000;
@@ -63,6 +63,12 @@ public class EvaluatorOptions
 
     /// <summary>See <see cref="ETL_SQL.Core.IExecutionContext.JobId"/>.</summary>
     public ETL_SQL.Core.Data.JobId JobId { get; set; }
+
+    /// <summary>See <see cref="ETL_SQL.Core.IExecutionContext.JobStateRefused"/>.</summary>
+    public bool JobStateRefused { get; set; }
+
+    /// <summary>See <see cref="ETL_SQL.Core.IExecutionContext.AssignedJobName"/>.</summary>
+    public string? AssignedJobName { get; set; }
     public bool LineageImportCatalog { get; set; }
     public bool TruncateString { get; set; } = false;
     public bool SkipError { get; set; } = false;
@@ -90,10 +96,17 @@ public class EvaluatorOptions
     public bool IsVerbose { get; set; }
     public bool RedirectOutput { get; set; }
     public int? PreviewLimit { get; set; }
-    public bool ShowPassword { get; set; }
     public bool AllowPlaintextSecrets { get; set; }
     public bool NoSaveSensitive { get; set; }
     public bool NoSaveConnection { get; set; }
     public bool ConnectionEncryption { get; set; }
     public int MaxMessages { get; set; } = 1000;
+
+    /// <summary>Creates an isolated copy of this options instance for a forked parallel context.</summary>
+    public EvaluatorOptions Clone()
+    {
+        var copy = (EvaluatorOptions)MemberwiseClone();
+        copy.AllowedFileTypeOverrides = new HashSet<string>(AllowedFileTypeOverrides, AllowedFileTypeOverrides.Comparer);
+        return copy;
+    }
 }

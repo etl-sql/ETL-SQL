@@ -29,9 +29,10 @@
     <EmbeddedResource Include="..\..\docs\reference\statements\**\*.md" Link="Resources\Help\Keywords\%(Filename)%(Extension)" Exclude="..\..\docs\reference\statements\session-control\lineage.md;..\..\docs\reference\statements\**\README.md" />
     <EmbeddedResource Include="..\..\docs\reference\control-flow\*.md" Link="Resources\Help\Keywords\%(Filename)%(Extension)" Exclude="..\..\docs\reference\control-flow\README.md" />
     
-    <!-- Engine catalog & SET commands (Keywords Category) -->
+    <!-- Engine catalog & SET commands (Keywords & Set Categories) -->
     <EmbeddedResource Include="..\..\docs\reference\eng\eng.md" Link="Resources\Help\Keywords\ENG.md" />
     <EmbeddedResource Include="..\..\docs\reference\set-commands\set.md" Link="Resources\Help\Keywords\SET.md" />
+    <EmbeddedResource Include="..\..\docs\reference\set-commands\set-*.md" Link="Resources\Help\Set\%(Filename)%(Extension)" />
 
     <!-- Variables & Parameters (Variables & Keywords Categories) -->
     <EmbeddedResource Include="..\..\docs\reference\variables-parameters\declare.md" Link="Resources\Help\Keywords\DECLARE.md" />

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "maxFileBytes": 5242880,
+  "largeFiles": [
+    {
+      "path": "docs/assets/vscode-reporting.gif",
+      "reason": "Product Owner exception 2026-12-14 (#221): the report demo cannot be exported smaller. Root README only; other files keep the 5 MB limit."
+    },
+    {
+      "path": "testdata/test_large_1M.csv",
+      "reason": "Shared 1M-row benchmark and stress-test input dataset."
+    }
+  ],
+  "certificationResults": [
+    "certification-results/README.md",
+    "certification-results/baseline-smoke.json",
+    "certification-results/baseline-standard.json",
+    "certification-results/billion-row-operator-scenarios.json",
+    "certification-results/columnar-crossover-admission.json",
+    "certification-results/columnar-crossover-benchmarks/latest/",
+    "certification-results/gate-f-1b/gate-f-report.json",
+    "certification-results/ha-fault-injection-matrix.json",
+    "certification-results/ha-large-job-soak-scenarios.json",
+    "certification-results/lean-worker/boundary-measurement.json",
+    "certification-results/lean-worker/trimmed-experiment.json",
+    "certification-results/native-path-differential-requirements.json",
+    "certification-results/spill-alloc-budgets/"
+  ]
+}

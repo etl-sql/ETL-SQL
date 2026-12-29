@@ -1,0 +1,55 @@
+{
+  "origin": "https://github.com/apache/datafusion",
+  "mirror": "https://github.com/apache/datafusion",
+  "revision": "8a28db56bc254156921d3d029976093c2c513325",
+  "license": "Apache-2.0",
+  "licenseFiles": [
+    "DATAFUSION-LICENSE.txt",
+    "DATAFUSION-NOTICE.txt"
+  ],
+  "normalization": "SHA-256 of UTF-8 with CRLF converted to LF",
+  "files": [
+    {
+      "path": "datafusion/grouping.test",
+      "source": "datafusion/sqllogictest/test_files/grouping.slt",
+      "upstreamSha256": "b22ee18504e36b5188c66b83f6a6cfc97bd50fd09a77bedcbbfb02e86aa7f21e",
+      "sha256": "045d4c30d824e7531d78332886128dc1abedd5a262b7cefddd9f34e7097552f8",
+      "adaptation": "setup statements in ETL-SQL syntax (:: casts, CREATE TABLE AS); expected errors have the text of ETL-SQL; records that do not run are marked"
+    },
+    {
+      "path": "datafusion/join.test",
+      "source": "datafusion/sqllogictest/test_files/join.slt.part",
+      "upstreamSha256": "3318ebedcf69f207f4043e5573452e03a61f3fb92f152ef6a6b6522199439a26",
+      "sha256": "4bd92ca48fa8019fe26942680a8aa5a0bbec3a15a628c81f408d7179f5b3fef9",
+      "adaptation": "setup statements in ETL-SQL syntax (CREATE TABLE AS); expected errors have the text of ETL-SQL; records that do not run are marked"
+    },
+    {
+      "path": "datafusion/join_exact_index.test",
+      "source": "datafusion/sqllogictest/test_files/join_exact_index.slt",
+      "upstreamSha256": "78ffc18cbeca83f875e687fdbdfc6cb7b7084b71ec945e73b45d8fab16a0d921",
+      "sha256": "580dbbb9688a8cf8a5dff378427a66d01974df6620bc1dd6e8f9942b5464313d",
+      "adaptation": "setup statements in ETL-SQL syntax (CREATE TABLE AS); records that do not run are marked"
+    },
+    {
+      "path": "datafusion/piecewise_merge_join_matrix.test",
+      "source": "datafusion/sqllogictest/test_files/piecewise_merge_join_matrix.slt",
+      "upstreamSha256": "c5daf850fddc67a66b634191463304bfca9ec55ca3a1eac406fc98866ba7894e",
+      "sha256": "6ec0aeec9b4e71affc132dbaeaad34f63268543df275a3c818c07cf8c651094e",
+      "adaptation": "setup statements in ETL-SQL syntax (CREATE TABLE AS, range(), typed literals); records that do not run are marked"
+    },
+    {
+      "path": "datafusion/sort_merge_join_matrix.test",
+      "source": "datafusion/sqllogictest/test_files/sort_merge_join_matrix.slt",
+      "upstreamSha256": "25e4a53250ea454c475d1d4fcfb33f9dd97a21b0768e0a892ff8bbf363967e00",
+      "sha256": "a31e840f0c83e7a29e899ef77b31cdb915a341937cbe66a8fc925fc434b9433f",
+      "adaptation": "setup statements in ETL-SQL syntax (CREATE TABLE AS); records that do not run are marked"
+    },
+    {
+      "path": "datafusion/window_ordering.test",
+      "source": "datafusion/sqllogictest/test_files/window_ordering.slt",
+      "upstreamSha256": "744a7c6ed6088ff712ea7be851042a7b3b045dd1dc1689db92b225202a0a1228",
+      "sha256": "80b376c9b5372f2f564ffc58425933a6d069f63ddffe7bc3d30d9d683ffbb57c",
+      "adaptation": "setup statements in ETL-SQL syntax (CREATE TABLE AS); records that do not run are marked"
+    }
+  ]
+}

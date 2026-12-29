@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ETL_SQL.Portal.Tests;
 
@@ -39,6 +40,30 @@ public sealed class OrchestratorGrantApiTests : IDisposable
             unit = "DAY"
         });
         Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(create)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ResumeRun_UsesTheRecordedJobAndTenant()
+    {
+        var owner = new OrchestratorCaller("user", "owner", "owner", ["OrchestratorManager"], [], "tenant-a");
+        var otherOwner = new OrchestratorCaller("user", "other", "other", ["OrchestratorManager"], [], "tenant-b");
+        await CreateJobAsync("checkpoint_job", owner);
+        await CreateJobAsync("checkpoint_job", otherOwner);
+
+        var store = factory.Services.GetRequiredService<IJobHistoryStore>();
+        var job = await store.GetJobAsync("tenant-a", "checkpoint_job");
+        Assert.NotNull(job);
+        var historyId = await store.LogJobStartAsync(job.Id);
+        await store.LogJobEndAsync(historyId, "FAILURE", "test failure");
+
+        using var foreignRequest = Request(HttpMethod.Post, $"/api/job-runs/{historyId}/resume", otherOwner);
+        using var foreignResponse = await client.SendAsync(foreignRequest);
+        Assert.Equal(HttpStatusCode.NotFound, foreignResponse.StatusCode);
+
+        using var ownRequest = Request(HttpMethod.Post, $"/api/job-runs/{historyId}/resume", owner);
+        using var ownResponse = await client.SendAsync(ownRequest);
+        Assert.Equal(HttpStatusCode.Conflict, ownResponse.StatusCode);
+        Assert.Contains("not a persistent session", await ownResponse.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

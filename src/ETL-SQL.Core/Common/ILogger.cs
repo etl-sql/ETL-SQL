@@ -32,6 +32,16 @@ public interface ILogger
         Log(level, message);
     }
 
+    /// <summary>
+    /// Emits provenance-verified embedded documentation without applying key-value credential
+    /// patterns to static option labels. The parameter type can only be obtained for text that
+    /// was loaded from an embedded resource (see <see cref="ETL_SQL.Core.Common.TrustedDocumentation"/>),
+    /// so user, runtime and mixed content cannot reach this path. Registered runtime secrets are
+    /// still scrubbed. The default implementation uses ordinary full redaction.
+    /// </summary>
+    void WriteStaticDocumentation(ETL_SQL.Core.Common.TrustedDocumentation content, ConsoleColor color = ConsoleColor.White) =>
+        WriteLine(content.Text, color);
+
     // ── Structured-template overloads ─────────────────────────────────────
     // Call sites: _logger.Debug("Executing {Sql}", sql)
     // Non-Serilog loggers fall back to FormatArgs; LoggerService overrides to

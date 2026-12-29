@@ -4,7 +4,8 @@ ETL-SQL documentation is organized by how readers use the product: learn the pla
 
 ## Start Here
 
-- [Getting Started](guides/onboarding/getting-started.md) - first script, engine mental model, connections, variables, and common workflows.
+- [5-Minute Quickstart](guides/onboarding/QUICKSTART.md) - run a pipeline and preview a report on built-in sample data.
+- [Thinking in Pipelines](guides/onboarding/getting-started.md) - learn where SQL runs, how to stage data, and what to inspect after a run.
 - [ETL Recipes](cookbooks/etl/README.md) - complete pipeline examples for extraction, staging, validation, merge, cleanup, and notification.
 - [Report SQL](guides/feature-guides/report-sql.md) - author `.rptsql` dashboards, visuals, layouts, filters, datasets, and portal publishing flows.
 - [Data Stewardship and Impact Analysis](guides/feature-guides/data-stewardship-impact.md) - use lineage tags, Portal stewardship views, and impact analysis before publish or schema changes.
@@ -20,7 +21,7 @@ ETL-SQL documentation is organized by how readers use the product: learn the pla
 - [Architecture](architecture/README.md) - subsystem design, source boundaries, standards, decisions, and roadmaps.
 - [Releases](releases/README.md) - release notes and release note authoring guidance.
 - [Templates](templates/README.md) - templates for keeping new documentation consistent.
-- [spec-import](spec-import/) - internal tooling for parsing data specification files into ETL-SQL script stubs. Contains the JSON schema (`spec_pipeline.schema.json`) and agent instructions for spec-driven development.
+- [Specification-driven development with AI assistance](spec-import/spec-driven-development.md) - review a structured specification, compile it to a script starter, and verify the workflow. AI assistance is optional.
 
 ## Page-Ownership Contract
 

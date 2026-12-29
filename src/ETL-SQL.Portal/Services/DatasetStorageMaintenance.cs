@@ -53,7 +53,7 @@ public static class DatasetStorageMaintenance
         var referenced = deepOrphanScan
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             : null;
-        var orphanRowIds = new List<int>(capacity: Math.Min(pageSize, 1_000));
+        var orphanRows = new List<(int Id, string Path)>();
         var lastId = 0;
         var removedRows = 0;
 
@@ -75,7 +75,7 @@ public static class DatasetStorageMaintenance
 
                 if (string.IsNullOrWhiteSpace(dataset.ParquetFilePath))
                 {
-                    orphanRowIds.Add(dataset.Id);
+                    orphanRows.Add((dataset.Id, dataset.ParquetFilePath));
                     continue;
                 }
 
@@ -86,17 +86,15 @@ public static class DatasetStorageMaintenance
                 if (File.Exists(resolved))
                     referenced?.Add(resolved);
                 else
-                    orphanRowIds.Add(dataset.Id);
+                    orphanRows.Add((dataset.Id, dataset.ParquetFilePath));
             }
 
-            if (orphanRowIds.Count > 0)
-            {
-                await db.Datasets
-                    .Where(d => orphanRowIds.Contains(d.Id))
+            // Only while the row still names the missing file: another node may have refreshed it since.
+            foreach (var (id, path) in orphanRows)
+                removedRows += await db.Datasets
+                    .Where(d => d.Id == id && d.ParquetFilePath == path)
                     .ExecuteDeleteAsync();
-                removedRows += orphanRowIds.Count;
-                orphanRowIds.Clear();
-            }
+            orphanRows.Clear();
         }
 
         if (removedRows > 0)
@@ -112,7 +110,10 @@ public static class DatasetStorageMaintenance
         foreach (var path in Directory.EnumerateFiles(root, "*.parquet", SearchOption.AllDirectories))
         {
             var fullPath = Path.GetFullPath(path);
-            if (ManagedFileName.IsMatch(Path.GetFileName(fullPath)) && !referenced.Contains(fullPath))
+            // Versioned files may belong to a running write; DatasetFileVersions retires those by age.
+            if (ManagedFileName.IsMatch(Path.GetFileName(fullPath))
+                && !DatasetFileVersions.IsVersionedName(fullPath)
+                && !referenced.Contains(fullPath))
                 TryDelete(fullPath, logger, "orphaned managed dataset file");
         }
     }

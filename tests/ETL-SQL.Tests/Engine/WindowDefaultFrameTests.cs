@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.App;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Engine;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +21,18 @@ public sealed class WindowDefaultFrameTests
     // g = 'a': n = 1, 2, 2, 3      g = 'b': n = 1
     private const string Setup =
         "CREATE TABLE #w (g VARCHAR, n INT); INSERT INTO #w VALUES ('a', 2), ('a', 1), ('b', 1), ('a', 3), ('a', 2); ";
+
+    [Theory]
+    [InlineData("SUM")]
+    [InlineData("AVG")]
+    [InlineData("MIN")]
+    [InlineData("MAX")]
+    public async Task MissingWindowOperandReportsAnExecutionError(string function)
+    {
+        var error = await Assert.ThrowsAsync<ExecutionException>(() =>
+            Run(Setup + $"SELECT DISTINCT {function}() OVER (PARTITION BY g) AS v FROM #w;"));
+        Assert.Contains($"{function} requires an input expression", error.Message);
+    }
 
     [Theory]
     // The frame ends at the current row's last peer.

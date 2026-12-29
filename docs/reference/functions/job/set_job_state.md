@@ -26,14 +26,17 @@ If **key** is `NULL`, no state value is written and the result is `NULL`.
 
 ## Remarks
 
-- Keys are scoped to the current context: the orchestrator job name for scheduled jobs, or the script file for CLI runs.
+- Keys belong to the Orchestrator job, or in any other run to the script that was started. A called script uses the same state.
 - State updates are buffered during execution and only committed upon successful top-level script
   completion. A failed script leaves previously saved state untouched, preserving atomic watermarks.
-- If running as a scheduled orchestrator job, state is committed to the orchestrator store keyed by
-  the job name.
-- If running from the CLI, state falls back to a local JSON `.etlstate` file next to the script.
+- In a run of an Orchestrator job, the state is saved in the Orchestrator database. In any other run, it is
+  saved in a JSON `.etlstate` file next to the script that was started. If the file can't be saved, the run fails.
+- State is not saved if the job runs in the Docker sandbox, or if it was set before the checkpoint that a
+  failed run was resumed from.
 - Read values back with `GET_JOB_STATE(key)` in the same script on a later run, or from a
   different monitoring script running under the same job/script context.
+- A pipeline that is run from the Portal can use the state only if the user has `MANAGE` on its Orchestrator job, or if
+  the script is the version that the job stores, such as the scheduled version. Otherwise the run fails.
 - To inspect saved state across jobs, query `eng.job_state` and filter by `job_name` when needed.
 - Used in conjunction with `GET_JOB_STATE` for incremental watermarking.
 

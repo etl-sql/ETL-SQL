@@ -846,7 +846,8 @@ namespace ETL_SQL.Tests.Orchestration
             Assert.NotNull(parsed);
             Assert.Equal("admin-promotion-validate", parsed.Command);
             Assert.Equal("promotion.json", parsed.PromotionPackage);
-            Assert.Equal(["SHARED:dev=SHARED:prod"], parsed.PromotionBindings);
+            Assert.NotNull(parsed.PromotionBindings);
+            Assert.Equal(["SHARED:dev=SHARED:prod"], parsed.PromotionBindings!);
             Assert.Equal("validation.json", parsed.PromotionOutput);
         }
 
@@ -922,7 +923,8 @@ namespace ETL_SQL.Tests.Orchestration
             Assert.Equal("admin-tenant-export", ctx.Command);
             Assert.Equal("acme", ctx.TenantExportIdentity);
             Assert.Equal("SaaS", ctx.TenantSourceProfile);
-            Assert.Equal(["daily.etlsql", "sales.rptsql"], ctx.TenantArtifactFiles);
+            Assert.NotNull(ctx.TenantArtifactFiles);
+            Assert.Equal(["daily.etlsql", "sales.rptsql"], ctx.TenantArtifactFiles!);
             Assert.Equal("operator-private.asc", ctx.TenantSigningKey);
         }
 
@@ -937,7 +939,8 @@ namespace ETL_SQL.Tests.Orchestration
                 "--collision", "proceed", "--dry-run");
 
             Assert.Equal("admin-tenant-import", ctx.Command);
-            Assert.Equal(["SECRET:old=SECRET:new"], ctx.TenantBindings);
+            Assert.NotNull(ctx.TenantBindings);
+            Assert.Equal(["SECRET:old=SECRET:new"], ctx.TenantBindings!);
             Assert.Equal("proceed", ctx.TenantCollisionPolicy);
             Assert.True(ctx.TenantDryRun);
         }

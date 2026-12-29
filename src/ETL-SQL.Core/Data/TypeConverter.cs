@@ -12,25 +12,33 @@ public static class TypeConverter
 {
     private static readonly Dictionary<string, Func<object, object?>> _converters = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["INT"] = v => Math.Truncate(Convert.ToDecimal(v, CultureInfo.InvariantCulture)),
-        ["INTEGER"] = v => Math.Truncate(Convert.ToDecimal(v, CultureInfo.InvariantCulture)),
-        ["DECIMAL"] = v => { var d = Convert.ToDecimal(v, CultureInfo.InvariantCulture); return ((decimal.GetBits(d)[3] >> 16) & 0x7F) == 0 ? d * 1.0m : d; },
-        ["MONEY"] = v => Convert.ToDecimal(v, CultureInfo.InvariantCulture),
-        ["NUMERIC"] = v => { var d = Convert.ToDecimal(v, CultureInfo.InvariantCulture); return ((decimal.GetBits(d)[3] >> 16) & 0x7F) == 0 ? d * 1.0m : d; },
-        ["FLOAT"] = v => Convert.ToDouble(v, CultureInfo.InvariantCulture),
-        ["DOUBLE"] = v => Convert.ToDouble(v, CultureInfo.InvariantCulture),
+        ["INT"] = v => (int)ToInteger(v, "INT", int.MinValue, int.MaxValue),
+        ["INTEGER"] = v => (int)ToInteger(v, "INTEGER", int.MinValue, int.MaxValue),
+        ["DECIMAL"] = v => { var d = NumberText.ToDecimal(v); return ((decimal.GetBits(d)[3] >> 16) & 0x7F) == 0 ? d * 1.0m : d; },
+        // COMPAT_BREAK: 0.24 — MONEY kept each decimal (#462).
+        ["MONEY"] = v => NumericResult.KeepPlace(Math.Round(NumberText.ToDecimal(v), 4, MidpointRounding.AwayFromZero)),
+        ["NUMERIC"] = v => { var d = NumberText.ToDecimal(v); return ((decimal.GetBits(d)[3] >> 16) & 0x7F) == 0 ? d * 1.0m : d; },
+        ["FLOAT"] = v => NumberText.ToDouble(v),
+        ["DOUBLE"] = v => NumberText.ToDouble(v),
         ["BIT"] = v => Convert.ToBoolean(v),
         ["BOOLEAN"] = v => Convert.ToBoolean(v),
         ["BOOL"] = v => Convert.ToBoolean(v),
-        ["TINYINT"] = v => Math.Truncate(Convert.ToDecimal(v, CultureInfo.InvariantCulture)),
-        ["SMALLINT"] = v => Math.Truncate(Convert.ToDecimal(v, CultureInfo.InvariantCulture)),
-        ["BIGINT"] = v => Math.Truncate(Convert.ToDecimal(v, CultureInfo.InvariantCulture)),
-        ["REAL"] = v => Convert.ToSingle(v, CultureInfo.InvariantCulture),
+        ["TINYINT"] = v => (byte)ToInteger(v, "TINYINT", byte.MinValue, byte.MaxValue),
+        ["SMALLINT"] = v => (short)ToInteger(v, "SMALLINT", short.MinValue, short.MaxValue),
+        ["BIGINT"] = v => (long)ToInteger(v, "BIGINT", long.MinValue, long.MaxValue),
+        ["REAL"] = v => NumberText.ToSingle(v),
         ["DATETIME"] = ConvertToDateTime,
+        // COMPAT_BREAK: 0.24 — these two names had no rule, so CAST returned the value unchanged.
+        ["DATETIME2"] = ConvertToDateTime,
+        ["SMALLDATETIME"] = ConvertToDateTime,
         ["DATE"] = ConvertToDateOnly,
         ["TIMESTAMP"] = ConvertToDateTime,
 
-        ["TIME"] = v => v is DateOnly ? TimeSpan.Zero : TimeSpan.Parse(v.ToString() ?? "00:00:00"),
+        ["TIME"] = ConvertToTime,
+        // COMPAT_BREAK: 0.24 — these three names had no rule, so CAST returned the value unchanged (#461).
+        ["DATEONLY"] = ConvertToDateOnly,
+        ["TIMESPAN"] = ConvertToTime,
+        ["BYTEA"] = v => ConvertToBinary(v),
         ["STRING"] = v => ToInvariantText(v),
         ["VARCHAR"] = v => ToInvariantText(v),
         ["NVARCHAR"] = v => ToInvariantText(v),
@@ -86,20 +94,50 @@ public static class TypeConverter
             ? new DateTimeOffset(dt)
             : v is DateOnly dateOnly
             ? new DateTimeOffset(dateOnly.ToDateTime(TimeOnly.MinValue))
-            : (EvaluationUtils.SafeTryParseDateTimeOffset(v.ToString() ?? "", out var parsed)
+            : (!EvaluationUtils.HasTwoNumbers(v.ToString() ?? "") && EvaluationUtils.SafeTryParseDateTimeOffset(v.ToString() ?? "", out var parsed)
                 ? parsed
-                : DateTimeOffset.Parse(v.ToString() ?? "", System.Globalization.CultureInfo.InvariantCulture))),
+                : throw new FormatException($"String '{v}' was not recognized as a valid DateTime."))),
         ["VECTOR"] = v => v.ToString(),
         ["SENSITIVE"] = v => v,
         ["SECRET"] = v => v,
         ["RELDATE"] = v => v?.ToString()
     };
 
+    /// <summary>
+    /// GitHub #233 (C1-a): the integer types' documented ranges (data-types.md: TINYINT 0..255,
+    /// SMALLINT, INT and BIGINT their 1-, 2-, 4- and 8-byte ranges). The value is truncated toward zero
+    /// first (expression-evaluation.md §15, CAST Truncation), then checked, so CAST(255.9 AS TINYINT) is
+    /// 255 and CAST(256 AS TINYINT) is an error. A value outside the range is a conversion failure: CAST
+    /// raises it, TRY_CAST returns NULL. The caller narrows the checked value to the type's own integer
+    /// (#233, item 3): byte, short, int or long, so a typed output such as a Parquet schema sees the
+    /// integer the script asked for. Arithmetic still widens to decimal (BinaryOperatorFactory), and
+    /// keys normalize every integer width (CompoundKey), so results and comparisons are unchanged.
+    /// </summary>
+    private static decimal ToInteger(object value, string type, decimal min, decimal max)
+    {
+        var truncated = Math.Truncate(NumberText.ToDecimal(value));
+        // COMPAT_BREAK: 0.24 — an out-of-range value used to pass through unchanged.
+        if (truncated < min || truncated > max)
+            throw new OverflowException(
+                $"{truncated.ToString(CultureInfo.InvariantCulture)} is outside the {type} range "
+                + $"{min.ToString(CultureInfo.InvariantCulture)} to {max.ToString(CultureInfo.InvariantCulture)}.");
+        return truncated;
+    }
+
+    /// <summary>
+    /// Converts the real value and keeps it protected: the wrapper's own text is the mask, which would replace
+    /// the data. A separate method, because a lambda inside <see cref="Cast"/> would allocate its closure on every call.
+    /// </summary>
+    private static object? CastProtected(object value, string typeName) =>
+        ProtectedValue.Lift(value, inner => Cast(inner!, typeName));
+
     /// <summary>Casts a value to the specified SQL type name.</summary>
     public static object? Cast(object value, string? typeName)
     {
         if (string.IsNullOrEmpty(typeName)) return value;
-        var baseType = typeName.Split('(')[0].ToUpperInvariant();
+        if (value is ProtectedValue) return CastProtected(value, typeName);
+        var parameterStart = typeName.IndexOf('(');
+        var baseType = parameterStart < 0 ? typeName : typeName[..parameterStart].ToUpperInvariant();
         if (_converters.TryGetValue(baseType, out var converter))
         {
             try
@@ -107,7 +145,10 @@ public static class TypeConverter
                 var converted = converter(value);
                 if (converted != null)
                 {
-                    if ((baseType == "DATETIME" || baseType == "DATETIMEOFFSET" || baseType == "TIMESTAMP") && typeName.Contains('('))
+                    if (parameterStart >= 0 && converted is decimal number) return DecimalLimits.Of(typeName).Apply(number, typeName);
+                    if (parameterStart >= 0 && converted is string text && baseType is "CHAR" or "NCHAR" && LengthOf(typeName) is { } size)
+                        return FixedLength(text, size);
+                    if (baseType is "DATETIME" or "DATETIME2" or "DATETIMEOFFSET" or "TIMESTAMP" or "TIME" or "TIMESPAN" && typeName.Contains('('))
                     {
                         var idx = typeName.IndexOf('(');
                         var endIdx = typeName.IndexOf(')', idx);
@@ -128,6 +169,10 @@ public static class TypeConverter
                                 long truncatedTicks = (dto.Ticks / ticksPerUnit) * ticksPerUnit;
                                 return new DateTimeOffset(truncatedTicks, dto.Offset);
                             }
+                            else if (converted is TimeSpan time)
+                            {
+                                return new TimeSpan(time.Ticks - time.Ticks % (long)Math.Pow(10, 7 - precision));
+                            }
                         }
                     }
                 }
@@ -135,10 +180,112 @@ public static class TypeConverter
             }
             catch (Exception ex)
             {
-                throw new ETL_SQL.Core.Common.Exceptions.ExecutionException($"Failed to cast value '{value}' to type '{typeName}': {ex.Message}", ex);
+                throw new ETL_SQL.Core.Common.Exceptions.ExecutionException($"Failed to cast value '{MessageText(value)}' to type '{typeName}': {ex.Message}", ex);
             }
         }
         return value;
+    }
+
+    /// <summary>
+    /// CAST as a script writes it: text and binary values are cut to the length of the type, as in SQL Server and PostgreSQL.
+    /// A column refuses such a value instead, so <see cref="Cast"/> does not cut it.
+    /// </summary>
+    // COMPAT_BREAK: 0.24.0 — CAST ignored the length, and returned the value unchanged for an unknown type (#375).
+    public static object? CastExplicit(object value, string typeName)
+    {
+        RequireKnown(typeName);
+        if (value is ProtectedValue) return CastProtectedExplicit(value, typeName);
+        var converted = Cast(value, typeName);
+        if (!typeName.Contains('(')) return converted;
+        return converted switch
+        {
+            string text when LengthOf(typeName) is { } length => Characters.First(text, length),
+            byte[] bytes when LengthOf(typeName) is { } length && bytes.Length > length => bytes[..length],
+            int or long or short or byte when ETL_SQL.Data.IntegerConstraint.For(typeName) is { } limit => limit.Check(converted, typeName),
+            _ => converted,
+        };
+    }
+
+    // Separate, because a lambda in CastExplicit would allocate its closure on every call.
+    private static object? CastProtectedExplicit(object value, string typeName) =>
+        ProtectedValue.Lift(value, inner => CastExplicit(inner!, typeName));
+
+    /// <summary>Refuses a type name that a script wrote and that the engine does not have.</summary>
+    public static void RequireKnown(string? typeName)
+    {
+        if (string.IsNullOrWhiteSpace(typeName)) return;
+        var length = typeName.IndexOf('(');
+        var name = (length < 0 ? typeName : typeName[..length]).Trim();
+        if (length >= 0 && (name.Equals("CHAR", StringComparison.OrdinalIgnoreCase) || name.Equals("NCHAR", StringComparison.OrdinalIgnoreCase))
+            && LengthOf(typeName) is { } size)
+            RequireFixedLength(size);
+        if (_converters.ContainsKey(name) || TypeCatalog.Find(name) != null || TypeCatalog.IsUntyped(name)) return;
+        throw new ETL_SQL.Core.Common.Exceptions.ExecutionException($"Unknown type '{typeName}'.");
+    }
+
+    /// <summary>
+    /// The text of a CHAR(n): a shorter one gets spaces, and one that is too long by spaces only loses them. The caller
+    /// cuts or refuses any other text that is too long, as for VARCHAR(n).
+    /// </summary>
+    // COMPAT_BREAK: 0.24 — CHAR(n) was the same as VARCHAR(n) (#463).
+    private static string FixedLength(string text, int size)
+    {
+        RequireFixedLength(size);
+        var length = Characters.Count(text);
+        if (length < size) return text + new string(' ', size - length);
+        return length > size && Characters.Count(ValueComparison.Comparable(text)) <= size ? Characters.First(text, size) : text;
+    }
+
+    /// <summary>The spaces of a CHAR(n) take memory in each value, so n has the maximum of SQL Server.</summary>
+    private static void RequireFixedLength(int size)
+    {
+        if (size > 8000)
+            throw new ETL_SQL.Core.Common.Exceptions.ExecutionException($"CHAR and NCHAR hold at most 8000 characters, not {size}. Use VARCHAR.");
+    }
+
+    /// <summary>The 3 of VARCHAR(3). Null for VARCHAR(MAX).</summary>
+    private static int? LengthOf(string typeName)
+    {
+        var start = typeName.IndexOf('(');
+        var end = typeName.IndexOf(')', start + 1);
+        return end > start && int.TryParse(typeName.AsSpan(start + 1, end - start - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var length)
+            ? length : null;
+    }
+
+    /// <summary>The precision and scale of DECIMAL(p, s).</summary>
+    private sealed record DecimalLimits(int Precision, int Scale)
+    {
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DecimalLimits> s_byType = new();
+
+        public static DecimalLimits Of(string typeName) => s_byType.GetOrAdd(typeName, static name =>
+        {
+            var parts = name[(name.IndexOf('(') + 1)..].TrimEnd(' ', ')').Split(',');
+            var scale = 0;
+            if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var precision) || precision < 1
+                || parts.Length > 1 && !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out scale)
+                || scale < 0 || scale > precision)
+                throw new ArgumentException("The precision must be at least 1, and the scale between 0 and the precision.");
+            return new DecimalLimits(precision, scale);
+        });
+
+        // Null when the limit always holds: a decimal never has more than 29 digits.
+        private readonly decimal? _limit = Precision - Scale < 29 ? PowerOfTen(Precision - Scale) : null;
+
+        // COMPAT_BREAK: 0.24.0 — precision and scale were ignored (#375).
+        public decimal Apply(decimal value, string typeName)
+        {
+            var rounded = Scale >= 28 ? value : Math.Round(value, Scale, MidpointRounding.AwayFromZero);
+            if (_limit is { } limit && Math.Abs(rounded) >= limit)
+                throw new OverflowException($"The value has more than {Precision - Scale} digit(s) before the decimal point, which {typeName} cannot hold.");
+            return rounded;
+        }
+
+        private static decimal PowerOfTen(int digits)
+        {
+            var result = 1m;
+            for (var i = 0; i < digits; i++) result *= 10m;
+            return result;
+        }
     }
 
     /// <summary>
@@ -156,11 +303,17 @@ public static class TypeConverter
         string text => text,
         byte[] bytes => "0x" + Convert.ToHexStringLower(bytes),
         DateOnly dateOnly => dateOnly.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        // Its default text has no seconds.
+        TimeOnly time => ToInvariantText(time.ToTimeSpan()),
         DateTime dateTime => FormatDateTime(dateTime),
         DateTimeOffset offset => FormatDateTime(offset.DateTime) + offset.ToString(" zzz", CultureInfo.InvariantCulture),
         IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
-        _ => value.ToString()
+        _ => (ListValue.Of(value) ?? value).ToString()
     };
+
+    /// <summary>A value as an error message shows it: as the script writes it, never in the format of the server's locale.</summary>
+    public static string MessageText(object? value) =>
+        (value is IFormattable ? ToInvariantText(value) : value?.ToString()) ?? "";
 
     private static byte[] ConvertToBinary(object v)
     {
@@ -176,20 +329,43 @@ public static class TypeConverter
         DateTime dt => dt,
         DateOnly d => d.ToDateTime(TimeOnly.MinValue),
         DateTimeOffset dto => dto.DateTime,
-        _ => EvaluationUtils.SafeTryParseDate(v.ToString() ?? "", out var dt2)
-            ? dt2
-            : DateTime.Parse(v.ToString() ?? "", CultureInfo.InvariantCulture)
+        _ => ParseDate(v)
     };
+
+    // COMPAT_BREAK: 0.24.0 — 2026-05 was the first of May, and 1-2 was a day of the current year (#399).
+    private static DateTime ParseDate(object v) =>
+        v.ToString() is { } text && !EvaluationUtils.HasTwoNumbers(text) && EvaluationUtils.SafeTryParseDate(text, out var date)
+        ? date
+        : throw new FormatException($"String '{v}' was not recognized as a valid DateTime.");
 
     private static object ConvertToDateOnly(object v) => v switch
     {
         DateOnly d => d,
         DateTime dt => DateOnly.FromDateTime(dt),
         DateTimeOffset dto => DateOnly.FromDateTime(dto.DateTime),
-        _ => DateOnly.FromDateTime(EvaluationUtils.SafeTryParseDate(v.ToString() ?? "", out var dt2)
-            ? dt2
-            : DateTime.Parse(v.ToString() ?? "", CultureInfo.InvariantCulture))
+        _ => DateOnly.FromDateTime(ParseDate(v))
     };
+
+    private static object ConvertToTime(object v)
+    {
+        switch (v)
+        {
+            case TimeSpan time: return time;
+            case TimeOnly time: return time.ToTimeSpan();
+            case DateOnly: return TimeSpan.Zero;
+            case DateTime value: return value.TimeOfDay;
+            case DateTimeOffset value: return value.TimeOfDay;
+        }
+        var text = ToInvariantText(v) ?? "";
+        // COMPAT_BREAK: 0.24.0 — .NET reads '11' as 11 days (#394).
+        if (!text.Contains(':')) throw new FormatException($"'{text}' is not a time. Write hours and minutes, such as 11:30.");
+        // COMPAT_BREAK: 0.24 — .NET reads 24:00:00 as 24 days (#457). A longer time is written as 1.02:03:04.
+        var hours = text.AsSpan().Trim().TrimStart('-');
+        hours = hours[..hours.IndexOf(':')];
+        if (int.TryParse(hours, NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count > 23)
+            throw new FormatException($"'{text}' is not a time. The hours must be below 24.");
+        return TimeSpan.Parse(text, CultureInfo.InvariantCulture);
+    }
 
     private static string FormatDateTime(DateTime value)
     {
@@ -226,30 +402,36 @@ public static class TypeConverter
     /// </summary>
     private static List<object?> ConvertToList(object value)
     {
-        if (value is List<object?> list) return list;
-        if (value is IEnumerable items and not string)
-            return items.Cast<object?>().ToList();
+        if (ListValue.Of(value) is { } list) return list;
+        if (value is IEnumerable items and not (string or byte[]))
+            return new ListValue(items.Cast<object?>());
 
         var text = value as string;
-        if (text is null) return [value];
+        if (text is null) return new ListValue([value]);
         text = text.Trim();
-        if (text.Length == 0) return [];
+        if (text.Length == 0) return new ListValue([]);
 
-        if (text.StartsWith('['))
+        if (text.StartsWith('[') && JsonArrayItems(text) is { } jsonItems)
+            return new ListValue(jsonItems);
+
+        return new ListValue(text.Split(',').Select(item => (object?)item.Trim()));
+    }
+
+    // The items of a JSON array literal, or null when the text is not one, so the caller reads it as
+    // comma-separated text instead.
+    private static List<object?>? JsonArrayItems(string text)
+    {
+        try
         {
-            try
-            {
-                using var document = System.Text.Json.JsonDocument.Parse(text);
-                if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
-                    return document.RootElement.EnumerateArray().Select(JsonItem).ToList();
-            }
-            catch (System.Text.Json.JsonException)
-            {
-                // Not JSON after all: read it as comma-separated text.
-            }
+            using var document = System.Text.Json.JsonDocument.Parse(text);
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array
+                ? document.RootElement.EnumerateArray().Select(JsonItem).ToList()
+                : null;
         }
-
-        return text.Split(',').Select(item => (object?)item.Trim()).ToList();
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     private static object? JsonItem(System.Text.Json.JsonElement item) => item.ValueKind switch

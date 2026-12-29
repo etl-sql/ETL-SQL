@@ -48,8 +48,6 @@ public class ExecutionController(
         ? string.Join(' ', User.FindAll(TokenService.ScopeClaim).Select(value => value.Value).OrderBy(value => value))
         : null;
 
-    private Task<FolderPermission?> GetEffectivePermissionAsync(int folderId) =>
-        folderPermissions.GetEffectivePermissionAsync(folderId, User);
     private Task<FolderPermission?> GetEffectiveReportPermissionAsync(Report report) =>
         folderPermissions.GetEffectiveReportPermissionAsync(report, User);
 
@@ -688,7 +686,7 @@ public class ExecutionController(
         {
             try
             {
-                var lineage = svc.CurrentLineageTracker?.GetFullLineage().ToList();
+                var lineage = svc.CurrentLineageTracker?.GetLineageToStore();
                 if (lineage is { Count: > 0 })
                 {
                     var catalog = HttpContext.RequestServices.GetService<PortalTenantLineageCatalog>();

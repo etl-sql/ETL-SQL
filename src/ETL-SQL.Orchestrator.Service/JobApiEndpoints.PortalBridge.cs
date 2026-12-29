@@ -361,9 +361,10 @@ public static partial class JobApiEndpoints
 
             var utcNow = DateTime.UtcNow;
             var caller = RequestCaller(ctx);
+            var isTenantScopedOnShared = IsTenantScopedOnSharedHost(caller, cfg);
             var canViewAllTenants = string.IsNullOrWhiteSpace(requestTenant)
-                || IsPortalSystemOrAdmin(caller)
-                || caller.IsInRole("FleetReader");
+                || (!isTenantScopedOnShared
+                    && (IsPortalSystemOrAdmin(caller) || caller.IsInRole("FleetReader")));
 
             var nodeStore = services.GetService<INodeRegistryStore>();
             var rawNodes = nodeStore is not null

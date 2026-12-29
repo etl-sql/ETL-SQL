@@ -55,6 +55,20 @@ namespace ETL_SQL.Tests.Docs
                 new Regex(@"\bSHOW\s+(?:PROFILE|PROFILING|JOBS?|HOST\s+METRICS|PUBLISHED\s+BUNDLES|BUNDLES?|CONNECTIONS?|TABLES|VIEWS?|COLUMNS|SCHEMA|VARIABLES|SCRIPT\s+TAGS|TAGS?|LINEAGE|PROTECTED\s+DATA|DATA\s+QUALITY|VERSION|SAFE\s+ZONES|SESSIONS|LOCKS|USERS?|REPORTS?|RECENT\s+REPORTS|FAVORITES|SHARE\s+LINKS|EMBED\s+TOKENS|SAVED\s+VIEWS|ALERTS|CATALOG\s+SEARCH|EFFECTIVE\s+PERMISSIONS|PORTAL|ACTIVE\s+SESSIONS|DATASETS|SUBSCRIPTIONS)\b"),
                 "Row-returning SHOW commands are retired.",
                 "SELECT ... FROM [connection.]eng.<table-or-function>"),
+
+            // GitHub #197: ETL-SQL parses COPY only as COPY FILE / COPY DIRECTORY. A database's own
+            // COPY INTO, run inside EXECUTE, is still fine to mention; these are the ETL-SQL forms.
+            new("etl-copy-into",
+                new Regex(@"\bCOPY\s+INTO\b[^`\n]*\bAPPEND\b|\bCOPY\s+INTO\s+[\w.\[\]]+\s+FROM\s+#|`INSERT\s+INTO`\s+(?:and|or)\s+`COPY\s+INTO|`COPY\s+INTO`\s+(?:and|or)\s+`INSERT\s+INTO`", RegexOptions.IgnoreCase),
+                "ETL-SQL has no COPY INTO statement (#197).",
+                "TRUNCATE TABLE <target>; INSERT INTO <target> SELECT ... (or a native COPY INTO inside EXECUTE)"),
+
+            // GitHub #177: there is no sort spill threshold, and the spill format is an administrator
+            // setting (Security:SpillFormat), not a SET option.
+            new("nonexistent-spill-setting",
+                new Regex(@"\bSORT_SPILL_THRESHOLD\b|\bSortSpillThreshold\b|\bSET\s+SPILL_FORMAT\b", RegexOptions.IgnoreCase),
+                "SORT_SPILL_THRESHOLD and SET SPILL_FORMAT do not exist (#177).",
+                "SET EXTERNAL_SORT_CHUNK_SIZE = n; spill format via Security:SpillFormat (Arrow|Json) in appsettings.json"),
         };
 
         [Fact]

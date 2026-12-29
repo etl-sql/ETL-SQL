@@ -151,7 +151,6 @@ public class SubscriptionsController(
     {
         var report = await CatalogScope.Reports.FirstOrDefaultAsync(r => r.Id == req.ReportId && !r.IsDeleted);
         if (report is null) return NotFound(new { error = "Report not found" });
-        // COMPAT_BREAK: 0.10
         var permission = await folderPermissions.GetEffectiveReportPermissionAsync(report, User);
         if (!permission.AtLeast(FolderPermission.Read))
             return Forbid();

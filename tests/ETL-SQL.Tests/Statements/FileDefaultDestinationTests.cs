@@ -47,31 +47,37 @@ public sealed class FileDefaultDestinationTests : IDisposable
     }
 
     [Fact]
-    public async Task Password_EncryptAndDecrypt_WithoutTo_UsesEncSuffix()
+    public async Task Password_EncryptAndDecrypt_WithoutTo_UsesPgpSuffix()
     {
         await RunAsync($"ENCRYPT FILE '{P("orders.csv")}' PASSWORD 'secret';");
         Assert.True(Exists("orders.csv"));
-        Assert.True(Exists("orders.csv.enc"));
+        Assert.True(Exists("orders.csv.pgp"));
 
         File.Delete(Path.Combine(_dir, "orders.csv"));
-        await RunAsync($"DECRYPT FILE '{P("orders.csv.enc")}' PASSWORD 'secret';");
+        await RunAsync($"DECRYPT FILE '{P("orders.csv.pgp")}' PASSWORD 'secret';");
         Assert.True(Exists("orders.csv"));
         Assert.Equal("id,amount\n1,10\n", File.ReadAllText(Path.Combine(_dir, "orders.csv")));
     }
 
     [Fact]
-    public async Task Keyfile_EncryptAndDecrypt_WithoutTo_UsesEncSuffix()
+    public async Task OldKeyfileAndPasswordFiles_DecryptWithoutTo_StillTakeTheEncSuffix()
     {
         await RunAsync($"""
-            CREATE SSH_KEY_PAIR '{P("keys")}' WITH (BITS = 2048, ALGORITHM = 'RSA');
-            ENCRYPT FILE '{P("orders.csv")}' KEYFILE '{P(Path.Combine("keys", "id_rsa.pub"))}';
+            CREATE SSH_KEY_PAIR '{P("keys")}' WITH (BITS = 3072, ALGORITHM = 'RSA');
             """);
+        var enc = Path.Combine(_dir, "orders.csv.enc");
+        await CryptoUtils.EncryptFileWithSshAsync(Path.Combine(_dir, "orders.csv"), enc, Path.Combine(_dir, "keys", "id_rsa.pub"), overwrite: true);
 
         Assert.True(Exists("orders.csv"));
         Assert.True(Exists("orders.csv.enc"));
 
         File.Delete(Path.Combine(_dir, "orders.csv"));
         await RunAsync($"DECRYPT FILE '{P("orders.csv.enc")}' KEYFILE '{P(Path.Combine("keys", "id_rsa"))}';");
+        Assert.Equal("id,amount\n1,10\n", File.ReadAllText(Path.Combine(_dir, "orders.csv")));
+
+        CryptoUtils.EncryptFile(Path.Combine(_dir, "orders.csv"), enc, "secret", overwrite: true);
+        File.Delete(Path.Combine(_dir, "orders.csv"));
+        await RunAsync($"DECRYPT FILE '{P("orders.csv.enc")}' PASSWORD 'secret';");
         Assert.Equal("id,amount\n1,10\n", File.ReadAllText(Path.Combine(_dir, "orders.csv")));
     }
 
@@ -107,7 +113,7 @@ public sealed class FileDefaultDestinationTests : IDisposable
         var error = await Assert.ThrowsAsync<ExecutionException>(() =>
             RunAsync($"DECRYPT FILE '{P(fileName)}' PASSWORD 'secret';"));
 
-        Assert.Contains("DECRYPT FILE without TO requires a '.pgp' or '.enc'", error.Message);
+        Assert.Contains("DECRYPT FILE without TO requires a '.pgp', '.gpg' or '.enc'", error.Message);
         Assert.True(File.Exists(path));
     }
 
@@ -121,10 +127,10 @@ public sealed class FileDefaultDestinationTests : IDisposable
         Assert.Contains("OVERWRITE is OFF", error.Message);
 
         await RunAsync($"ENCRYPT FILE '{P("orders.csv")}' PASSWORD 'secret' WITH (OVERWRITE = ON);");
-        Assert.True(Exists("orders.csv.enc"));
+        Assert.True(Exists("orders.csv.pgp"));
 
         var decError = await Assert.ThrowsAsync<ExecutionException>(() =>
-            RunAsync($"DECRYPT FILE '{P("orders.csv.enc")}' PASSWORD 'secret' WITH (OVERWRITE = OFF);"));
+            RunAsync($"DECRYPT FILE '{P("orders.csv.pgp")}' PASSWORD 'secret' WITH (OVERWRITE = OFF);"));
         Assert.Contains("OVERWRITE is OFF", decError.Message);
     }
 
@@ -133,11 +139,11 @@ public sealed class FileDefaultDestinationTests : IDisposable
     {
         var encryptEval = await RunAsync($"SET WHAT_IF ON; ENCRYPT FILE '{P("orders.csv")}' PASSWORD 'secret';");
 
-        Assert.False(Exists("orders.csv.enc"));
-        Assert.Contains(encryptEval.Messages, l => l.Message.Contains("WHAT IF:") && l.Message.Contains("orders.csv.enc"));
+        Assert.False(Exists("orders.csv.pgp"));
+        Assert.Contains(encryptEval.Messages, l => l.Message.Contains("WHAT IF:") && l.Message.Contains("orders.csv.pgp"));
 
-        File.WriteAllText(Path.Combine(_dir, "orders.csv.enc"), "stub");
-        var decryptEval = await RunAsync($"SET WHAT_IF ON; DECRYPT FILE '{P("orders.csv.enc")}' PASSWORD 'secret';");
+        File.WriteAllText(Path.Combine(_dir, "orders.csv.pgp"), "stub");
+        var decryptEval = await RunAsync($"SET WHAT_IF ON; DECRYPT FILE '{P("orders.csv.pgp")}' PASSWORD 'secret';");
 
         Assert.Contains(decryptEval.Messages, l => l.Message.Contains("WHAT IF:") && l.Message.Contains(" -> ") && l.Message.EndsWith("orders.csv", StringComparison.OrdinalIgnoreCase));
     }
@@ -147,10 +153,10 @@ public sealed class FileDefaultDestinationTests : IDisposable
     {
         await RunAsync($"ENCRYPT FILE '{P("orders.csv")}' PASSWORD 'secret' WITH (DELETE_SOURCE = ON);");
         Assert.False(Exists("orders.csv"));
-        Assert.True(Exists("orders.csv.enc"));
+        Assert.True(Exists("orders.csv.pgp"));
 
-        await RunAsync($"DECRYPT FILE '{P("orders.csv.enc")}' PASSWORD 'secret' WITH (DELETE_SOURCE = ON);");
+        await RunAsync($"DECRYPT FILE '{P("orders.csv.pgp")}' PASSWORD 'secret' WITH (DELETE_SOURCE = ON);");
         Assert.True(Exists("orders.csv"));
-        Assert.False(Exists("orders.csv.enc"));
+        Assert.False(Exists("orders.csv.pgp"));
     }
 }

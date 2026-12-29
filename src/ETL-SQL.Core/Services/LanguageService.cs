@@ -59,6 +59,12 @@ public class LanguageService : ILanguageService
         _functionRegistry = functionRegistry;
     }
 
+    // A completion source that fails contributes nothing; the others still answer. The failure is
+    // kept at debug level so a missing suggestion can be traced without flooding editor logs. Only
+    // the exception type is logged: a connector's message can quote its connection details.
+    private static void LogCompletionFailure(SuggestionContext context, string source, Exception ex) =>
+        context.Logger?.Debug("Completion source {Source} failed with {ErrorType}", source, ex.GetType().Name);
+
     public virtual async Task<List<Suggestion>> GetSuggestionsAsync(SuggestionContext context)
     {
         try
@@ -153,10 +159,18 @@ public class LanguageService : ILanguageService
         try
         {
             results.AddRange(LanguageMetadata.GetAllKeywords().Where(k => k.StartsWith(context.Prefix, StringComparison.OrdinalIgnoreCase)).Select(k => new Suggestion(k, SuggestionType.Keyword, Priority: 100)));
-            results.AddRange(LanguageMetadata.Functions.Where(f => f.StartsWith(context.Prefix, StringComparison.OrdinalIgnoreCase)).Select(f => new Suggestion(f, SuggestionType.Function, Priority: 110)));
+            // The static list misses functions registered at run time (IIF, DATEADD, NOW and others),
+            // so the host's registry adds its names; keywords such as LEFT stay keyword suggestions.
+            var functions = new HashSet<string>(LanguageMetadata.Functions, StringComparer.OrdinalIgnoreCase);
+            if (_functionRegistry != null)
+                functions.UnionWith(_functionRegistry.GetRegisteredNames().Where(n => !LanguageMetadata.IsKeyword(n)));
+            results.AddRange(functions.Where(f => f.StartsWith(context.Prefix, StringComparison.OrdinalIgnoreCase)).Select(f => new Suggestion(f, SuggestionType.Function, Priority: 110)));
             results.AddRange(LanguageMetadata.DataTypes.Where(d => d.StartsWith(context.Prefix, StringComparison.OrdinalIgnoreCase)).Select(d => new Suggestion(d, SuggestionType.Keyword, Priority: 120)));
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogCompletionFailure(context, "keywords", ex);
+        }
         return results;
     }
 
@@ -179,7 +193,7 @@ public class LanguageService : ILanguageService
         string searchPattern = pathPrefix;
         if (pathPrefix.Contains("/")) { int lastSlash = pathPrefix.LastIndexOf('/'); dir = pathPrefix.Substring(0, lastSlash); if (string.IsNullOrEmpty(dir)) dir = "/"; else if (dir.Length == 2 && dir[1] == ':' && char.IsLetter(dir[0])) dir += "/"; searchPattern = pathPrefix.Substring(lastSlash + 1); }
         else if (pathPrefix.Length == 2 && pathPrefix[1] == ':' && char.IsLetter(pathPrefix[0])) { dir = pathPrefix + "/"; searchPattern = ""; }
-        if (Directory.Exists(dir)) { try { foreach (var entry in Directory.GetFileSystemEntries(dir, string.IsNullOrEmpty(searchPattern) ? "*" : searchPattern + "*")) { var name = Path.GetFileName(entry); if (string.IsNullOrEmpty(name) || name.StartsWith("$")) continue; string res = (dir == "." || dir == "./") ? name : (dir.EndsWith("/") ? dir + name : dir + "/" + name); if (Directory.Exists(entry)) res += "/"; if (res.StartsWith("./")) res = res.Substring(2); results.Add(new Suggestion(res, SuggestionType.Path, Priority: 0)); } } catch { } }
+        if (Directory.Exists(dir)) { try { foreach (var entry in Directory.GetFileSystemEntries(dir, string.IsNullOrEmpty(searchPattern) ? "*" : searchPattern + "*")) { var name = Path.GetFileName(entry); if (string.IsNullOrEmpty(name) || name.StartsWith("$")) continue; string res = (dir == "." || dir == "./") ? name : (dir.EndsWith("/") ? dir + name : dir + "/" + name); if (Directory.Exists(entry)) res += "/"; if (res.StartsWith("./")) res = res.Substring(2); results.Add(new Suggestion(res, SuggestionType.Path, Priority: 0)); } } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { LogCompletionFailure(context, "file paths", ex); } }
         return results;
     }
 
@@ -223,7 +237,11 @@ public class LanguageService : ILanguageService
                             results.AddRange(filteredTables.Select(t => new Suggestion($"{conn.Name}.{t}", SuggestionType.Table, Priority: 8)));
                         }
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        // One unreachable connection must not hide the others' tables.
+                        LogCompletionFailure(context, $"tables of connection '{conn.Name}'", ex);
+                    }
                 }
             }
             else if (last.Text.Equals("SET", StringComparison.OrdinalIgnoreCase)) results.AddRange(new[] { "WHAT_IF", "PROFILING", "REPORT", "BATCH_SIZE", "STRICT_SCHEMA", "MAX_ERRORS" }.Select(k => new Suggestion(k, SuggestionType.Keyword, Priority: 0)));
@@ -241,7 +259,10 @@ public class LanguageService : ILanguageService
             results.AddRange(GetTagValueSuggestions(context.ScriptBefore));
             results.AddRange(GetExpectClauseSuggestions(context.ScriptBefore));
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogCompletionFailure(context, "statement patterns", ex);
+        }
         return results;
     }
 
@@ -382,6 +403,7 @@ public class LanguageService : ILanguageService
             var connector = _metadata.GetConnector(connectorType);
             if (connector == null) return results;
             var options = connector.GetSupportedOptions();
+            var optionNames = options.Keys.Append(LineageName.Option).Select(o => new Suggestion(o, SuggestionType.OptionName, Priority: 0));
 
             var last = tokens.LastOrDefault();
             if (last == null) return results;
@@ -389,12 +411,12 @@ public class LanguageService : ILanguageService
             // Case 1: We are at ( or , or just after them (prefix is empty) -> Suggest option names
             if (last.Text == "(" || last.Text == "," || (string.IsNullOrEmpty(context.Prefix) && (last.Text == "(" || last.Text == ",")))
             {
-                results.AddRange(options.Keys.Select(o => new Suggestion(o, SuggestionType.OptionName, Priority: 0)));
+                results.AddRange(optionNames);
             }
             // Case 2: We are typing an option name -> last is the prefix, prev is ( or ,
             else if (tokens.Count > 1 && (tokens[tokens.Count - 2].Text == "(" || tokens[tokens.Count - 2].Text == ","))
             {
-                results.AddRange(options.Keys.Select(o => new Suggestion(o, SuggestionType.OptionName, Priority: 0)));
+                results.AddRange(optionNames);
             }
             // Case 3: We are at = -> Suggest option values
             else if (last.Text == "=")
@@ -411,7 +433,10 @@ public class LanguageService : ILanguageService
                     results.AddRange(values.Select(v => new Suggestion(v, SuggestionType.OptionValue, Priority: 0)));
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogCompletionFailure(context, "WITH options", ex);
+        }
         return results;
     }
 
@@ -439,7 +464,10 @@ public class LanguageService : ILanguageService
                 results.AddRange(tables.Where(t => t.StartsWith(parts[1], StringComparison.OrdinalIgnoreCase)).Select(t => new Suggestion($"{connName}.{t}", SuggestionType.Table, Priority: 0)));
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogCompletionFailure(context, "database tables", ex);
+        }
         return results;
     }
 
@@ -568,7 +596,10 @@ public class LanguageService : ILanguageService
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogCompletionFailure(context, "alias columns", ex);
+        }
         return results;
     }
 
@@ -600,8 +631,10 @@ public class LanguageService : ILanguageService
                     results.Add(new Suggestion(label, SuggestionType.Keyword, 1));
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                // An unfinished script often fails to parse; offer no labels rather than stale ones.
+                LogCompletionFailure(context, "GOTO labels", ex);
             }
         }
         return results;
@@ -791,8 +824,10 @@ public class LanguageService : ILanguageService
                 }
             }
         }
-        catch
+        catch (Exception)
         {
+            // A body that does not parse yet projects no known columns; never offer a partial list.
+            return [];
         }
         return cols;
     }

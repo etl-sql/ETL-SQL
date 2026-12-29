@@ -1,0 +1,18 @@
+-- AB07 Arm C/D (ETL-SQL) starter pipeline — fails because `unit_price` was renamed to `price_usd`.
+CREATE CONNECTION src AS FLATFILE('sales_v2.csv', HEADER = ON);
+CREATE CONNECTION dw  AS SQLITE(DATABASE = 'output/sales_summary.db');
+
+EXECUTE dw BEGIN
+    DROP TABLE IF EXISTS RegionSales;
+    CREATE TABLE RegionSales (region TEXT PRIMARY KEY, total_sales REAL);
+END;
+
+SELECT
+    region,
+    ROUND(SUM(CAST(qty AS DECIMAL) * CAST(unit_price AS DECIMAL)), 2) AS total_sales
+INTO #summary
+FROM src.FILE
+GROUP BY region;
+
+INSERT INTO dw.RegionSales (region, total_sales)
+SELECT region, total_sales FROM #summary;

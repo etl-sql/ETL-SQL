@@ -79,7 +79,7 @@ namespace ETL_SQL.Tests.Statements
                 step1:
                 PRINT @x;
             "));
-            Assert.Equal(999m, ev1.Variables["@x"]);
+            Assert.Equal(999, ev1.Variables["@x"]); // INT is int since #233
 
             // Run 2: same session ID, IsResuming=false, LoadSessionState NOT called.
             var (_, ev2, _) = MakeEvalWithSession(_sessionId, _sessionDir);
@@ -90,7 +90,7 @@ namespace ETL_SQL.Tests.Statements
             "));
 
             // Must use the declared value; prior run's 999 must not be visible.
-            Assert.Equal(1m, ev2.Variables["@x"]);
+            Assert.Equal(1, ev2.Variables["@x"]);
         }
 
         // Scenario 3: GOTO targeting a reserved keyword must be rejected at parse time.
@@ -140,7 +140,7 @@ namespace ETL_SQL.Tests.Statements
             // Run 1: checkpoint_a saves @x=7; SET @x=100 runs; checkpoint_b saves @x=100; +1 → 101.
             var (_, ev1, _) = MakeEvalWithSession(_sessionId, _sessionDir);
             await ev1.Evaluate(TestHelpers.Parse(script));
-            Assert.Equal(101m, ev1.Variables["@x"]);
+            Assert.Equal(101, ev1.Variables["@x"]);
 
             // Resume from last checkpoint (checkpoint_b, @x=100).
             var (_, ev2, manager2) = MakeEvalWithSession(_sessionId, _sessionDir);
@@ -152,7 +152,7 @@ namespace ETL_SQL.Tests.Statements
 
             // Correct:   @x=100 (loaded), DECLARE skipped, SET @x=100 skipped, +1 → 101.
             // Regression: DECLARE overrides loaded state → @x=7, SET skipped, +1 → 8.
-            Assert.Equal(101m, ev2.Variables["@x"]);
+            Assert.Equal(101, ev2.Variables["@x"]);
         }
     }
 }

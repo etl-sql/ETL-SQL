@@ -57,5 +57,5 @@ USE DATASET &sales_imported;
 query
 SELECT id, region, amount FROM &sales_imported ORDER BY id;
 ----
-1|North|10.5
-2|South|20.75
+1|North|10.500000000000000000
+2|South|20.750000000000000000

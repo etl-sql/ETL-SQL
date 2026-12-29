@@ -19,11 +19,18 @@ namespace ETL_SQL.Core.Execution;
 public class SqliteSessionMetadataStore : ISessionMetadataStore
 {
     private const int MaxSqliteParametersPerCommand = 900;
+
+    /// <summary>The <c>user_version</c> of a session file that holds no readable deleted values.</summary>
+    private const int DeletedValuesOverwritten = 1;
+
+    /// <summary>Stands for a protected value that was not saved. Not valid JSON, so no saved value equals it.</summary>
+    private const string Withheld = "WITHHELD";
     private readonly string _sessionId;
     private readonly string _dbPath;
     private readonly string _entropy;
     private readonly IKeyMaterialProvider? _keyProvider;
     private readonly string _keyScope;
+    private readonly ETL_SQL.Common.ILogger? _logger;
     private SqliteConnection? _connection;
 
     public SqliteSessionMetadataStore(
@@ -31,16 +38,18 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         string sessionRoot,
         string machineKeyEntropy,
         IKeyMaterialProvider? keyProvider = null,
-        string keyScope = "engine-host")
+        string keyScope = "engine-host",
+        ETL_SQL.Common.ILogger? logger = null)
     {
-        _sessionId = sessionId;
         var resolvedRoot = Path.GetFullPath(sessionRoot);
         var candidatePath = Path.Combine(resolvedRoot, sessionId, "metadata.db");
         if (!SafePath.TryResolveWithinRoot(resolvedRoot, candidatePath, out _dbPath))
             throw new ArgumentException("Session metadata path escapes the configured session root.", nameof(sessionId));
+        _sessionId = sessionId;
         _entropy = machineKeyEntropy;
         _keyProvider = keyProvider;
         _keyScope = keyScope;
+        _logger = logger;
     }
 
     public async Task InitializeAsync()
@@ -54,9 +63,15 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         var builder = new SqliteConnectionStringBuilder { DataSource = _dbPath };
         _connection = new SqliteConnection(builder.ConnectionString);
         await _connection.OpenAsync();
+        await ClearOlderDeletedValuesAsync();
 
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = @"
+            PRAGMA secure_delete = ON;
+            CREATE TABLE IF NOT EXISTS preflight_pins (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                pins TEXT
+            );
             CREATE TABLE IF NOT EXISTS variables (
                 name TEXT PRIMARY KEY,
                 value_json TEXT,
@@ -93,21 +108,58 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         await cmd.ExecuteNonQueryAsync();
     }
 
+    /// <summary>
+    /// Before 0.24 a deleted value stayed readable in the file's unused space. Rebuilds such a file once; the
+    /// version it then carries says that everything deleted since was overwritten.
+    /// </summary>
+    private async Task ClearOlderDeletedValuesAsync()
+    {
+        using var cmd = _connection!.CreateCommand();
+        cmd.CommandText = "PRAGMA user_version";
+        if (Convert.ToInt64(await cmd.ExecuteScalarAsync()) >= DeletedValuesOverwritten) return;
+
+        // A session in use elsewhere is not worth a long wait; the next open tries again.
+        cmd.CommandTimeout = 2;
+        try
+        {
+            // SQLite rebuilds through a temporary copy, which would otherwise be a file in the system's temp folder.
+            cmd.CommandText = $"PRAGMA temp_store = MEMORY; VACUUM; PRAGMA user_version = {DeletedValuesOverwritten};";
+            await cmd.ExecuteNonQueryAsync();
+        }
+        catch (SqliteException ex)
+        {
+            _logger?.Warning(
+                "[SESSION] Session {SessionId}: values deleted before 0.24 could not be cleared from its file yet: {Message}",
+                _sessionId, ex.Message);
+        }
+    }
+
     public async Task SaveVariablesAsync(IDictionary<string, object?> variables, IDictionary<string, VariableMetadata> metadata)
     {
         var rows = new List<object?[]>();
         foreach (var kvp in variables)
         {
             var meta = metadata.TryGetValue(kvp.Key, out var m) ? m : new VariableMetadata();
+            var valueJson = JsonSerializer.Serialize(kvp.Value);
+            // COMPAT_BREAK: 0.24 — without a key provider a protected value was sealed for the machine user,
+            // and an input no script declares was saved in plaintext. Neither is saved now; resume asks again.
+            var withhold = _keyProvider is null && meta.ShouldMaskDisplay && kvp.Value is not null;
             rows.Add(new object?[]
             {
                 kvp.Key,
-                await ProtectCheckpointAsync(JsonSerializer.Serialize(kvp.Value)),
+                withhold ? Withheld : await ProtectCheckpointAsync(valueJson),
                 await ProtectCheckpointAsync(JsonSerializer.Serialize(meta))
             });
         }
 
         using var transaction = _connection!.BeginTransaction();
+        using (var clear = _connection.CreateCommand())
+        {
+            // A checkpoint holds the variables that exist now; none that an earlier one held stays behind.
+            clear.Transaction = transaction;
+            clear.CommandText = "DELETE FROM variables";
+            await clear.ExecuteNonQueryAsync();
+        }
         await ExecuteBatchedInsertAsync(
             transaction,
             "INSERT OR REPLACE INTO variables (name, value_json, metadata_json) VALUES ",
@@ -126,7 +178,18 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         while (await reader.ReadAsync())
         {
             var name = reader.GetString(0);
-            var valJson = await UnprotectCheckpointAsync(reader.GetString(1));
+            var storedValue = reader.GetString(1);
+            if (storedValue == Withheld)
+            {
+                variables[name] = WithheldValue.Instance;
+                metadata[name] = JsonSerializer.Deserialize<VariableMetadata>(
+                    await UnprotectCheckpointAsync(reader.GetString(2))) ?? new VariableMetadata();
+                continue;
+            }
+            // Serialized JSON never starts with these prefixes (a string value starts with a quote).
+            var valJson = IsMachineProtected(storedValue)
+                ? ETL_SQL.Common.CryptoUtils.Unprotect(storedValue, _entropy)
+                : await UnprotectCheckpointAsync(storedValue);
             var metaJson = await UnprotectCheckpointAsync(reader.GetString(2));
 
             var rawValue = JsonSerializer.Deserialize<object?>(valJson);
@@ -135,6 +198,50 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         }
 
         return (variables, metadata);
+    }
+
+    public async Task SavePreflightPinsAsync(PreflightPins? pins)
+    {
+        using var cmd = _connection!.CreateCommand();
+        cmd.CommandText = "DELETE FROM preflight_pins";
+        if (pins is not null)
+        {
+            var json = JsonSerializer.Serialize(pins);
+            cmd.CommandText += "; INSERT INTO preflight_pins (id, pins) VALUES (1, @pins)";
+            cmd.Parameters.AddWithValue("@pins", _keyProvider is null
+                ? ETL_SQL.Common.CryptoUtils.Protect(json, _entropy)
+                : await ProtectCheckpointAsync(json));
+        }
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    public async Task<PreflightPins?> LoadPreflightPinsAsync()
+    {
+        using var cmd = _connection!.CreateCommand();
+        cmd.CommandText = "SELECT pins FROM preflight_pins WHERE id = 1";
+        if (await cmd.ExecuteScalarAsync() is not string stored) return null;
+        try
+        {
+            // Only the sealed form proves anything: both seals fail when a byte was changed.
+            string json;
+            if (_keyProvider is not null)
+            {
+                if (!stored.StartsWith(KeyMaterialEnvelope.Prefix, StringComparison.Ordinal)) return null;
+                json = await UnprotectCheckpointAsync(stored);
+            }
+            else
+            {
+                if (!IsMachineProtected(stored)) return null;
+                json = ETL_SQL.Common.CryptoUtils.Unprotect(stored, _entropy);
+            }
+            var pins = JsonSerializer.Deserialize<PreflightPins>(json);
+            return pins?.SessionId == _sessionId ? pins : null;
+        }
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or FormatException
+            or JsonException or ETL_SQL.Core.Common.Exceptions.ExecutionException or ArgumentException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private object? UnmarshalJsonValue(object? value)
@@ -168,7 +275,7 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
             using var cmd = _connection.CreateCommand();
             cmd.Transaction = transaction;
             cmd.CommandText = "INSERT INTO lineage (entry_json) VALUES (@json)";
-            cmd.Parameters.AddWithValue("@json", await ProtectCheckpointAsync(JsonSerializer.Serialize(entry)));
+            cmd.Parameters.AddWithValue("@json", await ProtectCheckpointAsync(JsonSerializer.Serialize(entry.Masked())));
             await cmd.ExecuteNonQueryAsync();
         }
         await transaction.CommitAsync();
@@ -191,20 +298,22 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
     public async Task SaveTempTablesAsync(IEnumerable<SavedTempTable> tables)
     {
         using var transaction = _connection!.BeginTransaction();
+        using (var clear = _connection.CreateCommand())
+        {
+            // A checkpoint holds the tables that exist now; one dropped since an earlier checkpoint must not come back.
+            clear.Transaction = transaction;
+            clear.CommandText = "DELETE FROM temp_table_chunks; DELETE FROM temp_tables";
+            await clear.ExecuteNonQueryAsync();
+        }
         foreach (var table in tables)
         {
             using var cmd = _connection.CreateCommand();
             cmd.Transaction = transaction;
             cmd.CommandText = "INSERT OR REPLACE INTO temp_tables (name, schema_json) VALUES (@name, @schema)";
             cmd.Parameters.AddWithValue("@name", table.TableName);
-            cmd.Parameters.AddWithValue("@schema", await ProtectCheckpointAsync(JsonSerializer.Serialize(table.Schema)));
+            cmd.Parameters.AddWithValue("@schema", await ProtectCheckpointAsync(
+                JsonSerializer.Serialize(new SavedDefinition(table.Schema, table.Rules, table.RowCount, table.LastIdentity, table.Indexes))));
             await cmd.ExecuteNonQueryAsync();
-
-            using var clearChunks = _connection.CreateCommand();
-            clearChunks.Transaction = transaction;
-            clearChunks.CommandText = "DELETE FROM temp_table_chunks WHERE table_name = @name";
-            clearChunks.Parameters.AddWithValue("@name", table.TableName);
-            await clearChunks.ExecuteNonQueryAsync();
 
             foreach (var chunk in table.ChunkNames)
             {
@@ -235,9 +344,12 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
             var name = reader.GetString(0);
             if (!tables.TryGetValue(name, out var table))
             {
-                var schema = JsonSerializer.Deserialize<List<ColumnDefinition>>(
-                    await UnprotectCheckpointAsync(reader.GetString(1))) ?? new();
-                table = new TempTableLoadRow(schema);
+                // Older versions wrote only the list of columns.
+                var json = await UnprotectCheckpointAsync(reader.GetString(1));
+                var saved = json.StartsWith('[')
+                    ? new SavedDefinition(JsonSerializer.Deserialize<List<ColumnDefinition>>(json) ?? [], null, null, null, null)
+                    : JsonSerializer.Deserialize<SavedDefinition>(json)!;
+                table = new TempTableLoadRow(saved);
                 tables[name] = table;
             }
 
@@ -246,7 +358,8 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         }
 
         return tables
-            .Select(kvp => new SavedTempTable(kvp.Key, kvp.Value.Schema, kvp.Value.ChunkNames))
+            .Select(kvp => new SavedTempTable(kvp.Key, kvp.Value.Definition.Columns, kvp.Value.ChunkNames,
+                kvp.Value.Definition.Rules, kvp.Value.Definition.RowCount, kvp.Value.Definition.LastIdentity, kvp.Value.Definition.Indexes))
             .ToList();
     }
 
@@ -255,7 +368,9 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         var rows = new List<object?[]>();
         foreach (var conn in connections)
         {
-            var json = JsonSerializer.Serialize(conn);
+            // COMPAT_BREAK: 0.24 — a connection with a credential was sealed for the machine user. Without a key
+            // provider only what a resumed run needs to make it again is saved.
+            var json = JsonSerializer.Serialize(_keyProvider is null ? WithoutCredential(conn) : conn);
             var protectedJson = _keyProvider is null
                 ? ETL_SQL.Common.CryptoUtils.Protect(json, _entropy)
                 : await ProtectCheckpointAsync(json);
@@ -280,6 +395,23 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         await transaction.CommitAsync();
     }
 
+    /// <summary>The connection, or only its name and how to make it again when it holds a credential.</summary>
+    private static ETL_SQL.Core.Data.ConnectionInfo WithoutCredential(ETL_SQL.Core.Data.ConnectionInfo conn) =>
+        !conn.HoldsProtectedValue && !ETL_SQL.Core.Data.ProtectionBoundary.HoldsCredential(conn.ConnectionString, conn.Options)
+            ? conn
+            : new ETL_SQL.Core.Data.ConnectionInfo
+            {
+                Name = conn.Name,
+                Type = conn.Type,
+                Withheld = true,
+                BuiltBy = conn.BuiltBy,
+                PublicSettings = conn.PublicSettings
+            };
+
+    /// <summary>
+    /// A credential is used only when the key provider sealed it. One that an earlier version sealed for the machine
+    /// user is not.
+    /// </summary>
     public async Task<IEnumerable<ETL_SQL.Core.Data.ConnectionInfo>> LoadConnectionsAsync()
     {
         var result = new List<ETL_SQL.Core.Data.ConnectionInfo>();
@@ -289,13 +421,14 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         while (await reader.ReadAsync())
         {
             var protectedJson = reader.GetString(0);
-            var json = protectedJson.StartsWith(KeyMaterialEnvelope.Prefix, StringComparison.Ordinal)
+            var sealedByProvider = protectedJson.StartsWith(KeyMaterialEnvelope.Prefix, StringComparison.Ordinal);
+            var json = sealedByProvider
                 ? await UnprotectCheckpointAsync(protectedJson)
                 : ETL_SQL.Common.CryptoUtils.Unprotect(protectedJson, _entropy);
             var info = JsonSerializer.Deserialize<ETL_SQL.Core.Data.ConnectionInfo>(json);
             if (info != null)
             {
-                result.Add(info);
+                result.Add(sealedByProvider ? info : WithoutCredential(info));
             }
         }
         return result;
@@ -303,8 +436,16 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
 
 
 
-    public async Task SaveDockerStateAsync(string? lastConn, IDictionary<string, string> connStrings)
+    public async Task SaveDockerStateAsync(string? lastConn, IDictionary<string, string>? connStrings)
     {
+        // COMPAT_BREAK: 0.24 — the last connection string, with its password, was saved in plaintext and the others
+        // sealed for the machine user. Without a key provider an empty string marks each one that was not saved.
+        if (_keyProvider is null)
+        {
+            lastConn = lastConn is null ? null : "";
+            connStrings = connStrings?.ToDictionary(c => c.Key, _ => "", StringComparer.OrdinalIgnoreCase);
+        }
+
         using var transaction = _connection!.BeginTransaction();
 
         using var cmd1 = _connection.CreateCommand();
@@ -342,19 +483,30 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         {
             var key = reader.GetString(0);
             var val = reader.GetString(1);
+            var sealedByProvider = val.StartsWith(KeyMaterialEnvelope.Prefix, StringComparison.Ordinal);
             if (key == "last_conn")
+            {
                 lastConn = JsonSerializer.Deserialize<string?>(await UnprotectCheckpointAsync(val));
+                if (!sealedByProvider && lastConn is not null) lastConn = "";
+            }
             else if (key == "conn_strings")
             {
-                var unprotectedJson = val.StartsWith(KeyMaterialEnvelope.Prefix, StringComparison.Ordinal)
+                var unprotectedJson = sealedByProvider
                     ? await UnprotectCheckpointAsync(val)
                     : ETL_SQL.Common.CryptoUtils.Unprotect(val, _entropy);
                 connStrings = JsonSerializer.Deserialize<Dictionary<string, string>>(unprotectedJson) ?? new();
+                if (!sealedByProvider)
+                    foreach (var name in connStrings.Keys.ToList()) connStrings[name] = "";
             }
         }
 
         return (lastConn, connStrings);
     }
+
+    private static bool IsMachineProtected(string value) =>
+        value.StartsWith("DPAPI:", StringComparison.Ordinal)
+        || value.StartsWith("DPAPI-M:", StringComparison.Ordinal)
+        || value.StartsWith("MACHINE:", StringComparison.Ordinal);
 
     private Task<string> ProtectCheckpointAsync(string value) => _keyProvider is null
         ? Task.FromResult(value)
@@ -382,7 +534,9 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         }
     }
 
-    private sealed record TempTableLoadRow(List<ColumnDefinition> Schema)
+    private sealed record SavedDefinition(List<ColumnDefinition> Columns, string? Rules, long? RowCount, long? LastIdentity, List<SavedIndex>? Indexes);
+
+    private sealed record TempTableLoadRow(SavedDefinition Definition)
     {
         public List<string> ChunkNames { get; } = [];
     }
@@ -427,7 +581,8 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
 
 public sealed class SqliteSessionMetadataStoreFactory(
     IKeyMaterialProvider? keyProvider = null,
-    KeyMaterialHostScope? hostScope = null) : ISessionMetadataStoreFactory
+    KeyMaterialHostScope? hostScope = null,
+    ETL_SQL.Common.ILogger? logger = null) : ISessionMetadataStoreFactory
 {
     public ISessionMetadataStore Create(
         string sessionId,
@@ -446,6 +601,7 @@ public sealed class SqliteSessionMetadataStoreFactory(
             sessionRoot,
             machineKeyEntropy,
             keyProvider,
-            resolvedScope);
+            resolvedScope,
+            logger);
     }
 }

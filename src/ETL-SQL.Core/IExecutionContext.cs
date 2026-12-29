@@ -45,6 +45,14 @@ public interface IVariableContext
     /// <summary>Checks if a variable was declared in the current local scope only.</summary>
     bool ContainsVariableInCurrentScope(string name);
     void DeclareVariable(string name, object? value, VariableMetadata? metadata = null);
+    /// <summary>
+    /// Makes an existing variable protected (masked, checkpoint-protected, cleared at session end)
+    /// in the scope that holds it, keeping its other metadata. Protection is never removed.
+    /// </summary>
+    void MarkProtected(string name)
+    {
+        if (TryGetVariableMetadata(name, out var metadata)) metadata.IsSensitive = true;
+    }
     bool RemoveProcedure(string name);
     void SetProcedure(string name, CreateProcedureStatement stmt);
     bool TryGetProcedure(string name, out CreateProcedureStatement? stmt);
@@ -120,6 +128,13 @@ public interface ITransactionContext
     /// <summary>Whether to automatically rollback open transactions when a script finishes (Zero-Trust safety).</summary>
     bool AutoRollbackOnFinish { get; set; }
     Task RollbackAllTransactions();
+
+    /// <summary>
+    /// Joins a connection to the open transaction, as a write through it does, so the script's
+    /// COMMIT and ROLLBACK cover native SQL sent to it. Nothing happens outside a transaction or
+    /// for a source without transactions.
+    /// </summary>
+    Task EnlistInTransaction(IDataSource source) => Task.CompletedTask;
 }
 
 public interface IDockerContext
@@ -133,7 +148,6 @@ public interface ILoggingContext
 {
     ETL_SQL.Common.ILogger Logger { get; }
     bool IsVerbose { get; set; }
-    bool ShowPassword { get; set; }
     bool AllowPlaintextSecrets { get; set; }
     bool NoSaveSensitive { get; set; }
     bool NoSaveConnection { get; set; }
@@ -143,6 +157,11 @@ public interface ILoggingContext
     int MaxMessages { get; set; }
     void Log(string message, ConsoleColor color = ConsoleColor.White, bool forwardToLogger = true);
     /// <summary>
+    /// Logs a notice about something the running statement reads or writes. A second notice with the same
+    /// <paramref name="key"/> from that statement is dropped, also when a loop runs the statement again.
+    /// </summary>
+    void LogOncePerStatement(string key, string message) => Log(message, ConsoleColor.Yellow);
+    /// <summary>
     /// Optional interactive prompt callback. Returns true to proceed, false to abort.
     /// Null means non-interactive (auto-proceed).
     /// </summary>
@@ -151,7 +170,21 @@ public interface ILoggingContext
 
 public interface IEvaluationContext
 {
+    /// <summary>
+    /// The value of an expression. One built from a protected value is a
+    /// <see cref="ETL_SQL.Core.Data.ProtectedValue"/>. <paramref name="decryptSensitive"/> is only for a
+    /// credential consumer (connector authentication, an encryption key or password): it opens
+    /// <c>ENC:</c> literals and returns the real value.
+    /// </summary>
     ValueTask<object?> EvaluateValue(Expression? expr, Row context, bool decryptSensitive = false);
+
+    /// <summary>
+    /// The value to store in a variable: protection is kept, and <paramref name="openSealed"/> decrypts
+    /// an <c>ENC:</c> literal, whose plaintext is then protected.
+    /// </summary>
+    ValueTask<object?> EvaluateForAssignment(Expression? expr, Row context, bool openSealed)
+        => EvaluateValue(expr, context);
+
     IAsyncEnumerable<Row> EvaluateStream(Expression? expr, Row context);
     ValueTask<bool> EvaluateCondition(Expression? expr, Row context);
     ValueTask<object?> EvaluateUserDefinedFunction(FunctionCallExpression f, List<object?> args, Row context);
@@ -164,6 +197,8 @@ public interface IEvaluationContext
 public interface ITelemetryContext
 {
     long RowsProcessed { get; set; }
+    /// <summary>Rows that were read and count in <see cref="RowsProcessed"/>, and so for the row limit, but not in @@ROWCOUNT.</summary>
+    long RowsSkipped { get; set; }
     long LastStatementRowsProcessed { get; set; }
     long TotalSpilledBytes { get; set; }
     long SpillReadBytes { get; set; }
@@ -238,6 +273,7 @@ public interface IDataContext
     // Security override flags (granted via session SET options)
     bool AllowUnknownFileTypes { get; set; }
     bool AllowLargeFileOperationCount { get; set; }
+    int? DirectoryDepthLimit { get; set; }
     bool AllowDeepRecursion { get; set; }
     bool AllowLargeStringResults { get; set; }
     HashSet<string> AllowedFileTypeOverrides { get; }
@@ -289,6 +325,11 @@ public interface IDataContext
     int RegexMatchTimeoutMs { get; set; }
     /// <summary>The absolute path to the script file currently being executed (if any).</summary>
     string? CurrentScriptPath { get; set; }
+    /// <summary>
+    /// The script file that was started, whose local job state this run reads and saves. Unlike
+    /// <see cref="CurrentScriptPath"/> it does not change while a called script runs.
+    /// </summary>
+    string? JobStateScriptPath => CurrentScriptPath;
     /// <summary>The most recent section label reached during the current execution, if any.</summary>
     string? CurrentSectionLabel { get; set; }
     /// <summary>Maximum number of file operations allowed in a single script.</summary>
@@ -305,6 +346,11 @@ public interface IDataContext
     DayOfWeek WeekStartDay { get; set; }
     /// <summary>How slash dates in text are read (MDY or DMY). Defaults to Engine:DateFormat (MDY). Settable at runtime via SET DATEFORMAT.</summary>
     ETL_SQL.Core.Data.DateOrder DateOrder { get; set; }
+    /// <summary>
+    /// The date the running statement fixed when it started, for date-relative temporal comparison
+    /// (<see cref="ETL_SQL.Core.Data.StatementDate"/>). Null outside a statement, where today is read.
+    /// </summary>
+    DateTime? StatementDate => null;
     /// <summary>Hash-mismatch policy for script integrity checks. "Warn" logs and continues; "Block" throws. Defaults to "Warn".</summary>
     string ScriptHashPolicy { get; set; }
     /// <summary>When true, string comparisons are case-sensitive. Defaults to false (SQL Server-style case-insensitive). Settable at runtime via SET CASE_SENSITIVE.</summary>
@@ -327,6 +373,12 @@ public interface IDataContext
     /// Always non-null; stays empty (and costs nothing) when no statement carries rules.
     /// </summary>
     Quality.DataQualityReport DataQuality { get; }
+
+    /// <summary>
+    /// Per-attempt target write outcomes for <c>ASSERT JOB ROWS_WRITTEN</c> and
+    /// <c>ROWS_QUARANTINED</c>. Shared across nested evaluators and parallel forks.
+    /// </summary>
+    Execution.Effects.TargetWriteOutcomes TargetWriteOutcomes { get; }
 
     /// <summary>
     /// Access to previous runs' recorded metrics, for <c>ASSERT JOB … WITHIN … OF HISTORICAL</c>.
@@ -474,6 +526,13 @@ public interface IExecutionContext : IQueryContext, ISqlCompilerContext,
 
     // Property-based access to sub-contexts for better interface segregation (TODO-91)
     IVariableContext VarContext { get; }
+
+    /// <summary>
+    /// Checks a child script against what was settled before the run and what its caller passes, and
+    /// returns the statements to run. Ends the run on a protection conflict or a changed file.
+    /// </summary>
+    System.Threading.Tasks.Task<Script> EnterChildScriptAsync(Statement call, string childPath, string source, Func<Script> parse,
+        IReadOnlyDictionary<string, (Expression Expression, object? Value)> bindings) => System.Threading.Tasks.Task.FromResult(parse());
     IReportContext ReportContext { get; }
     ITelemetryContext Telemetry { get; }
     IDatasetRegistry? DatasetRegistry { get; }
@@ -518,6 +577,11 @@ public interface IExecutionContext : IQueryContext, ISqlCompilerContext,
     string? DecryptValue(string? value);
 
     Stack<Row> OuterRowStack { get; }
+    /// <summary>
+    /// Changes each time a CTE gets a result. The same subquery text can then read another CTE, so an answer that was
+    /// cached under one value is not used under another (#362).
+    /// </summary>
+    long CteScopeId { get => 0; set { } }
     Common.LruCache<Data.SubqueryCacheKey, Data.SubqueryResult> SubqueryCache { get; }
     System.Threading.CancellationToken CancellationToken { get; }
     IServiceProvider ServiceProvider { get; }
@@ -538,6 +602,13 @@ public interface IExecutionContext : IQueryContext, ISqlCompilerContext,
     /// job state falls back to the script-local store.</para>
     /// </summary>
     Data.JobId JobId { get; set; }
+    /// <summary>This run may not read or change saved job state. A statement or function that does fails (#605).</summary>
+    bool JobStateRefused => false;
+    /// <summary>
+    /// What messages call the job of <see cref="JobId"/>. A one-shot worker has it while <see cref="JobName"/> is empty,
+    /// because that name also selects the execution mode that policies apply to.
+    /// </summary>
+    string? AssignedJobName => JobName;
     bool LineageImportCatalog { get; set; }
     bool TruncateString { get; set; }
     bool SkipError { get; set; }
@@ -547,6 +618,8 @@ public interface IExecutionContext : IQueryContext, ISqlCompilerContext,
     Guid? CurrentNodeId { get; set; }
     Dictionary<string, string> PendingJobStateUpdates { get; }
     Dictionary<string, string> SessionJobState => PendingJobStateUpdates;
+    /// <summary>The keys of <see cref="PendingJobStateUpdates"/> that a WATERMARK wrote. They go back if its rows do not stay.</summary>
+    HashSet<string> WatermarkKeys { get; }
 
     /// <summary>Whether adaptive execution advice may affect this session's effective setpoints.</summary>
     bool AdaptiveExecutionEnabled { get => false; set { } }
@@ -596,6 +669,8 @@ public interface IExecutionContext : IQueryContext, ISqlCompilerContext,
     IExecutionContext Fork();
     /// <summary>Merges results and metrics from a spawned context back into the parent.</summary>
     void Merge(IExecutionContext spawned);
+    /// <summary>Disposes fork-private resources without affecting parent-shared connections or session state.</summary>
+    ValueTask DisposeForkAsync() => ValueTask.CompletedTask;
     /// <summary>Resets the entire session (variables, temp tables, results, transactions, lineage, report definitions) to a clean state.</summary>
     Task ResetSessionAsync();
 }
@@ -610,7 +685,19 @@ public interface ILineageTracker
     /// </summary>
     Func<string, LineageSourceDescriptor>? ConnectionResolver { get; set; }
 
-    /// <summary>When set, physical descriptors omit the server so lineage discloses no host.</summary>
+    /// <summary>The lineage names of the live connections that <paramref name="tables"/> are on, by alias; null if none has one.</summary>
+    IReadOnlyDictionary<string, string>? LineageNamesOf(IEnumerable<string> tables);
+
+    /// <summary>
+    /// The lineage as other people may see it, for the history: a connection with a lineage name shows that instead of
+    /// its alias. The entries are copies.
+    /// </summary>
+    IReadOnlyList<LineageEntry> GetLineageToStore();
+
+    /// <summary>What the script calls a table, without a BigQuery project while servers are hidden.</summary>
+    string NameInScript(LineageEntry entry, string table);
+
+    /// <summary>When set, physical descriptors show the alias instead of the server and database.</summary>
     bool NoSaveConnection { get; set; }
     System.Collections.Concurrent.ConcurrentDictionary<string, string> GlobalMetadata { get; }
     void Record(string target, IEnumerable<string> sources, string operation, string? targetColumn = null, IEnumerable<string>? sourceColumns = null, Dictionary<string, string>? metadata = null, string? derivedFromDescriptions = null, int line = 0, int column = 0, int endLine = 0, int endColumn = 0, string? sourceFile = null, TransformationKind transformationKind = TransformationKind.Unknown, string? transformationExpression = null, IReadOnlyList<string>? functionsApplied = null);

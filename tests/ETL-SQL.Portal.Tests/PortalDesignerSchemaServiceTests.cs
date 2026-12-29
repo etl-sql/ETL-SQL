@@ -45,6 +45,17 @@ public sealed class PortalDesignerSchemaServiceTests
     }
 
     [Fact]
+    public async Task ALineageNameIsNotPartOfTheConnectionString()
+    {
+        var connector = new FakeConnector(new FakeDataSource(["Orders"], ["Id"]));
+        var service = new PortalDesignerSchemaService(
+            new FakeCatalogProvider(), new FakeSecretProvider(), new FakeConnectorRegistry(connector), new RecordingMetadataManager(), new PortalConfig());
+        await service.RegisterResolvedConnectionAsync("sales", new SharedConnectionDefinition("sales", "FAKE", null,
+            new Dictionary<string, string> { ["DATABASE"] = "d", ["lineage_name"] = "Sales" }, false), "report.rptsql");
+        Assert.Equal(["DATABASE"], connector.BuiltFrom);
+    }
+
+    [Fact]
     public async Task GetSchemaAsync_CoalescesConcurrentDiscoveryForSameDocumentConnection()
     {
         var dataSource = new FakeDataSource(["Orders"], ["Id"]);
@@ -109,7 +120,12 @@ public sealed class PortalDesignerSchemaServiceTests
         public Task<IEnumerable<string>> GetViewsAsync(IExecutionContext context, string connectionString) => Task.FromResult(Enumerable.Empty<string>());
         public Task<IEnumerable<string>> GetColumnsAsync(IExecutionContext context, string connectionString, string tableName) => dataSource.GetColumnsAsync(tableName);
         public Task<IEnumerable<string>> GetProceduresAsync(IExecutionContext context, string connectionString) => Task.FromResult(Enumerable.Empty<string>());
-        public string BuildConnectionString(Dictionary<string, string> properties) => "built";
+        public IReadOnlyList<string> BuiltFrom { get; private set; } = [];
+        public string BuildConnectionString(Dictionary<string, string> properties)
+        {
+            BuiltFrom = properties.Keys.ToList();
+            return "built";
+        }
     }
 
     private sealed class FakeDataSource(IReadOnlyList<string> tables, IReadOnlyList<string> columns) : IDatabaseSource

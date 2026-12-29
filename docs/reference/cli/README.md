@@ -93,10 +93,12 @@ the command definitions so they stay in sync with the code.
 | [`etl-sql admin session disconnect`](admin-session-disconnect.md) | Disconnect a user's Portal sessions |
 | [`etl-sql admin session list`](admin-session-list.md) | List active Portal sessions |
 | [`etl-sql admin support-bundle`](admin-support-bundle.md) | Collect a redacted support archive (config, health, logs, database metrics) |
-| [`etl-sql admin tenant`](admin-tenant.md) | Export, inspect, and import tenant portability bundles |
+| [`etl-sql admin tenant`](admin-tenant.md) | Export, inspect, and import tenant portability bundles; back up and restore a Shared tenant |
+| [`etl-sql admin tenant backup`](admin-tenant-backup.md) | Back up one Shared tenant into split-custody data and keys archives |
 | [`etl-sql admin tenant export`](admin-tenant-export.md) | Compose a signed, optionally tenant-encrypted portability bundle |
 | [`etl-sql admin tenant import`](admin-tenant-import.md) | Preflight and apply a bundle with workloads disabled |
 | [`etl-sql admin tenant preflight`](admin-tenant-preflight.md) | Report what a target must supply before a bundle can be imported |
+| [`etl-sql admin tenant restore`](admin-tenant-restore.md) | Restore a Shared tenant backup into that tenant's empty partition, with work disabled |
 | [`etl-sql admin tenant validate`](admin-tenant-validate.md) | Verify a bundle's integrity and, with --operator-key, its authenticity |
 | [`etl-sql admin user`](admin-user.md) | Manage Portal users |
 | [`etl-sql admin user create`](admin-user-create.md) | Create a Portal user |
@@ -136,6 +138,7 @@ the command definitions so they stay in sync with the code.
 | [`etl-sql serve`](serve.md) | Start a live preview server for a Report-SQL script |
 | [`etl-sql session`](session.md) | Manage ad-hoc execution sessions |
 | [`etl-sql session clear`](session-clear.md) | Clear a session state |
+| [`etl-sql skill`](skill.md) | Print or install the ETL-SQL skill for coding agents |
 | [`etl-sql studio`](studio.md) | Launch or control local ETL-SQL Studio project hosts |
 | [`etl-sql studio list`](studio-list.md) | List healthy local Studio instances |
 | [`etl-sql studio open`](studio-open.md) | Reconnect to or start a Studio project host |

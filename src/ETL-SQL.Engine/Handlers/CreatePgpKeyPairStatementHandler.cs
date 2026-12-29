@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using PgpCore;
@@ -27,7 +28,7 @@ public class CreatePgpKeyPairStatementHandler : IStatementHandler
     {
         var stmt = (CreatePgpKeyPairStatement)statement;
 
-        var pathVal = (await context.EvaluateValue(stmt.Path, new Row()))?.ToString();
+        var pathVal = (await context.EvaluateOperand(stmt.Path, new Row()))?.ToString();
         if (string.IsNullOrEmpty(pathVal)) throw new ExecutionException("Path must be specified for CREATE PGP_KEY_PAIR.");
 
         string path = new FileSystemPolicyAuthorizer(context.SecurityService)
@@ -42,17 +43,20 @@ public class CreatePgpKeyPairStatementHandler : IStatementHandler
 
         if (!Directory.Exists(path)) Directory.CreateDirectory(path);
 
-        int bits = 2048;
+        int? bits = null;
         if (stmt.Bits != null)
         {
-            var bitsVal = await context.EvaluateValue(stmt.Bits, new Row());
+            var bitsVal = await context.EvaluateOperand(stmt.Bits, new Row());
             if (bitsVal != null) bits = Convert.ToInt32(bitsVal);
         }
+        // COMPAT_BREAK: 0.24. 4096 bits by default, at least 3072; an existing key needs OVERWRITE = ON.
+        bits = KeyStrengthPolicy.RequireGeneratedRsaBits(bits, "CREATE PGP_KEY_PAIR");
+        bool overwrite = stmt.Overwrite != null && await KeyPairOptions.EvaluateOnOffAsync(stmt.Overwrite, context);
 
         string identity = "ETL-SQL User <user@etl-sql.local>";
         if (stmt.Identity != null)
         {
-            identity = (await context.EvaluateValue(stmt.Identity, new Row()))?.ToString() ?? identity;
+            identity = (await context.EvaluateOperand(stmt.Identity, new Row()))?.ToString() ?? identity;
         }
 
         string? passphrase = null;
@@ -66,10 +70,10 @@ public class CreatePgpKeyPairStatementHandler : IStatementHandler
         string privateKeyFile = Path.Combine(path, "private.asc");
         string publicKeyFile = Path.Combine(path, "public.asc");
 
-        using (PGP pgp = new PGP())
-        {
-            await pgp.GenerateKeyAsync(new FileInfo(publicKeyFile), new FileInfo(privateKeyFile), identity, passphrase, bits);
-        }
+        // Through the factory: PgpCore alone would advertise TripleDES/SHA-1 and protect the key with 3DES (TODO CR01).
+        await PgpFactory.GenerateKeyPairAsync(publicKeyFile, privateKeyFile, identity, passphrase, bits, overwrite);
+        if (string.IsNullOrEmpty(passphrase))
+            _logger.Warning(KeyStrengthPolicy.NoPassphraseWarning(privateKeyFile));
 
         _logger.WriteLine($"PGP key pair generated successfully.");
         _logger.Debug("Private key saved to: {PrivateKeyFile}", privateKeyFile);

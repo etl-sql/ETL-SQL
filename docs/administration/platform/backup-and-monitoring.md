@@ -222,6 +222,7 @@ etl-sql doctor --profile full --strict --json
 - Run `etl-sql doctor` as the first step of any new host setup or post-upgrade verification.
 - Add `etl-sql doctor --strict` to the service startup validation in your CI/CD pipeline.
 - Use `etl-sql doctor --json` to feed a monitoring system that alerts on WARN/FAIL status.
+- `N/A` means a feature is not set up here, such as a portal or an SMTP server. It does not count as a warning, so `--strict` passes.
 - See the [Production Readiness Checklist](../portal/production-readiness.md) in the portal admin guide for the full go-live gate.
 
 ---

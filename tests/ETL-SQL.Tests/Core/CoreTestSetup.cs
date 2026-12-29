@@ -21,9 +21,26 @@ namespace ETL_SQL.Tests.Core
         {
             try
             {
+                // First, so that everything below uses the temp folder of this run.
+                ETL_SQL.TestSupport.TestTempRoot.Initialize();
+
                 Environment.SetEnvironmentVariable(
                     "ETLSQL_TEST_ISOLATE_DEFAULT_ORCHESTRATOR_DB",
                     Environment.GetEnvironmentVariable("ETLSQL_TEST_ISOLATE_DEFAULT_ORCHESTRATOR_DB") ?? "1");
+
+                // Each service setup lists the log folder and adds a file. In one shared folder that grew to 122,000 files
+                // and cost 1.6 seconds for each setup.
+                Environment.SetEnvironmentVariable(
+                    "Logging__AppLog__Directory",
+                    Environment.GetEnvironmentVariable("Logging__AppLog__Directory")
+                    ?? System.IO.Path.Combine(AppContext.BaseDirectory, "logs", "app-runs", $"{DateTime.Now:yyyyMMdd-HHmmss}-{Environment.ProcessId}"));
+
+                // Every service provider watches appsettings.json, and the suite builds hundreds it
+                // never disposes. On Linux each watcher holds an inotify instance, and the Docker
+                // integration lane ran out (limit 128). Polling watchers hold none.
+                Environment.SetEnvironmentVariable(
+                    "DOTNET_USE_POLLING_FILE_WATCHER",
+                    Environment.GetEnvironmentVariable("DOTNET_USE_POLLING_FILE_WATCHER") ?? "1");
 
                 // Sessions default to the user's %LocalAppData%\ETL-SQL\Sessions, where CLEAR SESSION
                 // ALL/STALE would delete a developer's real sessions. A test that sets Session:Root
@@ -72,19 +89,6 @@ namespace ETL_SQL.Tests.Core
                 Console.Error.WriteLine(ex.StackTrace);
                 throw; // rethrow to fail the test run immediately and visibly
             }
-        }
-
-        private static void PurgeOldLogs(string directory, int days)
-        {
-            if (days <= 0) return;
-            var cutoff = DateTime.Now.AddDays(-days);
-            try
-            {
-                foreach (var file in Directory.EnumerateFiles(directory, "*.log"))
-                    if (File.GetLastWriteTime(file) < cutoff)
-                        File.Delete(file);
-            }
-            catch { /* best-effort */ }
         }
     }
 

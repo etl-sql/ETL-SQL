@@ -18,6 +18,7 @@ public class LineageAnalyzer
     // across scripts) rather than the ambiguous "RESULTSET".
     private string? _selectTargetOverride;
     private List<string>? _selectTargetColumnsOverride;
+    private readonly Dictionary<string, List<string>> _tableColumns = new(StringComparer.OrdinalIgnoreCase);
 
     // Operation recorded for the next SELECT's column entries. An INSERT ... SELECT is one
     // movement, so its column lineage is labelled INSERT rather than SELECT — otherwise the same
@@ -27,6 +28,15 @@ public class LineageAnalyzer
     public LineageAnalyzer(ILineageTracker tracker)
     {
         Tracker = tracker;
+    }
+
+    private LineageTracker? _runtimeTracker;
+
+    public void AnalyzeForExecution(Script script)
+    {
+        _runtimeTracker = Tracker as LineageTracker;
+        try { AnalyzeStatements(script.Statements); }
+        finally { _runtimeTracker = null; }
     }
 
     public void Analyze(Script script)
@@ -99,7 +109,7 @@ public class LineageAnalyzer
         if (string.IsNullOrEmpty(type)) return LineageSourceDescriptor.Unknown;
 
         // Option-bag form: FLATFILE(PATH="...") / MSSQL(SERVER='...', DATABASE='...')
-        string? path = null, server = null, database = null;
+        string? path = null, server = null, database = null, name = null;
         if (conn.Options != null)
         {
             foreach (var kv in conn.Options)
@@ -108,6 +118,8 @@ public class LineageAnalyzer
                 if (literal == null) continue;
                 switch (kv.Key.ToUpperInvariant())
                 {
+                    case LineageName.Option:
+                        name = LineageName.IsValid(literal.Trim()) ? literal.Trim() : null; break;
                     case "PATH":
                     case "FILE":
                         path = literal; break;
@@ -160,7 +172,7 @@ public class LineageAnalyzer
             }
         }
 
-        return new LineageSourceDescriptor(type, server, database, path);
+        return new LineageSourceDescriptor(type, server, database, path, name);
     }
 
     private static string? AsLiteralString(Expression? expr) => expr switch
@@ -233,6 +245,16 @@ public class LineageAnalyzer
 
     private void AnalyzeStatement(Statement stmt)
     {
+        if (_runtimeTracker != null && stmt is SelectStatement or UpdateStatement or BulkInsertStatement or InsertStatement)
+            _runtimeTracker.AnalyzeForExecution(stmt, AnalyzeStatementCore);
+        else
+            AnalyzeStatementCore(stmt);
+    }
+
+    private void AnalyzeStatementCore(Statement stmt)
+    {
+        if (stmt is CreateTableStatement created)
+            _tableColumns[created.TargetTable.FullyQualifiedName] = created.Columns.Select(column => column.ColumnName).ToList();
         if (stmt.Ctes is { Count: > 0 })
         {
             var prevTarget = _selectTargetOverride;
@@ -356,9 +378,10 @@ public class LineageAnalyzer
 
             // Create table mapping for alias/unqualified resolution
             var tableMapping = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (sel.FromTable != null) tableMapping[sel.FromTable.Alias ?? sel.FromTable.TableName] = sel.FromTable.TableName;
-            foreach (var join in sel.Joins) tableMapping[join.Table.Alias ?? join.Table.TableName] = join.Table.TableName;
+            if (sel.FromTable != null) tableMapping[sel.FromTable.Alias ?? sel.FromTable.TableName] = sel.FromTable.FullyQualifiedName;
+            foreach (var join in sel.Joins) tableMapping[join.Table.Alias ?? join.Table.TableName] = join.Table.FullyQualifiedName;
 
+            var afterStar = false; // The number of columns behind * is not known here, so positions after it are not either.
             for (int colIndex = 0; colIndex < sel.Columns.Count; colIndex++)
             {
                 var col = sel.Columns[colIndex];
@@ -392,6 +415,7 @@ public class LineageAnalyzer
                 // grammar, but the catalog, Portal, and SHOW DATA QUALITY RULES all read them off
                 // lineage — and this analyzer is the path that answers "what rules protect this
                 // column?" for a script that has not been run.
+                ETL_SQL.Core.Quality.ColumnExpectProjection.NormalizeInlineTags(col, inherited);
                 ETL_SQL.Core.Quality.ColumnExpectProjection.ProjectTags(col, inherited);
 
                 // @pii: true wins — if any source carries pii=true, propagate it
@@ -411,7 +435,9 @@ public class LineageAnalyzer
                     }
                 }
 
-                string alias = (targetCols != null && colIndex < targetCols.Count)
+                afterStar |= col.Expression is StarExpression
+                    || col.Expression is IdentifierExpression star && (star.Name == "*" || star.Name.EndsWith(".*", StringComparison.Ordinal));
+                string alias = (targetCols != null && !afterStar && colIndex < targetCols.Count)
                     ? targetCols[colIndex]
                     : (col.Alias ?? (col.Expression is IdentifierExpression id ? id.Name.Split('.').Last() : $"expr_{colIndex + 1}"));
 
@@ -434,7 +460,8 @@ public class LineageAnalyzer
             if (ins.SelectQuery != null)
             {
                 _selectTargetOverride = target;
-                _selectTargetColumnsOverride = ins.Columns;
+                // Without a list, the columns are those of the table, by position (#352).
+                _selectTargetColumnsOverride = ins.Columns ?? _tableColumns.GetValueOrDefault(target);
                 _selectOperationOverride = "INSERT";
                 AnalyzeStatement(ins.SelectQuery);
                 _selectTargetOverride = null;
@@ -458,7 +485,7 @@ public class LineageAnalyzer
                 var alias = tbl.Alias ?? tbl.TableName;
                 if (!aliases.ContainsKey(alias))
                 {
-                    aliases[alias] = new AliasInfo(tbl.TableName, tbl.Alias);
+                    aliases[alias] = new AliasInfo(tbl.FullyQualifiedName, tbl.Alias);
                 }
             }
 
@@ -503,11 +530,9 @@ public class LineageAnalyzer
         else if (stmt is MergeStatement merge)
         {
             string t = merge.TargetTable.FullyQualifiedName;
-            var aliases = AliasScanner.Scan(merge.ToSql());
             Tracker.Record(t, merge.GetSourceTables(), "MERGE", line: merge.Line, column: merge.Column, endLine: merge.EndLine, endColumn: merge.EndColumn);
 
             // Static column-level lineage for MERGE actions
-            var sTable = merge.SourceTable.Alias ?? merge.SourceTable.TableName;
 
             var allClauses = merge.MatchedClauses.Cast<MergeActionClause>()
                 .Concat(merge.NotMatchedClauses);
@@ -519,7 +544,7 @@ public class LineageAnalyzer
                     foreach (var a in mergeUpd.Assignments)
                     {
                         var rawSrcTables = a.Value.GetSourceTables();
-                        var srcTables = rawSrcTables.Select(s => s.Equals("S", StringComparison.OrdinalIgnoreCase) || s.Equals(merge.SourceTable.Alias, StringComparison.OrdinalIgnoreCase) ? sTable : (aliases.TryGetValue(s, out var info) ? info.TableName : s)).ToList();
+                        var srcTables = rawSrcTables.Select(merge.ResolveLineageTable).ToList();
                         var srcCols = a.Value.GetSourceColumns();
                         var inherited = Tracker.InheritMetadata(srcTables, srcCols, out var derivedUpdate)
                             ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -536,7 +561,7 @@ public class LineageAnalyzer
                         var val = mergeIns.Values[i];
                         var targetCol = mergeIns.Columns![i];
                         var rawSrcTables = val.GetSourceTables();
-                        var srcTables = rawSrcTables.Select(s => s.Equals("S", StringComparison.OrdinalIgnoreCase) || s.Equals(merge.SourceTable.Alias, StringComparison.OrdinalIgnoreCase) ? sTable : (aliases.TryGetValue(s, out var info) ? info.TableName : s)).ToList();
+                        var srcTables = rawSrcTables.Select(merge.ResolveLineageTable).ToList();
                         var srcCols = val.GetSourceColumns();
                         var inherited = Tracker.InheritMetadata(srcTables, srcCols, out var derivedInsert)
                             ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -552,6 +577,14 @@ public class LineageAnalyzer
         {
             // Recursive analysis of the block
             AnalyzeStatements(execBlock.Body.Statements);
+        }
+        else if (stmt is ExecutePushdownStatement { IntoTables.Count: > 0 }
+            or ExecStatement { IntoTables.Count: > 0 } or ExecuteStatement { IntoTables.Count: > 0 })
+        {
+            var sources = stmt.GetSourceTables().ToList();
+            foreach (var destination in stmt.NativeDestinations())
+                Tracker.Record(destination.TableName, sources, "NATIVE CAPTURE", line: stmt.Line, column: stmt.Column,
+                    endLine: stmt.EndLine, endColumn: stmt.EndColumn);
         }
         else if (stmt is ExecutePushdownStatement pushdown)
         {
@@ -861,6 +894,7 @@ public class LineageAnalyzer
                 CollectFunctionsImpl(be.Right, result);
                 break;
             case CaseExpression ce:
+                if (ce.InputExpression != null) CollectFunctionsImpl(ce.InputExpression, result);
                 foreach (var (cond, res) in ce.WhenClauses)
                 {
                     CollectFunctionsImpl(cond, result);

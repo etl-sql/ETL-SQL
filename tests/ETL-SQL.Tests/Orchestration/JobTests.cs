@@ -27,7 +27,8 @@ namespace ETL_SQL.Tests.Orchestration
             var services = new ServiceCollection();
             services.AddLogging();
 
-            var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings ?? new Dictionary<string, string?>()).Build();
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+                ETL_SQL.TestSupport.TrustedLocalHost.Declared(settings ?? new Dictionary<string, string?>())).Build();
             services.AddSingleton<IConfiguration>(configuration);
 
             services.AddSingleton<ETL_SQL.Common.ILogger>(new ETL_SQL.Common.EngineLogger());
@@ -188,7 +189,7 @@ namespace ETL_SQL.Tests.Orchestration
 
             var result = evaluator.LastResult;
             Assert.NotNull(result);
-            Assert.Contains(result.Rows, r => r["name"].ToString() == "Job1");
+            Assert.Contains(result.Rows, r => r["name"]?.ToString() == "Job1");
         }
     }
 }

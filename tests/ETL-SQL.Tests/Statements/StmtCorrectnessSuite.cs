@@ -54,7 +54,7 @@ namespace ETL_SQL.Tests.Statements
             var res = await ev.ExecuteQuery(TestHelpers.Parse("SELECT DISTINCT val FROM #t ORDER BY val;").Statements[0]).FirstAsync();
             // NULL typically sorts to the top or bottom; our engine currently sorts NULLs to the top in memory
             TestHelpers.AssertRowsMatch(res,
-                new object[] { null },
+                new object[] { null! },
                 new object[] { 1 },
                 new object[] { 2 }
             );
@@ -119,7 +119,7 @@ namespace ETL_SQL.Tests.Statements
 
             TestHelpers.AssertRowsMatch(res,
                 new object[] { 0m, 40m },
-                new object[] { 1m, 10m }
+                new object[] { 1, 10m }
             );
         }
 
@@ -147,8 +147,8 @@ namespace ETL_SQL.Tests.Statements
 
             var res = await ev.ExecuteQuery(TestHelpers.Parse("SELECT t1.name, t2.score FROM #t1 AS t1 JOIN #t2 AS t2 ON t1.id = t2.id ORDER BY t1.id;").Statements[0]).FirstAsync();
             TestHelpers.AssertRowsMatch(res,
-                new object[] { "A", 100m },
-                new object[] { "B", 200m }
+                new object[] { "A", 100 },
+                new object[] { "B", 200 }
             );
         }
 
@@ -165,9 +165,9 @@ namespace ETL_SQL.Tests.Statements
 
             var res = await ev.ExecuteQuery(TestHelpers.Parse("SELECT t1.id, t2.score FROM #t1 AS t1 LEFT JOIN #t2 AS t2 ON t1.id = t2.id ORDER BY t1.id;").Statements[0]).FirstAsync();
             TestHelpers.AssertRowsMatch(res,
-                new object[] { 1, 100m },
-                new object[] { 2, 200m },
-                new object[] { 3, null }
+                new object[] { 1, 100 },
+                new object[] { 2, 200 },
+                new object[] { 3, null! }
             );
         }
 

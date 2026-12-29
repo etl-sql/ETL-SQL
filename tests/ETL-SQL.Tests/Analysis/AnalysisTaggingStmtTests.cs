@@ -185,6 +185,7 @@ namespace ETL_SQL.Tests.Analysis.Statements
         public async Task CreateTable_SeedsInlineColumnTags()
         {
             var eval = NewEval();
+            eval.LineageEnabled = true;
             var script = TestHelpers.Parse(@"
                 CREATE TABLE #tagged_table (
                     Id INT NOT NULL PRIMARY KEY /*@d: The unique ID; @owner: sales*/,
@@ -201,12 +202,18 @@ namespace ETL_SQL.Tests.Analysis.Statements
             Assert.Contains("owner", idTags.Keys);
             Assert.Equal("sales", idTags["owner"]);
 
+            eval.LineageTracker.ApplyTags("#tagged_table", "Name", new System.Collections.Generic.Dictionary<string, string>
+            {
+                ["pii"] = "true",
+                ["owner"] = "sales"
+            });
             var showNameTags = TestHelpers.Parse("SELECT tag_name, tag_value FROM eng.tags WHERE target_table = '#tagged_table' AND target_column = 'Name';");
             await eval.Evaluate(showNameTags);
             Assert.NotNull(eval.LastResult);
             var nameTags = eval.LastResult!.Rows.ToDictionary(r => r["tag_name"]!.ToString()!, r => r["tag_value"]!.ToString()!);
             Assert.Contains("pii", nameTags.Keys);
             Assert.Equal("true", nameTags["pii"]);
+            Assert.Equal("sales", nameTags["owner"]);
         }
     }
 }

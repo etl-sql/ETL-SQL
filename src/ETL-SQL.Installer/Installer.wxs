@@ -147,6 +147,7 @@
                Feature_ReportPortal  (independent; can go on its own server)
         ══════════════════════════════════════════════════════════════════ -->
         <Feature Id="ProductFeature" Title="ETL-SQL" Level="1" ConfigurableDirectory="INSTALLFOLDER" Display="expand">
+            <ComponentGroupRef Id="SharedRuntime" />
             <ComponentRef Id="LicenseDoc" />
             <ComponentRef Id="NoticeDoc" />
             <ComponentRef Id="ThirdPartyNoticesDoc" />

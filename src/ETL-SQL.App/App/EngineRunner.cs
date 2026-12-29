@@ -34,6 +34,7 @@ namespace ETL_SQL.App
             var logger = Program.ServiceProvider.GetRequiredService<ILogger>();
             var loggerService = Program.ServiceProvider.GetRequiredService<ILoggerService>();
             var registry = Program.ServiceProvider.GetRequiredService<IConnectorRegistry>();
+            PrivateWorkFolders.RemoveAbandoned(log: message => logger.Info(message));
 
             // 1. Handle non-script commands first
             if (ctx.Command == "encrypt")
@@ -49,7 +50,9 @@ namespace ETL_SQL.App
                     return 1;
                 }
                 var encrypted = CryptoUtils.Encrypt(ctx.EncryptValue, ctx.Password);
-                logger.WriteLine($"Encrypted: {encrypted}");
+                // Write the authorized CLI encryption result directly to stdout without routing through
+                // the logger's secret redactor (which masks ENC: tokens in runtime execution logs).
+                Console.WriteLine($"Encrypted: {encrypted}");
                 return 0;
             }
 
@@ -108,7 +111,15 @@ namespace ETL_SQL.App
                     return 1;
                 }
                 var sessionManager = Program.ServiceProvider.GetRequiredService<ETL_SQL.Engine.Services.SessionStateManager>();
-                sessionManager.ClearSession(ctx.SessionId);
+                try
+                {
+                    sessionManager.ClearSession(ctx.SessionId);
+                }
+                catch (ExecutionException ex)
+                {
+                    logger.WriteLine(ex.Message, ConsoleColor.Red);
+                    return 1;
+                }
                 logger.WriteLine($"Session {ctx.SessionId} cleared.", ConsoleColor.Green);
                 return 0;
             }
@@ -131,6 +142,11 @@ namespace ETL_SQL.App
             if (ctx.Command == "init")
             {
                 return await InitScaffolder.RunAsync(ctx, logger);
+            }
+
+            if (ctx.Command == "skill")
+            {
+                return await AgentSkillInstaller.RunAsync(ctx, logger, Console.Out);
             }
 
             if (ctx.Command == "admin-backup")
@@ -268,7 +284,11 @@ namespace ETL_SQL.App
             // 2. RUN command (requires script)
             if (ctx.Command == "run")
             {
-                if (ctx.ScriptFile == null || !ctx.ScriptFile.Exists)
+                // Until the JSON stream takes over below, only problems are worth saying, and not in that stream.
+                if (ctx.IsJsonMode && logger is LoggerService startupLogger)
+                    startupLogger.ProblemsToStandardError = true;
+
+                if (ctx.ScriptFile == null || (ctx.VerifiedScriptBytes is null && !ctx.ScriptFile.Exists))
                 {
                     logger.WriteLine($"File not found: {ctx.ScriptFile?.FullName}", ConsoleColor.Red);
                     if (ctx.ScriptFile != null)
@@ -299,7 +319,9 @@ namespace ETL_SQL.App
                     logger.WriteLine($"Logs are being saved to: {Path.GetFullPath(scriptLogDir)}", ConsoleColor.Gray);
                 }
 
-                string source = File.ReadAllText(ctx.ScriptFile.FullName);
+                // A protocol worker executes the bytes it verified; the file is never reopened.
+                var sourceBytes = ctx.VerifiedScriptBytes ?? await File.ReadAllBytesAsync(ctx.ScriptFile.FullName, CancellationToken.None);
+                string source = DecodeScriptText(sourceBytes);
 
                 var workspacePolicyPath = WorkspacePolicyLoader.Find(ctx.ScriptFile.DirectoryName ?? Environment.CurrentDirectory);
                 if (workspacePolicyPath != null)
@@ -431,7 +453,8 @@ namespace ETL_SQL.App
                 var engineConfig = Program.ServiceProvider.GetRequiredService<IConfiguration>();
                 // --record / --no-record decide for this invocation; the machine-wide setting only
                 // applies when neither was given.
-                bool auditAdHoc = ctx.RecordRun ?? engineConfig.GetValue<bool>("Engine:AuditAdHocRuns");
+                // A store-less worker records nothing itself: the parent records the attempt.
+                bool auditAdHoc = !ctx.IsStorelessWorker && (ctx.RecordRun ?? engineConfig.GetValue<bool>("Engine:AuditAdHocRuns"));
                 long auditHistoryId = -1L;
                 string? runTimeHash = null;
                 IJobHistoryStore? historyStore = null;
@@ -445,19 +468,40 @@ namespace ETL_SQL.App
                     evaluator.IsVerbose = ctx.IsVerbose;
                     logger.IsVerbose = ctx.IsVerbose;
                     evaluator.MasterPassword = ctx.Password;
+                    evaluator.IsOrchestratorWorker = ctx.IsOrchestratorWorker;
+                    // The assigned job, from the assignment and not its name (C-3).
+                    evaluator.JobStateRefused = ctx.JobStateRefused;
+                    evaluator.AssignedJobName = ctx.AssignedJobName;
+                    if (ctx.AssignedJobId is { } assignedJobId)
+                        evaluator.JobId = ETL_SQL.Core.Data.JobId.From(assignedJobId);
                     evaluator.SessionId = ctx.SessionId;
                     evaluator.CurrentScriptPath = ctx.ScriptFile.FullName;
+                    // A protocol worker never reopens or rewrites its script: the evaluator's own
+                    // first-run sealing rereads the file, so it is off for verified bytes.
+                    if (ctx.VerifiedScriptBytes is not null)
+                        evaluator.SealScriptOnFirstRun = false;
                     // Take (and clear) the per-run envelope key before any script text runs, so
                     // ENV() cannot read it even when Security:AllowedEnvVars is widened.
+                    // An Orchestrator worker gets the key on stdin; the environment form is still
+                    // read (and cleared) so an older parent keeps working.
                     var callerIdentityKey = ProcessCallerIdentityLoader.TakeKeyFromEnvironment();
-                    evaluator.ExecutionIdentity = await SandboxWorkerIdentityLoader.ReadAsync(
-                        ctx.ScriptFile.FullName, CancellationToken.None)
+                    if (!string.IsNullOrWhiteSpace(ctx.CallerIdentityKey))
+                        callerIdentityKey = ctx.CallerIdentityKey;
+                    ctx.CallerIdentityKey = null;
+                    // A protocol worker verified its identity during admission, against the bytes it
+                    // executes; no environment or file loader runs for it.
+                    ETL_SQL.Core.Multitenancy.TenantStorageCapability? workerStorage = null;
+                    evaluator.ExecutionIdentity = ctx.VerifiedScriptBytes is not null
+                        ? ctx.VerifiedExecutionIdentity
+                        : await SandboxWorkerIdentityLoader.ReadAsync(
+                            ctx.ScriptFile.FullName, sourceBytes, capability => workerStorage = capability, CancellationToken.None)
                         ?? await ProcessCallerIdentityLoader.ReadAndConsumeAsync(
                             ctx.ScriptFile.FullName,
                             envelopeFileOverride: null,
                             Environment.GetEnvironmentVariable(ETL_SQL.Core.Governance.ProcessCallerIdentityEnvelope.EnvJobId) ?? ctx.JobName,
                             callerIdentityKey,
-                            CancellationToken.None);
+                            CancellationToken.None, sourceBytes,
+                            capability => workerStorage = capability, ctx.Resume);
 
                     if (evaluator.ExecutionIdentity is { } callerIdentity && !string.IsNullOrWhiteSpace(callerIdentity.TenantId))
                     {
@@ -470,18 +514,36 @@ namespace ETL_SQL.App
 
                         ctx.SaasTenantId = trustedTenant;
                         evaluator.CheckpointKeyScope ??= trustedTenant;
-                        evaluator.SecurityService.ProtectionMode = ETL_SQL.Services.PathProtectionMode.Defined;
                     }
 
-                    if (long.TryParse(Environment.GetEnvironmentVariable("ETLSQL_QUEUE_WAIT_MS"), out var envQueueWait))
+                    if (evaluator.SecurityService.ProtectionMode == ETL_SQL.Services.PathProtectionMode.Unrestricted &&
+                        (ctx.IsOrchestratorWorker || ctx.VerifiedScriptBytes is not null || evaluator.ExecutionIdentity is not null ||
+                         ETL_SQL.Core.Governance.EnterprisePolicyRuntime.Current.IsEnrolled))
+                        throw new UnauthorizedAccessException("Security:PathProtectionMode is not eligible for this run.");
+
+                    if (!string.IsNullOrWhiteSpace(ctx.SaasTenantId))
                     {
-                        evaluator.Telemetry.QueueWaitMs = envQueueWait;
+                        if (workerStorage is null || ctx.Resume ||
+                            !string.Equals(workerStorage.Tenant.Tenant.Value, ctx.SaasTenantId, StringComparison.Ordinal))
+                            throw new UnauthorizedAccessException("Matching tenant storage authority is required.");
+                        evaluator.StorageCapability = workerStorage;
+                        evaluator.SessionRoot = workerStorage.GetGrantRoot("checkpoint", ETL_SQL.Core.Multitenancy.TenantStorageAccess.All);
+                        evaluator.SealScriptOnFirstRun = false;
                     }
+
+                    evaluator.Telemetry.QueueWaitMs = ctx.QueueWaitMs;
 
                     // Seal plaintext secrets and literal USE PASSWORD on disk on first run before hashing/running.
-                    await evaluator.SealCurrentScriptIfNeededAsync(CancellationToken.None);
+                    // Not in a protocol worker: it must execute the verified bytes unchanged and
+                    // never write the parent's script.
+                    if (ctx.VerifiedScriptBytes is null && workerStorage is null)
+                        await evaluator.SealCurrentScriptIfNeededAsync(CancellationToken.None);
 
-                    if (System.IO.File.Exists(ctx.ScriptFile.FullName))
+                    if ((ctx.VerifiedScriptBytes ?? (workerStorage is null ? null : sourceBytes)) is { } runBytes)
+                    {
+                        runTimeHash = "sha256:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(runBytes)).ToLowerInvariant();
+                    }
+                    else if (System.IO.File.Exists(ctx.ScriptFile.FullName))
                     {
                         var bytes = await System.IO.File.ReadAllBytesAsync(ctx.ScriptFile.FullName);
                         runTimeHash = "sha256:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
@@ -525,16 +587,12 @@ namespace ETL_SQL.App
 
                     // Security Hardening: Register the script directory as an approved safe zone for overrides
                     var scriptDir = Path.GetDirectoryName(ctx.ScriptFile.FullName);
-                    if (!string.IsNullOrEmpty(scriptDir))
+                    if (!ctx.IsOrchestratorWorker && ctx.VerifiedScriptBytes is null && evaluator.ExecutionIdentity is null && !string.IsNullOrEmpty(scriptDir))
                     {
                         // Rpt-2: Cleanup orphaned snapshot temp files from previous failed runs
                         ETL_SQL.Reporting.SnapshotStore.CleanupOrphanedSnapshots(scriptDir);
 
-                        if (!evaluator.SecurityService.IsSystemPath(scriptDir))
-                        {
-                            evaluator.SecurityService.ApprovedSafeZones.Add(scriptDir);
-                        }
-                        else
+                        if (!evaluator.SecurityService.TryAddScriptZone(scriptDir))
                         {
                             evaluator.Log($"[WARNING] Script directory '{scriptDir}' is a protected system path and will not be authorized as a security Safe Zone.", ConsoleColor.Yellow);
                         }
@@ -545,6 +603,7 @@ namespace ETL_SQL.App
                     {
                         evaluator.DeclareVariable(v.Key, v.Value, new VariableMetadata { IsInput = true, IsDeclared = false });
                     }
+                    await evaluator.PreflightAsync(script);
 
                     var sessionManager = Program.ServiceProvider.GetRequiredService<ETL_SQL.Engine.Services.SessionStateManager>();
 
@@ -554,7 +613,7 @@ namespace ETL_SQL.App
                         return 1;
                     }
 
-                    if (!string.IsNullOrEmpty(ctx.SessionId))
+                    if (workerStorage is null && !string.IsNullOrEmpty(ctx.SessionId))
                     {
                         evaluator.IsPersistentSession = true;
                         evaluator.SessionId = ctx.SessionId;
@@ -568,10 +627,11 @@ namespace ETL_SQL.App
                                 logger.WriteLine($"Restoring session {ctx.SessionId}...", ConsoleColor.Cyan);
                                 await evaluator.LoadSessionState(state);
                                 evaluator.IsResuming = true;
+                                await evaluator.PreflightAsync(script);
                             }
                             else
                             {
-                                logger.WriteLine($"Error: --resume specified but no saved session found for '{ctx.SessionId}'. Run without --resume to start fresh.", ConsoleColor.Red);
+                                logger.WriteLine($"Error: --resume cannot open a saved session '{ctx.SessionId}'. Either there is none, or it could not be read; then a message above gives the reason. To start again from the beginning, run without --resume.", ConsoleColor.Red);
                                 return 1;
                             }
                         }
@@ -579,12 +639,17 @@ namespace ETL_SQL.App
 
                     // Periodic reaping of stale sessions
                     var sessionRetentionDays = int.TryParse(Program.ServiceProvider.GetRequiredService<IConfiguration>()["Session:StaleSessionRetentionDays"], out var srd) ? srd : 7;
-                    sessionManager.ReapStaleSessions(TimeSpan.FromDays(sessionRetentionDays));
+                    if (workerStorage is null)
+                        sessionManager.ReapStaleSessions(TimeSpan.FromDays(sessionRetentionDays));
 
 
                     if (ctx.IsJsonMode)
                     {
-                        if (logger is LoggerService ls) ls.SuppressConsole = true;
+                        if (logger is LoggerService ls)
+                        {
+                            ls.SuppressConsole = true;
+                            ls.ProblemsToStandardError = false;
+                        }
                         evaluator.IsJsonMode = true; // Propagate to logger via evaluator if needed
                         logger.IsJsonMode = true;
                         ResultFormatter.IsJsonMode = true;
@@ -667,7 +732,7 @@ namespace ETL_SQL.App
                             treeCts.Cancel();
                             if (treeRenderTask != null)
                             {
-                                try { await treeRenderTask; } catch (TaskCanceledException) { /* Expected */ } catch (OperationCanceledException) { }
+                                await AwaitRenderLoopAsync(treeRenderTask);
                             }
 
                             // Final flush for fast scripts in JSON mode
@@ -718,15 +783,18 @@ namespace ETL_SQL.App
                     {
                         if (treeCts != null)
                         {
-                            try { treeCts.Cancel(); } catch (ObjectDisposedException) { }
+                            // Same block as the `using var`, so the source is not disposed yet.
+                            treeCts.Cancel();
                             if (treeRenderTask != null)
                             {
-                                try { await treeRenderTask; } catch (TaskCanceledException) { } catch (OperationCanceledException) { }
+                                await AwaitRenderLoopAsync(treeRenderTask);
                             }
                         }
                     }
 
-                    if (!string.IsNullOrEmpty(ctx.SessionId) && evaluator.IsPersistentSession)
+                    // Saving a session can write in-memory temp tables through the spill store.
+                    long executionSpilledBytes = evaluator.Telemetry.TotalSpilledBytes;
+                    if (workerStorage is null && !string.IsNullOrEmpty(ctx.SessionId) && evaluator.IsPersistentSession)
                     {
                         logger.WriteLine($"Saving session {ctx.SessionId}...", ConsoleColor.Cyan);
                         await sessionManager.SaveSession(ctx.SessionId, evaluator, source);
@@ -751,7 +819,7 @@ namespace ETL_SQL.App
                                     parserMs = parseTime.ElapsedMilliseconds,
                                     executionMs = execTime.ElapsedMilliseconds,
                                     memoryMb = memUsageMb,
-                                    spilledMb = Math.Round((double)evaluator.Telemetry.TotalSpilledBytes / (1024 * 1024), 2),
+                                    spilledMb = Math.Round((double)executionSpilledBytes / (1024 * 1024), 2),
                                     partitions = evaluator.Telemetry.PartitionsCount,
                                     maxRecursion = evaluator.MaxRecursiveDepth,
                                     rowsProcessed = evaluator.Telemetry.RowsProcessed,
@@ -787,8 +855,8 @@ namespace ETL_SQL.App
                             table.AddRow("Throughput (Rows/s)", rowsPerSec.ToString("N0"));
                             table.AddRow("Approx. RAM Peak", $"{memUsageMb} MB");
 
-                            if (evaluator.Telemetry.TotalSpilledBytes > 0)
-                                table.AddRow("Disk Spilled", $"[yellow]{Math.Round((double)evaluator.Telemetry.TotalSpilledBytes / (1024 * 1024), 2)} MB[/]");
+                            if (executionSpilledBytes > 0)
+                                table.AddRow("Disk Spilled", $"[yellow]{Math.Round((double)executionSpilledBytes / (1024 * 1024), 2)} MB[/]");
 
                             if (evaluator.Telemetry.PartitionsCount > 0)
                                 table.AddRow("Partitions Used", evaluator.Telemetry.PartitionsCount.ToString());
@@ -830,24 +898,8 @@ namespace ETL_SQL.App
                     {
                         // Metrics ride the completion envelope so an out-of-process runner
                         // (ProcessJobExecutor) can record them against the job's history row.
-                        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
-                        {
-                            type = "done",
-                            exitCode = 0,
-                            uri = ctx.ScriptFile.FullName,
-                            rowsProcessed = evaluator.Telemetry.RowsProcessed,
-                            peakMemoryBytes = Process.GetCurrentProcess().PeakWorkingSet64,
-                            cpuTimeSeconds = Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds,
-                            rowsQuarantined = evaluator.DataQuality.RowsQuarantined,
-                            rowsWarned = evaluator.DataQuality.RowsWarned,
-                            dataQualityFailures = evaluator.DataQuality.TotalFailures > 0
-                                ? evaluator.DataQuality.ToHistoryPayload()
-                                : null,
-                            dataQualityColumnMetrics = evaluator.DataQuality.ColumnMetrics,
-                            dataQualityRuleFailures = evaluator.DataQuality.FailureMetrics,
-                            statementMetrics = CollectStatementMetrics(evaluator, runFailed: false),
-                            retryAllowed = true
-                        }));
+                        WriteDoneEnvelope(ctx, SerializeDoneEnvelope(
+                            ctx.ScriptFile.FullName, evaluator, exitCode: 0, runFailed: false, retryAllowed: true));
                     }
 
                     if (auditAdHoc && historyStore != null && auditHistoryId != -1L)
@@ -868,8 +920,11 @@ namespace ETL_SQL.App
                                 evaluator.DataQuality.RowsWarned,
                                 evaluator.DataQuality.TotalFailures > 0
                                     ? evaluator.DataQuality.ToHistoryPayload()
-                                    : null);
+                                    : null,
+                                evaluator.DataQuality.RowsValidated);
                             await historyStore.SaveJobColumnMetricsAsync(auditHistoryId, evaluator.DataQuality.ColumnMetrics);
+                            if (!evaluator.IsWhatIf)
+                                await historyStore.SaveJobTargetWriteMetricsAsync(auditHistoryId, evaluator.TargetWriteOutcomes.GetSettledHistoryMetrics());
                             await historyStore.SaveJobDataQualityFailuresAsync(auditHistoryId, evaluator.DataQuality.FailureMetrics);
                             await historyStore.SaveJobStatementMetricsAsync(
                                 auditHistoryId, CollectStatementMetrics(evaluator, runFailed: false));
@@ -884,7 +939,7 @@ namespace ETL_SQL.App
                     {
                         try
                         {
-                            var lineage = evaluator.LineageTracker.GetFullLineage().ToList();
+                            var lineage = evaluator.LineageTracker.GetLineageToStore();
                             if (lineage.Count > 0)
                             {
                                 var lineageCatalog = Program.ServiceProvider.GetService<ILineageCatalogStore>();
@@ -907,32 +962,21 @@ namespace ETL_SQL.App
                 }
                 catch (ExecutionException ex)
                 {
+                    var hasLocation = ex.Line > 0 && ex.Column > 0;
                     if (ctx.IsJsonMode)
                     {
-                        Console.Error.WriteLine($"Execution Error at line {ex.Line}, col {ex.Column}: {ex.Message} (Code: {ex.ErrorNumber})");
-                        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
-                        {
-                            type = "done",
-                            exitCode = 1,
-                            uri = ctx.ScriptFile.FullName,
-                            rowsProcessed = evaluator?.Telemetry.RowsProcessed ?? 0,
-                            peakMemoryBytes = Process.GetCurrentProcess().PeakWorkingSet64,
-                            cpuTimeSeconds = Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds,
-                            rowsQuarantined = evaluator?.DataQuality.RowsQuarantined ?? 0,
-                            rowsWarned = evaluator?.DataQuality.RowsWarned ?? 0,
-                            dataQualityFailures = evaluator?.DataQuality.TotalFailures > 0
-                                ? evaluator.DataQuality.ToHistoryPayload()
-                                : null,
-                            dataQualityColumnMetrics = evaluator?.DataQuality.ColumnMetrics,
-                            dataQualityRuleFailures = evaluator?.DataQuality.FailureMetrics,
-                            statementMetrics = CollectStatementMetrics(evaluator, runFailed: true),
-                            retryAllowed = ex is not AmbiguousGatewayWriteException
-                        }));
+                        var location = hasLocation ? $"at line {ex.Line}, col {ex.Column}" : "(location unavailable)";
+                        Console.Error.WriteLine($"Execution Error {location}: {ex.Message} (Code: {ex.ErrorNumber})");
+                        WriteDoneEnvelope(ctx, SerializeDoneEnvelope(
+                            ctx.ScriptFile.FullName, evaluator, exitCode: 1, runFailed: true,
+                            retryAllowed: ex is not AmbiguousGatewayWriteException));
                     }
                     else
                     {
                         logger.WriteLine($"Execution Error: {ex.Message}", ConsoleColor.Red);
-                        logger.WriteLine($"  - Line: {ex.Line}, Column: {ex.Column}", ConsoleColor.Yellow);
+                        logger.WriteLine(hasLocation
+                            ? $"  - Line: {ex.Line}, Column: {ex.Column}"
+                            : "  - Script location unavailable", ConsoleColor.Yellow);
                         if (ex.ErrorNumber > 0) logger.WriteLine($"  - Error Number: {ex.ErrorNumber}", ConsoleColor.Yellow);
                     }
 
@@ -953,7 +997,8 @@ namespace ETL_SQL.App
                                 evaluator?.DataQuality.RowsWarned ?? 0,
                                 evaluator?.DataQuality.TotalFailures > 0
                                     ? evaluator.DataQuality.ToHistoryPayload()
-                                    : null);
+                                    : null,
+                                evaluator?.DataQuality.RowsValidated);
                             if (evaluator != null)
                             {
                                 await historyStore.SaveJobColumnMetricsAsync(auditHistoryId, evaluator.DataQuality.ColumnMetrics);
@@ -962,7 +1007,12 @@ namespace ETL_SQL.App
                                     auditHistoryId, CollectStatementMetrics(evaluator, runFailed: true));
                             }
                         }
-                        catch { }
+                        catch (Exception historyEx)
+                        {
+                            // The run already failed and reported why; a history write failing on top
+                            // of it must not replace that error, but it should not vanish either.
+                            logger.Warning("Could not record the failed run in job history: {Msg}", historyEx.Message);
+                        }
                     }
 
                     await EmitQualityEvidenceAsync(ctx, evaluator, 1, "FAILED", ex.Message);
@@ -973,24 +1023,9 @@ namespace ETL_SQL.App
                     if (ctx.IsJsonMode)
                     {
                         Console.Error.WriteLine($"Fatal Error: {ex.Message}");
-                        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
-                        {
-                            type = "done",
-                            exitCode = 1,
-                            uri = ctx.ScriptFile.FullName,
-                            rowsProcessed = evaluator?.Telemetry.RowsProcessed ?? 0,
-                            peakMemoryBytes = Process.GetCurrentProcess().PeakWorkingSet64,
-                            cpuTimeSeconds = Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds,
-                            rowsQuarantined = evaluator?.DataQuality.RowsQuarantined ?? 0,
-                            rowsWarned = evaluator?.DataQuality.RowsWarned ?? 0,
-                            dataQualityFailures = evaluator?.DataQuality.TotalFailures > 0
-                                ? evaluator.DataQuality.ToHistoryPayload()
-                                : null,
-                            dataQualityColumnMetrics = evaluator?.DataQuality.ColumnMetrics,
-                            dataQualityRuleFailures = evaluator?.DataQuality.FailureMetrics,
-                            statementMetrics = CollectStatementMetrics(evaluator, runFailed: true),
-                            retryAllowed = ex is not UnauthorizedAccessException
-                        }));
+                        WriteDoneEnvelope(ctx, SerializeDoneEnvelope(
+                            ctx.ScriptFile.FullName, evaluator, exitCode: 1, runFailed: true,
+                            retryAllowed: ex is not UnauthorizedAccessException));
                     }
                     else
                     {
@@ -1015,7 +1050,8 @@ namespace ETL_SQL.App
                                 evaluator?.DataQuality.RowsWarned ?? 0,
                                 evaluator?.DataQuality.TotalFailures > 0
                                     ? evaluator.DataQuality.ToHistoryPayload()
-                                    : null);
+                                    : null,
+                                evaluator?.DataQuality.RowsValidated);
                             if (evaluator != null)
                             {
                                 await historyStore.SaveJobColumnMetricsAsync(auditHistoryId, evaluator.DataQuality.ColumnMetrics);
@@ -1024,7 +1060,12 @@ namespace ETL_SQL.App
                                     auditHistoryId, CollectStatementMetrics(evaluator, runFailed: true));
                             }
                         }
-                        catch { }
+                        catch (Exception historyEx)
+                        {
+                            // The run already failed and reported why; a history write failing on top
+                            // of it must not replace that error, but it should not vanish either.
+                            logger.Warning("Could not record the failed run in job history: {Msg}", historyEx.Message);
+                        }
                     }
 
                     await EmitQualityEvidenceAsync(ctx, evaluator, 1, "FAILED", ex.Message);
@@ -1055,7 +1096,7 @@ namespace ETL_SQL.App
                 result.Add(new VariablePayload(
                     name,
                     SecretRedactor.VariableDisplayValue(value, metadata, "null"),
-                    value?.GetType().Name ?? "null"));
+                    ETL_SQL.Core.Data.ProtectedValue.TypeOf(value)?.Name ?? "null"));
             }
             return result;
         }
@@ -1064,6 +1105,68 @@ namespace ETL_SQL.App
             [property: System.Text.Json.Serialization.JsonPropertyName("name")] string Name,
             [property: System.Text.Json.Serialization.JsonPropertyName("value")] string Value,
             [property: System.Text.Json.Serialization.JsonPropertyName("type")] string Type);
+
+        /// <summary>
+        /// Waits for the progress-tree render loop after cancelling it. Cancellation is how the loop
+        /// ends, so it is not an error; a loop that faulted still surfaces its exception.
+        /// </summary>
+        private static async Task AwaitRenderLoopAsync(Task renderLoop)
+        {
+            await Task.WhenAny(renderLoop);
+            if (renderLoop.IsFaulted) await renderLoop;
+        }
+
+
+        private static void WriteDoneEnvelope(CliContext ctx, string envelope)
+        {
+            ctx.DoneEnvelopeObserver?.Invoke(envelope);
+            Console.WriteLine(envelope);
+        }
+
+        /// <summary>Decodes script bytes exactly as <see cref="File.ReadAllText(string)"/> decodes the file.</summary>
+        internal static string DecodeScriptText(byte[] bytes)
+        {
+            using var reader = new StreamReader(new MemoryStream(bytes, writable: false), System.Text.Encoding.UTF8,
+                detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
+        }
+
+        private static string SerializeDoneEnvelope(
+            string uri,
+            ETL_SQL.Engine.Evaluator? evaluator,
+            int exitCode,
+            bool runFailed,
+            bool retryAllowed)
+        {
+            var metrics = evaluator?.Telemetry.ProfileMetrics;
+            long totalSpillReadBytes = metrics?.Sum(m => Math.Max(0, m.SpillReadBytes)) ?? 0;
+            long totalSpilledBytes = metrics?.Sum(m => Math.Max(0, m.SpilledBytes)) ?? 0;
+
+            return System.Text.Json.JsonSerializer.Serialize(new
+            {
+                type = "done",
+                exitCode,
+                uri,
+                rowsProcessed = evaluator?.Telemetry.RowsProcessed ?? 0,
+                peakMemoryBytes = Process.GetCurrentProcess().PeakWorkingSet64,
+                cpuTimeSeconds = Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds,
+                rowsQuarantined = evaluator?.DataQuality.RowsQuarantined ?? 0,
+                rowsWarned = evaluator?.DataQuality.RowsWarned ?? 0,
+                rowsValidated = evaluator?.DataQuality.RowsValidated,
+                dataQualityFailures = evaluator?.DataQuality.TotalFailures > 0
+                    ? evaluator.DataQuality.ToHistoryPayload()
+                    : null,
+                dataQualityColumnMetrics = evaluator?.DataQuality.ColumnMetrics,
+                targetWriteMetrics = evaluator is { IsWhatIf: false }
+                    ? evaluator.TargetWriteOutcomes.GetSettledHistoryMetrics()
+                    : null,
+                dataQualityRuleFailures = evaluator?.DataQuality.FailureMetrics,
+                statementMetrics = CollectStatementMetrics(evaluator, runFailed),
+                totalSpillReadBytes,
+                totalSpilledBytes,
+                retryAllowed
+            });
+        }
 
         private static IReadOnlyList<StatementMetricsPayload> CollectStatementMetrics(
             ETL_SQL.Engine.Evaluator? evaluator,
@@ -1097,7 +1200,8 @@ namespace ETL_SQL.App
                 status,
                 evaluator?.Telemetry.RowsProcessed ?? 0,
                 evaluator?.DataQuality,
-                error);
+                error,
+                evaluator?.TargetWriteOutcomes);
             if (ctx.QualitySummary && !ctx.IsSilentMode)
                 QualityRunReporter.WriteSummary(Console.Out, evidence);
             if (!string.IsNullOrWhiteSpace(ctx.OutputJsonPath))
@@ -1137,6 +1241,7 @@ namespace ETL_SQL.App
 
             // 2. Base directory write permissions
             bool canWrite = false;
+            string? writeError = null;
             try
             {
                 var testPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".doctor_test.tmp");
@@ -1144,11 +1249,15 @@ namespace ETL_SQL.App
                 File.Delete(testPath);
                 canWrite = true;
             }
-            catch { }
-            checks.Add(("Base Directory Write", canWrite ? AppDomain.CurrentDomain.BaseDirectory : "Denied", canWrite ? "OK" : "FAIL"));
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                writeError = ex.GetType().Name; // denied, read-only, full or missing: say which
+            }
+            checks.Add(("Base Directory Write", canWrite ? AppDomain.CurrentDomain.BaseDirectory : $"Cannot write ({writeError})", canWrite ? "OK" : "FAIL"));
 
             // 3. Temp directory write permissions
             bool canWriteTemp = false;
+            string? tempError = null;
             try
             {
                 var tmpPath = Path.Combine(Path.GetTempPath(), $".etlsql_doctor_{Guid.NewGuid():N}.tmp");
@@ -1156,8 +1265,11 @@ namespace ETL_SQL.App
                 File.Delete(tmpPath);
                 canWriteTemp = true;
             }
-            catch { }
-            checks.Add(("Temp Directory Write", canWriteTemp ? Path.GetTempPath() : "Denied", canWriteTemp ? "OK" : "FAIL"));
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                tempError = ex.GetType().Name;
+            }
+            checks.Add(("Temp Directory Write", canWriteTemp ? Path.GetTempPath() : $"Cannot write ({tempError})", canWriteTemp ? "OK" : "FAIL"));
 
             // 4. Available disk space (warn if under 500 MB on the base drive)
             string diskStatus = "OK";
@@ -1199,8 +1311,10 @@ namespace ETL_SQL.App
 
             // 7. Security configuration
             var config = Program.ServiceProvider.GetRequiredService<IConfiguration>();
-            var authHosts = config.GetSection("Security:AuthorizedHosts").Get<string[]>() ?? Array.Empty<string>();
-            checks.Add(("Authorized Hosts", $"{authHosts.Length} defined", authHosts.Length > 0 ? "OK" : "WARN"));
+            checks.Add(DescribeAllowedHosts(
+                Program.ServiceProvider.GetRequiredService<ETL_SQL.Services.SecurityService>().AllowedHosts,
+                servesOthers: !string.IsNullOrWhiteSpace(config["Orchestrator:ApiKey"])
+                    || ETL_SQL.Core.Governance.EnterprisePolicyRuntime.Current.IsEnrolled));
 
             // 8. Registered connectors
             try
@@ -1219,8 +1333,13 @@ namespace ETL_SQL.App
             string dbDetail = "Not configured";
             try
             {
-                var dbPath = config["Orchestrator:HistoryDbPath"];
-                if (!string.IsNullOrEmpty(dbPath))
+                var dbPath = config["Orchestrator:DatabasePath"];
+                if (string.IsNullOrEmpty(dbPath)) dbPath = config["Orchestrator:HistoryDbPath"];
+                if (ETL_SQL.Common.DatabaseProviderParser.Parse(config["Orchestrator:Database:Provider"]) != ETL_SQL.Common.DatabaseProvider.Sqlite)
+                {
+                    dbDetail = $"Uses {config["Orchestrator:Database:Provider"]}, not a local file";
+                }
+                else if (!string.IsNullOrEmpty(dbPath))
                 {
                     dbDetail = dbPath;
                     dbStatus = File.Exists(dbPath) ? "OK" : "WARN";
@@ -1228,8 +1347,8 @@ namespace ETL_SQL.App
                 }
                 else
                 {
-                    dbStatus = "WARN";
-                    dbDetail = "Orchestrator:HistoryDbPath not set";
+                    dbStatus = "N/A";
+                    dbDetail = "No path set; needed only for scheduled jobs, which use a default file";
                 }
             }
             catch (Exception ex) { dbDetail = ex.Message; dbStatus = "WARN"; }
@@ -1250,7 +1369,10 @@ namespace ETL_SQL.App
                     File.Delete(probe);
                     canWriteDir = true;
                 }
-                catch { }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or NotSupportedException)
+                {
+                    dirDetail = $"{dir} — cannot write ({ex.GetType().Name})";
+                }
                 checks.Add((label, dirDetail, canWriteDir ? "OK" : "WARN"));
             }
 
@@ -1477,37 +1599,32 @@ CREATE PAGE Main AS DASHBOARD (
                         var psi = new ProcessStartInfo
                         {
                             FileName = pwshExe,
-                            Arguments = $"-NoProfile -NonInteractive -File \"{syncScript}\" -Check",
-                            RedirectStandardOutput = true,
-                            RedirectStandardError = true,
-                            UseShellExecute = false,
-                            CreateNoWindow = true
+                            Arguments = $"-NoProfile -NonInteractive -File \"{syncScript}\" -Check"
                         };
-                        using var proc = Process.Start(psi);
-                        if (proc != null)
+                        // The check holds a lock that blocks builds, so it must be allowed to finish.
+                        var exitCode = await RunHelperAsync(psi, TimeSpan.FromMinutes(2));
+                        driftStatus = exitCode == 0 ? "OK" : "WARN";
+                        driftDetail = exitCode switch
                         {
-                            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(15));
-                            await proc.WaitForExitAsync(cts.Token);
-                            driftDetail = proc.ExitCode == 0 ? "Runtime assets in sync" : "Asset drift detected — run sync-assets.ps1 to fix";
-                            driftStatus = proc.ExitCode == 0 ? "OK" : "WARN";
-                        }
-                        else { driftDetail = "Could not start pwsh for drift check"; driftStatus = "WARN"; }
+                            0 => "Runtime assets in sync",
+                            null => "The drift check took over two minutes and was stopped; delete .browser-assets.lock before building",
+                            _ => "Asset drift detected — run sync-assets.ps1 to fix"
+                        };
                     }
                     catch (Exception ex) { driftStatus = "WARN"; driftDetail = $"Drift check skipped: {ex.Message}"; }
                 }
                 checks.Add(("Asset Drift Check", driftDetail, driftStatus));
 
                 // 20. Node.js (optional dependency for extension builds)
-                string nodeStatus = "WARN";
+                string nodeStatus = "N/A";
                 string nodeDetail = "Node.js not found — VS Code extension build unavailable";
-                try
+                var nodeExe = OperatingSystem.IsWindows() ? "node.exe" : "node";
+                var pathDirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator);
+                if (pathDirs.Any(dir => File.Exists(Path.Join(dir, nodeExe))))
                 {
-                    var nodeExe = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows) ? "node.exe" : "node";
-                    var pathDirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator);
-                    var nodeFound = pathDirs.Any(dir => { try { return File.Exists(Path.Combine(dir, nodeExe)); } catch { return false; } });
-                    if (nodeFound) { nodeStatus = "OK"; nodeDetail = "Node.js found in PATH"; }
+                    nodeStatus = "OK";
+                    nodeDetail = "Node.js found in PATH";
                 }
-                catch { }
                 checks.Add(("Node.js (optional)", nodeDetail, nodeStatus));
 
                 // 21. Portal database
@@ -1521,9 +1638,10 @@ CREATE PAGE Main AS DASHBOARD (
                         portalDbDetail = File.Exists(portalDb)
                             ? $"{portalDb} (initialized)"
                             : $"{portalDb} (not yet created — will be created on first portal run)";
-                        if (!File.Exists(portalDb)) portalDbStatus = "WARN";
+                        // The path every install starts with says nothing about whether a portal runs here.
+                        if (!File.Exists(portalDb)) portalDbStatus = portalDb == "./portal.db" ? "N/A" : "WARN";
                     }
-                    else { portalDbStatus = "WARN"; }
+                    else { portalDbStatus = "N/A"; }
                 }
                 catch (Exception ex) { portalDbStatus = "WARN"; portalDbDetail = ex.Message; }
                 checks.Add(("Portal Database", portalDbDetail, portalDbStatus));
@@ -1600,6 +1718,7 @@ CREATE PAGE Main AS DASHBOARD (
                         "OK" => "[green]OK[/]",
                         "WARN" => "[yellow]WARN[/]",
                         "FAIL" => "[red]FAIL[/]",
+                        "N/A" => "[grey]N/A[/]",
                         _ => status,
                     };
                     table.AddRow(name, Markup.Escape(detail), statusMarkup);
@@ -1619,6 +1738,53 @@ CREATE PAGE Main AS DASHBOARD (
             }
 
             return DoctorExitCode(isStrict, hasFailures, hasWarnings);
+        }
+
+        /// <summary>
+        /// Reports the outbound hosts that are enforced. Allowing every host is the default and suits one person's
+        /// machine; it is worth a warning where other people's work runs.
+        /// </summary>
+        internal static (string Name, string Detail, string Status) DescribeAllowedHosts(IReadOnlyCollection<string> hosts, bool servesOthers)
+        {
+            const string name = "Authorized Hosts";
+            if (!hosts.Contains("*"))
+                return (name, hosts.Count == 0 ? "None: every outbound host is blocked" : $"{hosts.Count} allowed", "OK");
+            return servesOthers
+                ? (name, "Every outbound host is allowed; list the ones this service needs in Security:AllowedHosts", "WARN")
+                : (name, "Every outbound host is allowed (the default); Security:AllowedHosts restricts it", "N/A");
+        }
+
+        /// <summary>
+        /// Runs a program, discarding its output, and returns its exit code; null when it ran past
+        /// <paramref name="limit"/> and was stopped, with anything it had started.
+        /// </summary>
+        internal static async Task<int?> RunHelperAsync(ProcessStartInfo start, TimeSpan limit, Action<Process>? started = null)
+        {
+            start.RedirectStandardOutput = true;
+            start.RedirectStandardError = true;
+            start.UseShellExecute = false;
+            start.CreateNoWindow = true;
+            using var process = new Process { StartInfo = start };
+            // Read continuously: a program whose output nobody reads can block on it.
+            process.OutputDataReceived += static (_, _) => { };
+            process.ErrorDataReceived += static (_, _) => { };
+            process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            started?.Invoke(process);
+
+            using var deadline = new System.Threading.CancellationTokenSource(limit);
+            try
+            {
+                await process.WaitForExitAsync(deadline.Token);
+                return process.ExitCode;
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync(CancellationToken.None);
+                return null;
+            }
         }
 
         public static int DoctorExitCode(bool isStrict, bool hasFailures, bool hasWarnings) =>
@@ -1726,7 +1892,7 @@ CREATE PAGE Main AS DASHBOARD (
             string notConfiguredDetail)
         {
             if (string.IsNullOrWhiteSpace(url))
-                return (name, notConfiguredDetail, "OK");
+                return (name, notConfiguredDetail, "N/A");
 
             try
             {
@@ -1750,7 +1916,7 @@ CREATE PAGE Main AS DASHBOARD (
             string notConfiguredDetail)
         {
             if (string.IsNullOrWhiteSpace(host))
-                return (name, notConfiguredDetail, "OK");
+                return (name, notConfiguredDetail, "N/A");
 
             try
             {

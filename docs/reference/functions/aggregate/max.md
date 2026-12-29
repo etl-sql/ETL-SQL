@@ -17,6 +17,9 @@ MAX(expression) OVER (...)
 
 Returns the largest non-NULL value using the same type family as the input expression.
 
+The order is that of `ORDER BY`: numbers, then dates, then other text. In a column with numbers and text, `MAX` returns
+text.
+
 ## Null Behavior
 
 Ignores `NULL` inputs. Returns `NULL` when all input values are `NULL`.

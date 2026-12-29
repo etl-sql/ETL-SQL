@@ -79,7 +79,7 @@ public static class ChartInteractionResolver
     /// A key that does not name a real column resolves to null rather than to a positional guess: a
     /// cross-filter on the wrong column is a wrong answer, and a wrong answer outranks doing nothing.
     /// </summary>
-    // COMPAT_BREAK: 0.19 — a CUSTOM chart's selection key is resolved from its encodings; the
+    // A CUSTOM chart's selection key is resolved from its encodings; the
     // browser's old columns[0] fallback filtered on the wrong column.
     public static ResolvedInteraction Resolve(
         ChartSpec spec,

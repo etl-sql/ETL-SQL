@@ -37,7 +37,8 @@ public sealed class FtpTlsAndTimeoutTests
         var def = (FtpConnector)new FtpConnector().CreateDataSource(context, "ftp.example.com", new Dictionary<string, string>
         {
             ["USER"] = "ftpuser",
-            ["PASSWORD"] = "ftppass"
+            ["PASSWORD"] = "ftppass",
+            ["ALLOW_PLAINTEXT_AUTH"] = "ON"
         });
         def.ConfigureClient(c =>
         {
@@ -54,6 +55,7 @@ public sealed class FtpTlsAndTimeoutTests
         {
             ["USER"] = "ftpuser",
             ["PASSWORD"] = "ftppass",
+            ["ALLOW_PLAINTEXT_AUTH"] = "ON",
             ["TIMEOUT_SECONDS"] = "75"
         });
         custom.ConfigureClient(c =>

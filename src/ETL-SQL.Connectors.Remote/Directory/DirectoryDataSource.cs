@@ -6,6 +6,8 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
 
 namespace ETL_SQL.Connectors.Directory
@@ -13,23 +15,32 @@ namespace ETL_SQL.Connectors.Directory
     public class DirectoryDataSource : IDataSource
     {
         private readonly string _directoryPath;
-        private readonly ILogger _logger;
-        private readonly IExecutionContext? _context;
+        private readonly IExecutionContext _context;
+        private readonly bool _subfolders;
         public string Path => _directoryPath;
         public IDataSource WithTable(string tableName) => this;
         public Dictionary<string, string>? Options { get; }
         public string ConnectorType => "DIRECTORY";
+        public WriteContract Writes => WriteContract.ReadOnly;
 
         public DirectoryDataSource(IExecutionContext context, string path, Dictionary<string, string>? options = null)
         {
             _context = context;
-            _logger = context.Logger;
             _directoryPath = context.ResolvePath(path.Trim('\'', '\"', ' ', '\t', '\r', '\n'));
 
             // Security Hardening: Defense in depth
             context.SecurityService.ValidatePath(_directoryPath);
 
             Options = options;
+            if (options != null && options.TryGetValue("SUBFOLDERS", out var value))
+            {
+                _subfolders = value.ToUpperInvariant() switch
+                {
+                    "ON" => true,
+                    "OFF" => false,
+                    _ => throw new ExecutionException("DIRECTORY SUBFOLDERS requires ON or OFF.")
+                };
+            }
 
             bool create = true;
             if (options != null && options.TryGetValue("CREATE", out var createStr))
@@ -44,7 +55,7 @@ namespace ETL_SQL.Connectors.Directory
             }
         }
 
-        public Task<IEnumerable<string>> GetColumnsAsync() => Task.FromResult((IEnumerable<string>)new[] { "FileName", "Path", "Extension", "Size", "LastModified", "IsReadOnly", "CreationTime" });
+        public Task<IEnumerable<string>> GetColumnsAsync() => Task.FromResult<IEnumerable<string>>(DirectoryListing.Columns);
 
         public IAsyncEnumerable<DataTable> ReadBatches(int batchSize = 10000) =>
             ReadBatches(batchSize, CancellationToken.None);
@@ -57,30 +68,21 @@ namespace ETL_SQL.Connectors.Directory
             if (!System.IO.Directory.Exists(Path)) yield break;
 
             int count = 0;
-            var currentBatch = new DataTable();
-            currentBatch.SetColumns(await GetColumnsAsync());
+            var currentBatch = DirectoryListing.CreateTable();
+            var files = _subfolders
+                ? DirectoryListing.Enumerate(Path, true, 0, _context, effectiveCancellationToken)
+                : new DirectoryInfo(Path).EnumerateFiles();
 
-            foreach (var file in System.IO.Directory.EnumerateFiles(Path))
+            foreach (var info in files)
             {
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                var info = new FileInfo(file);
-                var row = currentBatch.NewRow();
-                row["FileName"] = info.Name;
-                row["Path"] = info.FullName;
-                row["Extension"] = info.Extension;
-                row["Size"] = (decimal)info.Length;
-                row["LastModified"] = info.LastWriteTime;
-                row["IsReadOnly"] = info.IsReadOnly;
-                row["CreationTime"] = info.CreationTime;
-
-                await currentBatch.AddRowAsync(row);
+                await currentBatch.AddRowAsync(DirectoryListing.CreateRow(currentBatch, info, Path));
                 count++;
 
                 if (count >= batchSize)
                 {
                     yield return currentBatch;
-                    currentBatch = new DataTable();
-                    currentBatch.SetColumns(await GetColumnsAsync());
+                    currentBatch = DirectoryListing.CreateTable();
                     count = 0;
                 }
             }

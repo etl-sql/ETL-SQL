@@ -1,0 +1,18 @@
+# Negative control for #256 (expected mismatch — must FAIL when executed by SltRunner)
+statement ok
+CREATE TABLE #bin_a (id INT, b VARBINARY);
+
+statement ok
+INSERT INTO #bin_a VALUES (1, CAST('0x0102' AS VARBINARY)), (2, CAST('0xff' AS VARBINARY));
+
+statement ok
+CREATE TABLE #bin_b (bid INT, b VARBINARY, label VARCHAR);
+
+statement ok
+INSERT INTO #bin_b VALUES (10, CAST('0x0102' AS VARBINARY), 'match_0102');
+
+query IT rowsort
+SELECT a.id, b.label FROM #bin_a a INNER JOIN #bin_b b ON a.b = b.b;
+----
+1
+WRONG_LABEL

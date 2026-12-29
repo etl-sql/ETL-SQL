@@ -88,6 +88,9 @@ namespace ETL_SQL.Tests.UI
             manifest.Visuals.Add(second);
             manifest.Parameters["@first"] = "false";
             manifest.Parameters["@second"] = "false";
+            // The report declares the variables its controls set, so their values stay in the manifest.
+            editor._evaluator.DeclareVariable("@first", "false");
+            editor._evaluator.DeclareVariable("@second", "false");
             editor._renderer.CurrentReportManifest = manifest;
             var controls = ReportControlInteraction.GetControls(manifest, 0);
 
@@ -172,6 +175,8 @@ namespace ETL_SQL.Tests.UI
             manifest.Pages.Add(page);
             manifest.Visuals.Add(picker);
             manifest.Parameters["@include_returns"] = "false";
+            // The report declares the variables its controls set, so their values stay in the manifest.
+            editor._evaluator.DeclareVariable("@include_returns", "false");
             editor._renderer.CurrentReportManifest = manifest;
 
             await editor.HandleKey(new ConsoleKeyInfo('\r', ConsoleKey.Enter, false, false, false));

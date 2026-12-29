@@ -1,0 +1,24 @@
+# Regression test — Issue #256 (discovered by HND-009 Bounded SLT-D / #241)
+# Prior failure on release/v0.24.0 (691a14b88):
+#   System.NotSupportedException: Physical join key type 'Byte[]' is not supported.
+#   Location: src/ETL-SQL.Core/Data/ColumnBatchJoin.cs:127
+# Note: Same query succeeded on regular tables (row-based join path) and failed on #temp tables
+# (vectorized ColumnBatchJoin fast-path). Fixed in 19cf8b6d2 (#256).
+
+statement ok
+CREATE TABLE #bin_a (id INT, b VARBINARY);
+
+statement ok
+INSERT INTO #bin_a VALUES (1, CAST('0x0102' AS VARBINARY)), (2, CAST('0xff' AS VARBINARY));
+
+statement ok
+CREATE TABLE #bin_b (bid INT, b VARBINARY, label VARCHAR);
+
+statement ok
+INSERT INTO #bin_b VALUES (10, CAST('0x0102' AS VARBINARY), 'match_0102');
+
+query IT rowsort
+SELECT a.id, b.label FROM #bin_a a INNER JOIN #bin_b b ON a.b = b.b;
+----
+1
+match_0102

@@ -15,7 +15,7 @@ CEIL(number)
 
 ## Returns
 
-Returns the smallest integer greater than or equal to `number`. `CEIL` is an alias for `CEILING`.
+Returns the smallest whole number greater than or equal to `number`. The result is a `DECIMAL`, such as `3.0`, unless `number` is an integer or a `FLOAT`. Use `CAST(... AS INT)` to get `3`. `CEIL` is an alias for `CEILING`.
 
 ## Null Behavior
 

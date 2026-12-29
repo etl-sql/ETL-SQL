@@ -15,6 +15,7 @@ export const GATE_JOBS = [
   'studio-performance-budgets',
   'enterprise-certification',
   'docker-integration-tests',
+  'docker-images',
   'engine-certification',
   'spill-certification',
 ];
@@ -25,6 +26,7 @@ const DIRECT_LANES = [
   'build-vscode',
   'sample-scripts',
   'studio-performance-budgets',
+  'docker-images',
 ];
 
 const PUSH_ONLY_LANES = new Set([

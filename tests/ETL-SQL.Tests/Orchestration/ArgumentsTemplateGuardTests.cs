@@ -61,27 +61,16 @@ public class ArgumentsTemplateGuardTests
         Assert.NotNull(ProcessJobExecutor.DescribeArgumentsTemplateRisk(template));
 
     [Theory]
+    [Trait("CompatBreak", "0.24")]
     [InlineData(null)]
     [InlineData("run {ScriptFile} --json --session {SessionId}")]
-    public void VariableOverridesAreAppendedToDefaultAndCustomArgumentPaths(string? template)
+    public void RunInputsAreSignalledOnDefaultAndCustomArgumentPathsWithoutValues(string? template)
     {
         var args = ProcessJobExecutor.BuildArguments(
-            "job.etlsql",
-            "session-1",
-            template,
-            new Dictionary<string, string>
-            {
-                ["@start_date"] = "2026-08-01",
-                ["region"] = "North America"
-            });
+            "job.etlsql", "session-1", template, inputsOnStdin: true);
 
-        var first = args.IndexOf("--var");
-        Assert.True(first >= 0);
-        Assert.Equal("@start_date=2026-08-01", args[first + 1]);
-        var second = args.IndexOf("--var", first + 1);
-        Assert.True(second > first);
-        Assert.Equal("@region=North America", args[second + 1]);
-        Assert.Equal(2, args.Count(arg => arg == "--var"));
+        Assert.Single(args, arg => arg == ETL_SQL.Core.Governance.WorkerRunInputs.CommandLineFlag);
+        Assert.DoesNotContain("--var", args);
     }
 
     [Fact]

@@ -156,13 +156,7 @@ internal static class RemoteDirectoryWalker
 
     private static void EnforceDepthLimit(IExecutionContext context, int depth, string remotePath)
     {
-        context.SecurityService.CheckRunawayProtection(
-            OperationType.FileSystem,
-            0,
-            depth,
-            allowLargeCount: context.AllowLargeFileOperationCount,
-            allowDeepRecursion: context.AllowDeepRecursion,
-            path: remotePath);
+        context.SecurityService.CheckDirectoryDepth(context, depth, remotePath, remote: true);
 
         if (context.ExecutionPolicy?.IsEnrolled ?? EnterprisePolicyRuntime.Current.IsEnrolled)
         {

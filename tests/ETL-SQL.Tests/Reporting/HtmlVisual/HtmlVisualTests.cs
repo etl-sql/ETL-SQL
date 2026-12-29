@@ -618,7 +618,7 @@ public class HtmlVisualManifestTests
         var visual = Assert.Single(manifest.Visuals);
         Assert.Equal(2, visual.MicroCharts?.Count);
         Assert.Equal(2, visual.MicroCharts!.Select(chart => chart.Id).Distinct().Count());
-        Assert.All(visual.MicroCharts, chart => Assert.Equal("html.inline", chart.Role));
+        Assert.All(visual.MicroCharts!, chart => Assert.Equal("html.inline", chart.Role));
     }
 
     [Theory]

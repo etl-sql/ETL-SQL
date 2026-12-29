@@ -9,6 +9,7 @@ using ETL_SQL.App;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Governance;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 
 namespace ETL_SQL.Tests.CliCommands
@@ -34,6 +35,41 @@ namespace ETL_SQL.Tests.CliCommands
         }
 
         // ── support-bundle redaction ──────────────────────────────────────────
+
+        [Fact]
+        public void SupportBundle_NamesLogFilesItCouldNotCopy()
+        {
+            var appLogs = Path.Combine(_baseDir, "app-logs");
+            var staging = Path.Combine(_baseDir, "staging");
+            Directory.CreateDirectory(appLogs);
+            Directory.CreateDirectory(staging);
+            File.WriteAllText(Path.Combine(appLogs, "readable.log"), "ok");
+            var lockedPath = Path.Combine(appLogs, "locked.log");
+            File.WriteAllText(lockedPath, "held by the writer");
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new System.Collections.Generic.Dictionary<string, string?>
+                {
+                    ["Logging:AppLog:Directory"] = appLogs,
+                    ["Logging:ScriptLog:Directory"] = Path.Combine(_baseDir, "no-script-logs")
+                })
+                .Build();
+
+            using (new FileStream(lockedPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                SupportBundleBuilder.CopyRecentLogs(staging, config);
+
+            Assert.True(File.Exists(Path.Combine(staging, "logs", "app", "readable.log")));
+            var skippedFile = Path.Combine(staging, "logs", "SKIPPED.txt");
+            if (OperatingSystem.IsWindows())
+            {
+                // Windows refuses to read a file another handle holds exclusively.
+                Assert.Equal("app/locked.log: IOException", Assert.Single(File.ReadAllLines(skippedFile)));
+            }
+            else
+            {
+                // Unix has no mandatory locks: the file is copied and nothing is skipped.
+                Assert.False(File.Exists(skippedFile));
+            }
+        }
 
         [Fact]
         public async Task SupportBundle_StagesUnderOwnerOnlyRootNotSharedTemp()
@@ -237,6 +273,21 @@ namespace ETL_SQL.Tests.CliCommands
             var config = JsonNode.Parse(File.ReadAllText(configPath))!.AsObject();
             var jwt = (string?)config["Portal"]!["Jwt"]!["Secret"];
             Assert.False(string.IsNullOrWhiteSpace(jwt));
+        }
+
+        [Fact]
+        public async Task Init_StarterScriptParsesAndRuns()
+        {
+            // #196: the starter named its connection 'sample', a reserved word, so it failed to parse.
+            await InitScaffolder.RunAsync(new CliContext { Command = "init", InitDirectory = _baseDir }, NullLogger.Instance);
+            var script = File.ReadAllText(Path.Combine(_baseDir, "hello.etlsql"));
+
+            var evaluator = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
+                .GetRequiredService<ETL_SQL.Engine.Evaluator>(DependencyInjectionSetup.BuildServiceProvider());
+            await evaluator.Evaluate(new ETL_SQL.Core.Parser.Parser(new ETL_SQL.Core.Parser.Lexer(script).Tokenize(), script).Parse());
+
+            Assert.NotNull(evaluator.LastResult);
+            Assert.Equal(["1", "2", "3", "4", "5"], evaluator.LastResult!.Rows.Select(r => Convert.ToString(r["UserID"]) ?? "").ToArray());
         }
 
         [Fact]

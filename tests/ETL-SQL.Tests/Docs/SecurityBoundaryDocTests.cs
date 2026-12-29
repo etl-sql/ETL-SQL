@@ -34,11 +34,6 @@ public sealed class SecurityBoundaryDocTests
             System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot, "docs", "architecture", "decisions", fileName)),
             @"\s+", " ");
 
-    private static string Todo() =>
-        System.Text.RegularExpressions.Regex.Replace(
-            System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot, "TODO.md")),
-            @"\s+", " ");
-
     [Fact]
     public void AdminGuide_StatesEnrollmentIsNotOsLevelContainment()
     {
@@ -112,37 +107,15 @@ public sealed class SecurityBoundaryDocTests
     }
 
     /// <summary>
-    /// The active release must track the evidence gates from
-    /// <c>Enterprise_Release_Evidence_Checklist.md</c>, so a release cannot be cut without the
-    /// recovery, HA and security-boundary evidence having been run.
-    ///
-    /// Deliberately version-agnostic. This previously pinned the literal "v0.16.0 Pre-Release
-    /// Evidence" and so began failing the moment TODO.md rolled over to the next release — a guard
-    /// that breaks on every rollover teaches people to ignore it, which is worse than no guard. The
-    /// version is read from TODO.md itself rather than <c>VersionPrefix</c>, because Set-Version.ps1
-    /// only bumps that at release time, so the props file still names the previous release while the
-    /// next one is being prepared.
+    /// A release cannot be cut without the recovery, HA and security-boundary evidence having been
+    /// run, so the two canonical checklists must name every evidence gate. The active release itself is
+    /// tracked by its GitHub milestone and release-gate issues (TODO.md is retired), so this guard reads
+    /// only the checklists. It stays version-agnostic: a guard that breaks on every rollover teaches
+    /// people to ignore it.
     /// </summary>
     [Fact]
-    public void Todo_TracksReleaseSuiteEvidenceForTheActiveRelease()
+    public void ReleaseChecklists_NameEveryReleaseSuiteEvidenceGate()
     {
-        var raw = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot, "TODO.md"));
-
-        var release = System.Text.RegularExpressions.Regex.Match(
-            // TODO.md numbers its top-level sections ("## 2. v0.19.0 Release Evidence Gates"), so the
-            // number is optional here. Without it this guard has been red against the very document
-            // it guards, and a guard that is always red is one people learn to scroll past.
-            raw, @"^##\s+(?:\d+\.\s*)?v(\d+\.\d+\.\d+)\s+Release",
-            System.Text.RegularExpressions.RegexOptions.Multiline);
-        Assert.True(release.Success,
-            "TODO.md must name the active release with a '## vX.Y.Z Release' heading so the release " +
-            "evidence below it is attributable to a version.");
-
-        var text = Todo();
-        foreach (var reference in new[] { "release-checklist.md", "enterprise-release-evidence-checklist.md" })
-            Assert.Contains(reference, text, System.StringComparison.OrdinalIgnoreCase);
-
-        // TODO delegates release policy to the two canonical checklists instead of copying their inventory.
         var checklist = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot, "docs", "releases", "release-checklist.md"))
             + System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot, "docs", "architecture", "decisions", "enterprise-release-evidence-checklist.md"));
         string[] evidenceGates =
@@ -158,7 +131,7 @@ public sealed class SecurityBoundaryDocTests
         foreach (var gate in evidenceGates)
         {
             Assert.True(checklist.Contains(gate, System.StringComparison.OrdinalIgnoreCase),
-                $"The checklists for TODO.md release v{release.Groups[1].Value} omit the '{gate}' evidence gate.");
+                $"The release checklists omit the '{gate}' evidence gate.");
         }
     }
 }

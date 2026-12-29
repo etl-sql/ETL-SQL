@@ -17,6 +17,9 @@ MIN(expression) OVER (...)
 
 Returns the smallest non-NULL value using the same type family as the input expression.
 
+The order is that of `ORDER BY`: numbers, then dates, then other text. In a column with numbers and text, `MIN` returns
+a number.
+
 ## Null Behavior
 
 Ignores `NULL` inputs. Returns `NULL` when all input values are `NULL`.

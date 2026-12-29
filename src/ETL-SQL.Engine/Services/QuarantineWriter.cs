@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Quality;
 using ETL_SQL.Data;
 
@@ -23,23 +24,28 @@ namespace ETL_SQL.Engine.Services;
 /// </summary>
 internal sealed class QuarantineWriter(
     IExecutionContext context,
-    string target,
+    FailureActionClause clause,
     string status,
-    bool includeTargetWritten)
+    bool includeTargetWritten,
+    TableReference? intendedTarget = null)
 {
+    private readonly string target = clause.Target!;
     private const int BatchSize = 500;
 
     private readonly List<Row> _pending = [];
     private readonly string _runId = context.SessionId ?? Guid.NewGuid().ToString("N");
     private readonly string _captureScope = BuildCaptureScope(context);
     private List<string>? _columns;
+    private readonly TargetIdentity? _intendedIdentity = intendedTarget != null
+        ? TargetIdentityResolver.Resolve(intendedTarget, context, out _)
+        : null;
 
     /// <summary>Total rows handed to the target so far.</summary>
     public long RowsWritten { get; private set; }
 
     public async Task WriteAsync(Row input, ColumnQualityValidator.RowFailure failure, CancellationToken cancellationToken)
     {
-        _columns ??= BuildColumnList(input);
+        _columns ??= BuildColumnList(input.Columns.Keys);
 
         var captured = new DataTable();
         captured.SetColumns(_columns);
@@ -64,7 +70,41 @@ internal sealed class QuarantineWriter(
         if (includeTargetWritten) row[DataQualityColumns.TargetWritten] = 1m;
 
         _pending.Add(row);
+        if (_intendedIdentity != null)
+            context.TargetWriteOutcomes.AddQuarantineBufferedPending(_intendedIdentity, 1);
         if (_pending.Count >= BatchSize) await DrainAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Creates the target with no rows, through the same resolve-and-append route a captured row
+    /// takes, so a declared destination exists even when nothing failed (#163). The columns are
+    /// the ones a captured row with <paramref name="inputColumns"/> would have produced.
+    /// </summary>
+    public async Task CreateEmptyAsync(IEnumerable<string> inputColumns, CancellationToken cancellationToken)
+    {
+        _columns ??= BuildColumnList(inputColumns);
+        var empty = new DataTable();
+        empty.SetColumns(_columns);
+        var destination = await ResolveTargetAsync();
+        if (_intendedIdentity != null)
+        {
+            var tx = WriteOutcomeTracker.TransactionTokenFor(context, destination);
+            var pos = clause.Line > 0 ? new StatementPosition(clause.Line, clause.Column) : (StatementPosition?)null;
+            using var scope = context.TargetWriteOutcomes.BeginWrite(
+                _intendedIdentity, WriteMetricKind.Quarantined, tx, pos, TargetIdentityResolver.IsStreamingSink(destination));
+            try
+            {
+                await MutationGuard.WriteBatches(destination, ToAsyncEnumerable(empty), append: true, cancellationToken);
+                WriteOutcomeTracker.Complete(scope, 0, destination, context);
+            }
+            catch (Exception ex)
+            {
+                scope.Fail(0, ex.Message);
+                throw;
+            }
+            return;
+        }
+        await MutationGuard.WriteBatches(destination, ToAsyncEnumerable(empty), append: true, cancellationToken);
     }
 
     /// <summary>Writes any buffered rows and applies retention pruning when configured.</summary>
@@ -81,10 +121,45 @@ internal sealed class QuarantineWriter(
         var batch = new DataTable();
         batch.SetColumns(_columns!);
         foreach (var row in _pending) await batch.AddRowAsync(row);
+        var drainCount = _pending.Count;
         _pending.Clear();
 
-        var destination = await ResolveTargetAsync();
-        await destination.WriteBatches(ToAsyncEnumerable(batch), append: true, cancellationToken);
+        if (_intendedIdentity != null)
+        {
+            context.TargetWriteOutcomes.ClearQuarantineBufferedPending(_intendedIdentity, drainCount);
+            var pos = clause.Line > 0 ? new StatementPosition(clause.Line, clause.Column) : (StatementPosition?)null;
+            WriteOutcomeScope? scope = null;
+            IDataSource? destination = null;
+            try
+            {
+                destination = await ResolveTargetAsync();
+                var tx = WriteOutcomeTracker.TransactionTokenFor(context, destination);
+                scope = context.TargetWriteOutcomes.BeginWrite(
+                    _intendedIdentity, WriteMetricKind.Quarantined, tx, pos, TargetIdentityResolver.IsStreamingSink(destination));
+                await MutationGuard.WriteBatches(destination, ToAsyncEnumerable(batch), append: true, cancellationToken);
+                WriteOutcomeTracker.Complete(scope, batch.Rows.Count, destination, context);
+                scope.Dispose();
+                RowsWritten += batch.Rows.Count;
+            }
+            catch (Exception ex)
+            {
+                if (scope != null)
+                {
+                    scope.Fail(batch.Rows.Count, ex.Message);
+                    scope.Dispose();
+                }
+                else
+                {
+                    context.TargetWriteOutcomes.RecordUnknown(
+                        _intendedIdentity, WriteMetricKind.Quarantined, batch.Rows.Count, ex.Message, pos);
+                }
+                throw;
+            }
+            return;
+        }
+
+        var defaultDest = await ResolveTargetAsync();
+        await MutationGuard.WriteBatches(defaultDest, ToAsyncEnumerable(batch), append: true, cancellationToken);
         RowsWritten += batch.Rows.Count;
     }
 
@@ -149,18 +224,21 @@ internal sealed class QuarantineWriter(
 
     private async Task<IDataSource> ResolveTargetAsync()
     {
-        // #temp targets auto-create on first write, matching INSERT INTO #name behavior.
-        if (target.StartsWith('#') && !context.Connections.ContainsKey(target))
+        // #temp targets auto-create on first write, as with SELECT ... INTO.
+        var table = clause.TargetTable ?? new TableReference(target);
+        if (table.ConnectionName == null && !target.StartsWith('#') && !context.Connections.ContainsKey(target))
+            throw new ExecutionException($"Unknown data-quality target '{target}'. Create it first or use connection.table or #temp.", line: clause.Line, column: clause.Column);
+        if (table.ConnectionName == null && target.StartsWith('#') && !context.Connections.ContainsKey(target))
             context.Connections[target] = new InMemoryDataSource();
 
-        var destination = await context.ResolveDataSourceAsync(new TableReference(target));
+        var destination = await context.ResolveDataSourceAsync(table);
         return destination
             ?? throw new ExecutionException($"Data-quality target '{target}' could not be resolved.");
     }
 
-    private List<string> BuildColumnList(Row input)
+    private List<string> BuildColumnList(IEnumerable<string> inputColumns)
     {
-        var columns = input.Columns.Keys
+        var columns = inputColumns
             .Where(name => !DataQualityColumns.IsDataQualityColumn(name))
             .ToList();
 

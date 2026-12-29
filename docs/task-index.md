@@ -8,6 +8,19 @@ link to the page that shows how. For language keywords, functions, and options, 
 > This is a locator, not the source of truth. The linked reference pages, guides, and cookbook
 > recipes own the actual detail; this index only points to them.
 
+## First week
+
+| I want to… | Go to |
+| :--- | :--- |
+| Check my installation and run my first script without a database server | [Quickstart](guides/onboarding/QUICKSTART.md) |
+| Join a CSV to database rows and see which customers have no match | [Academy 001](../samples/11_Academy/001_Cross_Source_Join/README.md) |
+| Load only rows that changed since yesterday | [Incremental loads](cookbooks/etl/incremental-load-with-high-water-mark.md) |
+| Find rejected rows and see why they failed | [Data quality rules](reference/statements/dml/data-quality-rules.md) |
+| Trace a report value back to a CSV | [End-to-end lineage](cookbooks/etl/end-to-end-lineage.md) |
+| Preview a chart and two totals in the editor | [Quickstart dashboard](guides/onboarding/QUICKSTART.md#step-3-turn-it-into-a-dashboard-2-minutes) |
+| Schedule a script to run every night | [Job scheduling](administration/orchestration/job-scheduling.md) |
+| Fix SQL that worked in my database but fails here | [Syntax and dialect troubleshooting](guides/patterns/troubleshooting-syntax-and-dialect.md) |
+
 ## Ingest and move data
 
 | I want to… | Go to |

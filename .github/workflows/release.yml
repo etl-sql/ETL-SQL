@@ -50,7 +50,7 @@ jobs:
     steps:
       - name: Checkout
         timeout-minutes: 9
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.dry_run && inputs.candidate_sha || env.TAG_NAME }}
           fetch-depth: 0
@@ -93,7 +93,7 @@ jobs:
       - name: Set up browser compiler runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
 
       # Source preflight is not rerun here: the exact-candidate CI evidence required below includes
       # its Source preflight job. Rerunning all lanes on hosted Windows failed 7 of 66 on timeouts and
@@ -170,13 +170,13 @@ jobs:
     outputs:
       artifact_id: ${{ steps.retain.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 6
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Require release evidence and approval for the candidate
         timeout-minutes: 8
         env:
@@ -205,7 +205,7 @@ jobs:
       - name: Checkout release notes
         if: env.DRY_RUN != 'true'
         timeout-minutes: 5
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
           sparse-checkout: docs/releases
@@ -244,7 +244,7 @@ jobs:
     steps:
       - name: Checkout
         timeout-minutes: 15
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
       - name: Find successful certification for this commit
@@ -288,7 +288,7 @@ jobs:
     steps:
       - name: Checkout
         timeout-minutes: 15
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
 
@@ -343,13 +343,13 @@ jobs:
       run_id: ${{ steps.find.outputs.run_id }}
       receipt_id: ${{ steps.find.outputs.receipt_id }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 15
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Select exact-candidate DEB certification
         timeout-minutes: 15
         id: find
@@ -390,13 +390,13 @@ jobs:
     outputs:
       artifact_id: ${{ needs.find-deb.outputs.artifact_id || needs.certify-deb.outputs.artifact_id }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 15
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Require DEB candidate and receipt IDs
         timeout-minutes: 15
         env:
@@ -428,13 +428,14 @@ jobs:
         run: |
           set -euo pipefail
           version="${TAG_NAME#v}"
-          node scripts/check-deb-candidate.mjs candidate/candidate.json certification/certification.json "$SOURCE_SHA" "$version" "$ARTIFACT_ID" candidate/current.deb candidate/current.zip candidate/current.vsix
+          node scripts/check-deb-candidate.mjs candidate/candidate.json certification/certification.json "$SOURCE_SHA" "$version" "$ARTIFACT_ID" candidate/current.deb candidate/current.zip candidate/current.vsix candidate/current.cli.zip
           cp candidate/current.deb "candidate/etl-sql_${version}_amd64.deb"
           cp candidate/current.zip "candidate/ETL-SQL-v${version}-linux-x64.zip"
+          cp candidate/current.cli.zip "candidate/ETL-SQL-CLI-v${version}-linux-x64.zip"
           cp candidate/current.vsix "candidate/etl-sql-vscode-${version}-linux-x64.vsix"
           cp candidate/candidate.json candidate/deb-certification-inputs.json
           cp certification/certification.json candidate/deb-certification.json
-          gh release upload "$DRAFT_TAG" "candidate/etl-sql_${version}_amd64.deb" "candidate/ETL-SQL-v${version}-linux-x64.zip" "candidate/etl-sql-vscode-${version}-linux-x64.vsix" candidate/deb-certification-inputs.json candidate/deb-certification.json --clobber
+          gh release upload "$DRAFT_TAG" "candidate/etl-sql_${version}_amd64.deb" "candidate/ETL-SQL-v${version}-linux-x64.zip" "candidate/etl-sql-vscode-${version}-linux-x64.vsix" "candidate/ETL-SQL-CLI-v${version}-linux-x64.zip" candidate/deb-certification-inputs.json candidate/deb-certification.json --clobber
 
   # Promote the Windows ZIP/VSIX already accepted by the candidate's native-package run.
   upload-windows:
@@ -445,13 +446,13 @@ jobs:
     outputs:
       manifest_sha256: ${{ needs.validate.outputs.windows_manifest_sha256 }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 8
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Require retained Windows artifact ID
         timeout-minutes: 1
         env:
@@ -476,6 +477,7 @@ jobs:
           node scripts/windows-release-packages.mjs verify candidate/release "$SOURCE_SHA" "$version" "$MANIFEST_SHA256"
           gh release upload "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" \
             "candidate/release/ETL-SQL-${TAG_NAME}-win-x64.zip" \
+            "candidate/release/ETL-SQL-CLI-${TAG_NAME}-win-x64.zip" \
             "candidate/release/etl-sql-vscode-${version}-win32-x64.vsix" \
             candidate/release/windows-package-inputs.json --clobber
       - name: Report Windows upload recovery
@@ -499,13 +501,13 @@ jobs:
       manifest_sha256: ${{ steps.selection.outputs.manifest_sha256 }}
       selection_artifact_id: ${{ steps.receipt.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 6
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Require certified pre-tag macOS packages
         id: selection
         timeout-minutes: 17
@@ -544,13 +546,13 @@ jobs:
       manifest_sha256: ${{ steps.selection.outputs.manifest_sha256 }}
       selection_artifact_id: ${{ steps.receipt.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 6
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Require certified pre-tag macOS packages
         id: selection
         timeout-minutes: 17
@@ -589,13 +591,13 @@ jobs:
       intel_selection_artifact_id: ${{ needs.select-macos-intel.outputs.selection_artifact_id }}
       arm64_selection_artifact_id: ${{ needs.select-macos-arm64.outputs.selection_artifact_id }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 8
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Require retained native artifact IDs
         timeout-minutes: 1
         env:
@@ -625,10 +627,12 @@ jobs:
           set -euo pipefail
           version="${TAG_NAME#v}"
           cp "candidate/intel/release/ETL-SQL-v${version}-osx-x64.zip" candidate/intel/
+          cp "candidate/intel/release/ETL-SQL-CLI-v${version}-osx-x64.zip" candidate/intel/
           cp "candidate/intel/release/etl-sql-vscode-${version}-darwin-x64.vsix" candidate/intel/
           cp candidate/intel/release/osx-x64-package-inputs.json candidate/intel/
           cp "candidate/intel/release/ETL-SQL_v${version}.dmg" candidate/intel/
           cp "candidate/arm64/release/ETL-SQL-v${version}-osx-arm64.zip" candidate/arm64/
+          cp "candidate/arm64/release/ETL-SQL-CLI-v${version}-osx-arm64.zip" candidate/arm64/
           cp "candidate/arm64/release/etl-sql-vscode-${version}-darwin-arm64.vsix" candidate/arm64/
           cp candidate/arm64/release/osx-arm64-package-inputs.json candidate/arm64/
       - name: Verify and upload native release assets
@@ -683,7 +687,7 @@ jobs:
     steps:
       - name: Checkout
         timeout-minutes: 8
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
       - name: Download draft release assets
@@ -699,7 +703,7 @@ jobs:
             --pattern 'windows-package-inputs.json' --pattern 'osx-*-package-inputs.json'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Verify draft Windows packages against retained build
         timeout-minutes: 3
         env:
@@ -720,7 +724,7 @@ jobs:
         env:
           SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
           ARTIFACT_ID: ${{ needs.promote-deb.outputs.artifact_id }}
-        run: node scripts/check-deb-candidate.mjs dist/deb-certification-inputs.json dist/deb-certification.json "$SOURCE_SHA" "${TAG_NAME#v}" "$ARTIFACT_ID" "dist/etl-sql_${TAG_NAME#v}_amd64.deb" "dist/ETL-SQL-${TAG_NAME}-linux-x64.zip" "dist/etl-sql-vscode-${TAG_NAME#v}-linux-x64.vsix"
+        run: node scripts/check-deb-candidate.mjs dist/deb-certification-inputs.json dist/deb-certification.json "$SOURCE_SHA" "${TAG_NAME#v}" "$ARTIFACT_ID" "dist/etl-sql_${TAG_NAME#v}_amd64.deb" "dist/ETL-SQL-${TAG_NAME}-linux-x64.zip" "dist/etl-sql-vscode-${TAG_NAME#v}-linux-x64.vsix" "dist/ETL-SQL-CLI-${TAG_NAME}-linux-x64.zip"
       - name: Verify draft MSI against certification
         timeout-minutes: 3
         shell: pwsh
@@ -843,13 +847,13 @@ jobs:
     steps:
       - name: Checkout
         timeout-minutes: 15
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
           fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Recheck hosted evidence before publication
         timeout-minutes: 15
         env:
@@ -895,7 +899,7 @@ jobs:
         run: |
           mkdir current-windows-draft
           gh release download "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" --dir current-windows-draft \
-            --pattern "ETL-SQL-${TAG_NAME}-win-x64.zip" --pattern "etl-sql-vscode-${TAG_NAME#v}-win32-x64.vsix" \
+            --pattern "ETL-SQL-${TAG_NAME}-win-x64.zip" --pattern "ETL-SQL-CLI-${TAG_NAME}-win-x64.zip" --pattern "etl-sql-vscode-${TAG_NAME#v}-win32-x64.vsix" \
             --pattern windows-package-inputs.json --pattern certified-windows-selection.json --pattern msi-certification-inputs.json
           node scripts/collect-certified-windows.mjs verify-draft current-windows-draft current-windows/certified-windows-selection.json
           node scripts/check-windows-package-origin.mjs current-windows-draft/msi-certification-inputs.json current-windows/certified-windows-selection.json "$SOURCE_SHA" "${TAG_NAME#v}"

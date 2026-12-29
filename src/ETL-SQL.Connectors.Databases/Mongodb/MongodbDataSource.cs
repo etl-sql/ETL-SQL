@@ -8,19 +8,25 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
 namespace ETL_SQL.Connectors.Mongodb
 {
-    public class MongodbDataSource : IDatabaseSource
+    /// <remarks>
+    /// Records its own sends (route MONGODB): one entry per batch write, per collection drop,
+    /// and per aggregate the engine runs as an effect; a failed batch, which may have applied a prefix, is uncertain.
+    /// </remarks>
+    public class MongodbDataSource : IDatabaseSource, IRecordsOwnSends, ICheckedReplacement
     {
         private string _connectionString;
         private readonly string _databaseName;
         private readonly string? _tableName;
         private readonly Dictionary<string, string>? _options;
         private readonly IReadOnlyList<string> _keyColumns;
+        private readonly bool _parseJsonStrings;
         private readonly ILogger _logger;
         private readonly IExecutionContext? _context;
         private IMongoClient? _client;
@@ -56,6 +62,7 @@ namespace ETL_SQL.Connectors.Mongodb
             _keyColumns = options != null && options.TryGetValue("KEY_COLUMNS", out var rawKeys)
                 ? ParseKeyColumns(rawKeys)
                 : Array.Empty<string>();
+            _parseJsonStrings = MongodbConnector.ParsesJsonStrings(options);
             _client = client;
             _databaseName = databaseName;
 
@@ -77,6 +84,7 @@ namespace ETL_SQL.Connectors.Mongodb
         public string Path => _tableName ?? _databaseName;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "MONGODB";
+        public WriteContract Writes => MongodbConnector.Describe(_parseJsonStrings);
         public string ConnectionString => _connectionString;
         public string Dialect => "MONGODB";
         public bool SupportsSqlPushdown => false;
@@ -103,7 +111,7 @@ namespace ETL_SQL.Connectors.Mongodb
             IEnumerable<object?>? parameters,
             CancellationToken cancellationToken) =>
             ConnectorExceptionWrapper.WrapAsync(
-                ExecuteRawSqlCore(sql, cancellationToken),
+                ExecuteRawSqlCore(sql, parameters, cancellationToken),
                 "MongoDB",
                 ShouldWrapProviderException);
 
@@ -285,8 +293,13 @@ namespace ETL_SQL.Connectors.Mongodb
 
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string commandJson,
+            IEnumerable<object?>? parameters,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
+            // COMPAT_BREAK: 0.24.0 — the values were left out without a message (#497).
+            if (parameters?.Any() == true)
+                throw new ExecutionException("MongoDB commands do not support WITH parameters. Remove WITH, and write the values in the JSON command.");
+
             var parsed = ParseAndValidateCommand(commandJson);
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
 
@@ -305,7 +318,8 @@ namespace ETL_SQL.Connectors.Mongodb
             if (parsed.Pipeline != null)
             {
                 var pipelineDef = PipelineDefinition<BsonDocument, BsonDocument>.Create(parsed.Pipeline);
-                cursor = await coll.AggregateAsync(pipelineDef, options: null, cancellationToken: effectiveCancellationToken);
+                cursor = await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
+                    () => coll.AggregateAsync(pipelineDef, options: null, cancellationToken: effectiveCancellationToken));
             }
             else
             {
@@ -395,7 +409,8 @@ namespace ETL_SQL.Connectors.Mongodb
 
         private async IAsyncEnumerable<DataTable> ReadBatchesCore(
             int batchSize,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+            [EnumeratorCancellation] CancellationToken cancellationToken = default,
+            bool fromPrimary = false)
         {
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No collection specified for MongoDB data source read.");
@@ -404,8 +419,9 @@ namespace ETL_SQL.Connectors.Mongodb
             var client = GetClient();
             var db = client.GetDatabase(_databaseName);
             var coll = db.GetCollection<BsonDocument>(_tableName);
+            if (fromPrimary) coll = coll.WithReadPreference(ReadPreference.Primary);
 
-            var columnNames = (await GetColumnsInternalAsync(effectiveCancellationToken)).ToList();
+            var columnNames = (await GetColumnsInternalAsync(effectiveCancellationToken, fromPrimary)).ToList();
 
             IAsyncCursor<BsonDocument> cursor;
             try
@@ -462,7 +478,13 @@ namespace ETL_SQL.Connectors.Mongodb
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, null, cancellationToken);
+
+        public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append: false, check, cancellationToken);
+
+        private async Task WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             if (_context != null && _context.IsWhatIf) return;
@@ -476,67 +498,199 @@ namespace ETL_SQL.Connectors.Mongodb
                 // so the client is created inside the wrapped region.
                 var client = GetClient();
                 var db = client.GetDatabase(_databaseName);
-                var coll = db.GetCollection<BsonDocument>(_tableName);
-
-                if (!append)
-                {
-                    await db.DropCollectionAsync(_tableName, effectiveCancellationToken);
-                }
-
-                long rowOrdinal = 0;
-                await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
-                {
-                    if (batch.Rows.Count == 0) continue;
-
-                    if (_keyColumns.Count == 0)
-                    {
-                        var docs = new List<BsonDocument>(batch.Rows.Count);
-                        foreach (var row in batch.Rows)
-                        {
-                            var doc = new BsonDocument();
-                            foreach (var col in batch.ColumnNames)
-                            {
-                                doc[col] = ConvertToBsonValue(row[col]);
-                            }
-                            docs.Add(doc);
-                        }
-
-                        await coll.InsertManyAsync(docs, options: null, cancellationToken: effectiveCancellationToken);
-                    }
-                    else
-                    {
-                        var resolvedKeys = ResolveBatchKeyColumns(batch.ColumnNames, _keyColumns);
-                        var writes = new List<WriteModel<BsonDocument>>(batch.Rows.Count);
-
-                        foreach (var row in batch.Rows)
-                        {
-                            rowOrdinal++;
-                            var filter = new BsonDocument();
-                            foreach (var keyCol in resolvedKeys)
-                            {
-                                var keyVal = row[keyCol];
-                                if (keyVal == null || keyVal == DBNull.Value)
-                                    throw new ExecutionException($"MongoDB upsert failed at row {rowOrdinal}: key column '{keyCol}' is NULL.");
-
-                                filter[keyCol] = ConvertToBsonValue(keyVal);
-                            }
-
-                            var doc = new BsonDocument();
-                            foreach (var col in batch.ColumnNames)
-                            {
-                                doc[col] = ConvertToBsonValue(row[col]);
-                            }
-
-                            writes.Add(new ReplaceOneModel<BsonDocument>(filter, doc) { IsUpsert = true });
-                        }
-
-                        await coll.BulkWriteAsync(writes, options: null, cancellationToken: effectiveCancellationToken);
-                    }
-                }
+                if (append) await InsertAsync(db.GetCollection<BsonDocument>(_tableName), batches, upsert: _keyColumns.Count > 0, effectiveCancellationToken);
+                else await ReplaceAsync(db, batches, check, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
                 throw ConnectorExceptionWrapper.Wrap("MongoDB", ex);
+            }
+        }
+
+        /// <summary>
+        /// #260: writes the new documents to a second collection and renames it over the old one, which the server does
+        /// as one operation. If the server refuses the rename, as it does for a view, the destination stays
+        /// as it was.
+        /// </summary>
+        private async Task ReplaceAsync(IMongoDatabase db, IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        {
+            // With w=0 the server never reports a rejected document, and an incomplete collection would replace the old one.
+            if (db.Settings?.WriteConcern is { IsAcknowledged: false }) db = db.WithWriteConcern(WriteConcern.Acknowledged);
+            var stage = $"etlsql_stage_{Guid.NewGuid():N}";
+            try
+            {
+                // Created here, so that an empty result leaves an empty collection.
+                if (check == null)
+                    await MutationGuard.SendAsync(MutationGuard.CallEffect, this, () => db.CreateCollectionAsync(stage, null, cancellationToken));
+                else
+                    await CreateLikeCurrentAsync(db, stage, cancellationToken);
+                await InsertAsync(db.GetCollection<BsonDocument>(stage), batches, upsert: check == null && _keyColumns.Count > 0, cancellationToken);
+                // MongoDB cannot lock a collection, so this is as late as possible: a change after it, during the rename, is lost.
+                if (check != null)
+                {
+                    await EnsureRewriteKeepsEverythingAsync(db, cancellationToken);
+                    // A secondary can lag behind and would still show the old documents.
+                    await check(ConnectorExceptionWrapper.WrapAsync(
+                        ReadBatchesCore(10000, cancellationToken, fromPrimary: true), "MongoDB", ShouldWrapProviderException), cancellationToken);
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch
+            {
+                await DropStageAsync(db, stage);
+                throw;
+            }
+
+            try
+            {
+                await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
+                    () => db.RenameCollectionAsync(stage, _tableName, new RenameCollectionOptions { DropTarget = true }, CancellationToken.None));
+            }
+            catch (Exception ex) when (ex is MongoException or TimeoutException or System.IO.IOException)
+            {
+                await DropStageAsync(db, stage);
+                // The server answered with a plain refusal. The other command errors can follow a rename that took effect.
+                if (ex is MongoCommandException and not (MongoWriteConcernException or MongoNotPrimaryException or MongoNodeIsRecoveringException)) throw;
+                // No transient kind: a retry could replace the collection a second time.
+                throw new ExecutionException(
+                    "MongoDB connector error: the connection was lost while the collection was being replaced, so the outcome is unknown. "
+                    + "The collection holds either the previous documents or the whole new result. Check it before you run the statement again.");
+            }
+        }
+
+        /// <summary>
+        /// UPDATE, DELETE and MERGE keep the collection, so the one that takes its place gets the same options and indexes.
+        /// </summary>
+        private async Task CreateLikeCurrentAsync(IMongoDatabase db, string stage, CancellationToken cancellationToken)
+        {
+            using var found = await db.WithReadPreference(ReadPreference.Primary).ListCollectionsAsync(
+                new ListCollectionsOptions { Filter = new BsonDocument("name", _tableName) }, cancellationToken);
+            var current = await found.FirstOrDefaultAsync(cancellationToken);
+            var create = new BsonDocument("create", stage);
+            if (current != null && current.TryGetValue("options", out var options)) create.AddRange(options.AsBsonDocument);
+            await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
+                () => db.RunCommandAsync<BsonDocument>(create, ReadPreference.Primary, cancellationToken));
+            if (current == null || current.GetValue("type", "collection") != "collection") return; // the server refuses to replace a view
+
+            using var listed = await db.GetCollection<BsonDocument>(_tableName).WithReadPreference(ReadPreference.Primary).Indexes.ListAsync(cancellationToken);
+            var indexes = (await listed.ToListAsync(cancellationToken))
+                .Where(index => index["name"] != "_id_" && !index.Contains("clustered"))
+                .Select(index => { index.Remove("ns"); return index; })
+                .ToList();
+            if (indexes.Count == 0) return;
+            await MutationGuard.SendAsync(MutationGuard.CallEffect, this, () => db.RunCommandAsync<BsonDocument>(
+                new BsonDocument { ["createIndexes"] = stage, ["indexes"] = new BsonArray(indexes) }, ReadPreference.Primary, cancellationToken));
+        }
+
+        /// <summary>#341: every document is written back from its row, so each field must survive that unchanged.</summary>
+        private async Task EnsureRewriteKeepsEverythingAsync(IMongoDatabase db, CancellationToken cancellationToken)
+        {
+            var columns = (await GetColumnsInternalAsync(cancellationToken, fromPrimary: true)).ToHashSet(StringComparer.Ordinal);
+            using var cursor = await db.GetCollection<BsonDocument>(_tableName).WithReadPreference(ReadPreference.Primary)
+                .FindAsync(new BsonDocument(), options: null, cancellationToken);
+            while (await cursor.MoveNextAsync(cancellationToken))
+            {
+                foreach (var document in cursor.Current)
+                {
+                    foreach (var field in document)
+                    {
+                        if (!columns.Contains(field.Name))
+                            throw Loses($"the field '{field.Name}' is not in the first document, so ETL-SQL does not read it");
+                        if (!SurvivesRewrite(field.Value))
+                            throw Loses($"the field '{field.Name}' holds a value of type {field.Value.BsonType} that would be written back differently"
+                                + (field.Value.IsBsonDocument || field.Value.IsBsonArray ? ". PARSE_JSON_STRINGS = ON keeps most nested values" : ""));
+                    }
+                    if (document.Names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != document.ElementCount)
+                        throw Loses("a document has two fields whose names differ only in upper and lower case");
+                }
+            }
+
+            RewriteLosesDataException Loses(string loss) => new(_tableName!, loss, "Use MongoDB's own update or delete commands in another tool, such as mongosh.");
+        }
+
+        private bool SurvivesRewrite(BsonValue value)
+        {
+            try
+            {
+                var back = ConvertToBsonValue(ConvertBsonValue(value));
+                // As bytes, because the driver calls a 32-bit and a 64-bit integer with the same number equal.
+                return new BsonDocument("v", back).ToBson().AsSpan().SequenceEqual(new BsonDocument("v", value).ToBson());
+            }
+            catch (ArgumentException)
+            {
+                return false; // the driver cannot turn it back into BSON
+            }
+        }
+
+        /// <summary>A null _id is left out, so that MongoDB generates one. Two documents cannot both have a null _id.</summary>
+        private BsonDocument ToDocument(DataTable batch, Row row)
+        {
+            var doc = new BsonDocument();
+            foreach (var col in batch.ColumnNames)
+            {
+                var value = ConvertToBsonValue(row[col]);
+                if (col != "_id" || !value.IsBsonNull) doc[col] = value;
+            }
+            return doc;
+        }
+
+        private async Task DropStageAsync(IMongoDatabase db, string stage)
+        {
+            try
+            {
+                await MutationGuard.SendAsync(MutationGuard.CallEffect, this, () => db.DropCollectionAsync(stage, CancellationToken.None));
+            }
+            catch (Exception ex) when (ex is MongoException or TimeoutException)
+            {
+                _logger.Warning("MongoDB could not remove the temporary collection {Stage}. Drop it by hand: {Message}", stage, ex.Message);
+            }
+        }
+
+        private async Task InsertAsync(IMongoCollection<BsonDocument> coll, IAsyncEnumerable<DataTable> batches, bool upsert, CancellationToken effectiveCancellationToken)
+        {
+            long rowOrdinal = 0;
+            await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
+            {
+                if (batch.Rows.Count == 0) continue;
+
+                if (!upsert)
+                {
+                    var docs = new List<BsonDocument>(batch.Rows.Count);
+                    foreach (var row in batch.Rows)
+                    {
+                        var doc = ToDocument(batch, row);
+                        docs.Add(doc);
+                    }
+
+                    await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
+                        () => coll.InsertManyAsync(docs, options: null, cancellationToken: effectiveCancellationToken));
+                }
+                else
+                {
+                    var resolvedKeys = ResolveBatchKeyColumns(batch.ColumnNames, _keyColumns);
+                    var writes = new List<WriteModel<BsonDocument>>(batch.Rows.Count);
+
+                    foreach (var row in batch.Rows)
+                    {
+                        rowOrdinal++;
+                        var filter = new BsonDocument();
+                        foreach (var keyCol in resolvedKeys)
+                        {
+                            var keyVal = row[keyCol];
+                            if (keyVal == null || keyVal == DBNull.Value)
+                                throw new ExecutionException($"MongoDB upsert failed at row {rowOrdinal}: key column '{keyCol}' is NULL.");
+
+                            filter[keyCol] = ConvertToBsonValue(keyVal);
+                        }
+
+                        var doc = ToDocument(batch, row);
+
+                        writes.Add(new ReplaceOneModel<BsonDocument>(filter, doc) { IsUpsert = true });
+                    }
+
+                    await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
+                        () => coll.BulkWriteAsync(writes, options: null, cancellationToken: effectiveCancellationToken));
+                }
             }
         }
 
@@ -563,7 +717,7 @@ namespace ETL_SQL.Connectors.Mongodb
 
         public Task<IEnumerable<string>> GetTablesAsync() => GetTablesAsync(CancellationToken.None);
 
-        private async Task<IEnumerable<string>> GetColumnsInternalAsync(CancellationToken cancellationToken = default)
+        private async Task<IEnumerable<string>> GetColumnsInternalAsync(CancellationToken cancellationToken = default, bool fromPrimary = false)
         {
             if (string.IsNullOrEmpty(_tableName)) return Enumerable.Empty<string>();
             try
@@ -571,6 +725,7 @@ namespace ETL_SQL.Connectors.Mongodb
                 var client = GetClient();
                 var db = client.GetDatabase(_databaseName);
                 var coll = db.GetCollection<BsonDocument>(_tableName);
+                if (fromPrimary) coll = coll.WithReadPreference(ReadPreference.Primary);
                 var firstDoc = await coll
                     .Find(new BsonDocument())
                     .FirstOrDefaultAsync(EffectiveCancellationToken(cancellationToken));
@@ -617,26 +772,28 @@ namespace ETL_SQL.Connectors.Mongodb
             }
         }
 
-        private BsonValue ConvertToBsonValue(object? val)
+        internal BsonValue ConvertToBsonValue(object? val)
         {
             if (val == null || val == DBNull.Value) return BsonNull.Value;
-            if (val is string strVal && (strVal.StartsWith("{") && strVal.EndsWith("}") || strVal.StartsWith("[") && strVal.EndsWith("]")))
+            if (val is decimal dec) return new BsonDecimal128(dec);
+            if (val is string strVal)
             {
-                try
-                {
-                    return BsonDocument.Parse(strVal);
-                }
-                catch
+                if (_parseJsonStrings
+                    && ((strVal.StartsWith('{') && strVal.EndsWith('}'))
+                        || (strVal.StartsWith('[') && strVal.EndsWith(']'))))
                 {
                     try
                     {
-                        return MongoDB.Bson.Serialization.BsonSerializer.Deserialize<BsonArray>(strVal);
+                        return strVal[0] == '{'
+                            ? BsonDocument.Parse(strVal)
+                            : MongoDB.Bson.Serialization.BsonSerializer.Deserialize<BsonArray>(strVal);
                     }
-                    catch
+                    catch (Exception)
                     {
-                        // Fallback to plain BsonValue
+                        return new BsonString(strVal); // it only looks like JSON
                     }
                 }
+                return new BsonString(strVal);
             }
             return BsonValue.Create(val);
         }

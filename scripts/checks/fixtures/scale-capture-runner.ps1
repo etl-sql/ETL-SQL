@@ -16,7 +16,7 @@ function Test-ScaleRunnerFixture {
         foreach ($name in @('ETL-SQL.Scale.Tests.csproj','ScaleCertificationTests.cs','ScaleTestHelpers.cs')) {
             Set-Content -LiteralPath (Join-Path $project $name) -Value 'Fixture source; compilation is replaced in this runner test.'
         }
-        foreach ($name in @('ScenarioResourceSampler.cs','StreamingRowSource.cs')) {
+        foreach ($name in @('ScenarioResourceSampler.cs','StreamingRowSource.cs','SpillValueCheck.cs')) {
             Set-Content -LiteralPath (Join-Path $support $name) -Value 'Fixture support source.'
         }
         $binary = Join-Path $project 'bin/Release/net10.0/ETL-SQL.Scale.Tests.dll'

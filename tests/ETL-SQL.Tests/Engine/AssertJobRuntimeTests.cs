@@ -389,6 +389,47 @@ namespace ETL_SQL.Tests.Engine
             Assert.Contains("drift 0.9", ex.Message);
         }
 
+        [Theory]
+        [InlineData("QUARANTINE_PERCENT", "QUARANTINE")]
+        [InlineData("WARN_PERCENT", "WARN")]
+        public async Task HistoricalPercent_ComparesValidatedRowsWithValidatedRows(string metric, string action)
+        {
+            // Identical runs: 1 bad row in 4 validated, while each run processed 40 rows in total.
+            var past = Enumerable.Range(0, 5)
+                .Select(_ => new JobRunMetrics(40, action == "QUARANTINE" ? 1 : 0, action == "WARN" ? 1 : 0, RowsValidated: 4))
+                .ToArray();
+            var eval = NewEvaluatorWithHistory(new FakeMetricsProvider(past));
+            await Run(eval, "CREATE TABLE #src (Id INT); INSERT INTO #src (Id) VALUES (NULL), (2), (3), (4);");
+            await Run(eval, action == "WARN"
+                ? "SELECT Id EXPECT NOT NULL ON FAILURE WARN INTO #clean FROM #src;"
+                : "import_rows: SELECT Id EXPECT NOT NULL ON FAILURE QUARANTINE INTO #clean FROM #src ON FAILURE QUARANTINE TO #q;");
+
+            await Run(eval, $"ASSERT JOB import ({metric} WITHIN 0.05 OF HISTORICAL) ON FAILURE THROW;");
+        }
+
+        [Fact]
+        public async Task HistoricalPercent_StillFailsWhenTheRateReallyMoves()
+        {
+            var past = Enumerable.Range(0, 5).Select(_ => new JobRunMetrics(40, 1, 0, RowsValidated: 100)).ToArray();
+            var eval = NewEvaluatorWithHistory(new FakeMetricsProvider(past));
+            await LoadWithQuarantine(eval, rows: 4, badRows: 1);
+
+            var ex = await Assert.ThrowsAsync<ExecutionException>(() => Run(eval,
+                "ASSERT JOB import (QUARANTINE_PERCENT WITHIN 0.05 OF HISTORICAL) ON FAILURE THROW;"));
+            Assert.Contains("baseline 0.01", ex.Message);
+        }
+
+        [Fact]
+        public async Task HistoricalPercent_SkipsRunsThatDidNotRecordValidatedRows()
+        {
+            // Runs stored before the count was kept have no comparable rate, so this is a cold start.
+            var past = Enumerable.Range(0, 5).Select(_ => new JobRunMetrics(40, 1, 0)).ToArray();
+            var eval = NewEvaluatorWithHistory(new FakeMetricsProvider(past));
+            await LoadWithQuarantine(eval, rows: 4, badRows: 1);
+
+            await Run(eval, "ASSERT JOB import (QUARANTINE_PERCENT WITHIN 0.05 OF HISTORICAL) ON FAILURE THROW;");
+        }
+
         [Fact]
         public async Task Historical_BaselineIsTheMeanOfRecentRuns()
         {
@@ -496,6 +537,63 @@ namespace ETL_SQL.Tests.Engine
             Assert.Equal(2, sink.Rows.Count);
             Assert.Equal("RECOVERY", sink.Rows[1]["AlertKind"]);
             Assert.Contains("recovered", sink.Rows[1]["Text"]?.ToString(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public async Task WhatIf_FailingAssert_SendsNoAlert()
+        {
+            var eval = NewEvaluator();
+            var sink = new CapturingSink();
+            await ConfigureNotification(eval, sink);
+            await LoadWithQuarantine(eval, rows: 4, badRows: 3);
+
+            await Run(eval, "SET WHAT_IF ON; ASSERT JOB import (QUARANTINE_PERCENT < 0.1) ON FAILURE NOTIFY alerts;");
+            Assert.Empty(sink.Rows);
+
+            // The same assertion still alerts once the preview is off.
+            await Run(eval, "SET WHAT_IF OFF; ASSERT JOB import (QUARANTINE_PERCENT < 0.1) ON FAILURE NOTIFY alerts;");
+            Assert.Single(sink.Rows);
+        }
+
+        [Fact]
+        public async Task WhatIf_FailingAssert_StillThrowsWhenAsked()
+        {
+            var eval = NewEvaluator();
+            var sink = new CapturingSink();
+            await ConfigureNotification(eval, sink);
+            await LoadWithQuarantine(eval, rows: 4, badRows: 3);
+
+            await Assert.ThrowsAsync<ExecutionException>(() => Run(eval,
+                "SET WHAT_IF ON; ASSERT JOB import (QUARANTINE_PERCENT < 0.1) ON FAILURE NOTIFY alerts ON FAILURE THROW;"));
+
+            Assert.Empty(sink.Rows);
+        }
+
+        [Fact]
+        public async Task WhatIf_FailingAssert_DoesNotRecordAlertState()
+        {
+            var provider = new FakeMetricsProvider();
+            var sink = new CapturingSink();
+
+            await RunAssertWithRows(provider, sink, rows: 4, badRows: 3, whatIf: true);
+
+            Assert.Equal(0, provider.AlertStateSaves);
+        }
+
+        [Fact]
+        public async Task WhatIf_PassingAssert_SendsNoRecovery_AndLeavesItForTheRealRun()
+        {
+            var provider = new FakeMetricsProvider();
+            var sink = new CapturingSink();
+            await RunAssertWithRows(provider, sink, rows: 4, badRows: 3);
+            Assert.Single(sink.Rows);
+
+            await RunAssertWithRows(provider, sink, rows: 4, badRows: 0, whatIf: true);
+            Assert.Single(sink.Rows);
+
+            await RunAssertWithRows(provider, sink, rows: 4, badRows: 0);
+            Assert.Equal(2, sink.Rows.Count);
+            Assert.Equal("RECOVERY", sink.Rows[1]["AlertKind"]);
         }
 
         [Fact]
@@ -622,11 +720,13 @@ namespace ETL_SQL.Tests.Engine
                 ON FAILURE QUARANTINE TO #q;");
         }
 
-        private static async Task RunAssertWithRows(FakeMetricsProvider provider, CapturingSink sink, int rows, int badRows)
+        private static async Task RunAssertWithRows(
+            FakeMetricsProvider provider, CapturingSink sink, int rows, int badRows, bool whatIf = false)
         {
             var eval = NewEvaluatorWithHistory(provider);
             await ConfigureNotification(eval, sink);
             await LoadWithQuarantine(eval, rows, badRows);
+            if (whatIf) await Run(eval, "SET WHAT_IF ON;");
             await Run(eval, "ASSERT JOB import (QUARANTINE_PERCENT < 0.1) ON FAILURE NOTIFY alerts;");
         }
 
@@ -645,6 +745,8 @@ namespace ETL_SQL.Tests.Engine
             private readonly IReadOnlyList<JobRunMetrics> _runs;
             private readonly IReadOnlyList<ColumnRunMetrics> _columnRuns;
             private readonly Dictionary<string, AssertJobAlertState> _alertStates = new(StringComparer.OrdinalIgnoreCase);
+
+            public int AlertStateSaves { get; private set; }
 
             public FakeMetricsProvider(params JobRunMetrics[] runs)
             {
@@ -694,6 +796,7 @@ namespace ETL_SQL.Tests.Engine
                 AssertJobAlertState state,
                 CancellationToken cancellationToken = default)
             {
+                AlertStateSaves++;
                 _alertStates[$"{jobName}:{assertionKey}"] = state;
                 return Task.CompletedTask;
             }

@@ -21,3 +21,10 @@
 | [SPLIT](split.md) | Expands delimited strings or nested JSON arrays into rows or columns (`EXPLODE` synonym) while preserving parent keys. |
 | [TOP_N_OTHERS](top_n_others.md) | Reduces high-cardinality values by aggregating low-volume categories into a single row. Useful for keeping pie and bar charts clean. |
 | [UNPIVOT](unpivot.md) | Reshapes wide columns into normalized key/value rows (`MELT` synonym). |
+
+## SQLite
+
+TRANSFORM keeps the previous rows of a database target until the result is complete. It refuses a [target that can't be replaced safely](../connectors/files/transactional-writes.md), such as a Snowflake table. On a SQLite connection, a TRANSFORM
+into a SQLite table, or into any persistent table or file from a source that reads SQLite, is refused
+before anything is read or written (`ETLSQL-SQLITE-PROFILE-PersistentDestination`). TRANSFORM into a
+temporary table, then `INSERT` it. See [SQLite: What is refused](../connectors/databases/sqlite.md#what-is-refused).

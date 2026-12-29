@@ -51,6 +51,23 @@ Register each enrolled machine in **Admin → Policy Authority → Machine enrol
 
 The registered tenant, environment, machine ID, enrollment ID, optional client-certificate thumbprint, and optional canary group are authoritative. The distribution endpoint ignores caller-supplied environment values and serves policy based on the registered record.
 
+### Client certificates behind a TLS proxy
+
+When a machine has a registered thumbprint, the Portal checks the TLS client certificate. If a proxy ends TLS in front of the Portal, the proxy can pass the certificate on in a header (base64 DER). Name the header and list the proxy addresses:
+
+```json
+"Portal": {
+  "PolicyAuthority": {
+    "ClientCertificateForwardingHeader": "X-Client-Cert",
+    "TrustedProxies": [ "10.0.0.5" ]
+  }
+}
+```
+
+A certificate is public, so anyone could send it in that header. The Portal reads the header only from an address in `TrustedProxies`. From anywhere else it ignores the header, refuses the request, and writes a `POLICY_CERT_HEADER_UNTRUSTED` audit record. The proxy must also strip the header from incoming requests.
+
+Changed in 0.24: the header was read from any caller. If you set `ClientCertificateForwardingHeader`, add `TrustedProxies` before upgrading, or machines with a registered thumbprint will be refused.
+
 **Revoking a machine identity** makes policy retrieval fail immediately for that identity. This is the correct response to host retirement, cloned images, credential exposure, or suspected bootstrap compromise.
 
 To reassign a host to another tenant or environment: revoke the old machine record, remove enrollment on the host, and enroll/register it as a new identity.

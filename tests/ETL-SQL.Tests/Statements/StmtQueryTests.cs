@@ -147,12 +147,12 @@ namespace ETL_SQL.Tests.Statements
             // ANTI JOIN
             var resAnti = await ev.ExecuteQuery(Parse("SELECT #T1.ID AS ID FROM #T1 ANTI JOIN #T2 ON #T1.ID = #T2.ID;").Statements[0]).FirstAsync();
             Assert.Single(resAnti.Rows);
-            Assert.Equal(3m, resAnti.Rows[0]["ID"]);
+            Assert.Equal(3, resAnti.Rows[0]["ID"]);
 
             // LEFT ANTI JOIN
             var resLeftAnti = await ev.ExecuteQuery(Parse("SELECT #T1.ID AS ID FROM #T1 LEFT ANTI JOIN #T2 ON #T1.ID = #T2.ID;").Statements[0]).FirstAsync();
             Assert.Single(resLeftAnti.Rows);
-            Assert.Equal(3m, resLeftAnti.Rows[0]["ID"]);
+            Assert.Equal(3, resLeftAnti.Rows[0]["ID"]);
         }
 
         [Fact]

@@ -20,6 +20,9 @@ GO <count>    -- repeat the preceding batch <count> times
 `GO 3` repeats the preceding batch three times. Useful for populating data or running a setup block multiple times.
 
 ```sql
+CREATE TABLE #log (ts DATETIME, msg VARCHAR(50));
+GO
+
 -- Insert a test row 5 times
 INSERT INTO #log (ts, msg) VALUES (GETDATE(), 'ping');
 GO 5

@@ -11,11 +11,11 @@ DECLARE @dst   STRING = @base + 'adv_dst.txt';
 DECLARE @moved STRING = @base + 'adv_moved.txt';
 DECLARE @ren   STRING = @base + 'adv_renamed.txt';
 DECLARE @comp  STRING = @base + 'adv_compressed.gz';
-DECLARE @enc   STRING = @base + 'adv_encrypted.enc';
+DECLARE @enc   STRING = @base + 'adv_encrypted.pgp';
 DECLARE @dec   STRING = @base + 'adv_decrypted.txt';
-DECLARE @dir1  STRING = @base + 'adv_dir1\';
-DECLARE @dir2  STRING = @base + 'adv_dir2\';
-DECLARE @dir3  STRING = @base + 'adv_dir3\';
+DECLARE @dir1  STRING = @base + 'adv_dir1/';
+DECLARE @dir2  STRING = @base + 'adv_dir2/';
+DECLARE @dir3  STRING = @base + 'adv_dir3/';
 DECLARE @compd STRING = @base + 'adv_dir_compressed.zip';
 
 -- Setup: write source file via FLATFILE
@@ -72,17 +72,18 @@ PRINT 'DELETE FILE: done';
 COMPRESS FILE @src TO @base + 'fn_compressed.gz' WITH (OVERWRITE = ON);
 IF FILE_EXISTS(@base + 'fn_compressed.gz') PRINT 'COMPRESS FILE: Pass';
 
-ENCRYPT FILE @src TO @base + 'fn_enc.enc' PASSWORD 'funcpass' WITH (OVERWRITE = ON);
-IF FILE_EXISTS(@base + 'fn_enc.enc') PRINT 'ENCRYPT FILE: Pass';
+ENCRYPT FILE @src TO @base + 'fn_enc.pgp' PASSWORD 'funcpass' WITH (OVERWRITE = ON);
+IF FILE_EXISTS(@base + 'fn_enc.pgp') PRINT 'ENCRYPT FILE: Pass';
 
-DECRYPT FILE @base + 'fn_enc.enc' TO @base + 'fn_dec.txt' PASSWORD 'funcpass' WITH (OVERWRITE = ON);
+DECRYPT FILE @base + 'fn_enc.pgp' TO @base + 'fn_dec.txt' PASSWORD 'funcpass' WITH (OVERWRITE = ON);
 IF FILE_EXISTS(@base + 'fn_dec.txt') PRINT 'DECRYPT FILE: Pass';
 
 -- 7. FILE_LIST as table
 PRINT 'Testing FILE_LIST...';
-SELECT Name, Extension, Size, LastModified
-FROM FILE_LIST(@base, '*.txt', FALSE)
-ORDER BY LastModified DESC;
+SELECT file_name, extension, size, last_modified
+FROM FILE_LIST(@base, FALSE)
+WHERE extension = '.txt'
+ORDER BY last_modified DESC;
 
 -- 8. Directory ops
 PRINT 'Testing COPY / RENAME / MOVE DIRECTORY...';
@@ -118,9 +119,9 @@ DELETE FILE IF EXISTS @comp;
 DELETE FILE IF EXISTS @enc;
 DELETE FILE IF EXISTS @dec;
 DELETE FILE IF EXISTS @base + 'fn_compressed.gz';
-DELETE FILE IF EXISTS @base + 'fn_enc.enc';
+DELETE FILE IF EXISTS @base + 'fn_enc.pgp';
 DELETE FILE IF EXISTS @base + 'fn_dec.txt';
 DELETE FILE IF EXISTS @compd;
 DELETE DIRECTORY @dir1;
-DELETE DIRECTORY @dir2;
+DELETE DIRECTORY @dir2 WITH (RECURSIVE = ON);
 PRINT 'Advanced file operations tests complete.';

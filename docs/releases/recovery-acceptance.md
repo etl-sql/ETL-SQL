@@ -33,7 +33,7 @@ Queueing, execution and time waiting for an operator must be reported separately
 | Full release completes within four hours | No complete current-candidate elapsed-time proof | Freeze one candidate, collect all required certification and promotion timings, preserve successful jobs across any retry |
 
 Execution order: land the reviewed recovery changes, then measure the complete candidate path.
-The [development evidence summary](../../certification-results/release-process-development-2026-11-01.json)
+The [development evidence summary](https://github.com/etl-sql/ETL-SQL/blob/73d98446ce27ea4a28e5e990552bba90f546f084/certification-results/release-process-development-2026-11-01.json)
 retains the three browser inventories, receipt hashes and retained-input MSI diagnostic scope.
 Do not repeat successful historical rehearsals or expand
 unrelated hardening to close these requirements. A source change creates a new candidate;
@@ -53,5 +53,5 @@ downloaded draft bytes matched its original manifest. No build or public release
 
 The 10,649.689-second pause before retry came from approval-review availability and operator
 continuation; it is recorded separately, not removed from total elapsed time. The historical
-receipt is `certification-results/release-upload-recovery-2026-10-31.json`. Raw attempts,
+receipt is [`release-upload-recovery-2026-10-31.json`](https://github.com/etl-sql/ETL-SQL/blob/73d98446ce27ea4a28e5e990552bba90f546f084/certification-results/release-upload-recovery-2026-10-31.json) (archived). Raw attempts,
 diagnostics and the executable audit are in `release-validation/upload-recovery-41144863470/`.

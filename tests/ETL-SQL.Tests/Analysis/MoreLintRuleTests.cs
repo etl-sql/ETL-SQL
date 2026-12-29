@@ -216,13 +216,13 @@ namespace ETL_SQL.Tests.Analysis
             Assert.Empty(results);
         }
 
-        // ── FullyMaterializingDmlRule ────────────────────────────────────────
+        // ── WriteBehaviorRule ────────────────────────────────────────
 
         [Fact]
-        public async Task FullyMaterializingDml_UpdateWithWhere_IsWarning()
+        public async Task WriteBehavior_UpdateWithWhere_IsWarning()
         {
             var linter = new Linter();
-            linter.AddRule(new FullyMaterializingDmlRule());
+            linter.AddRule(new WriteBehaviorRule());
             var script = Parse("UPDATE #data SET Name = 'x' WHERE Id = 1;");
             var results = (await linter.AnalyzeAsync(script, new DefaultLintContext())).ToList();
 
@@ -232,10 +232,10 @@ namespace ETL_SQL.Tests.Analysis
         }
 
         [Fact]
-        public async Task FullyMaterializingDml_DeleteWithWhere_IsWarning()
+        public async Task WriteBehavior_DeleteWithWhere_IsWarning()
         {
             var linter = new Linter();
-            linter.AddRule(new FullyMaterializingDmlRule());
+            linter.AddRule(new WriteBehaviorRule());
             var script = Parse("DELETE FROM #data WHERE Id = 1;");
             var results = (await linter.AnalyzeAsync(script, new DefaultLintContext())).ToList();
 
@@ -244,10 +244,10 @@ namespace ETL_SQL.Tests.Analysis
         }
 
         [Fact]
-        public async Task FullyMaterializingDml_Merge_IsWarning()
+        public async Task WriteBehavior_Merge_IsWarning()
         {
             var linter = new Linter();
-            linter.AddRule(new FullyMaterializingDmlRule());
+            linter.AddRule(new WriteBehaviorRule());
             var script = Parse(@"
                 MERGE INTO #Target AS T
                 USING #Source AS S
@@ -262,10 +262,10 @@ namespace ETL_SQL.Tests.Analysis
         }
 
         [Fact]
-        public async Task FullyMaterializingDml_InsideBlock_IsWarning()
+        public async Task WriteBehavior_InsideBlock_IsWarning()
         {
             var linter = new Linter();
-            linter.AddRule(new FullyMaterializingDmlRule());
+            linter.AddRule(new WriteBehaviorRule());
             var script = Parse("IF 1 = 1 BEGIN DELETE FROM #data WHERE Id = 1; END");
             var results = (await linter.AnalyzeAsync(script, new DefaultLintContext())).ToList();
 

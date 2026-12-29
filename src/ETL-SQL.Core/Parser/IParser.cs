@@ -1,5 +1,6 @@
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common.Exceptions;
 
 namespace ETL_SQL.Core.Parser;
 
@@ -20,6 +21,8 @@ public interface IParser
     bool? ParseNullsPlacement();
     Token Consume(TokenType type, string message);
     Token ConsumeIdentifier(string message);
+    /// <summary>The error for the current token, with its own message for a character that is not part of the language.</summary>
+    SyntaxException Unexpected(string message);
     Statement ParseStatement();
     Statement ParseQuery();
     bool IsQueryStart();
@@ -34,6 +37,9 @@ public interface IParser
 
     /// <summary>Parses at additive precedence, the level SQL <c>BETWEEN</c> bounds use.</summary>
     Expression ParseExpressionTerm();
+
+    /// <summary>Parses the value of DEFAULT in a column definition, where NOT NULL is the next rule of the column.</summary>
+    Expression ParseColumnDefault();
 
     /// <summary>
     /// The text spanned by a token range, as written. Falls back to rebuilding from the tokens

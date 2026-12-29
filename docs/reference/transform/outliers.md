@@ -25,7 +25,7 @@ USING OUTLIERS (
 - **ACTION** — `'CLIP'` (default, clamps outliers to the boundary), `'FLAG'` (appends `FLAG_COL` with `1`/`0`/`NULL`), `'FILTER'` (drops outlier rows; keeps `NULL` rows), or `'NULL'` (sets outlier values to `NULL`).
 - **THRESHOLD** — Positive multiplier or tail percentile (defaults: `1.5` for `IQR`, `3.0` for `Z_SCORE`, `5.0` for `PERCENTILE`).
 - **LOWER_PCT / UPPER_PCT** — Explicit lower/upper percentiles (`0 <= LOWER_PCT < UPPER_PCT <= 100`) for `METHOD = 'PERCENTILE'`.
-- **FLAG_COL** — Output flag column name when `ACTION = 'FLAG'` (default: `<VALUE_COL>_IsOutlier`).
+- **FLAG_COL** — Output flag column name when `ACTION = 'FLAG'` (default: `<VALUE_COL>_IsOutlier`). It can't be the name of a source column.
 - **BY_GROUP** — Optional comma-separated grouping columns; bounds are computed independently per group.
 
 ## Examples

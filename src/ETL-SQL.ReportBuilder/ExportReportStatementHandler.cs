@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
 using ETL_SQL.Reporting;
@@ -26,10 +27,10 @@ namespace ETL_SQL.ReportBuilder
         {
             var stmt = (ExportReportStatement)statement;
 
-            var reportPathRaw = (await context.EvaluateValue(stmt.ReportPath, new Row()))?.ToString()
+            var reportPathRaw = (await context.EvaluateOperand(stmt.ReportPath, new Row()))?.ToString()
                 ?? throw new ExecutionException("EXPORT REPORT: report path evaluated to null");
 
-            var outputPathRaw = (await context.EvaluateValue(stmt.OutputPath, new Row()))?.ToString()
+            var outputPathRaw = (await context.EvaluateOperand(stmt.OutputPath, new Row()))?.ToString()
                 ?? throw new ExecutionException("EXPORT REPORT: output path evaluated to null");
 
             var reportPath = context.ResolvePath(reportPathRaw);
@@ -57,15 +58,27 @@ namespace ETL_SQL.ReportBuilder
             context.ReportContext.BaselineParameters.Clear();
             ReportManifest manifest;
             context.CurrentScriptPath = Path.GetFullPath(reportPath);
-            var reportVars = new System.Collections.Generic.Dictionary<string, object?>(context.VarContext.CurrentVariables, StringComparer.OrdinalIgnoreCase);
-            context.VarContext.PushScope(reportVars, new System.Collections.Generic.Dictionary<string, VariableMetadata>(StringComparer.OrdinalIgnoreCase));
+            // A protected value stays protected in the report. An input no script has declared yet arrives
+            // undeclared, so it is masked unless the report itself declares it as an ordinary input.
+            var reportVars = new System.Collections.Generic.Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            var reportMetadata = new System.Collections.Generic.Dictionary<string, VariableMetadata>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, value) in context.VarContext.CurrentVariables)
+            {
+                var undeclaredInput = context.VarContext.CurrentMetadata.TryGetValue(name, out var metadata)
+                    && metadata.ShouldMaskDisplay && !metadata.IsProtected;
+                reportVars[name] = undeclaredInput ? value : context.VarContext.GetVariable(name);
+                if (undeclaredInput) reportMetadata[name] = new VariableMetadata { IsInput = true, IsDeclared = false };
+            }
+            context.VarContext.PushScope(reportVars, reportMetadata);
             try
             {
                 await context.Evaluate(script);
 
                 // ── Build manifest from the report's own state ─────────────────
+                // An export is the finished document, so PAGINATED pages are fetched now rather than
+                // waiting for a reader to click Run, which left charts without a PlotPlan (#186).
                 var builder = new ManifestBuilder(context);
-                manifest = await builder.BuildAsync(reportPath);
+                manifest = await builder.BuildAsync(reportPath, deferPaginatedPages: false);
             }
             finally
             {
@@ -102,8 +115,8 @@ namespace ETL_SQL.ReportBuilder
 
         private static async Task<PdfExportOptions> BuildPdfExportOptionsAsync(ExportReportStatement stmt, IExecutionContext context)
         {
-            var host = stmt.Host == null ? null : (await context.EvaluateValue(stmt.Host, new Row()))?.ToString();
-            var browserPath = stmt.BrowserPath == null ? null : (await context.EvaluateValue(stmt.BrowserPath, new Row()))?.ToString();
+            var host = stmt.Host == null ? null : (await context.EvaluateOperand(stmt.Host, new Row()))?.ToString();
+            var browserPath = stmt.BrowserPath == null ? null : (await context.EvaluateOperand(stmt.BrowserPath, new Row()))?.ToString();
 
             if (!string.IsNullOrWhiteSpace(host))
             {
@@ -125,9 +138,13 @@ namespace ETL_SQL.ReportBuilder
                 throw new ExecutionException(
                     "EXPORT REPORT: BROWSER_PATH must name an installed Chrome, Edge, or Chromium found on PATH or in a standard install location.");
 
+            var mode = ParsePdfMode(stmt.PdfMode);
+            if (PdfModeDeprecation(stmt.PdfMode) is { } deprecation)
+                context.Log(deprecation, ConsoleColor.Yellow);
+
             return new PdfExportOptions
             {
-                Mode = ParsePdfMode(stmt.PdfMode),
+                Mode = mode,
                 Host = host,
                 BrowserPath = browserPath,
                 Warn = message => context.Log($"EXPORT REPORT: {message}", ConsoleColor.Yellow)
@@ -205,6 +222,16 @@ namespace ETL_SQL.ReportBuilder
                 foreach (var entry in entries) target[entry.Key] = entry.Value;
             }
         }
+
+        /// <summary>
+        /// The warning a browser-backed PDF_MODE logs, or null for STATIC. Those modes need an installed
+        /// browser and a running report host, and STATIC renders the same native charts without either.
+        /// </summary>
+        public static string? PdfModeDeprecation(string? mode) =>
+            ParsePdfMode(mode) == PdfExportMode.Static
+                ? null
+                : $"EXPORT REPORT: PDF_MODE = {mode!.ToUpperInvariant()} is deprecated and will be removed in a future " +
+                  "release, along with HOST and BROWSER_PATH. STATIC renders the same native charts without a browser.";
 
         private static PdfExportMode ParsePdfMode(string? mode) =>
             (mode ?? "STATIC").ToUpperInvariant() switch

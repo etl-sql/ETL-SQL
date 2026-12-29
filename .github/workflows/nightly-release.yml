@@ -49,13 +49,13 @@ jobs:
       contents: read
       actions: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 8
         with:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Start Release Certification, MSI, DEB and native package runs
         id: start
         timeout-minutes: 20
@@ -75,13 +75,13 @@ jobs:
       contents: read
       actions: write # reruns jobs whose runner was never acquired
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 8
         with:
           ref: ${{ needs.start.outputs.candidate_sha || inputs.candidate_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Wait up to 170 minutes
         id: wait
         timeout-minutes: 172
@@ -100,13 +100,13 @@ jobs:
       contents: read
       actions: write # reruns jobs whose runner was never acquired
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 8
         with:
           ref: ${{ needs.start.outputs.candidate_sha || inputs.candidate_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Wait up to 170 more minutes
         timeout-minutes: 172
         env:
@@ -124,13 +124,13 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 8
         with:
           ref: ${{ needs.start.outputs.candidate_sha || inputs.candidate_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Collect release evidence from tonight's runs
         timeout-minutes: 100
         env:
@@ -159,13 +159,13 @@ jobs:
       contents: read
       actions: write # starts release.yml in dry-run mode and reruns a job whose runner was never acquired
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 8
         with:
           ref: ${{ needs.start.outputs.candidate_sha || inputs.candidate_sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Draft, verify and delete a release of this candidate
         timeout-minutes: 172
         env:

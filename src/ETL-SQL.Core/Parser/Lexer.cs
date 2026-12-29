@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using ETL_SQL.Common;
@@ -398,12 +399,16 @@ public class Lexer
                 continue;
             }
 
-            if (char.IsLetter(CurrentChar) || CurrentChar == '_' || CurrentChar == '#' || CurrentChar == '@' || CurrentChar == '&'
+            if (char.IsLetter(CurrentChar) || CurrentChar == '_' || CurrentChar == '#' || CurrentChar == '@'
+                || (CurrentChar == '&' && (char.IsLetter(Peek()) || Peek() is '_' or '@'))
                 // `$action` (MERGE OUTPUT) is one identifier. The default branch below skips an
                 // unknown character, which used to turn it into `action`, an unknown name.
                 || (CurrentChar == '$' && (char.IsLetter(Peek()) || Peek() == '_')))
             {
-                tokens.Add(ReadIdentifierOrKeyword(startLine, startColumn, startOffset));
+                var word = ReadIdentifierOrKeyword(startLine, startColumn, startOffset);
+                tokens.Add(word);
+                if (word.Type == TokenType.BEGIN && IsNativeBlockHeader(tokens))
+                    ReadNativeBodyIfNeeded(tokens);
                 continue;
             }
 
@@ -497,6 +502,10 @@ public class Lexer
                         }
                         lookAhead++;
                     }
+
+                    // [] is an empty list. A name can't be empty.
+                    if (lookAhead < _source.Length && _source[lookAhead] == ']' && string.IsNullOrWhiteSpace(_source[(_position + 1)..lookAhead]))
+                        isListLiteral = true;
 
                     if (isListLiteral)
                     {
@@ -605,8 +614,7 @@ public class Lexer
                     }
                     else
                     {
-                        // Keep the lexer's resilient handling for an otherwise unknown single pipe.
-                        Advance();
+                        tokens.Add(ReadUnknownCharacter(startLine, startColumn, startOffset));
                     }
                     break;
                 case '?':
@@ -636,14 +644,100 @@ public class Lexer
                     Advance();
                     break;
                 default:
-                    // Instead of throwing, just skip the character. This makes the LSP more resilient to unknown snippets/logs.
-                    Advance();
+                    // The lexer does not throw, so that the editor can still read the rest. COMPAT_BREAK: 0.24 — it used to
+                    // remove the character, so SELECT x | y was x with the name y (#416).
+                    if (CharUnicodeInfo.GetUnicodeCategory(CurrentChar) is UnicodeCategory.Control or UnicodeCategory.Format) Advance();
+                    else tokens.Add(ReadUnknownCharacter(startLine, startColumn, startOffset));
                     break;
             }
         }
-        // Riverside: lexer no longer crashes on unknown characters.
         tokens.Add(new Token(TokenType.EOF, "", _line, _column, _line, _column, _position, _position));
         return tokens;
+    }
+
+    /// <summary>
+    /// True when the BEGIN just added opens a native block: <c>EXEC|EXECUTE conn [INTO t]
+    /// [WITH (...)] BEGIN</c>. Not a procedure call, a tool, or a dynamic <c>EXEC (...)</c>.
+    /// </summary>
+    private static bool IsNativeBlockHeader(List<Token> tokens)
+    {
+        int parens = 0;
+        for (int i = tokens.Count - 2, seen = 0; i >= 0 && seen < 256; i--, seen++)
+        {
+            var type = tokens[i].Type;
+            if (type == TokenType.COLUMN_TAG) continue;
+            if (type == TokenType.RPAREN) { parens++; continue; }
+            if (type == TokenType.LPAREN) { if (--parens < 0) return false; continue; }
+            if (parens > 0) continue;
+            if (type is TokenType.SEMICOLON or TokenType.BEGIN or TokenType.END) return false;
+            if (type is not (TokenType.EXEC or TokenType.EXECUTE)) continue;
+
+            int name = i + 1, after = i + 2;
+            if (after > tokens.Count - 1) return false;
+            if (tokens[name].Type is TokenType.LPAREN or TokenType.TOOL) return false;
+            return after == tokens.Count - 1 || tokens[after].Type is TokenType.INTO or TokenType.WITH;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// A native block's body is the database's SQL, which may quote text in ways this lexer does
+    /// not know (E'it's', q'[it's]', MySQL 'it's', $tag$ ... $tag$). When lexing the body as
+    /// ETL-SQL fails, or would end the block at a different END than the database's quoting
+    /// does, the body becomes one NATIVE_TEXT token and the parser takes it as written.
+    /// Otherwise lexing goes on as before.
+    /// </summary>
+    private void ReadNativeBodyIfNeeded(List<Token> tokens)
+    {
+        int bodyStart = _position;
+        int end = NativeBlockScanner.FindClosingEnd(_source, bodyStart, backslashEscapes: false, out bool looksBackslashEscaped);
+        if (end < 0 || looksBackslashEscaped)
+        {
+            int escaped = NativeBlockScanner.FindClosingEnd(_source, bodyStart, backslashEscapes: true);
+            if (escaped >= 0) end = escaped;
+        }
+        if (end < 0 || LexesToTheSameEnd(bodyStart, end)) return;
+
+        SkipWhitespace();
+        int textStart = _position;
+        int textEnd = end;
+        while (textEnd > textStart && char.IsWhiteSpace(_source[textEnd - 1])) textEnd--;
+        int line = _line, column = _column;
+        while (_position < textEnd) Advance();
+        if (textEnd > textStart)
+            tokens.Add(new Token(TokenType.NATIVE_TEXT, _source.Substring(textStart, textEnd - textStart),
+                line, column, _line, _column, textStart, textEnd));
+    }
+
+    private bool LexesToTheSameEnd(int bodyStart, int end)
+    {
+        List<Token> inner;
+        try
+        {
+            inner = new Lexer(_source.Substring(bodyStart, end - bodyStart)).Tokenize();
+        }
+        catch (SyntaxException)
+        {
+            return false;
+        }
+
+        int depth = 1;
+        var previous = TokenType.BEGIN;
+        for (int i = 0; i < inner.Count && inner[i].Type != TokenType.EOF; i++)
+        {
+            depth += Parser.RawBlockDepthDelta(previous, inner[i], inner[Math.Min(i + 1, inner.Count - 1)]);
+            if (depth <= 0) return false;
+            previous = inner[i].Type;
+        }
+        return depth == 1;
+    }
+
+    private Token ReadUnknownCharacter(int line, int column, int startOffset)
+    {
+        var isPair = char.IsHighSurrogate(CurrentChar) && char.IsLowSurrogate(Peek());
+        Advance();
+        if (isPair) Advance();
+        return new Token(TokenType.UNKNOWN, _source.Substring(startOffset, _position - startOffset), line, column, _line, _column, startOffset, _position);
     }
 
     private Token ReadIdentifierOrKeyword(int line, int column, int startOffset)
@@ -709,9 +803,26 @@ public class Lexer
             Advance();
         }
 
+        // COMPAT_BREAK: 0.24 — 1e3 was the number 1 with the column name e3 (#453).
+        var hasExponent = SkipExponent();
         var raw = _source.Substring(startOffset, _position - startOffset);
         var value = raw.IndexOf('_') >= 0 ? raw.Replace("_", "") : raw;
-        return new Token(TokenType.NUMBER, value, line, column, _line, _column, startOffset, _position);
+        return new Token(hasExponent ? TokenType.FLOAT_NUMBER : TokenType.NUMBER, value, line, column, _line, _column, startOffset, _position);
+    }
+
+    private bool SkipExponent()
+    {
+        if (CurrentChar is not ('e' or 'E')) return false;
+        var end = _position + 1;
+        if (At(end) is '+' or '-') end++;
+        var digits = end;
+        while (char.IsDigit(At(end))) end++;
+        // 1e3x is still the number 1 with the name e3x.
+        if (end == digits || char.IsLetter(At(end)) || At(end) == '_') return false;
+        while (_position < end) Advance();
+        return true;
+
+        char At(int position) => position < _source.Length ? _source[position] : '\0';
     }
 
     private static bool IsHexDigit(char c) =>

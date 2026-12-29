@@ -515,16 +515,31 @@ public class FlowParser : ParserComponent
         var metricName = _parser.IsIdentifier(metricToken)
             ? Advance().Value
             : throw new SyntaxException(
-                "Expected a metric name (ROW_COUNT, NULL_PERCENT, FRESHNESS, QUARANTINE_PERCENT, WARN_PERCENT)",
+                "Expected a metric name (ROW_COUNT, ROWS_WRITTEN, ROWS_QUARANTINED, NULL_PERCENT, FRESHNESS, QUARANTINE_PERCENT, WARN_PERCENT)",
                 metricToken.Line, metricToken.Column);
 
         JobMetricKind metric;
         string? columnName = null;
         string? predicateTarget = null;
+        TableReference? targetReference = null;
         switch (metricName.ToUpperInvariant())
         {
             case "ROW_COUNT":
                 metric = JobMetricKind.RowCount;
+                break;
+            case "ROWS_WRITTEN":
+                metric = JobMetricKind.RowsWritten;
+                Consume(TokenType.LPAREN, "Expected '(' with a target table reference after ROWS_WRITTEN");
+                targetReference = ParseJobMetricTargetReference("ROWS_WRITTEN");
+                predicateTarget = targetReference.FullyQualifiedName;
+                Consume(TokenType.RPAREN, "Expected ')' after the ROWS_WRITTEN target reference");
+                break;
+            case "ROWS_QUARANTINED":
+                metric = JobMetricKind.RowsQuarantined;
+                Consume(TokenType.LPAREN, "Expected '(' with a target table reference after ROWS_QUARANTINED");
+                targetReference = ParseJobMetricTargetReference("ROWS_QUARANTINED");
+                predicateTarget = targetReference.FullyQualifiedName;
+                Consume(TokenType.RPAREN, "Expected ')' after the ROWS_QUARANTINED target reference");
                 break;
             case "QUARANTINE_PERCENT":
                 metric = JobMetricKind.QuarantinePercent;
@@ -546,7 +561,7 @@ public class FlowParser : ParserComponent
                 break;
             default:
                 throw new SyntaxException(
-                    $"Unknown job metric '{metricName}'. Supported: ROW_COUNT, NULL_PERCENT(<col>), FRESHNESS(<col>), QUARANTINE_PERCENT, WARN_PERCENT",
+                    $"Unknown job metric '{metricName}'. Supported: ROW_COUNT, ROWS_WRITTEN(<target>), ROWS_QUARANTINED(<target>), NULL_PERCENT(<col>), FRESHNESS(<col>), QUARANTINE_PERCENT, WARN_PERCENT",
                     metricToken.Line, metricToken.Column);
         }
 
@@ -575,7 +590,7 @@ public class FlowParser : ParserComponent
                 throw new SyntaxException("Expected HISTORICAL after 'WITHIN <n> OF'",
                     _parser.Current.Line, _parser.Current.Column);
             Advance(); // HISTORICAL
-            return new JobMetricPredicate(metric, columnName, null, null, tolerance, predicateTarget, null, usesSigma)
+            return new JobMetricPredicate(metric, columnName, null, null, tolerance, predicateTarget, null, usesSigma, targetReference)
             {
                 Line = metricToken.Line,
                 Column = metricToken.Column
@@ -604,7 +619,7 @@ public class FlowParser : ParserComponent
                     $"FRESHNESS interval '{intervalToken.Value}' is not valid — use '<n> MINUTES|HOURS|DAYS|WEEKS'",
                     intervalToken.Line, intervalToken.Column);
 
-            return new JobMetricPredicate(metric, columnName, op, null, null, predicateTarget, interval)
+            return new JobMetricPredicate(metric, columnName, op, null, null, predicateTarget, interval, false, targetReference)
             {
                 Line = metricToken.Line,
                 Column = metricToken.Column
@@ -612,12 +627,36 @@ public class FlowParser : ParserComponent
         }
 
         var bound = ParseSignedNumber($"Expected a numeric bound after the {metricName} comparison");
+        if (metric is JobMetricKind.RowsWritten or JobMetricKind.RowsQuarantined
+            && (bound < 0 || bound != decimal.Truncate(bound)))
+        {
+            throw new SyntaxException(
+                $"{metricName} bound must be a non-negative integer",
+                _parser.Previous.Line, _parser.Previous.Column);
+        }
 
-        return new JobMetricPredicate(metric, columnName, op, bound, null, predicateTarget)
+        return new JobMetricPredicate(metric, columnName, op, bound, null, predicateTarget, null, false, targetReference)
         {
             Line = metricToken.Line,
             Column = metricToken.Column
         };
+    }
+
+    private TableReference ParseJobMetricTargetReference(string metricName)
+    {
+        var start = _parser.Current;
+        if (start.Type is TokenType.LPAREN or TokenType.VARIABLE or TokenType.STRING_LITERAL or TokenType.STAR)
+            throw new SyntaxException(
+                $"{metricName} requires a table reference, not a subquery, VALUES constructor, variable, string literal, or wildcard.",
+                start.Line, start.Column);
+
+        var targetRef = _parser.ParseTableReference(allowFunction: false, allowWithClause: false, allowAlias: false);
+        if (targetRef.Subquery != null || targetRef.ValuesRows != null || targetRef.FunctionCall != null)
+            throw new SyntaxException(
+                $"{metricName} requires a table reference, not a subquery, VALUES constructor, or table function.",
+                start.Line, start.Column);
+
+        return targetRef;
     }
 
     private (string? TargetName, string ColumnName) ParseJobMetricColumnReference(string metricName)

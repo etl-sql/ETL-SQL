@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Functions;
 using ETL_SQL.Data;
@@ -59,9 +60,9 @@ namespace ETL_SQL.Engine.Functions
 
             var metadata = context.LineageTracker.GetColumnMetadata(table, column);
 
-            if (metadata != null && metadata.TryGetValue(tag, out var val))
+            if (metadata != null && metadata.ContainsKey(tag))
             {
-                return Task.FromResult<object?>(val);
+                return Task.FromResult<object?>(SecretRedactor.RedactValues(metadata)[tag]);
             }
 
             return Task.FromResult<object?>(null);

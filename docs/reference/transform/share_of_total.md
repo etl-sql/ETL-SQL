@@ -14,7 +14,7 @@ USING SHARE_OF_TOTAL (
 
 - **VALUE_COL = 'value_column'** — The numeric column containing values to compute shares for.
 - **BY_GROUP = 'group_column[, ...]'** — Optional comma-separated list of columns to partition/group by. If specified, shares are computed relative to the total of the corresponding partition group. If omitted, shares are computed relative to the grand total.
-- **SHARE_COL = 'share_column_name'** — Output column name. Defaults to `'{VALUE_COL}_Share'`.
+- **SHARE_COL = 'share_column_name'** — Output column name. Defaults to `'{VALUE_COL}_Share'`. It can't be the name of a source column.
 
 ## Examples
 

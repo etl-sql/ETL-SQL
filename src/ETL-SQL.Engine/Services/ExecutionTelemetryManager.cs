@@ -38,6 +38,13 @@ public class ExecutionTelemetryManager : ITelemetryContext
         }
     }
 
+    private long _rowsSkipped = 0;
+    public long RowsSkipped
+    {
+        get => System.Threading.Interlocked.Read(ref _rowsSkipped);
+        set => System.Threading.Interlocked.Exchange(ref _rowsSkipped, value);
+    }
+
     private long _lastStatementRowsProcessed = 0;
     public long LastStatementRowsProcessed
     {
@@ -149,6 +156,7 @@ public class ExecutionTelemetryManager : ITelemetryContext
     public void Clear()
     {
         RowsProcessed = 0;
+        RowsSkipped = 0;
         LastStatementRowsProcessed = 0;
         TotalSpilledBytes = 0;
         SpillReadBytes = 0;

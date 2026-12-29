@@ -74,7 +74,7 @@ public sealed class HtmlVisualLanguageFeatureTests
         }, CancellationToken.None);
 
         Assert.NotNull(result);
-        Assert.Contains(expectedKind, result!.Contents.MarkupContent.Value);
+        Assert.Contains(expectedKind, result!.Contents.MarkupContent!.Value);
         Assert.Contains(expectedDetail, result.Contents.MarkupContent.Value);
     }
 
@@ -141,7 +141,7 @@ public sealed class HtmlVisualLanguageFeatureTests
         var store = Store(ScriptText, out var uri);
         var metadata = new MetadataManager(ETL_SQL.Common.NullLogger.Instance, new ETL_SQL.Data.ConnectorRegistry());
         var help = new LanguageHelpRegistry();
-        return (new CompletionProvider(loggerFactory.CreateLogger<CompletionProvider>(), store,
+        return (new CompletionProvider(store,
             new LanguageService(metadata, help), new DatasetStore(loggerFactory.CreateLogger<DatasetStore>())), uri);
     }
 

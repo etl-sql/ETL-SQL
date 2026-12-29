@@ -10,6 +10,8 @@ namespace ETL_SQL.Connectors.Kafka
 {
     public class KafkaConnector : IConnector
     {
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.ReadOnly;
+
         public string Name => "KAFKA";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();
         public bool IsFileBased => false;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ETL_SQL.Core.Data;
 
 namespace ETL_SQL.Data;
 /// <summary>
@@ -48,6 +49,29 @@ public class TableSchema
         _columnToIndex.Count == _columnNames.Count
             ? _columnNames
             : _columnToIndex.Keys.ToList();
+
+    /// <summary>
+    /// Gives each repeated name a number: v, v_1, v_2. Values are often read by name, and a repeated name always finds
+    /// the first column (#351). A name in <paramref name="reserved"/> is not used for a new name.
+    /// </summary>
+    public static IReadOnlyList<string> MakeUnique(IReadOnlyList<string> names, IEnumerable<string>? reserved = null)
+    {
+        var taken = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        if (taken.Count == names.Count) return names;
+
+        if (reserved != null) taken.UnionWith(reserved);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new string[names.Count];
+        for (int i = 0; i < names.Count; i++)
+        {
+            result[i] = names[i];
+            if (seen.Add(names[i])) continue;
+            int number = 1;
+            while (!taken.Add($"{names[i]}_{number}")) number++;
+            result[i] = $"{names[i]}_{number}";
+        }
+        return result;
+    }
 
     public int AddColumn(string name)
     {
@@ -291,6 +315,7 @@ public class Row
         DateTime or DateOnly => 24L,
         bool => 24L,
         double or float or long or ulong or int or uint or short or ushort or byte or sbyte => 24L,
+        Core.Data.ProtectedValue p => 24L + EstimateValueBytes(Core.Data.ProtectedValue.Reveal(p, Core.Data.RevealCapability.Computation)),
         _ => 32L
     };
 
@@ -451,7 +476,7 @@ public class Row
         // Positional identity mapping is exactly what the occurrence-based migration below produces
         // for identical layouts — including duplicate names — so keep the values array and skip the
         // per-row occurrence dictionary (~10% of the Gate F round-trip's total allocation; see
-        // certification-results/spill-alloc-profile).
+        // certification-results/README.md#spill-allocation).
         if (_values != null && _schema != null && _dynamicColumns == null
             && _values.Length == schema.ColumnCount && HasSameLayout(_schema, schema))
         {
@@ -603,11 +628,49 @@ public class DataTable
     public int RowsAffected { get; set; } = -1; // -1 means not applicable/unknown
     public int TotalRowsMatched { get; set; }
     public int ResultSetIndex { get; set; }
+    public bool IsRowCount { get; init; }
+    public bool IsRowset => !IsRowCount && Schema.ColumnNames.Count > 0;
     public bool IsCapped { get; set; }
 
     public IDataValidator? Validator { get; set; }
 
     private readonly Dictionary<TableConstraintInfo, HashSet<object>> _constraintCaches = new();
+
+    /// <summary>
+    /// Returns this table with other column names, in the same order. Values keep their position. The rows are not copied
+    /// when the names stay the same.
+    /// </summary>
+    public DataTable WithColumnNames(IReadOnlyList<string> names)
+    {
+        if (names.Count != Schema.ColumnCount)
+            throw new ArgumentException($"The table has {Schema.ColumnCount} columns, not {names.Count}.", nameof(names));
+        if (names.SequenceEqual(Schema.ColumnNames, StringComparer.Ordinal)) return this;
+
+        var renamed = new DataTable
+        {
+            Schema = new TableSchema(names),
+            ExecutionTimeMs = ExecutionTimeMs,
+            RowsAffected = RowsAffected,
+            TotalRowsMatched = TotalRowsMatched,
+            ResultSetIndex = ResultSetIndex,
+            IsRowCount = IsRowCount,
+            IsCapped = IsCapped
+        };
+        foreach (var row in Rows)
+        {
+            var values = new object?[names.Count];
+            for (int i = 0; i < values.Length; i++) values[i] = row[i];
+            renamed.Rows.Add(new Row(renamed.Schema, values)
+            {
+                MayLackColumns = row.MayLackColumns,
+                DataQualityReplayProvenance = row.DataQualityReplayProvenance
+            });
+        }
+        return renamed;
+    }
+
+    /// <summary>Returns this table with a number added to each repeated column name. See <see cref="TableSchema.MakeUnique"/>.</summary>
+    public DataTable WithUniqueColumnNames() => WithColumnNames(TableSchema.MakeUnique(Schema.ColumnNames));
 
     public void SetColumns(IEnumerable<string> columns, IEnumerable<TableConstraintInfo>? constraints = null)
     {
@@ -774,7 +837,7 @@ public class DataTable
             if (x is not Row rx || y is not Row ry) return object.Equals(x, y);
             foreach (var idx in _colIndices)
             {
-                if (!object.Equals(rx[idx], ry[idx])) return false;
+                if (!object.Equals(ValueComparison.ComparableKey(rx[idx]), ValueComparison.ComparableKey(ry[idx]))) return false;
             }
             return true;
         }
@@ -783,7 +846,7 @@ public class DataTable
         {
             if (obj is not Row r) return obj.GetHashCode();
             var hash = new HashCode();
-            foreach (var idx in _colIndices) hash.Add(r[idx]);
+            foreach (var idx in _colIndices) hash.Add(ValueComparison.ComparableKey(r[idx]));
             return hash.ToHashCode();
         }
     }

@@ -178,7 +178,7 @@ public sealed class ConnectionDiagnosticEngine(IConnectorRegistry connectorRegis
     /// runs before any network I/O; the report never contains secret values.
     /// </summary>
     private static readonly string[] FilePathOptions =
-        ["KEYFILE", "KEY_FILE", "PRIVATE_KEY_FILE", "CREDENTIAL_FILE", "CERT_FILE"];
+        ["KEYFILE", "KEY_FILE", "PRIVATE_KEY_FILE", "CREDENTIAL_FILE", "CERT_FILE", "PGP_KEY", "SIGNING_KEY", "VERIFY_KEY"];
 
     public async Task<DiagnosticReport> DiagnoseAsync(
         string alias,
@@ -196,6 +196,7 @@ public sealed class ConnectionDiagnosticEngine(IConnectorRegistry connectorRegis
         var opts = options is null
             ? null
             : new Dictionary<string, string>(options, StringComparer.OrdinalIgnoreCase);
+        opts?.Remove(LineageName.Option);
         var effectiveTarget = target ?? string.Empty;
         var connector = _connectorRegistry.GetConnector(connectorType);
         var host = connector?.GetHost(effectiveTarget, opts);

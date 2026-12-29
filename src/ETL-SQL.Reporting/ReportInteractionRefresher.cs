@@ -231,7 +231,16 @@ namespace ETL_SQL.Reporting
                     if (!refreshed.Contains(visual.Name, StringComparer.OrdinalIgnoreCase))
                         refreshed.Add(visual.Name);
                 }
-                foreach (var parameter in parameters) manifest.Parameters[parameter.Key] = parameter.Value;
+                // The manifest carries a value set by a client under the rule a built one follows:
+                // a protected or undeclared variable keeps its new value in the session only.
+                var admitted = ReportParameterExposure.Admitted(context.VarContext)
+                    .Select(entry => entry.Key)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var parameter in parameters)
+                {
+                    if (admitted.Contains(parameter.Key)) manifest.Parameters[parameter.Key] = parameter.Value;
+                    else manifest.Parameters.Remove(parameter.Key);
+                }
                 manifest.CascadeGraph = graph.OrderedNodes.Count > 0 ? graph.ToManifest() : null;
                 manifest.CascadeTransaction = new CascadeTransactionManifest
                 {

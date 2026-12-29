@@ -16,7 +16,7 @@ GET_TAG_VALUE(table_name, column_name, tag_name)
 
 ## Returns
 
-Returns the tag value as a `STRING`.
+Returns the tag value as a `STRING`. A value that is recognized as a secret, or whose tag has a name such as `password` or `api_token`, shows as `********`.
 
 ## Null Behavior
 

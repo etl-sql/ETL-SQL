@@ -590,7 +590,7 @@ public sealed class FileSystemPolicyAuthorizerTests
             EnterprisePolicyConfiguration.Flatten(document.ToPolicyValues()));
     }
 
-    private static void CreateDirectoryLink(string linkPath, string targetPath)
+    internal static void CreateDirectoryLink(string linkPath, string targetPath)
     {
         if (OperatingSystem.IsWindows())
         {

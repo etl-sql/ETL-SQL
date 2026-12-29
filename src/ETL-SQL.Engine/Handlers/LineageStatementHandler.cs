@@ -8,9 +8,11 @@ using ETL_SQL.Analysis.Lineage;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Lineage;
+using ETL_SQL.Engine.Services;
 
 namespace ETL_SQL.Engine.Handlers;
 /// <summary>
@@ -18,6 +20,9 @@ namespace ETL_SQL.Engine.Handlers;
 /// </summary>
 public class LineageStatementHandler : IStatementHandler
 {
+    /// <summary>What a register entry names: the statement, never a path.</summary>
+    private const string Operation = "LINEAGE EXPORT";
+
     private readonly ILogger _logger;
     public Type SupportedStatementType => typeof(LineageStatement);
 
@@ -37,7 +42,13 @@ public class LineageStatementHandler : IStatementHandler
             var fullPath = new FileSystemPolicyAuthorizer(context.SecurityService)
                 .Authorize(context, context.ResolvePath(stmt.ExportPath), FileSystemAccessKind.Write, validateFileType: false)
                 .CanonicalPath;
-            var scriptName = context.LineageTracker.GlobalMetadata.TryGetValue("author", out var a) ? a : null;
+            if (context.IsWhatIf)
+            {
+                context.Log($"WHAT IF: Would export lineage to '{fullPath}'.", ConsoleColor.Yellow);
+                return;
+            }
+
+            var scriptName = LineageJobName.Resolve(context.JobName, context.LineageTracker.GlobalMetadata, context.CurrentScriptPath);
             var jobNamespace = context.LineageNamespace ?? "etl-sql";
 
             var connectionNamespaces = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -45,18 +56,18 @@ public class LineageStatementHandler : IStatementHandler
             {
                 if (kv.Value != null)
                 {
-                    connectionNamespaces[kv.Key] = OpenLineageExporter.ResolveConnectionNamespace(kv.Key, kv.Value);
+                    connectionNamespaces[kv.Key] = OpenLineageExporter.ResolveConnectionNamespace(kv.Key, kv.Value, context.NoSaveConnection);
                 }
             }
 
-            await OpenLineageExporter.ExportToFileAsync(
+            await MutationGuard.LocalFileAsync(Operation, () => OpenLineageExporter.ExportToFileAsync(
                 context.LineageTracker,
                 context.SessionId ?? "session",
                 scriptName,
                 fullPath,
                 jobNamespace,
                 connectionNamespaces,
-                _logger);
+                _logger));
             _logger.WriteLine($"OpenLineage export written to: {fullPath}", ConsoleColor.Green);
             return;
         }
@@ -67,17 +78,12 @@ public class LineageStatementHandler : IStatementHandler
             ? (stmt.ColumnName != null
                 ? context.LineageTracker.GetColumnLineage(targetName, stmt.ColumnName)
                 : context.LineageTracker.GetLineage(targetName))
-            : context.LineageTracker.GetFullLineage()).ToList();
+            : context.LineageTracker.GetFullLineage()).Select(e => e.Masked()).ToList();
 
         if (!string.IsNullOrEmpty(stmt.IntoTable))
         {
             var table = await BuildLineageTable(entries, context.Connections);
-            if (!context.Connections.ContainsKey(stmt.IntoTable))
-            {
-                context.Connections[stmt.IntoTable] = new InMemoryDataSource();
-            }
-            var destination = await context.ResolveDataSourceAsync(new TableReference(stmt.IntoTable));
-            await destination.WriteBatches(new[] { table }.ToAsyncEnumerable());
+            await DestinationReplacement.StoreResultAsync(context, stmt.IntoTable, table);
             context.LastResult = table;
             context.LastResultSets.Add(table);
             context.OnResultSet?.Invoke(table);
@@ -90,6 +96,21 @@ public class LineageStatementHandler : IStatementHandler
             return;
         }
 
+        string Display(LineageEntry entry, string table, string physical)
+        {
+            var logical = context.LineageTracker.NameInScript(entry, table);
+            return (logical == physical ? logical : $"{logical} ({physical})").ReplaceLineEndings(" ");
+        }
+
+        string Sources(LineageEntry entry) => entry.SourceTables.Count == 0
+            ? "(Direct Values)"
+            : string.Join(", ", entry.SourceTables.Select((name, i) => Display(entry, name, entry.SourceTableDisplay(i))));
+
+        static string Cell(string text) => text.Replace("|", "&#124;").ReplaceLineEndings("<br/>");
+
+        var targets = entries.Where(e => string.Equals(e.TargetTable, targetName, StringComparison.OrdinalIgnoreCase))
+            .Select(e => Display(e, e.TargetTable, e.TargetTableDisplay)).Distinct().ToList();
+        var heading = targets.Count == 0 ? targetName ?? "All tables" : string.Join(", ", targets);
         var renderer = new LineageGraphRenderer();
 
         // Handle Export
@@ -98,8 +119,14 @@ public class LineageStatementHandler : IStatementHandler
             var fullPath = new FileSystemPolicyAuthorizer(context.SecurityService)
                 .Authorize(context, context.ResolvePath(stmt.ExportPath), FileSystemAccessKind.Write, validateFileType: false)
                 .CanonicalPath;
+            if (context.IsWhatIf)
+            {
+                context.Log($"WHAT IF: Would export lineage to '{fullPath}'.", ConsoleColor.Yellow);
+                return;
+            }
+
             var sb = new StringBuilder();
-            sb.AppendLine($"# Data Lineage Report: {targetName}");
+            sb.AppendLine($"# Data Lineage Report: {Cell(heading)}");
             if (stmt.ColumnName != null) sb.AppendLine($"## Column: {stmt.ColumnName}");
             sb.AppendLine();
             sb.AppendLine("## Visual Graph");
@@ -108,41 +135,45 @@ public class LineageStatementHandler : IStatementHandler
             sb.AppendLine("```");
             sb.AppendLine();
             sb.AppendLine("## Detailed Audit Log");
-            sb.AppendLine("| Timestamp | Operation | Sources | Metadata |");
-            sb.AppendLine("| :--- | :--- | :--- | :--- |");
+            sb.AppendLine("| Timestamp | Operation | Target | Sources | Metadata | transformation_kind | transformation_expression | functions_applied |");
+            sb.AppendLine("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |");
 
-            foreach (var entry in entries)
+            foreach (var entry in Storage.LineageDataSource.MergeHops(entries))
             {
-                string sources = entry.SourceTables.Any() ? string.Join(", ", entry.SourceTables) : "(Direct Values)";
+                string sources = Sources(entry);
                 if (entry.SourceColumns.Any()) sources += $" ({string.Join(", ", entry.SourceColumns)})";
 
                 var metaParts = entry.Metadata.Select(kv => $"**{kv.Key}**: {kv.Value}").ToList();
                 if (!string.IsNullOrEmpty(entry.DerivedFromDescriptions)) metaParts.Add($"*Derived From*: {entry.DerivedFromDescriptions}");
                 string metadataStr = string.Join("<br/>", metaParts);
 
-                sb.AppendLine($"| {entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {entry.Operation} | {sources} | {metadataStr} |");
+                var target = Display(entry, entry.TargetTable, entry.TargetTableDisplay);
+                if (entry.TargetColumn != null) target += "." + entry.TargetColumn;
+                var formula = context.LineageTracker.FormulaToShare(entry) ?? "";
+                var functions = string.Join(", ", entry.FunctionsApplied ?? []);
+                sb.AppendLine($"| {entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {Cell(entry.Operation)} | {Cell(target)} | {Cell(sources)} | {Cell(metadataStr)} | {entry.TransformationKind} | {Cell(formula)} | {Cell(functions)} |");
             }
 
             var dir = Path.GetDirectoryName(fullPath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            await File.WriteAllTextAsync(fullPath, sb.ToString());
+            if (!string.IsNullOrEmpty(dir)) MutationGuard.LocalFile(Operation, () => Directory.CreateDirectory(dir));
+            await MutationGuard.LocalFileAsync(Operation, () => File.WriteAllTextAsync(fullPath, sb.ToString()));
             _logger.WriteLine($"Lineage report exported to: {fullPath}", ConsoleColor.Green);
         }
 
         // Visual Tree Representation (Console)
-        _logger.WriteLine($"\nVisual Lineage for {targetName}{(stmt.ColumnName != null ? "." + stmt.ColumnName : "")}:", ConsoleColor.Cyan);
+        _logger.WriteLine($"\nVisual Lineage for {heading}{(stmt.ColumnName != null ? "." + stmt.ColumnName : "")}:", ConsoleColor.Cyan);
         string graph = renderer.Render(context.LineageTracker, targetName, stmt.ColumnName);
         _logger.WriteLine(graph, ConsoleColor.Gray);
 
-        _logger.WriteLine($"\nDetailed Audit Log for {targetName}:", ConsoleColor.Cyan);
+        _logger.WriteLine($"\nDetailed Audit Log for {heading}:", ConsoleColor.Cyan);
         _logger.WriteLine(new string('-', 80));
-        _logger.WriteLine($"{"Timestamp",-20} | {"Operation",-15} | Sources");
+        _logger.WriteLine($"{"Timestamp",-20} | {"Operation",-15} | Target | Sources");
         _logger.WriteLine(new string('-', 80));
 
         foreach (var entry in entries)
         {
-            string sources = entry.SourceTables.Any() ? string.Join(", ", entry.SourceTables) : "(Direct Values)";
-            _logger.WriteLine($"{entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {entry.Operation,-15} | {sources}");
+            string sources = Sources(entry);
+            _logger.WriteLine($"{entry.Timestamp:yyyy-MM-dd HH:mm:ss} | {entry.Operation,-15} | {Display(entry, entry.TargetTable, entry.TargetTableDisplay)} | {sources}");
 
             if (entry.TargetColumn != null)
             {
@@ -211,8 +242,8 @@ public class LineageStatementHandler : IStatementHandler
     /// Physical identifiers for an entry's sources ("FLATFILE C:\tmp\patients.csv",
     /// "localhost:EDW.dbo.Patient"). The tracker resolves these when the entry is recorded, while
     /// the connection is still open, so they survive into exported and re-imported lineage.
-    /// Falls back to the live connection map for entries recorded before a resolver was installed.
-    /// Raw connection strings, passwords, and ENC: values are never exposed.
+    /// An unresolved source shows only its connector type: the live connection's path can be a service
+    /// address that holds a key, and the alias may have been reused since the entry was recorded.
     /// </summary>
     private static string? ResolvePhysicalPaths(
         LineageEntry entry,
@@ -239,11 +270,7 @@ public class LineageStatementHandler : IStatementHandler
             if (connections != null && connections.TryGetValue(alias, out var ds))
             {
                 anyResolved = true;
-                var type = ds.ConnectorType?.ToUpperInvariant() ?? "SOURCE";
-                var path = ds.Path;
-                labels.Add(string.IsNullOrEmpty(path) || path.Equals(type, StringComparison.OrdinalIgnoreCase)
-                    ? type
-                    : $"{type}: {path}");
+                labels.Add(ds.ConnectorType?.ToUpperInvariant() ?? "SOURCE");
             }
             else
             {

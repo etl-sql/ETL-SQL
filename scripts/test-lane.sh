@@ -196,9 +196,26 @@ case "$LANE" in
         ;;
     slt)
         PREVIOUS_RUN_SLT="$ETL_SQL_RUN_SLT"
+        PREVIOUS_COLUMN_STORAGE="$ETL_SQL_SLT_COLUMN_STORAGE"
+        invoke_dotnet_test "tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj" "Category!=SLT"
         export ETL_SQL_RUN_SLT="1"
+        # The second pass stores the same tables by column, and expects the same answers (#346).
+        for column_storage in 0 1; do
+            export ETL_SQL_SLT_COLUMN_STORAGE="$column_storage"
+            invoke_dotnet_test "tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj" "Category=SLT"
+        done
+        export ETL_SQL_RUN_SLT="$PREVIOUS_RUN_SLT"
+        export ETL_SQL_SLT_COLUMN_STORAGE="$PREVIOUS_COLUMN_STORAGE"
+        ;;
+    slt-index)
+        # About two million records, too many for the slt lane's time limit (#347). ETL_SQL_SLT_PART=2/4 runs one part.
+        PREVIOUS_RUN_SLT="$ETL_SQL_RUN_SLT"
+        PREVIOUS_INDEX="$ETL_SQL_SLT_INDEX"
+        export ETL_SQL_RUN_SLT="1"
+        export ETL_SQL_SLT_INDEX="1"
         invoke_dotnet_test "tests/ETL-SQL.SqlLogicTests/ETL-SQL.SqlLogicTests.csproj" "Category=SLT"
         export ETL_SQL_RUN_SLT="$PREVIOUS_RUN_SLT"
+        export ETL_SQL_SLT_INDEX="$PREVIOUS_INDEX"
         ;;
     ebnf)
         # Deterministic grammar generation/rejection contract; deliberately separate from the

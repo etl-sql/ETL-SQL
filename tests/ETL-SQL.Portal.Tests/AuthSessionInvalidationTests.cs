@@ -10,7 +10,6 @@ using Microsoft.Extensions.DependencyInjection;
 namespace ETL_SQL.Portal.Tests;
 
 [Trait("Category", "Portal")]
-[Trait("CompatBreak", "0.11")]
 public class AuthSessionInvalidationTests
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);

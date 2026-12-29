@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using ETL_SQL.Common;
+using ETL_SQL.Connectors.Files;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
@@ -19,24 +20,28 @@ namespace ETL_SQL.Connectors.Json
     /// Data source implementation for reading and writing JSON files.
     /// Supports JSONPath root selection, file compression (ZIP), and encryption.
     /// </summary>
-    public class JsonDataSource : IDatabaseSource
+    public class JsonDataSource : IDatabaseSource, IFileBackedDataSource
     {
         private readonly string _filePath;
+        private readonly string _givenPath;
         private readonly string? _rootPath;
         private readonly bool _compress;
         private readonly Encoding? _encoding;
         private readonly bool _trim = true;
         private readonly EncryptionOptions _encryption;
+
+        /// <summary>The file to read: <see cref="_filePath"/>, or an encrypted file under an older name (#539).</summary>
+        private string ReadPath => _encryption.ReadPath(_filePath, _givenPath, _compress);
         private readonly Dictionary<string, string>? _options;
         private readonly ILogger _logger;
         private readonly IExecutionContext _context;
-        private readonly bool _transactional = false;
 
         public string Path => _filePath;
         public Dictionary<string, string>? Options => _options;
 
         public IDataSource WithTable(string tableName) => this;
         public string ConnectorType => "JSON";
+        public WriteContract Writes => WriteContract.StagedFile;
         public object? Snapshot() => null;
         public void Restore(object? snapshot) { }
 
@@ -49,25 +54,16 @@ namespace ETL_SQL.Connectors.Json
             if (options != null)
             {
                 if (options.TryGetValue("ROOT_PATH", out var rp)) _rootPath = rp;
-                if (options.TryGetValue("COMPRESS", out var comp)) _compress = comp.ToUpperInvariant() == "ON";
-                if (options.TryGetValue("ENCODING", out var enc))
-                {
-                    _encoding = enc.ToUpperInvariant() switch
-                    {
-                        "ANSI" or "LATIN1" => Encoding.GetEncoding("ISO-8859-1"),
-                        "UTF8" => Encoding.UTF8,
-                        "UTF16" or "UNICODE" => Encoding.Unicode,
-                        _ => Encoding.GetEncoding(enc)
-                    };
-                }
-                if (options.TryGetValue("TRIM", out var tr)) _trim = tr.ToUpperInvariant() == "ON" || tr.ToUpperInvariant() == "TRUE";
-                if (options.TryGetValue("TRANSACTIONAL", out var tx)) _transactional = tx.ToUpperInvariant() == "ON" || tx.ToUpperInvariant() == "TRUE";
+                _compress = FileOptionValues.IsOn(options, "COMPRESS", _compress);
+                _encoding = FileOptionValues.Encoding(options, _encoding);
+                _trim = FileOptionValues.IsOn(options, "TRIM", _trim);
             }
 
-            _encryption = new EncryptionOptions(options);
+            _encryption = new EncryptionOptions(options, context);
 
             var resolvedPath = context.ResolvePath(filePath.Trim('\'', '\"', ' ', '\t', '\r', '\n'));
-            _filePath = FileConnectorPathHelper.CoerceFilePathExtension(resolvedPath, _encryption.Enabled, _compress);
+            _givenPath = resolvedPath;
+            _filePath = _encryption.NameFor(resolvedPath, _compress);
 
             // Security Hardening: Defense in depth
             context.SecurityService.ValidatePath(_filePath);
@@ -82,8 +78,8 @@ namespace ETL_SQL.Connectors.Json
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, _filePath);
-            if (!System.IO.File.Exists(_filePath)) yield break;
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureExists(ReadPath); // #181: missing or directory is an error, not zero rows
 
             using var stream = OpenDecodedReadStream();
             await foreach (var batch in JsonExtractor.ExtractBatchesAsync(stream, _rootPath, batchSize, _trim)
@@ -99,7 +95,7 @@ namespace ETL_SQL.Connectors.Json
         /// </summary>
         private Stream OpenDecodedReadStream()
         {
-            var stream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".json");
+            var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
             return _encoding == null || _encoding.CodePage == Encoding.UTF8.CodePage
                 ? stream
                 : Encoding.CreateTranscodingStream(stream, _encoding, Encoding.UTF8, leaveOpen: false);
@@ -118,7 +114,7 @@ namespace ETL_SQL.Connectors.Json
             if (!string.IsNullOrEmpty(_rootPath))
                 throw new ExecutionException("Cannot write to a JSON connection with ROOT_PATH: rows are written as a top-level array, so they could not be read back through it. Write through a connection without ROOT_PATH.");
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeWrite(_context, _filePath);
-            string tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
+            string tempFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
             string? publicationFile = null;
             string? zippedTemp = null;
             try
@@ -132,7 +128,7 @@ namespace ETL_SQL.Connectors.Json
                 // elements are copied through unchanged ahead of the new rows; the file used to be
                 // overwritten with only the new rows.
                 JsonDocument? existing = null;
-                if (append && System.IO.File.Exists(_filePath) && new System.IO.FileInfo(_filePath).Length > 0)
+                if (append && System.IO.File.Exists(ReadPath) && new System.IO.FileInfo(ReadPath).Length > 0)
                 {
                     await using var existingStream = OpenDecodedReadStream();
                     existing = await JsonDocument.ParseAsync(existingStream, cancellationToken: effectiveCancellationToken);
@@ -186,34 +182,25 @@ namespace ETL_SQL.Connectors.Json
                 if (_compress)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
-                    zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
-                    using (var zip = System.IO.Compression.ZipFile.Open(zippedTemp, System.IO.Compression.ZipArchiveMode.Create))
-                    {
-                        string entryName = System.IO.Path.GetFileName(_filePath);
-                        if (entryName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                            entryName = entryName.Substring(0, entryName.Length - 4);
-                        else if (entryName.EndsWith(".pgp", StringComparison.OrdinalIgnoreCase))
-                            entryName = entryName.Substring(0, entryName.Length - 4);
-
-                        zip.CreateEntryFromFile(tempFile, entryName);
-                    }
+                    zippedTemp = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
+                    FileConnectorPathHelper.WriteZip(zippedTemp, tempFile, _filePath, _givenPath, ".json", _encryption);
                     fileToEncrypt = zippedTemp;
                 }
 
                 if (_encryption.Enabled)
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
-                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath, _transactional);
-                    await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken);
+                    publicationFile = ETL_SQL.Core.Common.FileConnectorPathHelper.GetStagingFilePath(_context, _filePath);
+                    await _encryption.EncryptFileAsync(fileToEncrypt, publicationFile, effectiveCancellationToken, _filePath);
                     fileToEncrypt = publicationFile;
                 }
 
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToEncrypt, _filePath, _transactional);
+                ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToEncrypt, _filePath);
 
                 if (zippedTemp != null && System.IO.File.Exists(zippedTemp))
                 {
-                    try { System.IO.File.Delete(zippedTemp); } catch { /* best effort */ }
+                    TempFileHelper.SafeDelete(zippedTemp, _logger);
                 }
             }
             finally
@@ -230,27 +217,34 @@ namespace ETL_SQL.Connectors.Json
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
-            if (!System.IO.File.Exists(_filePath)) return Enumerable.Empty<string>();
+            if (!System.IO.File.Exists(ReadPath)) return Enumerable.Empty<string>();
 
             try
             {
-                using var stream = FileConnectorPathHelper.OpenReadStream(_filePath, _encryption, _compress, ".json");
+                using var stream = FileConnectorPathHelper.OpenReadStream(ReadPath, _encryption, _compress, givenPath: _givenPath);
                 return await JsonExtractor.GetColumnsAsync(stream, _rootPath, effectiveCancellationToken);
             }
             catch (Exception ex) { _logger.Debug("[JsonDataSource.GetColumnsAsync] Failed to read columns from '{FilePath}': {Message}", _filePath, ex.Message); return Enumerable.Empty<string>(); }
         }
 
-        private void DeleteTempFiles(IEnumerable<string> tempFiles)
-        {
-            foreach (var tempFile in tempFiles.Reverse())
-            {
-                TempFileHelper.SafeDelete(tempFile, _logger);
-            }
-        }
-
         public async Task TruncateAsync()
         {
             await WriteBatches(AsyncEnumerable.Empty<DataTable>());
+        }
+
+        void IFileBackedDataSource.EnsureReadable()
+        {
+            ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeRead(_context, ReadPath);
+            FileSourceAcquisition.EnsureOpenable(ReadPath);
+        }
+
+        // JSON replaces by writing a staging file; TruncateAsync is WriteBatches of no rows.
+
+        // Only a bare top-level `[]` is predicted: a valid empty source with no columns.
+        async Task<IReadOnlyList<string>?> IFileBackedDataSource.GetReadSchemaAsync(CancellationToken cancellationToken)
+        {
+            // The reader decides: a ROOT_PATH, encryption or compression changes what an empty file looks like.
+            return await FileSourceAcquisition.EmptyFileReadSchemaAsync(this, ReadPath, cancellationToken);
         }
 
         public async ValueTask DisposeAsync()
@@ -269,16 +263,9 @@ namespace ETL_SQL.Connectors.Json
             IEnumerable<object?>? parameters,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            if (sql.Trim().ToUpperInvariant().StartsWith("SELECT * FROM FILE"))
-            {
-                await foreach (var batch in ReadBatches(10000, cancellationToken).WithCancellation(cancellationToken))
-                    yield return batch;
-            }
-            else
-            {
-                _logger.Debug("[JSON] ExecuteRawSql received unknown SQL: {Sql}. Returning empty result as native pushdown is not supported.", sql);
-                yield return new DataTable { ColumnNames = { "Status" }, Rows = { new Row { ["Status"] = "NOT_SUPPORTED" } } };
-            }
+            FileNativeSql.EnsureWholeRead(sql, parameters, "JSON");
+            await foreach (var batch in ReadBatches(10000, cancellationToken).WithCancellation(cancellationToken))
+                yield return batch;
         }
 
         public string ConnectionString => _filePath;

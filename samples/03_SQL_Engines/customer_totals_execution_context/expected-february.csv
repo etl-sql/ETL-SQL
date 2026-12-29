@@ -1,0 +1,4 @@
+customer_id,region,total_spending
+101,North,30
+102,South,70
+103,NULL,50

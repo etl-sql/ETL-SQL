@@ -116,6 +116,28 @@ public class GrammarLanguageServiceTests
             Assert.DoesNotContain(keyword, texts);
     }
 
+    [Fact]
+    public async Task FunctionSuggestions_IncludeFunctionsOnlyTheRegistryKnows()
+    {
+        // IIF and DATEADD are registered at run time but missing from LanguageMetadata.Functions;
+        // the registry was passed in and stored but never read, so completion never offered them.
+        var registry = new ETL_SQL.Engine.Functions.FunctionRegistry();
+        ETL_SQL.Engine.Functions.StandardFunctions.Register(registry);
+        Assert.DoesNotContain("IIF", LanguageMetadata.Functions);
+        Assert.True(registry.IsRegistered("IIF"));
+        var service = new LanguageService(new MockMetadataManager(), functionRegistry: registry);
+
+        var suggestions = await service.GetSuggestionsAsync(new SuggestionContext
+        {
+            Prefix = "II",
+            ScriptBefore = "SELECT II",
+            FullScript = "SELECT II",
+            DocumentUri = "test://doc"
+        });
+
+        Assert.Contains(suggestions, s => s.Text == "IIF" && s.Type == SuggestionType.Function);
+    }
+
     private class MockMetadataManager : IMetadataManager
     {
         public bool DebugMode { get; set; }

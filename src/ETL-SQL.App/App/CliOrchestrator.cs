@@ -29,7 +29,7 @@ namespace ETL_SQL.App
         };
         private static readonly Option<string?> LogOption = new("--log", new[] { "-l" })
         {
-            Description = "Enable logging. Optional: specify path/directory.",
+            Description = "Directory for the script log (default: logs in the current directory). The application log always goes to Logging:AppLog:Directory.",
             Arity = ArgumentArity.ZeroOrOne,
             DefaultValueFactory = _ => null
         };
@@ -93,6 +93,13 @@ namespace ETL_SQL.App
         {
             Description = "Inject a variable into the script (e.g. @Name=Value).",
             AllowMultipleArgumentsPerToken = true
+        };
+        // Internal: an Orchestrator worker reads its variable values and identity key from stdin
+        // (WorkerRunInputs) instead of the command line, where other local users could list them.
+        private static readonly Option<bool> InputsStdinOption = new(ETL_SQL.Core.Governance.WorkerRunInputs.CommandLineFlag, Array.Empty<string>())
+        {
+            Description = "Internal: read run inputs from standard input (used by the Orchestrator).",
+            Hidden = true
         };
         private static readonly Option<bool> ProgressOption = new("--progress", new[] { "-g" })
         {
@@ -404,6 +411,16 @@ namespace ETL_SQL.App
         {
             Description = "Overwrite existing files if they are already present."
         };
+
+        private static readonly Option<string?> SkillInstallOption = new("--install")
+        {
+            Description = "Skills directory to install into, as DIR/etl-sql/SKILL.md. Without it the skill is printed to standard output."
+        };
+
+        private static readonly Option<bool> SkillForceOption = new("--force", new[] { "-f" })
+        {
+            Description = "Replace an installed copy that differs from this version."
+        };
         private static readonly Option<string?> BackupOutputDirOption = new("--output-dir", new[] { "-o" })
         {
             Description = "Directory to write the backup archives into (default: current directory).",
@@ -586,7 +603,11 @@ namespace ETL_SQL.App
         };
         private static readonly Option<bool> TenantRequireSignatureOption = new("--require-signature")
         {
-            Description = "Fail unless the bundle carries a signature that verifies against --operator-key.",
+            Description = "Fail unless the bundle carries a signature that verifies against --operator-key. This is the default; the flag is kept for existing scripts.",
+        };
+        private static readonly Option<bool> TenantAllowUnsignedOption = new("--allow-unsigned")
+        {
+            Description = "Accept a bundle without a verified operator signature. Logged as a warning; use only for a bundle you moved yourself.",
         };
         private static readonly Option<string[]> TenantBindingOption = new("--binding")
         {
@@ -596,6 +617,10 @@ namespace ETL_SQL.App
         private static readonly Option<string?> TenantExportIdentityOption = new("--tenant")
         {
             Description = "Stable tenant export identity recorded in the bundle manifest."
+        };
+        private static readonly Option<string?> TenantImportTargetOption = new("--tenant")
+        {
+            Description = "Target tenant for the imported Orchestrator objects. Omit on a single-tenant (Solo, Team or Enterprise) target."
         };
         private static readonly Option<string?> TenantSourceProfileOption = new("--source-profile")
         {
@@ -637,7 +662,30 @@ namespace ETL_SQL.App
         };
         private static readonly Option<string?> TenantBaseConsistencyPointOption = new("--base-consistency-point")
         {
-            Description = "Target's currently certified consistency digest, required when applying a delta."
+            Description = "Optional check: the consistency digest the target last applied. The target's own record of applied bundles decides whether a delta is in order; this only adds an assertion."
+        };
+        private static readonly Option<string?> TenantBackupTenantOption = new("--tenant")
+        {
+            Description = "The Shared tenant to back up or restore.",
+            Required = true
+        };
+        private static readonly Option<string?> TenantBackupOutputOption = new("--output-dir", "-o")
+        {
+            Description = "Directory to write the tenant's data and keys archives into (default: current directory)."
+        };
+        private static readonly Option<string?> TenantBackupDataOption = new("--from")
+        {
+            Description = "Path to the tenant data archive (etl-sql-tenant-backup-*.zip).",
+            Required = true
+        };
+        private static readonly Option<string?> TenantBackupKeysOption = new("--keys")
+        {
+            Description = "Path to the matching tenant keys archive (etl-sql-tenant-keys-*.zip).",
+            Required = true
+        };
+        private static readonly Option<bool> TenantRestoreDryRunOption = new("--dry-run")
+        {
+            Description = "Run every restore check, then roll back without changing the target."
         };
 
         private static readonly Option<string?> SaasTenantOption = new("--tenant", Array.Empty<string>())
@@ -648,6 +696,12 @@ namespace ETL_SQL.App
         private static readonly Option<string?> SaasSourceProfileOption = new("--source-profile", Array.Empty<string>())
         {
             Description = "Onboarding source profile: Solo or Enterprise.",
+            Arity = ArgumentArity.ExactlyOne
+        };
+        private static readonly Option<string?> PromotionPortalBootstrapOption = new("--portal-bootstrap", Array.Empty<string>())
+        {
+            Description = "Portal configuration bootstrap to apply into the --tenant tenant of a Shared target, " +
+                          "signed in with ETLSQL_PORTAL_IMPORT_TOKEN.",
             Arity = ArgumentArity.ExactlyOne
         };
         private static readonly Option<string?> SaasPortalBootstrapOption = new("--portal-bootstrap", Array.Empty<string>())
@@ -1003,7 +1057,7 @@ namespace ETL_SQL.App
                 BatchSizeOption, PerfOption, VerboseOption, LogOption, SilentOption, PreviewOption,
                 JsonOption, QualitySummaryOption, OutputJsonOption, PageOption, SessionOption,
                 VarOption, ProgressOption, ResumeOption,
-                RecordOption, NoRecordOption, JobNameOption
+                RecordOption, NoRecordOption, JobNameOption, InputsStdinOption
             };
             runCommand.SetAction(context => Dispatch(context, "run", handler));
 
@@ -1197,6 +1251,10 @@ namespace ETL_SQL.App
             {
                 PromotionPackageOption,
                 PromotionBindingOption,
+                TenantImportTargetOption,
+                PortalUrlOption,
+                PromotionPortalBootstrapOption,
+                TenantDryRunOption,
             };
             promotionImportCommand.SetAction(context => Dispatch(context, "admin-promotion-import", handler));
             promotionCommand.Add(promotionImportCommand);
@@ -1255,7 +1313,7 @@ namespace ETL_SQL.App
             promotionCommand.Add(saasDeleteCommand);
             adminCommand.Add(promotionCommand);
 
-            var tenantCommand = new Command("tenant", "Export, inspect, and import tenant portability bundles");
+            var tenantCommand = new Command("tenant", "Export, inspect, and import tenant portability bundles; back up and restore a Shared tenant");
             var tenantExportCommand = new Command("export", "Compose a signed, optionally tenant-encrypted portability bundle")
             {
                 TenantBundleOption,
@@ -1277,6 +1335,7 @@ namespace ETL_SQL.App
                 TenantBundleOption,
                 TenantOperatorKeyOption,
                 TenantRequireSignatureOption,
+                TenantAllowUnsignedOption,
             };
             tenantValidateCommand.SetAction(context => Dispatch(context, "admin-tenant-validate", handler));
             tenantCommand.Add(tenantValidateCommand);
@@ -1285,6 +1344,7 @@ namespace ETL_SQL.App
                 TenantBundleOption,
                 TenantOperatorKeyOption,
                 TenantRequireSignatureOption,
+                TenantAllowUnsignedOption,
                 TenantBindingOption,
             };
             tenantPreflightCommand.SetAction(context => Dispatch(context, "admin-tenant-preflight", handler));
@@ -1295,14 +1355,32 @@ namespace ETL_SQL.App
                 PortalUrlOption,
                 TenantOperatorKeyOption,
                 TenantRequireSignatureOption,
+                TenantAllowUnsignedOption,
                 TenantBindingOption,
                 TenantRecipientKeyOption,
                 TenantCollisionOption,
                 TenantDryRunOption,
                 TenantBaseConsistencyPointOption,
+                TenantImportTargetOption,
             };
             tenantImportCommand.SetAction(context => Dispatch(context, "admin-tenant-import", handler));
             tenantCommand.Add(tenantImportCommand);
+            var tenantBackupCommand = new Command("backup", "Back up one Shared tenant into split-custody data and keys archives")
+            {
+                TenantBackupTenantOption,
+                TenantBackupOutputOption,
+            };
+            tenantBackupCommand.SetAction(context => Dispatch(context, "admin-tenant-backup", handler));
+            tenantCommand.Add(tenantBackupCommand);
+            var tenantRestoreCommand = new Command("restore", "Restore a Shared tenant backup into that tenant's empty partition, with work disabled")
+            {
+                TenantBackupTenantOption,
+                TenantBackupDataOption,
+                TenantBackupKeysOption,
+                TenantRestoreDryRunOption,
+            };
+            tenantRestoreCommand.SetAction(context => Dispatch(context, "admin-tenant-restore", handler));
+            tenantCommand.Add(tenantRestoreCommand);
             adminCommand.Add(tenantCommand);
 
             var haSoakCommand = new Command("ha-soak", "Prepare and collect PostgreSQL HA soak certification artifacts");
@@ -1895,6 +1973,14 @@ namespace ETL_SQL.App
             };
             initCommand.SetAction(context => Dispatch(context, "init", handler));
 
+            // SKILL Command — the coding-agent skill that ships with this binary
+            var skillCommand = new Command("skill", "Print or install the ETL-SQL skill for coding agents")
+            {
+                SkillInstallOption,
+                SkillForceOption,
+            };
+            skillCommand.SetAction(context => Dispatch(context, "skill", handler));
+
             // 15. STUDIO Command — launch modern web-based ETL-SQL Studio on local loopback
             var studioProjectArgument = new Argument<string?>("project")
             {
@@ -1958,6 +2044,7 @@ namespace ETL_SQL.App
             rootCommand.Add(adminCommand);
             rootCommand.Add(enterpriseCommand);
             rootCommand.Add(initCommand);
+            rootCommand.Add(skillCommand);
             rootCommand.Add(BuildGatewayCommand(handler));
 
             return rootCommand;
@@ -2110,6 +2197,7 @@ namespace ETL_SQL.App
                 cliContext.TenantBundleRoot = TryGetString(res, TenantBundleOption);
                 cliContext.TenantOperatorKey = TryGetString(res, TenantOperatorKeyOption);
                 cliContext.TenantRequireSignature = TryGetBool(res, TenantRequireSignatureOption);
+                cliContext.TenantAllowUnsigned = TryGetBool(res, TenantAllowUnsignedOption);
                 cliContext.TenantBindings = res.GetResult(TenantBindingOption) is null
                     ? null : [.. res.GetValue(TenantBindingOption) ?? []];
                 cliContext.TenantExportIdentity = TryGetString(res, TenantExportIdentityOption);
@@ -2124,6 +2212,12 @@ namespace ETL_SQL.App
                 cliContext.TenantCollisionPolicy = TryGetString(res, TenantCollisionOption);
                 cliContext.TenantDryRun = TryGetBool(res, TenantDryRunOption);
                 cliContext.TenantBaseConsistencyPoint = TryGetString(res, TenantBaseConsistencyPointOption);
+                cliContext.TenantImportTarget = TryGetString(res, TenantImportTargetOption);
+                cliContext.TenantBackupTenant = TryGetString(res, TenantBackupTenantOption);
+                cliContext.TenantBackupOutputDir = TryGetString(res, TenantBackupOutputOption);
+                cliContext.TenantBackupData = TryGetString(res, TenantBackupDataOption);
+                cliContext.TenantBackupKeys = TryGetString(res, TenantBackupKeysOption);
+                cliContext.TenantRestoreDryRun = TryGetBool(res, TenantRestoreDryRunOption);
             }
 
             if (commandName == "run")
@@ -2271,6 +2365,13 @@ namespace ETL_SQL.App
                 cliContext.PromotionBindings = res.GetValue(PromotionBindingOption);
                 if (commandName == "admin-promotion-validate")
                     cliContext.PromotionOutput = res.GetValue(PromotionOutputOption);
+                else
+                {
+                    cliContext.TenantImportTarget = TryGetString(res, TenantImportTargetOption);
+                    cliContext.PortalUrl = TryGetString(res, PortalUrlOption);
+                    cliContext.SaasPortalBootstrap = TryGetString(res, PromotionPortalBootstrapOption);
+                    cliContext.TenantDryRun = TryGetBool(res, TenantDryRunOption);
+                }
             }
             else if (commandName == "admin-promotion-saas-onboard")
             {
@@ -2426,6 +2527,12 @@ namespace ETL_SQL.App
                 cliContext.InitDirectory = string.IsNullOrWhiteSpace(dir) ? null : dir.Trim('"', '\'', ' ');
                 cliContext.InitForce = res.GetValue(InitForceOption);
             }
+            else if (commandName == "skill")
+            {
+                var dir = res.GetValue(SkillInstallOption);
+                cliContext.SkillInstallDirectory = string.IsNullOrWhiteSpace(dir) ? null : dir.Trim('"', '\'', ' ');
+                cliContext.SkillForce = res.GetValue(SkillForceOption);
+            }
 
             var sessionOptVal = res.GetValue(SessionOption);
             if (sessionOptVal != null) cliContext.SessionId = sessionOptVal;
@@ -2449,7 +2556,42 @@ namespace ETL_SQL.App
                 }
             }
 
-            return await handler(cliContext);
+            ETL_SQL.Core.Governance.WorkerRunInputs? runInputs = null;
+            if (commandName == "run" && res.GetValue(InputsStdinOption))
+            {
+                if (ETL_SQL.Core.Governance.LegacyWorkerRetirementGate.IsRetired())
+                {
+                    await Console.Error.WriteLineAsync(ETL_SQL.Core.Governance.LegacyWorkerRetirementGate.RefusalCode);
+                    return ETL_SQL.Core.Governance.LegacyWorkerRetirementGate.RefusalExitCode;
+                }
+                ETL_SQL.Core.Governance.WorkerRunInputs inputs;
+                try
+                {
+                    inputs = await ETL_SQL.Core.Governance.WorkerRunInputs.ReadAsync(Console.In);
+                }
+                catch (System.IO.InvalidDataException)
+                {
+                    // Fail closed before any script text runs. The message names no value.
+                    await Console.Error.WriteLineAsync(ETL_SQL.Core.Governance.WorkerRunInputs.InvalidPayloadMessage);
+                    return 1;
+                }
+                foreach (var (name, value) in inputs.Variables)
+                    cliContext.Variables[name] = ETL_SQL.Core.Common.VariableOverrideValueParser.Parse(value);
+                cliContext.CallerIdentityKey = inputs.IdentityKey;
+                cliContext.QueueWaitMs = inputs.QueueWaitMs;
+                cliContext.AssignedJobId = inputs.JobId.IsAssigned ? inputs.JobId.Value : null;
+                cliContext.JobStateRefused = inputs.JobStateRefused;
+                cliContext.AssignedJobName = inputs.JobName;
+                cliContext.IsOrchestratorWorker = true;
+                runInputs = inputs;
+            }
+            if (commandName == "run" && WorkerConfigurationBoundary.IsOrchestratorWorker())
+                cliContext.IsOrchestratorWorker = true;
+
+            // Record 46a B-3 in the child: a hosted run's include manifest is attached before any script text runs
+            // and stays attached for the whole run, so each included script is verified where its text is read.
+            using (runInputs?.AttachIncludes())
+                return await handler(cliContext);
         }
 
         public static void ShowAdvancedHelp()
@@ -2468,6 +2610,7 @@ namespace ETL_SQL.App
             table.AddRow("generate", "Generate large scale mock data for performance validation.");
             table.AddRow("notices", "Show third-party notices and dependency credits.");
             table.AddRow($"init [blue]{Markup.Escape("[directory]")}[/]", "Scaffold a starter appsettings.json and first ETL-SQL script (CLI-first onboarding).");
+            table.AddRow($"skill [blue]{Markup.Escape("[--install <dir>]")}[/]", "Print or install the ETL-SQL skill for coding agents.");
             table.AddRow("admin doctor", "System health check (alias of top-level 'doctor'). Use --profile full for deep checks.");
             table.AddRow("admin support-bundle", "Collect a redacted support archive (config, health, logs, DB metrics).");
             table.AddRow("admin backup", "Back up portal/orchestrator state into split-custody data + keys archives.");

@@ -77,7 +77,7 @@ namespace ETL_SQL.Benchmarks
                 Directory.CreateDirectory(tempSessionDir);
                 _tempSessionDir = tempSessionDir;
 
-                var sessions = new SessionStateManager(l, security, config, new SqliteSessionMetadataStoreFactory(), tempSessionDir);
+                var sessions = new SessionStateManager(l, config, new SqliteSessionMetadataStoreFactory(), tempSessionDir);
                 var pushdown = new Mock<ExecutePushdownStatementHandler>(l);
                 var bufferManager = new Mock<IBufferManager>();
                 var docker = new Mock<IDockerManager>();

@@ -457,7 +457,7 @@ public sealed partial class PortalScriptSourceControlService(PortalConfig config
             $"Source-controlled scripts must not contain raw credential values in connection '{connectionName}' field '{key}'{location}. Use SECRET:name or ENC:... references.");
     }
 
-    [GeneratedRegex(@"\b(?<key>PASSWORD|PWD|API_KEY|APIKEY|TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|SECRET|SECRET_KEY|CLIENT_SECRET|SASL_PASSWORD|SAS_TOKEN|ACCOUNT_KEY|PASSPHRASE|PRIVATE_KEY|AUTHORIZATION|BEARER_TOKEN)\s*=\s*'(?!(?:SECRET:|ENC:))[^']+'", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex(@"\b(?<key>PASSWORD|PWD|API_KEY|APIKEY|TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|SECRET|SECRET_KEY|CLIENT_SECRET|SASL_PASSWORD|SIGNING_PASSWORD|SAS_TOKEN|ACCOUNT_KEY|PASSPHRASE|PRIVATE_KEY|AUTHORIZATION|BEARER_TOKEN)\s*=\s*'(?!(?:SECRET:|ENC:))[^']+'", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PlaintextSecretOptionRegex();
 
     [GeneratedRegex(@"(?:^|;)\s*(?<key>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?<quote>['""]?)(?<value>[^;'""]+)\k<quote>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]

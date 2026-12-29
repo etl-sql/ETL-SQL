@@ -23,9 +23,9 @@ FROM <table_reference> WITH (
 
 ## Options & Watermark Semantics
 
-- **WATERMARK = 'column_name'** — Column name (timestamp, datetime, integer sequence, or monotonic ID) used to track deltas.
-- **INITIAL = 'value'** — Initial boundary applied on the first run when no prior state exists (e.g., `'2025-01-01'` or `0`). If omitted, all existing rows are ingested on the first run.
-- **KEY = 'state_key'** — Unique identifier key for storing state in the local `.etlstate` file or Orchestrator database. Defaults to `"{TableName}:{ColumnName}"`.
+- **WATERMARK = 'column_name'** — Column name (timestamp, datetime, integer sequence, or monotonic ID) used to track deltas. Write the name in the script. A variable or an expression is an error.
+- **INITIAL = value** — Initial boundary, as a literal, a variable or an expression, applied on the first run when no prior state exists (e.g., `'2025-01-01'` or `0`). If omitted, all existing rows are ingested on the first run.
+- **KEY = 'state_key'** — Unique identifier key for storing state in the local `.etlstate` file or the Orchestrator database. Defaults to `"{TableName}:{ColumnName}"`.
 - **INCLUSIVE = TRUE | FALSE** — When `TRUE`, evaluates `>= [watermark]`. When `FALSE`, evaluates `> [watermark]` (default: `FALSE`).
 - **STRICT = TRUE | FALSE** — When `TRUE`, enforces strict `>` comparison (default: `TRUE`).
 
@@ -95,8 +95,30 @@ END CATCH
 
 ## State Persistence & Failure Semantics
 
-- **Atomicity**: The new watermark value is only committed when the statement (or enclosing transaction) succeeds. If an error occurs downstream, the previous watermark remains active, ensuring zero data loss on retry.
-- **Environment Awareness**: In CLI/workstation mode, state is preserved in local `.etlstate` JSON caches. Under the Orchestrator, watermarks are persisted in shared relational storage with lease fencing.
+- **Atomicity**: The new watermark is saved when the script that was started ends without an error. `RETURN` is such an end. A called script or an exported report saves nothing before that. It goes back to the previous value after a `ROLLBACK`, and after an error in a `TRY` block that did the load. The next run then reads those rows again, so use `MERGE` or a transaction if a row must not be written twice.
+- **Precision**: The watermark is saved with every digit of the value, and does not depend on the language of the server.
+- **Where it is saved**: A run of an Orchestrator job reads and saves the watermarks of that job in the Orchestrator database. To see them, query `eng.job_state`. Any other run uses a `.etlstate` file next to the script that was started.
+- **Pipelines run from the Portal**: The run needs `MANAGE` on the pipeline's Orchestrator job, or the script must be the version that the job stores, such as the scheduled version. Otherwise the run fails and the saved watermarks stay as they are.
+- **Called scripts**: A script that `RUN SCRIPT` or `EXECUTE` starts uses the watermarks of its caller. If the caller's file doesn't have the key yet, the `.etlstate` file of the called script is read. If the file access rules refuse the file, the run fails, because it would load all rows again without its mark.
+- **State file errors**: The run also fails if its `.etlstate` file is damaged, or if the new watermark can't be saved, for example in a read-only folder. Rows that the run has already written stay there. Correct the file or the permission before the next run. To start from the beginning, delete the file.
+- **Parallel branches**: Give each branch its own `KEY`. If two branches move the same watermark, the lower value is saved and the log shows a message. The next run can then read some rows again.
+
+In these cases the next run reads rows again, so use `MERGE`:
+
+- The run failed and was resumed from a checkpoint. Watermarks from before the checkpoint are not saved.
+- The job runs in the Docker sandbox. The sandbox can't reach the Orchestrator database, so no watermark is saved.
+
+---
+
+## Rules
+
+A query that could skip rows, or that could load the same rows in each run, is an error:
+
+- The watermark column must be in the select list. It can have an alias. `*` and `MAX(column)` are allowed too.
+- `TOP` or `LIMIT` needs `ORDER BY` with the watermark column first, ascending. `OFFSET` and samples are not allowed. Rows with the same value as the last row are not read by the next run, so use a unique column or `WITH TIES`.
+- `WATERMARK` works on the first table of the `FROM` clause, not on a joined table.
+- `MERGE`, `UPDATE` and `DELETE` can't use it on a table. Use a query: `MERGE INTO t USING (SELECT ... FROM source WITH (WATERMARK = 'id')) AS s ...`.
+- The column can't be binary.
 
 ---
 

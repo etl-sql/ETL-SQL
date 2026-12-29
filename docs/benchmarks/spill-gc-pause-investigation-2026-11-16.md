@@ -12,7 +12,7 @@ records 4.7 ms GC pause for `TempTableSpill_50000_SELECT_INTO` and 4.8 ms for
 the older source. See the [paired investigation](gc-paired-comparison-2026-10-27.md) for the
 source, fixture, configuration and capture controls.
 
-The [fixed-binary runtime audit](../../certification-results/gc-runtime-control-2026-10-27.json)
+The [fixed-binary runtime audit](https://github.com/etl-sql/ETL-SQL/blob/73d98446ce27ea4a28e5e990552bba90f546f084/certification-results/gc-runtime-control-2026-10-27.json)
 runs the same test binary and VSTest console through five A/B/B/A blocks per scenario, with ten
 samples per runtime. All 40 correctness and memory cases pass. Both runtimes observe Server GC,
 24 heaps and `dynamicAdaptationMode=1`.
@@ -57,7 +57,7 @@ pursued. Reopen only if a paired A/B run or allocation gate points at GC behavio
 References:
 
 - [Paired GC investigation](gc-paired-comparison-2026-10-27.md)
-- [Fixed-binary runtime audit](../../certification-results/gc-runtime-control-2026-10-27.json)
+- [Fixed-binary runtime audit](https://github.com/etl-sql/ETL-SQL/blob/73d98446ce27ea4a28e5e990552bba90f546f084/certification-results/gc-runtime-control-2026-10-27.json)
 - [Scale baseline calibration](scale-baseline-calibration-2026-10-23.md)
 - [Scale certification runner](../../scripts/Test-ScaleCertification.ps1)
 - [Baseline comparator](../../scripts/Compare-CertBaseline.ps1)

@@ -142,6 +142,56 @@ public class CliContext
     public string? JobName { get; set; }
     public Dictionary<string, object?> Variables { get; } = new(System.StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The single-run caller-identity key an Orchestrator worker received on standard input
+    /// (<see cref="ETL_SQL.Core.Governance.WorkerRunInputs"/>). Null for every other run.
+    /// </summary>
+    public string? CallerIdentityKey { get; set; }
+    public int QueueWaitMs { get; set; }
+
+    /// <summary>
+    /// True when this process is an Orchestrator worker (a one-shot <c>run</c> started with
+    /// <see cref="ETL_SQL.Core.Governance.WorkerRunInputs.CommandLineFlag"/>, or a warm runner).
+    /// Only changes diagnostics: workers have no master password to fall back on.
+    /// </summary>
+    public bool IsOrchestratorWorker { get; set; }
+
+    /// <summary>
+    /// Protocol-worker runs only: the script bytes the worker read once and verified against the
+    /// assignment digest. When set, the run executes, hashes and labels exactly these bytes and never
+    /// reads, rewrites or seals the script file.
+    /// </summary>
+    public byte[]? VerifiedScriptBytes { get; set; }
+
+    /// <summary>
+    /// Protocol-worker runs only: the caller identity verified during admission (null for a run with
+    /// no identity). Used instead of the environment and envelope loaders when
+    /// <see cref="VerifiedScriptBytes"/> is set.
+    /// </summary>
+    public ETL_SQL.Core.Governance.ExecutionIdentity? VerifiedExecutionIdentity { get; set; }
+
+    /// <summary>
+    /// The job that the Orchestrator started this process for; null for every other run. A protocol worker has it when
+    /// the assignment carries the job's state: that state is used, never a store's. A one-shot worker reads and saves
+    /// the state in the Orchestrator store. The job is never looked up by name.
+    /// </summary>
+    public string? AssignedJobId { get; set; }
+
+    /// <summary>The Orchestrator does not let this run use its job's state. A script that does fails.</summary>
+    public bool JobStateRefused { get; set; }
+
+    /// <summary>The name of <see cref="AssignedJobId"/>, for messages only.</summary>
+    public string? AssignedJobName { get; set; }
+
+    /// <summary>
+    /// Protocol-worker runs only: the process has no orchestration store, so the run records no history of its own
+    /// (the parent records the attempt).
+    /// </summary>
+    public bool IsStorelessWorker { get; set; }
+
+    /// <summary>Receives the completion envelope a JSON-mode run writes, for a protocol worker's result frame.</summary>
+    public System.Action<string>? DoneEnvelopeObserver { get; set; }
+
     // serve command
     public string? ServeManifest { get; set; }
     public int? ServePort { get; set; }
@@ -176,6 +226,10 @@ public class CliContext
     // init command
     public string? InitDirectory { get; set; }
     public bool InitForce { get; set; }
+
+    // skill command
+    public string? SkillInstallDirectory { get; set; }
+    public bool SkillForce { get; set; }
 
     // admin backup command
     public string? BackupOutputDir { get; set; }
@@ -212,9 +266,20 @@ public class CliContext
     // Tenant portability bundle verbs (admin tenant ...). Key paths, never key material.
     public string? TenantBundleRoot { get; set; }
     public string? TenantOperatorKey { get; set; }
+    /// <summary>`--require-signature`: now the default (TODO CR05); kept so existing scripts still run.</summary>
     public bool TenantRequireSignature { get; set; }
+    /// <summary>`--allow-unsigned`: accept a bundle whose signature was not verified. Logged.</summary>
+    public bool TenantAllowUnsigned { get; set; }
     public string[]? TenantBindings { get; set; }
     public string? TenantExportIdentity { get; set; }
+    /// <summary>`admin tenant import --tenant`: the target tenant every imported Orchestrator row lands in; null is the unbound scope.</summary>
+    public string? TenantImportTarget { get; set; }
+    // admin tenant backup / restore (Shared SaaS, SA10b): the tenant, the archive pair and the output directory.
+    public string? TenantBackupTenant { get; set; }
+    public string? TenantBackupOutputDir { get; set; }
+    public string? TenantBackupData { get; set; }
+    public string? TenantBackupKeys { get; set; }
+    public bool TenantRestoreDryRun { get; set; }
     public string? TenantSourceProfile { get; set; }
     public string[]? TenantArtifactFiles { get; set; }
     public string? TenantArtifactRoot { get; set; }

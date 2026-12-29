@@ -26,6 +26,8 @@ assert.equal(redactSecrets('API_KEY = abc_xyz_123'), 'API_KEY = ********');
 assert.equal(redactSecrets('TOKEN=tok123;'), 'TOKEN = ********;');
 assert.equal(redactSecrets('KEY_FILE = "C:\\path\\key.pem"'), 'KEY_FILE = "********"');
 
+assert.equal(redactSecrets("SIGNING_PASSWORD = 'sign'"), "SIGNING_PASSWORD = '********'");
+
 // Encrypted and vault references
 assert.equal(redactSecrets('ENC:AQAAANCMnd8BFdERjHoAwE='), 'ENC:********');
 assert.equal(redactSecrets('DPAPI-M:abc123=='), 'DPAPI-M:********');

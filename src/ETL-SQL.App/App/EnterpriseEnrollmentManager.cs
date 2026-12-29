@@ -64,6 +64,8 @@ internal static class EnterpriseEnrollmentManager
         };
         store.Enroll(document);
         logger.WriteLine($"Machine enrolled in enterprise policy for tenant '{document.Tenant}'.", ConsoleColor.Green);
+        if (EnterpriseEnrollmentStore.PolicySigningKeyWarning(document.PolicySigningPublicKey) is { } keyWarning)
+            logger.Warning(keyWarning);
         logger.WriteLine($"Enrollment: {document.EnrollmentId}");
         logger.WriteLine($"Machine: {document.MachineId}");
         logger.WriteLine($"Policy endpoint: {document.PolicyEndpoint}");

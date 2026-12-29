@@ -242,6 +242,7 @@ public class ExtensionParser : ParserComponent
         Expression? source = null, dest = null, overwrite = null, password = null, keyFile = null, pgpKey = null;
         Expression? dateSuffix = null, suffixSeparator = null, signingKey = null, signingPassword = null, verifyKey = null, deleteSource = null;
         Expression? format = null, pattern = null;
+        Dictionary<string, Expression>? pgpOptions = null;
         string? connectionName = null;
         bool isFunctionStyle = Match(TokenType.LPAREN);
         if (isFunctionStyle)
@@ -304,8 +305,9 @@ public class ExtensionParser : ParserComponent
                     var options = type switch
                     {
                         FileOpType.Copy or FileOpType.Move or FileOpType.Rename => ParseWithOptions(name, "OVERWRITE", "DATE_SUFFIX", "SUFFIX_SEPARATOR"),
-                        FileOpType.Encrypt or FileOpType.Decrypt => ParseWithOptions(name, "OVERWRITE", "DELETE_SOURCE"),
-                        FileOpType.Sign => ParseWithOptions(name, "OVERWRITE"),
+                        FileOpType.Encrypt => ParseWithOptions(name, ["OVERWRITE", "DELETE_SOURCE", .. PgpEncryptOptions]),
+                        FileOpType.Decrypt => ParseWithOptions(name, ["OVERWRITE", "DELETE_SOURCE", .. PgpDecryptOptions]),
+                        FileOpType.Sign => ParseWithOptions(name, ["OVERWRITE", .. PgpSignOptions]),
                         FileOpType.Compress => ParseWithOptions(name, "OVERWRITE", "DELETE_SOURCE", "FORMAT"),
                         FileOpType.Decompress => ParseWithOptions(name, "OVERWRITE", "DELETE_SOURCE", "FORMAT", "PATTERN"),
                         _ => ParseWithOptions(name, "OVERWRITE"),
@@ -316,6 +318,9 @@ public class ExtensionParser : ParserComponent
                     pattern = options.GetValueOrDefault("PATTERN") ?? pattern;
                     dateSuffix = options.GetValueOrDefault("DATE_SUFFIX") ?? dateSuffix;
                     suffixSeparator = options.GetValueOrDefault("SUFFIX_SEPARATOR") ?? suffixSeparator;
+                    foreach (var (key, value) in options)
+                        if (key.StartsWith("PGP_", StringComparison.OrdinalIgnoreCase))
+                            (pgpOptions ??= new Dictionary<string, Expression>(StringComparer.OrdinalIgnoreCase))[key.ToUpperInvariant()] = value;
                 }
                 else if (Match(TokenType.AT)) { connectionName = ConsumeIdentifier("Expected connection name after AT").Value; }
                 else if (source == null && (!LanguageMetadata.IsKeyword(_parser.Current.Value) || _parser.Current.Type == TokenType.STRING_LITERAL))
@@ -340,6 +345,7 @@ public class ExtensionParser : ParserComponent
                     type == FileOpType.Encrypt, password, keyFile, pgpKey, startToken);
                 RejectMisplacedSigningClauses(type, pgpKey, signingKey, signingPassword, verifyKey, startToken);
             }
+            if (pgpOptions != null) ValidatePgpOptions(type, password, pgpKey, signingKey, pgpOptions, startToken);
         }
 
         if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
@@ -351,9 +357,41 @@ public class ExtensionParser : ParserComponent
             DeleteSource = deleteSource,
             Format = format,
             Pattern = pattern,
+            PgpOptions = pgpOptions,
             Line = startToken.Line,
             Column = startToken.Column,
         };
+    }
+
+    private static readonly string[] PgpEncryptOptions = ["PGP_CIPHER", "PGP_HASH", "PGP_COMPRESSION", "PGP_ARMOR", "PGP_ALLOW_LEGACY"];
+    private static readonly string[] PgpDecryptOptions = ["PGP_REQUIRE_INTEGRITY"];
+    private static readonly string[] PgpSignOptions = ["PGP_HASH", "PGP_ARMOR", "PGP_ALLOW_LEGACY"];
+
+    /// <summary>
+    /// PGP options apply to PASSWORD and PGP_KEY, not to KEYFILE, and PGP_HASH on ENCRYPT FILE only when it signs. A literal
+    /// value is checked here so a typo fails before the run (TODO CR01).
+    /// </summary>
+    private static void ValidatePgpOptions(FileOpType type, Expression? password, Expression? pgpKey, Expression? signingKey,
+        IReadOnlyDictionary<string, Expression> options, Token at)
+    {
+        var name = $"{type.ToString().ToUpperInvariant()} FILE";
+        if (pgpKey == null && password == null)
+            throw new SyntaxException($"{name} takes {string.Join(", ", options.Keys)} only with PASSWORD or PGP_KEY.", at.Line, at.Column);
+        if (pgpKey == null && options.TryGetValue("PGP_CIPHER", out var choice) && choice is LiteralExpression { Value: string named }
+            && named.Trim().Equals("RECIPIENT", StringComparison.OrdinalIgnoreCase))
+            throw new SyntaxException("PGP_CIPHER = 'RECIPIENT' takes the cipher from the recipient's key, so it needs PGP_KEY.", at.Line, at.Column);
+        if (type == FileOpType.Encrypt && options.ContainsKey("PGP_HASH") && signingKey == null)
+            throw new SyntaxException("PGP_HASH sets the signature hash, so ENCRYPT FILE needs SIGNING_KEY to use it.", at.Line, at.Column);
+        try
+        {
+            if (options.TryGetValue("PGP_CIPHER", out var cipher) && cipher is LiteralExpression { Value: string c }) ETL_SQL.Common.PgpProfile.ParseCipher(c);
+            if (options.TryGetValue("PGP_HASH", out var hash) && hash is LiteralExpression { Value: string h }) ETL_SQL.Common.PgpProfile.ParseHash(h);
+            if (options.TryGetValue("PGP_COMPRESSION", out var comp) && comp is LiteralExpression { Value: string z }) ETL_SQL.Common.PgpProfile.ParseCompression(z);
+        }
+        catch (ETL_SQL.Core.Common.Exceptions.ExecutionException ex)
+        {
+            throw new SyntaxException(ex.Message, at.Line, at.Column);
+        }
     }
 
     /// <summary>
@@ -368,8 +406,11 @@ public class ExtensionParser : ParserComponent
             throw new SyntaxException($"{name} does not take PASSWORD, KEYFILE or PGP_KEY; only ENCRYPT FILE and DECRYPT FILE do.", at.Line, at.Column);
         if (keyFile != null && pgpKey != null)
             throw new SyntaxException($"{name} takes KEYFILE (an SSH RSA key) or PGP_KEY, not both.", at.Line, at.Column);
-        if (isEncrypt && password != null && (keyFile != null || pgpKey != null))
-            throw new SyntaxException($"{name} with {(pgpKey != null ? "PGP_KEY" : "KEYFILE")} encrypts to a public key and takes no PASSWORD. PASSWORD is the private-key passphrase on DECRYPT FILE.", at.Line, at.Column);
+        // COMPAT_BREAK: 0.24. KEYFILE wrote a format that only ETL-SQL reads (#539). DECRYPT FILE still takes it.
+        if (isEncrypt && keyFile != null)
+            throw new SyntaxException(ETL_SQL.Core.Common.EncryptionOptions.KeyFileRetired, at.Line, at.Column);
+        if (isEncrypt && password != null && pgpKey != null)
+            throw new SyntaxException($"{name} with PGP_KEY encrypts to a public key and takes no PASSWORD. PASSWORD is the private-key passphrase on DECRYPT FILE.", at.Line, at.Column);
     }
 
     /// <summary>
@@ -390,7 +431,7 @@ public class ExtensionParser : ParserComponent
             throw new SyntaxException("ENCRYPT FILE does not take VERIFY_KEY. To sign the file, use SIGNING_KEY with your private key.", at.Line, at.Column);
         if (pgpKey == null)
             throw new SyntaxException(type == FileOpType.Encrypt
-                ? "SIGNING_KEY works with PGP_KEY only. PASSWORD and KEYFILE encryption cannot be signed."
+                ? "SIGNING_KEY works with PGP_KEY only. PASSWORD encryption cannot be signed."
                 : "VERIFY_KEY works with PGP_KEY only. PASSWORD and KEYFILE files carry no signature.", at.Line, at.Column);
         if (signingPassword != null && signingKey == null)
             throw new SyntaxException("SIGNING_PASSWORD needs SIGNING_KEY: it is the passphrase of the private key that signs.", at.Line, at.Column);
@@ -733,6 +774,81 @@ public class ExtensionParser : ParserComponent
         return new WaitForStatement(condition, WaitType.Until) { Line = startToken.Line, Column = startToken.Column };
     }
 
+    /// <summary>
+    /// <c>EXECUTE conn INTO #t (@sql)</c> runs SQL text, so after a bare connection name the parentheses are a
+    /// variable list only when more of a capture follows: another slot, a block, its options or its SQL text.
+    /// </summary>
+    private bool IsDynamicSqlAfterInto()
+    {
+        var depth = 0;
+        for (var i = 0; ; i++)
+        {
+            var type = _parser.LookAhead(i).Type;
+            if (type == TokenType.EOF) return false;
+            if (type == TokenType.LPAREN) depth++;
+            if (type != TokenType.RPAREN || --depth > 0) continue;
+
+            var next = _parser.LookAhead(i + 1);
+            var opensList = _parser.LookAhead(i + 2).Type == TokenType.LPAREN;
+            return !(next.Type is TokenType.COMMA or TokenType.BEGIN or TokenType.LPAREN
+                || opensList && (next.Type == TokenType.WITH || next.Value.Equals("OPTION", StringComparison.OrdinalIgnoreCase)));
+        }
+    }
+
+    private TableReference? ParseNativeCaptureTarget(out IReadOnlyList<NativeCaptureSlot> slots, bool local = false, bool allowAlias = false, bool allowDynamicSql = false)
+    {
+        var targets = new List<NativeCaptureSlot>();
+        var variables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        do
+        {
+            var token = _parser.Current;
+            if (token.Type is TokenType.LPAREN or TokenType.COMMA || (!local && token.Type == TokenType.VARIABLE))
+                throw new SyntaxException($"Expected #temp or _ at INTO slot {targets.Count + 1}.", token.Line, token.Column);
+            var target = ParseTableReference(allowFunction: false, allowWithClause: false, allowAlias: allowAlias);
+            // A delimited [_] remains a real single destination.
+            bool discard = !local && token.Type == TokenType.IDENTIFIER && token.Value == "_" &&
+                token.EndOffset - token.Offset <= 1 && target.FullyQualifiedName == "_";
+            if (local && _parser.Current.Type == TokenType.COMMA)
+                throw new SyntaxException("Local EXEC supports only one INTO target.", token.Line, token.Column);
+            var bindings = new List<string>();
+            var dynamicSql = allowDynamicSql && targets.Count == 0 && _parser.Current.Type == TokenType.LPAREN && IsDynamicSqlAfterInto();
+            if (!local && !dynamicSql && Match(TokenType.LPAREN))
+            {
+                do
+                {
+                    var variable = Consume(TokenType.VARIABLE, "Expected a variable in the capture list");
+                    if (variable.Value.StartsWith("@@", StringComparison.Ordinal) || !variable.Value.StartsWith('@'))
+                        throw new SyntaxException("Expected a writable @variable.", variable.Line, variable.Column);
+                    if (!variables.Add(variable.Value))
+                        throw new SyntaxException($"Duplicate capture variable {variable.Value}.", variable.Line, variable.Column);
+                    bindings.Add(variable.Value);
+                } while (Match(TokenType.COMMA));
+                Consume(TokenType.RPAREN, "Expected ')' after capture variables");
+            }
+            if (bindings.Count == 0 && targets.Count == 0 && _parser.Current.Type != TokenType.COMMA && !discard)
+            {
+                slots = [];
+                return target;
+            }
+            if (!discard)
+            {
+                if (token.Type == TokenType.STRING_LITERAL || !target.TableName.StartsWith('#') ||
+                    target.ConnectionName != null || target.Alias != null ||
+                    target.SchemaName != null || target.DatabaseName != null || target.Subquery != null)
+                    throw new SyntaxException($"Expected an unqualified #temp table or _ at INTO slot {targets.Count + 1}.", token.Line, token.Column);
+                if (!names.Add(target.TableName))
+                    throw new SyntaxException($"Duplicate INTO target {target.TableName}.", token.Line, token.Column);
+            }
+            targets.Add(new NativeCaptureSlot(discard ? null : target, bindings.AsReadOnly()));
+        } while (Match(TokenType.COMMA));
+
+        if (targets.Count > 1 && names.Count == 0 && variables.Count == 0)
+            throw new SyntaxException("An INTO list must retain at least one result.", _parser.Current.Line, _parser.Current.Column);
+        slots = targets.AsReadOnly();
+        return null;
+    }
+
     public Statement ParseExecute()
     {
         var startToken = _parser.Current;
@@ -828,24 +944,21 @@ public class ExtensionParser : ParserComponent
                 Expression? execConnName = null;
                 if (Match(TokenType.AT)) execConnName = ParseExpression();
 
+                IReadOnlyList<NativeCaptureSlot> execSlots = [];
                 TableReference? execIntoTable = null;
-                if (Match(TokenType.INTO)) execIntoTable = ParseTableReference(allowFunction: false, allowWithClause: false);
+                if (Match(TokenType.INTO)) execIntoTable = ParseNativeCaptureTarget(out execSlots, local: execConnName == null);
 
                 List<Expression>? execParameters = null;
+                List<NamedNativeParameter>? execNamedParameters = null;
                 if (Match(TokenType.WITH))
                 {
-                    Consume(TokenType.LPAREN, "Expected '(' after WITH");
-                    execParameters = new List<Expression>();
-                    if (_parser.Current.Type != TokenType.RPAREN)
-                    {
-                        execParameters.Add(ParseExpression());
-                        while (Match(TokenType.COMMA)) execParameters.Add(ParseExpression());
-                    }
-                    Consume(TokenType.RPAREN, "Expected ')' after WITH parameters");
+                    (execParameters, execNamedParameters) = ParseNativeWithParameters();
                 }
 
+                var execOptions = ParseNativeExecutionOptions();
+
                 if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
-                return new ExecStatement(sqlExpr, execConnName, execIntoTable, execParameters);
+                return new ExecStatement(sqlExpr, execConnName, execIntoTable, execParameters, execNamedParameters, execOptions) { IntoTables = execSlots };
             }
         }
 
@@ -859,21 +972,19 @@ public class ExtensionParser : ParserComponent
             identifierExpr = ParseExpression();
         }
 
+        IReadOnlyList<NativeCaptureSlot> remoteSlots = [];
         TableReference? remoteIntoTable = null;
-        if (Match(TokenType.INTO)) remoteIntoTable = ParseTableReference(allowFunction: false, allowWithClause: false);
+        if (Match(TokenType.INTO))
+            remoteIntoTable = ParseNativeCaptureTarget(out remoteSlots, allowDynamicSql: !identifierExpr.ToSql().Contains('.'));
 
         List<Expression>? remoteParameters = null;
+        List<NamedNativeParameter>? remoteNamedParameters = null;
         if (Match(TokenType.WITH))
         {
-            Consume(TokenType.LPAREN, "Expected '(' after WITH");
-            remoteParameters = new List<Expression>();
-            if (_parser.Current.Type != TokenType.RPAREN)
-            {
-                remoteParameters.Add(ParseExpression());
-                while (Match(TokenType.COMMA)) remoteParameters.Add(ParseExpression());
-            }
-            Consume(TokenType.RPAREN, "Expected ')' after WITH parameters");
+            (remoteParameters, remoteNamedParameters) = ParseNativeWithParameters();
         }
+
+        var remoteOptions = ParseNativeExecutionOptions();
 
         if (_parser.Current.Type == TokenType.BEGIN)
         {
@@ -882,8 +993,8 @@ public class ExtensionParser : ParserComponent
             try { sqlText = _parser.CaptureRawBlock(); }
             catch (SyntaxException) { unbalanced = true; }
             if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
-            return new ExecutePushdownStatement(identifierExpr, sqlText, remoteIntoTable, remoteParameters)
-            { Line = startToken.Line, Column = startToken.Column, HasUnbalancedBlocks = unbalanced };
+            return new ExecutePushdownStatement(identifierExpr, sqlText, remoteIntoTable, remoteParameters, remoteNamedParameters, remoteOptions)
+            { Line = startToken.Line, Column = startToken.Column, IntoTables = remoteSlots, HasUnbalancedBlocks = unbalanced };
         }
 
         if (_parser.Current.Type == TokenType.LPAREN)
@@ -892,7 +1003,7 @@ public class ExtensionParser : ParserComponent
             var sqlExpr = ParseExpression();
             _parser.Consume(TokenType.RPAREN, "Expected ')' after EXEC expression");
             if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
-            return new ExecStatement(sqlExpr, identifierExpr, remoteIntoTable, remoteParameters);
+            return new ExecStatement(sqlExpr, identifierExpr, remoteIntoTable, remoteParameters, remoteNamedParameters, remoteOptions) { IntoTables = remoteSlots };
         }
 
         if (_parent.IsStatementStart(_parser.Current.Type))
@@ -934,7 +1045,7 @@ public class ExtensionParser : ParserComponent
                         if (needsSpace) sqlText += " ";
                     }
                     if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
-                    return new ExecutePushdownStatement(identifierExpr, sqlText.Trim(), remoteIntoTable, remoteParameters) { Line = startToken.Line, Column = startToken.Column };
+                    return new ExecutePushdownStatement(identifierExpr, sqlText.Trim(), remoteIntoTable, remoteParameters, remoteNamedParameters, remoteOptions) { IntoTables = remoteSlots, Line = startToken.Line, Column = startToken.Column };
                 }
             }
 
@@ -946,14 +1057,158 @@ public class ExtensionParser : ParserComponent
         if (identifierExpr is LiteralExpression lit && lit.Value is string s) procedureName = s;
 
         var procParameters = new List<ExecuteParameter>();
-        if (_parser.Current.Type != TokenType.SEMICOLON && _parser.Current.Type != TokenType.EOF && _parser.Current.Type != TokenType.END)
+        if (_parser.Current.Type != TokenType.SEMICOLON && _parser.Current.Type != TokenType.EOF && _parser.Current.Type != TokenType.END
+            && _parser.Current.Type != TokenType.INTO)
         {
             procParameters.Add(ParseExecuteParameter());
             while (Match(TokenType.COMMA)) procParameters.Add(ParseExecuteParameter());
         }
 
+        // INTO straight after the name was read above; after the arguments it is read here.
+        var procedureInto = remoteIntoTable;
+        if (_parser.Current.Type == TokenType.INTO)
+        {
+            if (procedureInto is not null || remoteSlots.Count > 0)
+                throw new SyntaxException("EXECUTE has two INTO clauses", _parser.Current.Line, _parser.Current.Column);
+            Advance();
+            procedureInto = ParseNativeCaptureTarget(out remoteSlots, allowAlias: true);
+        }
+        if (remoteParameters is not null || remoteNamedParameters is not null)
+            throw new SyntaxException(
+                "WITH (...) passes values to a native block or EXEC (...); pass procedure arguments after the procedure name",
+                startToken.Line, startToken.Column);
+
         if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
-        return new ExecuteStatement(procedureName, procParameters);
+        return new ExecuteStatement(procedureName, procParameters)
+        {
+            IntoTable = procedureInto,
+            IntoTables = remoteSlots,
+            Line = startToken.Line,
+            Column = startToken.Column
+        };
+    }
+
+    private NativeExecutionOptions? ParseNativeExecutionOptions()
+    {
+        if (_parser.Current.Type != TokenType.IDENTIFIER
+            || !_parser.Current.Value.Equals("OPTION", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var optionToken = Advance();
+        Consume(TokenType.LPAREN, "Expected '(' after OPTION");
+
+        Expression? timeoutSeconds = null;
+        Expression? retryCount = null;
+
+        if (_parser.Current.Type == TokenType.RPAREN)
+            throw new SyntaxException(
+                "OPTION (...) requires at least one option (TIMEOUT_SECONDS or RETRY).",
+                optionToken.Line, optionToken.Column);
+
+        while (true)
+        {
+            var keyToken = Advance();
+            var key = keyToken.Value;
+            Consume(TokenType.EQUALS, $"Expected '=' after OPTION key '{key}'");
+            var valueExpr = ParseExpression();
+
+            if (key.Equals("TIMEOUT_SECONDS", StringComparison.OrdinalIgnoreCase))
+            {
+                if (timeoutSeconds != null)
+                    throw new SyntaxException("Duplicate TIMEOUT_SECONDS in OPTION clause.", keyToken.Line, keyToken.Column);
+                timeoutSeconds = valueExpr;
+            }
+            else if (key.Equals("RETRY", StringComparison.OrdinalIgnoreCase))
+            {
+                if (retryCount != null)
+                    throw new SyntaxException("Duplicate RETRY in OPTION clause.", keyToken.Line, keyToken.Column);
+                retryCount = valueExpr;
+            }
+            else
+            {
+                throw new SyntaxException(
+                    $"Unknown EXECUTE/EXEC OPTION '{key}'. Supported options: TIMEOUT_SECONDS, RETRY.",
+                    keyToken.Line, keyToken.Column);
+            }
+
+            if (!Match(TokenType.COMMA)) break;
+        }
+
+        Consume(TokenType.RPAREN, "Expected ')' after OPTION list");
+        return new NativeExecutionOptions(timeoutSeconds, retryCount);
+    }
+
+    private (List<Expression>? Positional, List<NamedNativeParameter>? Named) ParseNativeWithParameters()
+    {
+        Consume(TokenType.LPAREN, "Expected '(' after WITH");
+        var positional = new List<Expression>();
+        var named = new List<NamedNativeParameter>();
+        HashSet<string>? seenNames = null;
+
+        if (_parser.Current.Type != TokenType.RPAREN)
+        {
+            while (true)
+            {
+                if (_parser.Current.Type == TokenType.VARIABLE && _parser.Peek.Type == TokenType.EQUALS)
+                {
+                    var bad = _parser.Current;
+                    var bare = bad.Value.TrimStart('@');
+                    throw new SyntaxException(
+                        $"Named WITH parameter '{bad.Value}' cannot start with '@'. Use '{bare} = ...' instead.",
+                        bad.Line, bad.Column);
+                }
+
+                if (_parser.Peek.Type == TokenType.EQUALS && IsNativeParameterNameToken(_parser.Current))
+                {
+                    if (positional.Count > 0)
+                        throw new SyntaxException(
+                            "WITH parameters cannot mix positional and named entries; use all named (name = expr) or all positional expressions.",
+                            _parser.Current.Line, _parser.Current.Column);
+
+                    var nameToken = Advance();
+                    Advance(); // '='
+                    var valueExpr = ParseExpression();
+                    seenNames ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (!seenNames.Add(nameToken.Value))
+                        throw new SyntaxException(
+                            $"Duplicate named parameter '{nameToken.Value}' in WITH clause.",
+                            nameToken.Line, nameToken.Column);
+
+                    named.Add(new NamedNativeParameter(nameToken.Value, valueExpr));
+                }
+                else
+                {
+                    if (named.Count > 0)
+                        throw new SyntaxException(
+                            "WITH parameters cannot mix positional and named entries; use all named (name = expr) or all positional expressions.",
+                            _parser.Current.Line, _parser.Current.Column);
+
+                    positional.Add(ParseExpression());
+                }
+
+                if (!Match(TokenType.COMMA)) break;
+            }
+        }
+
+        Consume(TokenType.RPAREN, "Expected ')' after WITH parameters");
+        return named.Count > 0 ? (null, named) : (positional, null);
+    }
+
+    private static bool IsNativeParameterNameToken(Token token)
+    {
+        if (token.Type is TokenType.STRING_LITERAL or TokenType.NUMBER or TokenType.VARIABLE
+            or TokenType.TRUE or TokenType.FALSE or TokenType.NULL)
+            return false;
+        string v = token.Value;
+        if (string.IsNullOrEmpty(v)) return false;
+        if (!(char.IsLetter(v[0]) || v[0] == '_')) return false;
+        for (int i = 1; i < v.Length; i++)
+        {
+            if (!(char.IsLetterOrDigit(v[i]) || v[i] == '_')) return false;
+        }
+        return true;
     }
 
     private ExecuteParameter ParseExecuteParameter()

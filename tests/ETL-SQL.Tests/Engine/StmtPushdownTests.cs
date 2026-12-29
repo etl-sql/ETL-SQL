@@ -294,7 +294,7 @@ namespace ETL_SQL.Tests.Engine
 
             // Even if we seed the mock, it should not execute a GROUP BY query on MyDb
             string script = @"
-                CREATE TABLE #TargetLocal (Region STRING, TotalRevenue DECIMAL);
+                CREATE TABLE #TargetLocal (Region STRING, TotalRevenue DECIMAL, StateVal STRING);
                 SELECT Region, SUM(Revenue) AS TotalRevenue, GET_JOB_STATE('test') AS StateVal
                 INTO #TargetLocal
                 FROM MyDb.Sales

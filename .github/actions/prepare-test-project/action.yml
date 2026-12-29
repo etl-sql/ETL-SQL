@@ -12,7 +12,7 @@ runs:
   steps:
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
       with:
-        node-version: 22
+        node-version-file: .node-version
     - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
       with:
         dotnet-version: 10.0.x
@@ -32,6 +32,17 @@ runs:
         TEST_PROJECT: ${{ inputs.project }}
         TEST_EVIDENCE: ${{ inputs.evidence }}
       run: ./scripts/Invoke-CertificationProcess.ps1 -Command dotnet -CommandArguments @('restore', $env:TEST_PROJECT) -EvidenceDirectory "$env:TEST_EVIDENCE/restore" -TimeoutSeconds 600
+    - name: Restrict the Windows test installation to the runner
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        TEST_PROJECT: ${{ inputs.project }}
+      run: |
+        $bin = Join-Path (Split-Path -Parent $env:TEST_PROJECT) 'bin'
+        New-Item -ItemType Directory -Path $bin -Force | Out-Null
+        $runner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        icacls $bin /inheritance:r /grant:r "*${runner}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
+        if ($LASTEXITCODE) { throw 'Could not secure test installation' }
     - name: Build focused test project
       shell: pwsh
       env:

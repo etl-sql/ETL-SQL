@@ -17,7 +17,11 @@ namespace ETL_SQL.Orchestrator.Storage
     {
         private readonly string _connectionString;
 
-        public NpgsqlOrchestratorDialect(string connectionString) => _connectionString = connectionString;
+        public NpgsqlOrchestratorDialect(string connectionString)
+        {
+            ETL_SQL.Core.Data.OrchestrationStoreGuard.ThrowIfDenied(typeof(NpgsqlOrchestratorDialect));
+            _connectionString = connectionString;
+        }
 
         public DbConnection CreateConnection() => new NpgsqlConnection(_connectionString);
 

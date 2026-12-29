@@ -385,9 +385,16 @@ namespace ETL_SQL.Tests.Scale
         private void EmitMetrics(string scenario, int rowCount, long elapsedMs,
             long spillBytes, long resultRows, decimal checksum, bool passed,
             ScenarioResourceMetrics measuredResources, ITelemetryContext? telemetry = null)
+            => CaptureMetrics(scenario, rowCount, elapsedMs, spillBytes, resultRows, passed,
+                measuredResources, telemetry)(checksum);
+
+        // Freeze lifecycle peaks and telemetry before any extra correctness readback.
+        private Action<decimal> CaptureMetrics(string scenario, int rowCount, long elapsedMs,
+            long spillBytes, long resultRows, bool passed,
+            ScenarioResourceMetrics measuredResources, ITelemetryContext? telemetry)
         {
             // The untimed warm-up asserts correctness only; its timing and resources are discarded.
-            if (_ownPathWarmUpRunning) return;
+            if (_ownPathWarmUpRunning) return static _ => { };
 
             var rowScale = RowScale();
             var memoryTier = MemoryTier(rowScale);
@@ -450,7 +457,7 @@ namespace ETL_SQL.Tests.Scale
                 spillExtentCount = telemetry?.SpillExtentCount ?? 0,
                 partitionPassCount = telemetry?.PartitionPassCount ?? 0,
                 resultRows,
-                checksum,
+                checksum = 0m,
                 startProcessWorkingSetMB = startWorkingSetMB,
                 peakProcessWorkingSetMB = peakWorkingSetMB,
                 workingSetGrowthMB,
@@ -509,15 +516,18 @@ namespace ETL_SQL.Tests.Scale
                 planDecisionSummary = PlanDecisionSummary.FormatFallbackSummary(planDecisions),
                 passed = certificationPassed
             };
-            _out.WriteLine("CERT_METRIC:" + JsonSerializer.Serialize(metrics));
+            return value =>
+            {
+                _out.WriteLine("CERT_METRIC:" + JsonSerializer.Serialize(metrics with { checksum = value }));
 
-            Assert.True(memoryPassed,
-                $"{scenario} peak process working set {peakWorkingSetMB} MB and working-set growth " +
-                $"{workingSetGrowthMB} MB (started at {startWorkingSetMB} MB) both exceeded the " +
-                $"{memoryTier} tier bound {memoryBoundMB} MB. " +
-                "Set CERT_MEMORY_BOUND_MB to an explicit machine-specific bound when certifying on constrained agents.");
-            Assert.True(throughputPassed != false,
-                $"{scenario} throughput {rowsPerSecond} rows/s was below the configured minimum of {minimumThroughput} rows/s.");
+                Assert.True(memoryPassed,
+                    $"{scenario} peak process working set {peakWorkingSetMB} MB and working-set growth " +
+                    $"{workingSetGrowthMB} MB (started at {startWorkingSetMB} MB) both exceeded the " +
+                    $"{memoryTier} tier bound {memoryBoundMB} MB. " +
+                    "Set CERT_MEMORY_BOUND_MB to an explicit machine-specific bound when certifying on constrained agents.");
+                Assert.True(throughputPassed != false,
+                    $"{scenario} throughput {rowsPerSecond} rows/s was below the configured minimum of {minimumThroughput} rows/s.");
+            };
         }
 
         [Fact]
@@ -720,7 +730,14 @@ namespace ETL_SQL.Tests.Scale
 
             var spillBytes = ev.Telemetry.TotalSpilledBytes;
             AssertSpilled(ev, "TempTableSpill");
-            EmitMetrics($"TempTableSpill_{Rows}_SELECT_INTO", Rows, sw.ElapsedMilliseconds, spillBytes, n, (decimal)n, n == Rows, measuredResources, ev.Telemetry);
+            if (_ownPathWarmUpRunning) return;
+
+            var publish = CaptureMetrics($"TempTableSpill_{Rows}_SELECT_INTO", Rows, sw.ElapsedMilliseconds,
+                spillBytes, n, n == Rows, measuredResources, ev.Telemetry);
+            var sum = await SpillValueCheck.VerifyAsync(ev, Rows);
+            Assert.Equal((long)Rows * (Rows + 1L) / 2, sum);
+            _out.WriteLine($"SPILL_VALUE_CHECK rows={Rows} sum={sum} spillBytes={spillBytes}");
+            publish(sum);
         }
 
         // ── 5. Streaming SELECT — result cap check ────────────────────────────

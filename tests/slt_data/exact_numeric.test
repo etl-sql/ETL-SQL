@@ -1,0 +1,30 @@
+# ETL-SQL original regression for #238 and #241. Values are hand-calculated.
+# ColumnBatchAdapter maps a BIGINT vector to System.Int64.
+statement ok
+CREATE TABLE #numeric_values (id BIGINT, amount DECIMAL(24,5));
+
+statement ok
+INSERT INTO #numeric_values VALUES
+  (9007199254740992, 9007199254740992.00001),
+  (9007199254740993, 9007199254740992.00002),
+  (9223372036854775807, 0.00001),
+  (-9223372036854775808, -0.00001);
+
+# expect-clr-types: Int64, Decimal
+query ID nosort
+SELECT id, amount FROM #numeric_values ORDER BY id;
+----
+-9223372036854775808
+-0.00001
+9007199254740992
+9007199254740992.00001
+9007199254740993
+9007199254740992.00002
+9223372036854775807
+0.00001
+
+# expect-clr-types: Int64
+query I
+SELECT id FROM #numeric_values WHERE amount = 9007199254740992.00002;
+----
+9007199254740993

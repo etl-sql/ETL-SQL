@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { windowsHosts, createWindowsPayload, verifyWindowsPayload, copyWindowsPayload } from '../windows-payload.mjs';
-import { selectWindowsPayload, waitForWindowsPayload, downloadWindowsPayload } from '../collect-windows-payload.mjs';
+import { queryWindowsMetadata, selectWindowsPayload, waitForWindowsPayload, downloadWindowsPayload } from '../collect-windows-payload.mjs';
 import { checkWindowsPackageOrigin } from '../check-windows-package-origin.mjs';
 
 const sha = 'a'.repeat(40), version = '0.22.0';
@@ -24,6 +24,11 @@ try {
     const bundle = path.join(temporary, 'bundle'), bin = path.join(bundle, 'bin');
     await fs.mkdir(bin, { recursive: true });
     for (const host of windowsHosts) await fs.writeFile(path.join(bin, host.executable), `synthetic ${host.executable}`);
+    for (const file of ['coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll', 'ETL-SQL.Engine.dll'])
+        await fs.writeFile(path.join(bin, file), 'shared');
+    for (const host of windowsHosts)
+        for (const ext of ['.dll', '.deps.json', '.runtimeconfig.json'])
+            await fs.writeFile(path.join(bin, path.parse(host.executable).name + ext), 'fixture');
     await fs.writeFile(path.join(bin, 'appsettings.json'), '{}');
     await fs.writeFile(path.join(bin, '.public-license'), 'synthetic public attribution');
     const manifestHash = await createWindowsPayload(bundle, sha, version, '10.0.100');
@@ -122,8 +127,40 @@ try {
     await assert.rejects(exercise(copy => { copy[`${root}/runs/100/artifacts?per_page=100`][0].total_count = 2; }), /Incomplete/);
     await assert.rejects(exercise(copy => { copy[`${root}/runs/100/attempts/1/jobs?per_page=100`] = page('jobs', []); }), /original/);
     let clock = now;
+    // GitHub answers with a total that does not match the rows while it adds jobs (#529).
+    const changing = async (wrongAnswers) => {
+        let calls = 0, time = Date.parse('2026-07-10T00:00:00Z');
+        const query = async () => { calls++; return calls <= wrongAnswers ? [{ total_count: 2, workflow_runs: [] }] : page('workflow_runs', []); };
+        const error = await waitForWindowsPayload(context, { query, registrationMs: 200000, intervalMs: 20000, report: () => {},
+            clock: () => time, sleep: async ms => { time += ms; } }).then(() => null, failure => failure);
+        return { calls, message: error?.message };
+    };
+    assert.match((await changing(3)).message, /No matching Windows producer/, 'A changing list must be read again.');
+    const stuck = await changing(Infinity);
+    assert.match(stuck.message, /Incomplete or duplicate Windows producer inventory/);
+    assert.equal(stuck.calls, 5, 'A list that stays wrong must fail.');
+    let wrongOnce = 0;
+    await assert.rejects(waitForWindowsPayload(context, { query: async () => { wrongOnce++; return [{}]; }, sleep: async () => {} }), /Incomplete/);
+    assert.equal(wrongOnce, 1, 'An answer without rows must fail at once.');
     await assert.rejects(waitForWindowsPayload(context, { query: async () => page('workflow_runs', []), registrationMs: 2,
         clock: () => clock, sleep: async () => { clock++; }, intervalMs: 1, report: () => {} }), /No matching/);
+
+    const waits = [];
+    let requests = 0;
+    const endpoint = 'repos/example/project/actions/runs';
+    assert.deepEqual(await queryWindowsMetadata(endpoint, args => {
+        assert.deepEqual(args, ['api', '--paginate', '--slurp', endpoint]);
+        if (++requests < 3) throw new Error('connection reset');
+        return '[{"id":42}]';
+    }, ms => waits.push(ms)), [{ id: 42 }]);
+    assert.deepEqual(waits, [2000, 4000]);
+    requests = 0;
+    await assert.rejects(queryWindowsMetadata(endpoint, () => {
+        requests++;
+        throw new Error('request failed');
+    }, () => {}), /request failed/);
+    assert.equal(requests, 3);
+    await assert.rejects(queryWindowsMetadata(endpoint, () => 'invalid json', () => assert.fail('invalid JSON retried')), SyntaxError);
 
     const prManifestHash = await createWindowsPayload(bundle, sha, version, '10.0.100', false);
     await verifyWindowsPayload(bundle, sha, version, prManifestHash, false);
@@ -158,4 +195,4 @@ const packaging = spawnSync('pwsh', ['-NoProfile', '-File', fileURLToPath(new UR
     { encoding: 'utf8', timeout: 30000, windowsHide: true });
 assert.ifError(packaging.error);
 assert.equal(packaging.status, 0, packaging.stdout + packaging.stderr);
-assert.match(packaging.stdout, /eight publishes feed MSI, ZIP and VSIX unchanged/);
+assert.match(packaging.stdout, /eight publishes feed MSI and ZIP unchanged/);

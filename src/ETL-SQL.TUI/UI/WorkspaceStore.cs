@@ -77,7 +77,10 @@ namespace ETL_SQL.TUI.UI
                 if (File.Exists(path))
                     return JsonSerializer.Deserialize<WorkspaceSession>(File.ReadAllText(path));
             }
-            catch { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                return null; // an unreadable or corrupt session starts fresh, as if none was saved
+            }
             return null;
         }
 

@@ -27,7 +27,10 @@ namespace ETL_SQL.Analysis.Lineage;
 public sealed record ScriptDagNode(
     string Id, string Label, string Type, int Line, string? Key = null,
     string? LaneOf = null, int Lane = 0, int Lanes = 0,
-    string? Writes = null, IReadOnlyList<string>? Reads = null);
+    string? Writes = null, IReadOnlyList<string>? Reads = null)
+{
+    public IReadOnlyList<string>? AdditionalWrites { get; init; }
+}
 
 /// <summary>A directed edge between two flow nodes.</summary>
 public sealed record ScriptDagEdge(string Source, string Target, string? Label = null);
@@ -128,6 +131,7 @@ public static class ScriptDagBuilder
             }
 
             if (node.Writes is { } written) lastWriter[written] = node.Id;
+            foreach (var name in node.AdditionalWrites ?? []) lastWriter[name] = node.Id;
         }
     }
 
@@ -429,11 +433,17 @@ public static class ScriptDagBuilder
     /// <summary>Notes which #temp tables a stage writes and reads, for <see cref="AddDataLines"/>.</summary>
     private static void RecordData(FlowGraph graph, string id, Statement statement)
     {
-        var writes = TempWritten(statement);
+        var outputs = statement.NativeDestinations().Select(t => t.TableName).Where(n => n.StartsWith('#')).ToList();
+        var writes = outputs.FirstOrDefault() ?? TempWritten(statement);
         var reads = TempsRead(statement);
         if (writes is null && reads is null) return;
         var index = graph.Nodes.FindIndex(node => node.Id == id);
-        graph.Nodes[index] = graph.Nodes[index] with { Writes = writes, Reads = reads };
+        graph.Nodes[index] = graph.Nodes[index] with
+        {
+            Writes = writes,
+            Reads = reads,
+            AdditionalWrites = outputs.Count > 1 ? outputs.Skip(1).ToArray() : null
+        };
     }
 
     private static string AddNode(

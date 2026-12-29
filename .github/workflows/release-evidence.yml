@@ -45,7 +45,7 @@ jobs:
     outputs:
       version: ${{ steps.identity.outputs.version }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
       - name: Confirm candidate identity
         id: identity
@@ -71,11 +71,11 @@ jobs:
       matrix:
         kind: [Profile, Transition]
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 10
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 10.0.x
@@ -116,11 +116,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 10
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 10.0.x
@@ -134,7 +134,7 @@ jobs:
         timeout-minutes: 60
         shell: pwsh
         run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Test-ProductionCanaryCertification.ps1 -ScriptArguments @('-Configuration', 'Release') -EvidenceDirectory release-validation/canary -TimeoutSeconds 3480
-      # The folder also holds a checked-in historical run; retain only what this run wrote.
+      # The folder is ignored and may hold earlier local runs; retain only what this run wrote.
       - name: Collect this run's canary evidence
         if: always()
         timeout-minutes: 3
@@ -163,7 +163,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
       # Every attempt: a partial rerun keeps the artifacts of jobs that passed earlier. One download
       # for all three reports: a pattern that matches a single artifact (the canary alone) unpacks
@@ -175,7 +175,7 @@ jobs:
           path: release-validation/report-inputs
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       - name: Keep the latest attempt of each report
         timeout-minutes: 2
         run: node scripts/latest-attempt-artifacts.mjs release-validation/report-inputs "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
@@ -216,7 +216,7 @@ jobs:
       matrix:
         tier: [Stress, Provider]
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 10
       - name: Free disk space
         timeout-minutes: 10
@@ -272,7 +272,7 @@ jobs:
       matrix:
         scenario: [ExternalSort, ExternalAggregate, ExternalJoin, TempTableSpill, StreamingSelect, WindowFunction, CsvIngest, ParquetRoundTrip, ReportDatasetSnapshotReload, CubeGroupingSets, ScalarSubqueryCache, SpillCleanupSuccess, SpillCleanupFailure]
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 10
       - name: Free disk space
         timeout-minutes: 10
@@ -306,7 +306,7 @@ jobs:
       matrix:
         gate: [Storage, Operator]
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 10
       - uses: ./.github/actions/build-release
         with:
@@ -345,7 +345,7 @@ jobs:
       matrix:
         profile: [reference, full]
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 10
       - uses: ./.github/actions/build-release
         with:
@@ -375,7 +375,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 10
       - name: Free disk space
         timeout-minutes: 10
@@ -432,7 +432,7 @@ jobs:
         scenario: [ColumnarCore, TempTableRoundTrip, AllocProfile, ExternalSort, ExternalJoin, HighCardinalityGrouping, EligibleWindowRowNumber]
         rows: ['10000000', '100000000']
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 10
       # Spilling scenarios need tens of GB. The Ubuntu image ships toolchains this job never uses.
       - name: Free disk space
@@ -453,6 +453,9 @@ jobs:
           $out = "release-validation/billion-row/$env:SCENARIO-$env:ROWS"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           $env:DOTNET_GCHeapHardLimit = ([int64]$env:BILLION_ROW_MEMORY_BOUND_MB * 1MB).ToString('X')
+          # AllocProfile has a fixed limit. Without a fixed gen0 size (hex, 32 MB) the runner's CPU cache
+          # sets it, and the same build measures up to 2.5 times higher on some machines.
+          if ($env:SCENARIO -eq 'AllocProfile') { $env:DOTNET_GCgen0size = '2000000' }
           $started = Get-Date
           $passed = $true
           try {
@@ -484,11 +487,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .node-version
       # Every attempt: "Re-run failed jobs" keeps the passing scenarios' attempt-1 artifacts.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:

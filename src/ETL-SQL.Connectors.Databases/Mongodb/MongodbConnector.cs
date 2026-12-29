@@ -11,6 +11,24 @@ namespace ETL_SQL.Connectors.Mongodb
 {
     public class MongodbConnector : IConnector
     {
+        internal static bool ParsesJsonStrings(IReadOnlyDictionary<string, string>? options) =>
+            options != null && options.TryGetValue("PARSE_JSON_STRINGS", out var value)
+            && (value.Equals("ON", StringComparison.OrdinalIgnoreCase) || value.Equals("TRUE", StringComparison.OrdinalIgnoreCase) || value == "1");
+
+        internal static WriteContract Describe(bool parsesJsonStrings) => new(ReplaceMethod.Staged, ChangeMethod.CheckedRewrite)
+        {
+            KeepsQueryColumns = true,
+            Notices =
+            [
+                new(WriteAction.Change, NoticeLevel.Notice, "REWRITE_LOSES_DATA",
+                    "The run stops, with nothing changed, if a document has a field that the first document lacks"
+                    + (parsesJsonStrings ? ", or a value that could not be written back unchanged." : ", or any nested document or array."),
+                    parsesJsonStrings ? "Use MongoDB's own commands in another tool there." : "PARSE_JSON_STRINGS = ON allows most nested values.")
+            ]
+        };
+
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Describe(ParsesJsonStrings(options));
+
         public string Name => "MONGODB";
         public IReadOnlyList<string> Aliases => new[] { "MONGO" };
         public bool IsFileBased => false;
@@ -53,6 +71,7 @@ namespace ETL_SQL.Connectors.Mongodb
             "  DATABASE: Target database name (required)\n" +
             "  COLLECTION: Collection context\n" +
             "  KEY_COLUMNS: Comma-separated key columns for idempotent BulkWrite upsert on INSERT/COPY INTO\n" +
+            "  PARSE_JSON_STRINGS: Parse JSON object/array strings into BSON documents/arrays on write (ON/OFF, default: OFF)\n" +
             "  TIMEOUT_SECONDS: Timeout limit in seconds (default: 30)\n" +
             "  HOST: Server hostname\n" +
             "  PORT: Server port\n" +
@@ -65,6 +84,7 @@ namespace ETL_SQL.Connectors.Mongodb
             { "DATABASE", Array.Empty<string>() },
             { "COLLECTION", Array.Empty<string>() },
             { "KEY_COLUMNS", Array.Empty<string>() },
+            { "PARSE_JSON_STRINGS", new[] { "ON", "OFF" } },
             { "TIMEOUT_SECONDS", Array.Empty<string>() },
             { "HOST", Array.Empty<string>() },
             { "PORT", Array.Empty<string>() },
@@ -72,7 +92,10 @@ namespace ETL_SQL.Connectors.Mongodb
             { "PASSWORD", Array.Empty<string>() }
         };
 
-        public Dictionary<string, string[]> GetOptionValues() => new();
+        public Dictionary<string, string[]> GetOptionValues() => new(StringComparer.OrdinalIgnoreCase)
+        {
+            { "PARSE_JSON_STRINGS", new[] { "ON", "OFF" } }
+        };
 
         public IDataSource CreateDataSource(IExecutionContext context, string connectionString, Dictionary<string, string>? options = null)
         {
@@ -92,9 +115,9 @@ namespace ETL_SQL.Connectors.Mongodb
                     var mongoUrl = new MongoUrl(connectionString);
                     db = mongoUrl.DatabaseName;
                 }
-                catch
+                catch (Exception ex) when (ex is MongoConfigurationException or ArgumentException or FormatException)
                 {
-                    // Ignore URL parse failure here, standard datasource constructor will handle it
+                    db = null; // the data source constructor reports the malformed URL
                 }
             }
 

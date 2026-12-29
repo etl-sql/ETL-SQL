@@ -77,7 +77,8 @@ namespace ETL_SQL.Tests.Integration
             await eval.Evaluate(new Parser(new Lexer("SELECT SYSDATE AS Now;").Tokenize()).Parse());
             string sql = "SELECT * FROM db.TypeTest WHERE LENGTH(Varchar2Col) = 5;";
             await eval.Evaluate(new Parser(new Lexer(sql).Tokenize()).Parse());
-            Assert.Single(eval.LastResult?.Rows);
+            Assert.NotNull(eval.LastResult);
+            Assert.Single(eval.LastResult!.Rows);
         }
 
         private async Task TestMetadata(Evaluator eval, string connStr)

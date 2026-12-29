@@ -66,11 +66,19 @@ public sealed class LocalConnectionCatalogProvider(
     string rootDirectory,
     LocalVaultProtectionScope protectionScope = LocalVaultProtectionScope.LocalMachine,
     string? serviceIdentity = null,
-    ILocalStoreProtector? protector = null) : IWritableConnectionCatalogProvider
+    ILocalStoreProtector? protector = null,
+    LegacyCatalogAdmission? legacyAdmission = null) : IWritableConnectionCatalogProvider
 {
     private readonly ILocalStoreProtector _protector = protector ?? new OsLocalStoreProtector();
 
     public LocalVaultProtectionScope ProtectionScope => protectionScope;
+
+    /// <summary>
+    /// Which entries without an access list this provider resolves: the run's admission in a job
+    /// worker; otherwise null, and the admission of the hosted run in progress applies
+    /// (<see cref="LegacyCatalogAdmission.RunScope"/>), or, outside any hosted run, all of them.
+    /// </summary>
+    public LegacyCatalogAdmission? LegacyAdmission => legacyAdmission;
     public string ProviderName => "LocalCatalog";
 
     private sealed record EntryPayload(
@@ -99,7 +107,7 @@ public sealed class LocalConnectionCatalogProvider(
 
         var protectedValue = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
         var payload = Deserialize(alias, CryptoUtils.Unprotect(protectedValue, alias));
-        EnforceAccess(alias, payload, identity);
+        EnforceAccess(alias, payload, identity, legacyAdmission ?? LegacyCatalogAdmission.RunScope);
         return ToDefinition(alias, payload, disabled: false);
     }
 
@@ -175,7 +183,8 @@ public sealed class LocalConnectionCatalogProvider(
             payload.TenantId,
             payload.RequireAcl);
 
-    private static void EnforceAccess(string alias, EntryPayload payload, ExecutionIdentity? identity)
+    private static void EnforceAccess(
+        string alias, EntryPayload payload, ExecutionIdentity? identity, LegacyCatalogAdmission? legacyAdmission)
     {
         bool isAclProtected = payload.RequireAcl
             || !string.IsNullOrWhiteSpace(payload.OwnerPrincipal)
@@ -184,7 +193,13 @@ public sealed class LocalConnectionCatalogProvider(
             || !string.IsNullOrWhiteSpace(payload.TenantId);
 
         if (!isAclProtected)
+        {
+            // COMPAT_BREAK: 0.24 — an entry without an access list is never silently shared with a
+            // hosted job: the parent decides, per run, which such entries the job may use.
+            if (legacyAdmission is not null && !legacyAdmission.Admits(alias))
+                throw new UnauthorizedAccessException(LegacyCatalogAdmission.RefusalMessage(alias));
             return;
+        }
 
         if (identity is null)
         {
@@ -385,12 +400,146 @@ public static class SharedConnectionValidator
     }
 }
 
+/// <summary>
+/// Which catalog entries without an access list a hosted job may resolve. The parent derives it
+/// for each run (from <c>Governance:Connections:LegacyUnrestricted</c>, its grants and the trust
+/// domain) and hands it to the worker as <see cref="ConfigurationPath"/>. Anything the worker cannot
+/// read as a decision admits nothing.
+/// </summary>
+public sealed class LegacyCatalogAdmission
+{
+    /// <summary>The parent-derived assignment value carrying the decision to a job worker.</summary>
+    public const string ConfigurationPath = "Governance:Connections:LegacyAdmission";
+
+    private const string DenyValue = "deny";
+    private const string AllValue = "all";
+    private const string ListedPrefix = "listed:";
+
+    private static readonly AsyncLocal<LegacyCatalogAdmission?> CurrentRun = new();
+
+    private readonly bool _all;
+    private readonly HashSet<string> _aliases;
+
+    /// <summary>
+    /// The admission of the hosted run executing in this asynchronous flow, or null outside one. A
+    /// service-composed catalog applies it, so a job run inside the service obeys the same decision
+    /// as one run in a worker.
+    /// </summary>
+    public static LegacyCatalogAdmission? RunScope => CurrentRun.Value;
+
+    /// <summary>
+    /// Applies <paramref name="admission"/> to catalog resolution for the rest of this asynchronous
+    /// flow, including work it starts, until the returned scope is disposed.
+    /// </summary>
+    public static IDisposable EnterRunScope(LegacyCatalogAdmission admission)
+    {
+        ArgumentNullException.ThrowIfNull(admission);
+        var previous = CurrentRun.Value;
+        CurrentRun.Value = admission;
+        return new RunScopeHandle(previous);
+    }
+
+    private sealed class RunScopeHandle(LegacyCatalogAdmission? previous) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            CurrentRun.Value = previous;
+        }
+    }
+
+    private LegacyCatalogAdmission(bool all, IEnumerable<string> aliases)
+    {
+        _all = all;
+        _aliases = new HashSet<string>(aliases, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>No entry without an access list resolves.</summary>
+    public static LegacyCatalogAdmission Deny { get; } = new(false, []);
+
+    /// <summary>Every entry without an access list resolves (verified single trust domain only).</summary>
+    public static LegacyCatalogAdmission All { get; } = new(true, []);
+
+    /// <summary>Exactly the named entries resolve. Every alias must be a valid catalog alias.</summary>
+    public static LegacyCatalogAdmission Listed(IEnumerable<string> aliases)
+    {
+        ArgumentNullException.ThrowIfNull(aliases);
+        var list = aliases.ToList();
+        if (!list.All(IsValidAlias))
+            throw new ArgumentException("Every listed catalog alias must be a valid alias.", nameof(aliases));
+        return new(false, list);
+    }
+
+    public bool AdmitsAll => _all;
+
+    public IReadOnlyCollection<string> ListedAliases => _aliases;
+
+    public bool Admits(string alias) => _all || _aliases.Contains(alias);
+
+    /// <summary>The assignment value: <c>deny</c>, <c>all</c> or <c>listed:a,b</c> (sorted).</summary>
+    public string Serialize() =>
+        _all ? AllValue
+        : _aliases.Count == 0 ? DenyValue
+        : ListedPrefix + string.Join(',', _aliases.Order(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>Reads an assignment value. Missing, unknown or malformed: <see cref="Deny"/>.</summary>
+    public static LegacyCatalogAdmission Parse(string? value)
+    {
+        if (string.Equals(value, AllValue, StringComparison.Ordinal))
+            return All;
+        if (value is null || !value.StartsWith(ListedPrefix, StringComparison.Ordinal))
+            return Deny;
+        var aliases = value[ListedPrefix.Length..].Split(',');
+        return aliases.All(IsValidAlias) ? new(false, aliases) : Deny;
+    }
+
+    /// <summary>A catalog alias: letters, digits, period, underscore and hyphen; never a path segment.</summary>
+    public static bool IsValidAlias(string? alias)
+    {
+        if (string.IsNullOrWhiteSpace(alias))
+            return false;
+        try
+        {
+            SecretNameValidator.Validate(alias);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The refusal a hosted job sees. Names the entry and the setting, never a value.</summary>
+    public static string RefusalMessage(string alias) =>
+        $"Shared connection '{alias}' has no access list, and this host does not admit unrestricted catalog " +
+        "entries to hosted jobs (Governance:Connections:LegacyUnrestricted). Give the entry an owner, " +
+        "principals, groups or a tenant, or list it for this job's tenant.";
+}
+
+/// <summary>
+/// Whether the current work is a hosted run: inside a job run's catalog admission scope (a job run
+/// inside the service, or a protocol worker's run), or in an Orchestrator worker process. A hosted
+/// run without an identity is unscoped, never local: it gets no local exception.
+/// </summary>
+public static class HostedRun
+{
+    public static bool IsActive(Func<string, string?>? getEnvironmentVariable = null) =>
+        LegacyCatalogAdmission.RunScope is not null
+        || WorkerConfigurationBoundary.IsOrchestratorWorker(getEnvironmentVariable);
+}
+
 public sealed class ConnectionCatalogOptions
 {
     public string? Provider { get; set; }
     public string? LocalRoot { get; set; }
     public LocalVaultProtectionScope ProtectionScope { get; set; } = LocalVaultProtectionScope.LocalMachine;
     public string? ServiceIdentity { get; set; }
+
+    /// <summary>Null outside a job worker; see <see cref="LegacyCatalogAdmission"/>.</summary>
+    public LegacyCatalogAdmission? LegacyAdmission { get; set; }
 
     public static ConnectionCatalogOptions FromConfiguration(Func<string, string?> getSetting)
     {
@@ -420,7 +569,8 @@ public static class ConnectionCatalogProviderFactory
             "LOCAL" => new LocalConnectionCatalogProvider(
                 options.LocalRoot ?? throw new InvalidOperationException("Connection catalog local root is required."),
                 options.ProtectionScope,
-                options.ServiceIdentity),
+                options.ServiceIdentity,
+                legacyAdmission: options.LegacyAdmission),
             "PORTAL" => throw new InvalidOperationException(
                 "The Portal connection catalog provider is only available inside the Portal host."),
             _ => throw new InvalidOperationException($"Connection catalog provider '{options.Provider}' is not supported.")

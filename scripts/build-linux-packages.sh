@@ -16,7 +16,7 @@ if [[ "$INSTALLER_ROOT" != "$REPO_ROOT/src/ETL-SQL.Installer" ]]; then
 fi
 cd "$REPO_ROOT"
 
-VERSION=${1:-"0.23.1"}
+VERSION=${1:-"0.24.0"}
 PUBLISHED_BIN_DIR=${2:-"release/linux-x64/bin"}
 ARCH="amd64"
 PKG_NAME="etl-sql"
@@ -244,11 +244,13 @@ if isinstance(portal_orch, dict) and not (portal_orch.get("DatabasePath") or "")
     portal_orch["DatabasePath"] = "/var/lib/etl-sql/.local/share/etlsql-data/etlsql.db"
     changed = True
 sec = data.get("Security")
-# The install folder must be a safe zone; zones the operator added stay.
-zones = sec.get("ApprovedSafeZones") if isinstance(sec, dict) else None
-if isinstance(sec, dict) and "/usr/lib/etl-sql/bin" not in (zones if isinstance(zones, list) else []):
-    sec["ApprovedSafeZones"] = (zones if isinstance(zones, list) else []) + ["/usr/lib/etl-sql/bin"]
-    changed = True
+# Remove the legacy installer-added /usr/lib/etl-sql/bin entry on upgrade; /usr outside /usr/local
+# is rejected as a safe zone. Preserve every operator-defined zone.
+if isinstance(sec, dict) and isinstance(sec.get("ApprovedSafeZones"), list):
+    filtered = [z for z in sec["ApprovedSafeZones"] if z != "/usr/lib/etl-sql/bin"]
+    if filtered != sec["ApprovedSafeZones"]:
+        sec["ApprovedSafeZones"] = filtered
+        changed = True
 # Move every generated secret out of the shared file, leaving its empty default behind.
 # Preserve operator-owned protected settings without copying them into the shared document.
 secrets = installed_secrets
@@ -316,7 +318,7 @@ if [ -f "$SECRETS" ] && [ ! -L "$SECRETS" ]; then
 fi
 systemctl daemon-reload
 systemctl enable etl-sql-orchestrator.service etl-sql-portal.service || true
-# restart, not start: on an upgrade the running services still execute the replaced binaries.
+# Start fresh processes against the complete new runtime, including on upgrades.
 systemctl restart etl-sql-orchestrator.service etl-sql-portal.service || true
 
 echo ""
@@ -341,6 +343,21 @@ if [ "$1" = "upgrade" ] && [ -f /usr/lib/etl-sql/bin/appsettings.json ]; then
     rm -rf "$SAVED_DIR"
     install -d -m 700 -o root -g root "$SAVED_DIR"
     install -m 600 -o root -g root /usr/lib/etl-sql/bin/appsettings.json "$SAVED_DIR/appsettings.json"
+fi
+# The old package owns prerm. Stop each installed unit before dpkg replaces shared libraries.
+# A missing unit is normal for a partial installation. Never mask a failure on the other unit.
+if [ "$1" = "upgrade" ] && [ -d /run/systemd/system ]; then
+    active=()
+    for unit in etl-sql-portal.service etl-sql-orchestrator.service; do
+        if systemctl is-active --quiet "$unit"; then active+=("$unit"); fi
+        if systemctl stop "$unit"; then continue; else status=$?; fi
+        if [ "$status" -eq 5 ]; then continue; fi
+        # Unpack has not started. Restore previously running services on the old binaries.
+        for previous in "${active[@]}"; do
+            systemctl start "$previous" || echo "Could not restart $previous after the failed stop" >&2
+        done
+        exit "$status"
+    done
 fi
 PREINST
 chmod 755 "$BUILD_ROOT/DEBIAN/preinst"

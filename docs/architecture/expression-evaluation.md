@@ -320,8 +320,10 @@ ETL-SQL implements SQL integer division (truncation toward zero) when both opera
 | `7.0 / 2` | `3.5` | Left has fractional scale → decimal |
 | `7 / 2.0` | `3.5` | Right has fractional scale → decimal |
 | `-7 / 2` | `-3` | Truncation is toward zero, not floor |
+| `100.00 / 10.00 / 4` | `2.5` | `100.00 / 10.00` is the decimal `10.0` → decimal |
+| `SQRT(9) / 2` | `1.5` | `SQRT` returns a `FLOAT` → `FLOAT` |
 
-**Implementation:** `BinaryOperatorFactory.MathOp` checks whether both operands convert to `decimal` with zero fractional scale. If so, it applies `Math.Truncate` before dividing. A literal `2` becomes `decimal` with scale 0; a literal `2.0` has scale 1 and stays real.
+**Implementation:** An integer is a CLR integer or a `decimal` with scale 0 (`NumericResult.IsInteger`). A literal `2` has scale 0; a literal `2.0` has scale 1. `NumericResult` gives calculated values their type: a calculation with `FLOAT` or `REAL` returns a `double`, and a `DECIMAL` quotient or a `MONEY` value keeps at least one decimal place. Aggregates use the same class, in row and in column storage.
 
 ### CAST Truncation
 
@@ -371,6 +373,9 @@ By default string comparisons (in `=`, `LIKE`, `IN`, and `ORDER BY`) are **case-
 SET CASE_SENSITIVE = ON;   -- comparisons become case-sensitive
 SET CASE_SENSITIVE = OFF;  -- restore default
 ```
+
+Spaces at the end of a text do not count (#463). `ValueComparison` has the one rule for this: comparisons use `TextEquals` or
+`CompareText`, and a key uses `Comparable`. A new kind of key must use it too, or a join and a `GROUP BY` disagree.
 
 See the Administrators Guide §8.1 for the full interaction with connectors and `ORDER BY` collation.
 

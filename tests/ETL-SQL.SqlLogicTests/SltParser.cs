@@ -24,6 +24,7 @@ namespace ETL_SQL.SqlLogicTests
         /// </summary>
         public string? ExpectedError { get; set; }
         public string? ExpectedResult { get; set; }
+        internal string[]? ExpectedClrTypes { get; set; }
         public string? ColumnTypes { get; set; }
         public string? Label { get; set; }
         public SltSortMode SortMode { get; set; }
@@ -42,15 +43,31 @@ namespace ETL_SQL.SqlLogicTests
 
     public static class SltParser
     {
-        public static IEnumerable<SltRecord> ParseFile(string path)
+        public static IEnumerable<SltRecord> ParseFile(string path, SltSource source = SltSource.Own)
         {
+            var isForeign = source is SltSource.DuckDb or SltSource.DataFusion;
             using var reader = new StreamReader(path);
             var buffer = new LineBuffer(reader);
             var pending = new List<SltCondition>();
+            string[]? expectedTypes = null;
 
             while (buffer.TryPeek(out var line))
             {
                 var trimmed = line!.Trim();
+                if (expectedTypes != null && !trimmed.StartsWith("query ", StringComparison.OrdinalIgnoreCase))
+                    throw new FormatException($"Line {buffer.LineNumber}: CLR assertion must immediately precede a query.");
+
+                const string directive = "# expect-clr-types:";
+                if (trimmed.StartsWith(directive, StringComparison.OrdinalIgnoreCase))
+                {
+                    expectedTypes = SltRuntimeTypes.Parse(trimmed[directive.Length..]);
+                    buffer.Consume();
+                    continue;
+                }
+                if (trimmed.StartsWith('#') && System.Text.RegularExpressions.Regex.IsMatch(
+                    trimmed, @"^#+\s*expect[-_ ]+(clr[-_ ]+)?types?\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    throw new FormatException($"Line {buffer.LineNumber}: malformed CLR assertion.");
+
                 if (string.IsNullOrWhiteSpace(trimmed) || trimmed.StartsWith("#"))
                 {
                     buffer.Consume();
@@ -75,11 +92,24 @@ namespace ETL_SQL.SqlLogicTests
                     if (!record.ExpectSuccess && parts.Length > 2) record.ExpectedError = string.Join(' ', parts.Skip(2));
                     buffer.Consume();
                     record.Sql = ReadSql(buffer);
+                    // The message of the other database.
+                    if (isForeign) ReadResults(buffer);
+                }
+                else if (isForeign && cmd == "query" && parts.ElementAtOrDefault(1) == "error")
+                {
+                    record = new SltRecord { Type = SltRecordType.Statement, LineNumber = buffer.LineNumber, ExpectSuccess = false };
+                    buffer.Consume();
+                    record.Sql = ReadSql(buffer);
+                    ReadResults(buffer);
                 }
                 else if (cmd == "query")
                 {
                     record = new SltRecord { Type = SltRecordType.Query, LineNumber = buffer.LineNumber };
-                    if (parts.Length > 1) record.ColumnTypes = parts[1];
+                    record.ExpectedClrTypes = expectedTypes;
+                    expectedTypes = null;
+                    if (parts.Length > 1) record.ColumnTypes = parts[1].ToUpperInvariant();
+                    if (!isForeign && record.ColumnTypes?.Any(c => !"IRDT".Contains(c)) == true)
+                        throw new FormatException($"Line {buffer.LineNumber}: unknown result code.");
                     int labelIdx = 2;
                     if (parts.Length > 2)
                     {
@@ -102,6 +132,10 @@ namespace ETL_SQL.SqlLogicTests
                     record = new SltRecord { Type = SltRecordType.Halt, LineNumber = buffer.LineNumber };
                     buffer.Consume();
                 }
+                else if (isForeign && cmd != "hash-threshold")
+                {
+                    throw new FormatException($"Line {buffer.LineNumber}: the runner doesn't know the directive '{cmd}'.");
+                }
                 else
                 {
                     // hash-threshold and unknown commands: the directives above them guard nothing else.
@@ -112,8 +146,11 @@ namespace ETL_SQL.SqlLogicTests
 
                 record.Conditions.AddRange(pending);
                 pending.Clear();
+                if (record.ExpectedClrTypes != null && string.IsNullOrWhiteSpace(record.Sql))
+                    throw new FormatException($"Line {record.LineNumber}: CLR assertion has no query SQL.");
                 yield return record;
             }
+            if (expectedTypes != null) throw new FormatException("Detached CLR assertion at end of file.");
         }
         private static string ReadSql(LineBuffer buffer)
         {

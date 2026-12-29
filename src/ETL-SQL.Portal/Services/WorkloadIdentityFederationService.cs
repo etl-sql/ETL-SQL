@@ -2,8 +2,10 @@ using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using ETL_SQL.Common;
 using ETL_SQL.Portal.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -176,7 +178,9 @@ public sealed class WorkloadIdentityFederationService(
     }
 }
 
-public sealed class WorkloadIdentitySigningKeyProvider(IHttpClientFactory clients)
+public sealed class WorkloadIdentitySigningKeyProvider(
+    IHttpClientFactory clients,
+    ILogger<WorkloadIdentitySigningKeyProvider>? logger = null)
     : IWorkloadIdentitySigningKeyProvider
 {
     private readonly ConcurrentDictionary<string, ConfigurationManager<OpenIdConnectConfiguration>> _discovery =
@@ -193,6 +197,18 @@ public sealed class WorkloadIdentitySigningKeyProvider(IHttpClientFactory client
             {
                 var rsa = RSA.Create();
                 rsa.ImportFromPem(binding.PublicKeyPem);
+                // Key-size floor (TODO CR03): under 2048 bits is refused, under 3072 is logged.
+                switch (KeyStrengthPolicy.ClassifyRsa(rsa.KeySize))
+                {
+                    case RsaKeyStrength.Refused:
+                        rsa.Dispose();
+                        throw new WorkloadIdentityException("workload_key_too_small");
+                    case RsaKeyStrength.Weak:
+                        logger?.LogWarning(
+                            "Workload identity binding for issuer {Issuer} uses a {Bits}-bit RSA key; 3072 bits or more is recommended.",
+                            binding.Issuer, rsa.KeySize);
+                        break;
+                }
                 return [new RsaSecurityKey(rsa)];
             }
             catch (CryptographicException)

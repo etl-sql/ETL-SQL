@@ -5,7 +5,7 @@ Returns the first value in the current window frame.
 ## Syntax
 
 ```sql
-FIRST_VALUE(expression) OVER (
+FIRST_VALUE(expression) [IGNORE NULLS | RESPECT NULLS] OVER (
   [PARTITION BY partition_expression [, ...]]
   ORDER BY sort_expression [ASC|DESC] [, ...]
 )
@@ -14,6 +14,7 @@ FIRST_VALUE(expression) OVER (
 ## Parameters
 
 - **expression** - Value to return from the first row in the window frame.
+- **IGNORE NULLS** - Optional. Skips the rows for which `expression` is `NULL`. `RESPECT NULLS` is the default and counts every row.
 - **PARTITION BY** - Optional partition that resets the window per group.
 - **ORDER BY** - Required ordering that defines the first row.
 
@@ -23,7 +24,7 @@ Returns the same type as `expression`.
 
 ## Null Behavior
 
-If the first row's expression value is `NULL`, `FIRST_VALUE` returns `NULL`.
+If the first row's expression value is `NULL`, `FIRST_VALUE` returns `NULL`. With `IGNORE NULLS` it returns the first value that is not `NULL`, or `NULL` when the frame has no such value.
 
 ## Remarks
 

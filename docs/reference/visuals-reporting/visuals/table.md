@@ -25,7 +25,7 @@ CREATE VISUAL RecentOrders AS TABLE (
 
 - **`column_name`**: Include column with its original name.
 - **`column_name AS 'Display Name'`**: Rename the column header.
-- **`column_name FORMAT 'C2' AS 'Amount'`**: Apply .NET number format and optional rename.
+- **`column_name FORMAT 'C2' AS 'Amount'`**: Apply .NET number format and optional rename. In `EXPORT REPORT … FORMAT PDF` and `FORMAT MARKDOWN`, a column without `FORMAT` shows each value as stored, with its full `DECIMAL` scale (`19.9950` stays `19.9950`), and text columns are never treated as numbers. Use `FORMAT` (`'N2'`, `'F4'`, …) to round or group digits.
 - **`column_name ALIGN 'right'`**: Set column text alignment (`left`|`center`|`right`).
 - **`column_name DATA_BAR`**: Show a proportional fill bar behind cell value.
 - **`column_name DATA_BAR COLOR '#4472C4'`**: Data bar with custom color.

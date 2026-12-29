@@ -5,7 +5,6 @@ using System.Text.Json.Nodes;
 namespace ETL_SQL.Portal.Tests;
 
 [Trait("Category", "Portal")]
-[Trait("CompatBreak", "0.12")]
 public sealed class OptimisticConcurrencyIntegrationTests : IClassFixture<PortalWebFactory>
 {
     private static readonly SemaphoreSlim loginLock = new(1, 1);

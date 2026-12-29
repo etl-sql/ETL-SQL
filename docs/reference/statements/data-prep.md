@@ -20,13 +20,14 @@ GENERATE CALENDAR FROM <start_date> TO <end_date> INTO <destination_table>;
 | :--- | :--- | :--- | :--- |
 | `Date` | `DATE` | `2026-08-16` | Normalized ISO date |
 | `DateKey` | `INT` | `20260816` | Numeric integer surrogate key (`YYYYMMDD`) |
+| `FullDateISO` | `VARCHAR` | `'2026-08-16'` | Date as text (`YYYY-MM-DD`) |
 | `Year` | `INT` | `2026` | Calendar year |
 | `Quarter` | `INT` | `3` | Calendar quarter (1–4) |
 | `YearQuarter` | `VARCHAR` | `'2026-Q3'` | Formatted year and quarter |
 | `Month` | `INT` | `8` | Calendar month (1–12) |
 | `MonthName` | `VARCHAR` | `'August'` | Full month name |
 | `MonthShortName` | `VARCHAR` | `'Aug'` | 3-letter month abbreviation |
-| `YearMonth` | `VARCHAR` | `'2026-08'` | Year and month string |
+| `YearMonth` | `INT` | `202608` | Year and month as a number (`YYYYMM`) |
 | `Day` | `INT` | `16` | Day of the month (1–31) |
 | `DayOfWeek` | `INT` | `7` | Day of week (1=Monday, 7=Sunday) |
 | `DayName` | `VARCHAR` | `'Sunday'` | Full day name |
@@ -37,8 +38,12 @@ GENERATE CALENDAR FROM <start_date> TO <end_date> INTO <destination_table>;
 | `IsWeekday` | `BIT` | `0` | `1` if Monday–Friday, else `0` |
 | `IsMonthStart` | `BIT` | `0` | `1` on the 1st of each month |
 | `IsMonthEnd` | `BIT` | `0` | `1` on the last day of each month |
+| `IsQuarterStart` | `BIT` | `0` | `1` on the first day of each quarter |
+| `IsQuarterEnd` | `BIT` | `0` | `1` on the last day of each quarter |
+| `IsYearStart` | `BIT` | `0` | `1` on January 1 |
+| `IsYearEnd` | `BIT` | `0` | `1` on December 31 |
 | `FiscalYear` | `INT` | `2026` | Fiscal year |
-| `FiscalQuarter` | `INT` | `3` | Fiscal quarter |
+| `FiscalQuarter` | `VARCHAR` | `'FQ3'` | Fiscal quarter, the same as the calendar quarter |
 | `RelativeDays` | `INT` | `0` | Difference in days relative to current execution date |
 
 ### Example
@@ -102,6 +107,8 @@ INTO <diff_table>;
 - `_change_type` (`'INSERT'`, `'UPDATE'`, `'DELETE'`)
 - `_changed_columns` (comma-separated list of altered column names)
 - `<column>_old` and `<column>_new` comparison attributes for all non-excluded columns
+
+Text is compared exactly, so a change from `'B'` to `'b'` is an `UPDATE`. `SET CASE_SENSITIVE` does not change that. Each key must be in each dataset only once. Otherwise the statement is an error and the diff table does not change. `NULL` is a key like any other.
 
 ### Example: Daily Reconciliation & Audit Capture
 ```sql

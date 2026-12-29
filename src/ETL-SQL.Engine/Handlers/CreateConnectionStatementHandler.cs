@@ -5,7 +5,9 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Services;
@@ -41,7 +43,11 @@ public class CreateConnectionStatementHandler(
         bool alreadyExists = context.Connections.TryGetValue(stmt.ConnectionName, out var existingDataSource);
         bool isInteractive = context.InteractiveMode;
 
-        if (!alreadyExists && !context.IsWhatIf)
+        var previews = context is Evaluator { IsWhatIf: true } ev ? ev.PreviewConnections : null;
+        if (!alreadyExists && previews != null)
+            alreadyExists = previews.TryGetValue(stmt.ConnectionName, out existingDataSource);
+
+        if (!alreadyExists)
             LiveObjectLimits.EnsureConnectionCapacity(context);
 
         if (stmt.Mode == ObjectCreationMode.Create && alreadyExists && !isInteractive)
@@ -53,6 +59,7 @@ public class CreateConnectionStatementHandler(
         string? connectionType = stmt.ConnectionType;
         string? target = null;
         Dictionary<string, string>? options = null;
+        var opened = ConnectionDeclarations.OpenedIn(existingDataSource);
 
         if (IsUpsertMode(effectiveMode) && alreadyExists)
         {
@@ -65,26 +72,28 @@ public class CreateConnectionStatementHandler(
             if (existingDataSource == null) throw new ExecutionException($"Connection '{stmt.ConnectionName}' exists but its data source is null.");
             connectionType ??= existingDataSource.ConnectorType;
             options = new Dictionary<string, string>(existingDataSource.Options ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
-            target = existingDataSource.Path;
+            // The target as first declared, not Path: a database connector reports its label
+            // there, and a structured connection (SQLITE(DATABASE = ...)) declared none at all.
+            target = ConnectionDeclarations.TargetOf(existingDataSource);
 
             if (stmt.Options != null)
             {
                 foreach (var kvp in stmt.Options)
                 {
-                    var val = StringifyOption(await context.EvaluateValue(kvp.Value, OptionRow(), decryptSensitive: true), kvp.Value);
-                    options[kvp.Key] = val;
+                    var val = StringifyOption(await context.EvaluateConnectionOption(kvp.Key, kvp.Value, OptionRow(), opened), kvp.Value);
+                    options[kvp.Key] = Interpolate(val, context);
                 }
             }
 
             if (stmt.TargetExpression != null)
-                target = (await context.EvaluateValue(stmt.TargetExpression, new Row(), decryptSensitive: true))?.ToString() ?? "";
+                target = (await context.EvaluateConnectionTarget(stmt.TargetExpression, new Row(), opened))?.ToString() ?? "";
         }
         else
         {
             // CREATE (new) or CREATE OR ALTER (not yet existing)
             if (connectionType == null) throw new ExecutionException("Connection type must be specified for CREATE CONNECTION.");
             target = stmt.TargetExpression != null
-                ? (await context.EvaluateValue(stmt.TargetExpression, new Row(), decryptSensitive: true))?.ToString() ?? ""
+                ? (await context.EvaluateConnectionTarget(stmt.TargetExpression, new Row(), opened))?.ToString() ?? ""
                 : "";
 
             options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -92,11 +101,13 @@ public class CreateConnectionStatementHandler(
             {
                 foreach (var kvp in stmt.Options)
                 {
-                    var val = StringifyOption(await context.EvaluateValue(kvp.Value, OptionRow(), decryptSensitive: true), kvp.Value);
+                    var val = StringifyOption(await context.EvaluateConnectionOption(kvp.Key, kvp.Value, OptionRow(), opened), kvp.Value);
                     options[kvp.Key] = Interpolate(val, context);
                 }
             }
         }
+
+        string declaredTarget = target ?? "";
 
         _logger.Debug("{Action} connection {ConnectionName} of type {ConnectionType}", alreadyExists ? "Upserting" : "Creating", stmt.ConnectionName, connectionType);
 
@@ -105,6 +116,7 @@ public class CreateConnectionStatementHandler(
         if (target != null && target.StartsWith("ENC:"))
         {
             target = context.DecryptValue(target);
+            opened.Add(ProtectionBoundary.TargetSetting);
         }
         target = Interpolate(target ?? "", context);
         IReadOnlyCollection<string>? entrySensitiveFields = null;
@@ -123,13 +135,16 @@ public class CreateConnectionStatementHandler(
             // later in the run (a quarantine replay manifest) can then say its target is reopenable
             // through the same governed path, instead of a reader inferring it from the alias — a
             // script-local connection sharing the name is not the same connection.
-            context.CatalogBackedConnections[stmt.ConnectionName] = connectionType ?? string.Empty;
+            if (!context.IsWhatIf)
+                context.CatalogBackedConnections[stmt.ConnectionName] = connectionType ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(expanded.CatalogAlias) && context.SharedConnectionDependencies is { } dependencies)
             {
                 lock (dependencies)
                     dependencies.Add(expanded.CatalogAlias);
             }
         }
+        // After the shared catalog, which locks a name that the administrator set.
+        var lineageName = ConnectionDeclarations.TakeLineageName(options);
         if (gatewayBinding is not null)
         {
             if (gatewayRouter is null || context.ExecutionIdentity is null
@@ -143,11 +158,14 @@ public class CreateConnectionStatementHandler(
                 return;
             }
             if (alreadyExists && existingDataSource != null) await existingDataSource.DisposeAsync();
+            ConnectionDeclarations.KeepLineageName(gatewayDataSource, lineageName);
             context.Connections[stmt.ConnectionName] = gatewayDataSource;
             context.LastResult = new DataTable();
             return;
         }
 
+        opened.UnionWith(entrySensitiveFields ?? []);
+        var (unresolvedTarget, unresolvedOptions) = (target, options);
         target = await _secretResolver.ResolveTargetAsync(
             target, context.CancellationToken, connectionType, entrySensitiveFields,
             allowCatalogAuthorizedSecrets: isCatalogExpanded, context.ExecutionIdentity, _connectionCatalog);
@@ -156,10 +174,22 @@ public class CreateConnectionStatementHandler(
                 options, context.CancellationToken, connectionType, entrySensitiveFields,
                 allowCatalogAuthorizedSecrets: isCatalogExpanded, context.ExecutionIdentity, _connectionCatalog);
 
+        ConnectionDeclarations.NoteResolved(opened, unresolvedTarget, target, unresolvedOptions, options);
+
         var connector = _connectorRegistry.GetConnector(connectionType ?? string.Empty);
         if (connector == null)
         {
             throw new ExecutionException($"Connection type '{connectionType}' is not registered or implemented.");
+        }
+
+        // #181 (D-6): every option the connection will carry: the ones written here, the ones CREATE OR ALTER carries
+        // over (possibly from a connection of another type) and the ones a SHARED: catalog entry supplies.
+        if (options != null)
+        {
+            FileConnectorOptionValidator.Validate(connector, options.Keys);
+            // After the check, which refuses it in a script: a dataset file keeps the ETL-SQL format (#539).
+            if (stmt.IsDatasetFile) options[EncryptionOptions.DatasetFileOption] = "ON";
+            PgpCryptoPolicy.ApplyToConnection(connector, options, context, _config, _logger, "CREATE CONNECTION");
         }
 
         // Security Hardening: Validate path for file-based connectors
@@ -218,6 +248,8 @@ public class CreateConnectionStatementHandler(
                 context, connector.Name, connector.GetHost(target, options), target);
 
             ds = connector.CreateDataSource(context, target, options, templateSchema);
+            if (ConnectionDeclarations.LineageNameWarning(stmt.ConnectionName, lineageName, existingDataSource, opened, isCatalogExpanded, connectionType, declaredTarget.Length == 0 ? null : target, options) is { } warning)
+                _logger.Warning("{Warning}", warning);
         }
         else
         {
@@ -226,6 +258,16 @@ public class CreateConnectionStatementHandler(
 
         if (context.IsWhatIf)
         {
+            if (previews != null && !isCatalogExpanded && !context.Connections.ContainsKey(stmt.ConnectionName))
+            {
+                ConnectionDeclarations.Record(ds, declaredTarget, opened, stmt, existingDataSource, lineageName);
+                previews[stmt.ConnectionName] = ds;
+                if (existingDataSource != null) await existingDataSource.DisposeAsync();
+            }
+            else
+            {
+                await ds.DisposeAsync();
+            }
             _logger.WriteLine($"WHAT IF: Would {(alreadyExists ? "alter" : "create")} connection {stmt.ConnectionName}", ConsoleColor.Yellow);
             return;
         }
@@ -236,6 +278,7 @@ public class CreateConnectionStatementHandler(
             await existingDataSource.DisposeAsync();
         }
 
+        ConnectionDeclarations.Record(ds, declaredTarget, opened, stmt, existingDataSource, lineageName);
         context.Connections[stmt.ConnectionName] = ds;
         _logger.WriteLine($"Connection {stmt.ConnectionName} {(alreadyExists ? "altered" : "created")}.", ConsoleColor.Green);
 

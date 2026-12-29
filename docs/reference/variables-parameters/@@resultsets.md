@@ -1,8 +1,7 @@
 # @@RESULTSETS
-Count of distinct result sets returned by the most recently executed statement or stored procedure call. A single `SELECT` returns 1; an `EXECUTE` block that runs multiple `SELECT` statements returns one per `SELECT`.
+Returns the number of rowsets from the latest result-producing statement or native call. An empty `SELECT` with columns counts once. Update counts, including the `RowsAffected` table SQLite supplies for a write-only block, count as zero. Use `FOREACH @rs IN @@RESULTSETS` to iterate over the same rowsets in order.
 
-Set by: SELECT, EXECUTE (when the target returns multiple result sets).
-Scope: updated after each statement — read it immediately after the statement you are inspecting.
+Read `@@RESULTSETS` immediately after `SELECT`, `EXECUTE`, or `EXEC ... AT`. A rowset delivered in several batches still counts once.
 
 ```sql
 -- Check how many result sets a procedure returned
@@ -14,10 +13,10 @@ PRINT 'Result sets returned: ' + @@RESULTSETS;
 -- Branch on multi-result-set output
 IF @@RESULTSETS > 1
 BEGIN
-  PRINT 'Warning: unexpected multiple result sets — only the first will be used.';
+  PRINT 'Warning: unexpected multiple result sets — EXECUTE ... INTO keeps only the last.';
 END;
 ```
 
-References:
+### References
 - [Variables and Parameters](README.md)
 - [@@ROWCOUNT](@@rowcount.md)

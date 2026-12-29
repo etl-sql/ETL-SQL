@@ -174,14 +174,39 @@ etl-sql admin tenant export \
 ### Importing to Client On-Premises:
 If the client graduates from SaaS to an on-premises Enterprise instance:
 ```bash
-# Preflight validation against local server
-etl-sql admin tenant preflight --package acme-corp-bundle.zip
+# Preflight against the local server: lists every binding the target must supply
+etl-sql admin tenant preflight --bundle ./acme-corp-bundle \
+  --operator-key operator-public.asc
 
-# Import and rebind connection aliases to internal servers
-etl-sql admin tenant import \
-  --package acme-corp-bundle.zip \
-  --rebind "SHARED:analytics_db=MSSQL(SERVER='sql01.internal',DATABASE='Analytics')"
+# Import, binding the source alias to one the target already provides
+etl-sql admin tenant import --bundle ./acme-corp-bundle \
+  --operator-key operator-public.asc \
+  --recipient-key acme-private.asc \
+  --binding SHARED:analytics_db=SHARED:analytics_onprem
 ```
+
+The target host chooses the tenant the Orchestrator objects land in; the tenant IDs inside the
+bundle are provenance only. On a single-tenant (Solo, Team or Enterprise) target, omit `--tenant`
+and every object lands in that deployment's own scope. On a shared target, pass `--tenant <id>`;
+without it, import refuses a store that already holds objects for named tenants.
+Import refuses, before anything is applied and on dry runs too, a bundle whose Orchestrator
+objects span more than one source tenant, or one that collides with an object of the same name
+already in the target tenant. Same-named objects in other tenants are not collisions and are
+never changed. Access grants carried in the bundle attach only to objects the import creates.
+
+Signing in to the target Portal: a Shared Portal refuses password sign-in, so set
+`ETLSQL_PORTAL_IMPORT_TOKEN` to an access token issued to an administrator of the target tenant
+(for example, one obtained by signing in through that tenant's single sign-on). The token's tenant
+must be the one `--tenant` names; import refuses a mismatch before it reads the bundle. A
+single-tenant Portal also accepts `ETLSQL_PORTAL_IMPORT_USERNAME` and
+`ETLSQL_PORTAL_IMPORT_PASSWORD`. Bind each user password to a `SECRET:name` reference that the
+importing machine's secret provider can resolve; report script files are copied to the target
+separately from the configuration.
+
+Promoting an Enterprise deployment into a Shared tenant uses `admin promotion import --tenant`
+with the Enterprise promotion package and Portal bootstrap, signed in the same way. It also refuses
+any binding to a `SHARED:` connection the tenant does not own. See
+[Deployment promotion](deployment-promotion.md#into-a-shared-saas-tenant).
 
 ---
 
@@ -200,6 +225,37 @@ This produces two distinct, timestamped archives:
 2. `etlsql-keys-<timestamp>.tar.gz`: The Data Protection encryption key ring.
 
 Store these two archives in separate access-controlled locations (e.g., separate S3 buckets with distinct IAM policies or cloud HSM boundaries).
+
+### Backing Up and Restoring One Shared Tenant:
+On a Shared deployment, `admin backup` copies every tenant at once. To back up one tenant, run
+this on the host, with the same configuration as `admin backup`:
+```bash
+etl-sql admin tenant backup --tenant acme-corp --output-dir /secure/backups
+```
+This writes a data archive (`etl-sql-tenant-backup-*.zip`) and a keys archive
+(`etl-sql-tenant-keys-*.zip`). Only that tenant's rows and files are in them, and no host key. The
+tenant's metering ledger is not included either: it is this host's record of the work it ran, and it
+stays here.
+Neither archive is usable on its own, so store them apart.
+
+To restore, first provision the tenant on the target Shared store and create its users with the same
+user ids. Users are not backed up. Then run:
+```bash
+etl-sql admin tenant restore --tenant acme-corp \
+  --from etl-sql-tenant-backup-<id>.zip --keys etl-sql-tenant-keys-<id>.zip --dry-run
+```
+Drop `--dry-run` to apply it. Restore writes nothing and refuses when:
+- the archives are altered or come from different backups;
+- the backup is of a different tenant;
+- the tenant's partition already holds data;
+- the target is at a different Portal schema;
+- a restored row's id is already used in the target;
+- a restored row refers to a user that is missing or belongs to another tenant.
+
+Restored jobs arrive disabled and unleased, and queued Portal executions are cancelled. The
+tenant's own provisioning records on the target are kept. This restores one tenant into its own
+empty partition. It is not whole-platform disaster recovery, point-in-time recovery, or a way to
+move a tenant to a different tenant ID.
 
 ### Testing Backup Health:
 Run non-secret validation probes regularly:

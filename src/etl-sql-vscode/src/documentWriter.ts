@@ -1,6 +1,5 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
-import { markPolicySave } from './saveGuard';
 
 function sameFile(a: string, b: string): boolean {
     return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
@@ -44,40 +43,34 @@ export async function writeScriptThroughEditor(scriptPath: string, script: strin
     }
 }
 
+/** The edits that turn the document into `sealed`: only the changed lines when no line was added or removed. */
+export function sealedLineEdits(document: vscode.TextDocument, sealed: string): vscode.TextEdit[] {
+    const before = document.getText().split(/\r?\n/);
+    const after = sealed.split(/\r?\n/);
+    if (before.length !== after.length) {
+        const end = document.positionAt(document.getText().length);
+        return [vscode.TextEdit.replace(new vscode.Range(document.positionAt(0), end), sealed)];
+    }
+    return after.flatMap((line, i) => line === before[i] ? [] : [vscode.TextEdit.replace(document.lineAt(i).range, line)]);
+}
+
 /**
- * Replaces a sealed script on disk and reverts the file-backed editor so VS Code discards the
- * undo stack (preventing Ctrl+Z from restoring plaintext secrets or literal `USE PASSWORD` values).
- * Falls back to an in-buffer edit only for untitled documents that have no disk backing yet.
+ * Puts sealed text in place of a script that was already saved. The active editor's file is written
+ * and reverted. Another open document is edited and saved, which leaves the active editor alone; a
+ * closed one is written directly. False when the editor refused.
  */
-export async function replaceDocumentWithoutUndoHistory(
-    editor: vscode.TextEditor,
-    sealedText: string
-): Promise<'unchanged' | 'reverted' | 'saved' | 'unsaved' | 'failed'> {
-    const document = editor.document;
-    const current = document.getText();
-    if (sealedText === current) {
-        return 'unchanged';
+export async function replaceWithSealedText(document: vscode.TextDocument, sealed: string): Promise<boolean> {
+    const isFile = !document.isUntitled && document.uri.scheme === 'file';
+    const active = vscode.window.activeTextEditor?.document === document;
+    if (isFile && (active || document.isClosed)) {
+        await vscode.workspace.fs.writeFile(document.uri, Buffer.from(sealed, 'utf8'));
+        if (active) {
+            await vscode.commands.executeCommand('workbench.action.files.revert');
+        }
+        return true;
     }
 
-    const documentKey = document.uri.toString();
-    markPolicySave(documentKey);
-
-    if (!document.isUntitled && document.uri.scheme === 'file') {
-        await vscode.workspace.fs.writeFile(document.uri, Buffer.from(sealedText, 'utf8'));
-        await vscode.window.showTextDocument(document, { preview: false, preserveFocus: false });
-        await vscode.commands.executeCommand('workbench.action.files.revert');
-        return 'reverted';
-    }
-
-    const fullRange = new vscode.Range(
-        document.positionAt(0),
-        document.positionAt(current.length)
-    );
-    const applied = await editor.edit(editBuilder => {
-        editBuilder.replace(fullRange, sealedText);
-    });
-    if (!applied) {
-        return 'failed';
-    }
-    return (await document.save()) ? 'saved' : 'unsaved';
+    const edit = new vscode.WorkspaceEdit();
+    edit.set(document.uri, sealedLineEdits(document, sealed));
+    return await vscode.workspace.applyEdit(edit) && await document.save();
 }

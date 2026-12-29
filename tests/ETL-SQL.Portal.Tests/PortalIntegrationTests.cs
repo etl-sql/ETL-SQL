@@ -243,6 +243,47 @@ public class PortalIntegrationTests : IClassFixture<PortalWebFactory>
             $"The sample connector's order table exported onto {pages} page(s), so pagination did not happen.");
     }
 
+    /// <summary>
+    /// The manifest's source is the name of the script, not the script. The Portal passed the text
+    /// itself, and a report without a title of its own is titled from its source's file name, so
+    /// every such Portal export opened with whatever followed the script's last slash or backslash —
+    /// in the ST61 journey, a run of its PRINT_LAYOUT clause. The desktop host names it preview.rptsql.
+    /// </summary>
+    [Fact]
+    public async Task DesignerPreview_NamesItsSourceRatherThanCarryingTheScript()
+    {
+        var token = await GetAdminTokenAsync();
+        const string script = """
+            CREATE CONNECTION demo AS MOCKDB();
+            -- Regions / totals
+            SELECT Region, Total INTO #orders FROM demo.Orders;
+            CREATE VISUAL order_detail AS TABLE (SOURCE = #orders);
+            """;
+
+        var res = await AuthPost(token, "/api/designer/preview", new { script, runEveryPage = true });
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var manifest = await res.Content.ReadFromJsonAsync<JsonObject>(_json);
+        Assert.Equal("preview.rptsql", manifest!["source"]?.GetValue<string>());
+    }
+
+    /// <summary>A preview's connections close with it, whether it succeeds or fails.</summary>
+    [Theory]
+    [InlineData("SELECT Region, Total INTO #orders FROM demo.Orders;", HttpStatusCode.OK)]
+    [InlineData("THROW 'stop';", HttpStatusCode.BadRequest)]
+    public async Task DesignerPreview_ReleasesItsEngine(string statement, HttpStatusCode expected)
+    {
+        var token = await GetAdminTokenAsync();
+        var sessions = _factory.Services.GetRequiredService<ETL_SQL.Engine.Services.SessionStateManager>();
+        var before = sessions.ActiveSessionCount;
+        var script = "CREATE CONNECTION demo AS MOCKDB();\n" + statement;
+
+        var res = await AuthPost(token, "/api/designer/preview", new { script, runEveryPage = true });
+
+        Assert.Equal(expected, res.StatusCode);
+        Assert.Equal(before, sessions.ActiveSessionCount);
+    }
+
     [Fact]
     [Trait("Category", "Smoke.Portal")]
     public async Task DesignerPreviewPdf_UsesTheAnswersToTheReportsPrompts()
@@ -1082,11 +1123,19 @@ public class PortalIntegrationTests : IClassFixture<PortalWebFactory>
 
         var scriptPath = Path.Combine(_factory.TempDir, "scripts", "golden_workflow.rptsql");
         var exportPath = Path.Combine(_factory.TempDir, "scripts", "golden_orders_export.csv");
-        // This workflow tests cached access. Bind its file destinations explicitly so the
+        var goldenSourcePath = GetGoldenWorkflowPath();
+        var targetsSourcePath = Path.Combine(Path.GetDirectoryName(goldenSourcePath)!, "data", "region_targets.csv");
+        var targetsPath = Path.Combine(_factory.TempDir, "scripts", "region_targets.csv");
+        if (File.Exists(targetsSourcePath))
+            File.Copy(targetsSourcePath, targetsPath, overwrite: true);
+        // This workflow tests cached access. Bind its file input and destinations explicitly so the
         // snapshot dependency scan does not have to guess a connection from runtime parameters.
-        var goldenSource = await File.ReadAllTextAsync(GetGoldenWorkflowPath());
-        await File.WriteAllTextAsync(scriptPath, goldenSource.Replace(
-            "FLATFILE(@ExportPath,", $"FLATFILE('{exportPath.Replace("'", "''")}',", StringComparison.Ordinal));
+        var goldenSource = await File.ReadAllTextAsync(goldenSourcePath);
+        await File.WriteAllTextAsync(scriptPath, goldenSource
+            .Replace("FLATFILE('data/region_targets.csv',",
+                $"FLATFILE('{targetsPath.Replace("'", "''")}',", StringComparison.Ordinal)
+            .Replace("FLATFILE(@ExportPath,",
+                $"FLATFILE('{exportPath.Replace("'", "''")}',", StringComparison.Ordinal));
 
         var publishRes = await AuthPost(token, "/api/reports", new
         {
@@ -2153,6 +2202,52 @@ CREATE VISUAL Total AS CARD (
         Assert.Contains(salesCl!["total"]!["sources"]!.AsArray(), s =>
             string.Equals(Norm(s!["table"]!.GetValue<string>()), Norm(dsRef), StringComparison.OrdinalIgnoreCase) &&
             s["column"]!.GetValue<string>() == "total");
+    }
+
+    /// <summary>Who can view a report sees its lineage, but not the script. A secret in a formula must not reach them.</summary>
+    [Theory]
+    [InlineData("structure")]
+    [InlineData("dependencies")]
+    public async Task ReportLineageMasksSecretsInFormulasAndDescriptions(string page)
+    {
+        var token = await GetAdminTokenAsync();
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var dataset = $"&masked_{suffix}";
+        var folderRes = await AuthPost(token, "/api/folders", new { name = $"Masked {suffix}", parentId = (int?)null });
+        var folderId = (await folderRes.Content.ReadFromJsonAsync<JsonObject>(_json))!["id"]!.GetValue<int>();
+        var scriptPath = Path.Combine(_factory.TempDir, "scripts", $"masked_{suffix}.rptsql");
+        await File.WriteAllTextAsync(scriptPath,
+            $"USE DATASET {dataset};\n" +
+            "SELECT CONCAT(c, 'password=hunter22') AS total /* @d: Uses password=hunter22; @owner: token=hunter22; @password: hunter22 */ INTO #sales FROM edw.Sales;\n" +
+            $"SELECT * INTO #more FROM {dataset};\n" +
+            "CREATE VISUAL salesBar AS BAR (SOURCE = #sales, MAPPINGS (X = total, Y = total));\n" +
+            "CREATE VISUAL moreBar AS BAR (SOURCE = #more, MAPPINGS (X = kept, Y = kept));\n" +
+            "CREATE PAGE Main AS DASHBOARD( STRUCTURE = 'A B', MAP ( 'A' = salesBar, 'B' = moreBar ) );\n");
+        var publishRes = await AuthPost(token, "/api/reports", new { folderId, name = $"Masked {suffix}", description = "masked", scriptPath });
+        Assert.Equal(HttpStatusCode.Created, publishRes.StatusCode);
+        var reportId = (await publishRes.Content.ReadFromJsonAsync<JsonObject>(_json))!["id"]!.GetValue<int>();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+            db.Datasets.Add(new Dataset
+            {
+                Name = dataset,
+                FolderPath = $"/Masked {suffix}",
+                ParquetFilePath = Path.Combine(_factory.TempDir, "datasets", $"{suffix}.parquet"),
+                OwningReportId = reportId,
+                SourceQuery = "SELECT CONCAT(kept_from, 'password=hunter22') AS kept FROM edw.Sales",
+                AccessLevel = DatasetAccessLevel.Private,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var res = await AuthGet(token, $"/api/reports/{reportId}/{page}");
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var body = await res.Content.ReadAsStringAsync();
+        Assert.Contains("CONCAT(c, ", body);
+        if (page == "structure") Assert.Contains("CONCAT(kept_from, ", body);
+        Assert.Contains("Uses ", body);
+        Assert.DoesNotContain("hunter22", body);
     }
 
     [Fact]

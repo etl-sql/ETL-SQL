@@ -23,7 +23,7 @@ public sealed class OperationPolicyDeniedException(OperationPolicyDecision decis
     public OperationPolicyDecision Decision { get; } = decision;
 }
 
-public static class SecurityEventRuntime
+public static partial class SecurityEventRuntime
 {
     private static readonly object SinkSync = new();
     private static ISecurityEventSink _sink = NullSecurityEventSink.Instance;
@@ -42,7 +42,15 @@ public static class SecurityEventRuntime
     public static ISecurityEventSink Sink
     {
         get => Volatile.Read(ref _sink);
-        set => Volatile.Write(ref _sink, value ?? throw new ArgumentNullException(nameof(value)));
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            lock (SinkSync)
+            {
+                ThrowIfWorkerAuditSinkLocked();
+                Volatile.Write(ref _sink, value);
+            }
+        }
     }
 
     public static ISecurityEventOutbox? LocalOutbox => Sink as ISecurityEventOutbox;
@@ -59,6 +67,7 @@ public static class SecurityEventRuntime
         var fullPath = Path.GetFullPath(databasePath);
         lock (SinkSync)
         {
+            ThrowIfWorkerAuditSinkLocked();
             if (_sink is ISecurityEventOutbox existing
                 && string.Equals(existing.DatabasePath, fullPath, PathComparison()))
                 return existing;
@@ -68,7 +77,7 @@ public static class SecurityEventRuntime
             {
                 DatabasePath = fullPath
             });
-            Sink = outbox;
+            Volatile.Write(ref _sink, outbox);
             return outbox;
         }
     }
@@ -251,11 +260,13 @@ public static class SecurityEventRuntime
         {
             (ScopedSink.Value ?? Sink).Emit(sanitized);
         }
-        catch
+        catch (Exception failure)
         {
             Interlocked.Increment(ref _droppedCount);
             // Enforcement and local execution remain independent from optional monitoring sinks.
-            // Durable fail-closed behavior belongs to the explicit outbox health gate, not here.
+            // Durable fail-closed behavior belongs to the explicit outbox health gate, not here,
+            // except in a job worker, where a lost event stops the run.
+            RecordWorkerAuditDrop(failure);
         }
     }
 

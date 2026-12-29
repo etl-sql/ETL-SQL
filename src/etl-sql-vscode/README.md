@@ -1,55 +1,68 @@
-# ETL-SQL for Visual Studio Code
+# ETL-SQL Tools for Visual Studio Code
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/assets/logo-wordmark.png" alt="ETL-SQL" width="280" />
 </p>
 
 <p align="center">
-  <a href="https://marketplace.visualstudio.com/items?itemName=Octocolee.etl-sql-vscode"><img src="https://img.shields.io/badge/VS%20Marketplace-v0.23.1-007ACC?style=for-the-badge&logo=visual-studio-code&logoColor=white" alt="Visual Studio Marketplace Version" /></a>
-  <img src="https://img.shields.io/badge/Tests-10%2C000%2B%20Passing-brightgreen?style=for-the-badge&logo=checkmarx&logoColor=white" alt="10,000+ Tests Passing" />
+  <a href="https://marketplace.visualstudio.com/items?itemName=Octocolee.etl-sql-vscode"><img src="https://img.shields.io/badge/VS%20Marketplace-v0.24.0-007ACC?style=for-the-badge&logo=visual-studio-code&logoColor=white" alt="Install ETL-SQL Tools from the Visual Studio Marketplace" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-4CAF50?style=for-the-badge" alt="Platform" />
 </p>
 
 ---
 
-> **Build cross-source data pipelines, in-stream data quality, governance, and dashboards without stitching together separate tools.**
->
-> ETL-SQL is a single, deterministic SQL dialect that connects to 30+ sources, enforces data quality rules, and delivers interactive dashboards in source-control friendly scripts backed by 10,000+ tests.
+**You already know SQL. Do more with it.**
 
-**v0.22.0 is the first public release.** If you run into issues or have feedback, report them at [github.com/etl-sql/ETL-SQL/issues](https://github.com/etl-sql/ETL-SQL/issues).
+Use the SQL you already know to build data pipelines, validate data, capture lineage and create reports.
+Develop with readable, version-controlled scripts designed for humans and AI to work together.
+
+ETL-SQL Tools is the VS Code extension for ETL-SQL and Report-SQL, published by Octocolee.
+The bundled Octocolee orchestration engine runs your scripts and the extension shows results,
+diagnostics, and report previews beside your code. AI assistance is optional.
+
+Send feedback through [GitHub Issues](https://github.com/etl-sql/ETL-SQL/issues).
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/assets/vscode-demo.gif" alt="ETL-SQL VS Code Extension Demo" />
+  <img src="https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/assets/vscode-getting-started.gif" alt="Getting started with the ETL-SQL VS Code extension" />
 </p>
 
 <p align="center">
-  <em>Schema autocomplete · inline diagnostics · live results console · report preview · notebook execution · data lineage</em>
+  <em>Getting started: open a new ETL-SQL script, write a query and run it</em>
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/etl-sql/ETL-SQL/main/docs/assets/vscode-money-snippets.gif" alt="ETL-SQL dollar-sign snippets in VS Code" />
+</p>
+
+<p align="center">
+  <em>Type <code>$</code> for snippets that scaffold common ETL-SQL patterns</em>
 </p>
 
 ---
 
-## Getting Started in 60 Seconds
+## Getting Started
 
 > **Restart VS Code after installing.** On a fresh install you may need to close and reopen VS Code before ETL-SQL commands, F5 and syntax features appear. Do the same after an update.
 
 1. **Install** ETL-SQL Tools. The engine, language server, and report renderer are bundled for your platform, so you don't need .NET, an SDK or a database.
-2. **Create** a `.etlsql` file in any folder and paste the [pipeline below](#try-it-right-now--no-database-required).
-3. **Press F5.** Results open in the **ETL-SQL Results** panel.
+2. **Run your first script** with the [5-Minute Quickstart](https://github.com/etl-sql/ETL-SQL/blob/main/docs/guides/onboarding/QUICKSTART.md). Focus the editor with no text selected and press **F5** for a whole-file run. Results open in **ETL-SQL Results**.
+3. **Explore quality rules and lineage** with the [bundled pipeline below](#try-it-right-now--no-database-required).
 4. **Make it a dashboard:** save the [dashboard example](#interactive-dashboard-sales_reportrptsql) as `sales_report.rptsql` and run **`F1` → `ETL-SQL: Preview Report`**.
 
 Prefer a guided tour? Open **Help → Welcome → Walkthroughs → Get Started with ETL-SQL**: it opens these samples, runs them, and previews the dashboard for you.
 
-Then follow the [5-Minute Quickstart](https://github.com/etl-sql/ETL-SQL/blob/main/docs/guides/onboarding/QUICKSTART.md) or open a ready-made dashboard from the [Report Cookbook](https://github.com/etl-sql/ETL-SQL/blob/main/docs/cookbooks/report/README.md).
+Next, try the [Academy 001 cross-source sample](https://github.com/etl-sql/ETL-SQL/tree/main/samples/11_Academy/001_Cross_Source_Join) or open a ready-made dashboard from the [Report Cookbook](https://github.com/etl-sql/ETL-SQL/blob/main/docs/cookbooks/report/README.md).
 
 ---
 
 ## The Problem It Solves
 
-You have data in SQL Server. More data in a Postgres instance. Your analyst wants a dashboard. Your manager wants it automated.
+Customers live in SQL Server and orders live in PostgreSQL. To report revenue by customer region,
+read both sources into engine-managed tables, check the rows as they enter staging, and join the
+results in Octocolee. Report-SQL uses the same prepared result for a dashboard.
 
-The typical answer: stitch together Python, a scheduler, a BI tool, and hope nothing breaks overnight.
-
-**The ETL-SQL answer** (`revenue.rptsql` — a complete script; swap in your own servers):
+The following `revenue.rptsql` example needs the two source databases, matching schemas, and
+authorized connections:
 
 ```sql
 -- @author: data_team;
@@ -102,30 +115,23 @@ CREATE PAGE Overview AS DASHBOARD (
 
 Save as `revenue.rptsql` and press **`F1` → `ETL-SQL: Preview Report`** to render the dashboard side-by-side with your code.
 
-Files, SFTP, REST, and the rest of the [connectors](#connectors--everything-you-already-have) mix into the same script.
-
----
-
-## Why ETL-SQL Instead of Your Current Stack?
-
-| If you're using… | The ETL-SQL advantage |
-| :--- | :--- |
-| **Python + pandas** | No environment setup, no dependency drift. SQL is the orchestration language — readable and maintainable across your entire team. |
-| **Visual ETL designers** | Plain-text scripts in Git. No proprietary XML or UI-locked project files. Run the same script from VS Code, the CLI, the Orchestrator, or CI/CD. |
-| **Separate BI & reporting tools** | Data prep, quality gates, and interactive dashboards live in one `.rptsql` file — previewed side-by-side in VS Code and hosted in the Portal. |
-| **Warehouse-only SQL (ELT)** | ETL-SQL moves data across heterogeneous databases, files, SFTP, and APIs, enforces in-stream quality gates, *and* renders dashboards from the same script. |
-| **AI Agents & Copilots** | Plain-text, deterministic SQL with structured diagnostics and `WHAT_IF` dry-runs that agents can read, write, and review safely. |
-| **Raw SQL scripts** | Cross-source joins, procedural control flow, SFTP, emails, file ops, scheduling, lineage, and reporting — all in one unified dialect. |
+The database connectors supply the input rows and can execute eligible source work. The join over
+`#customers` and `#orders` runs in Octocolee. To try a script without connecting a database, start
+with the examples below.
 
 ---
 
 ## Try It Right Now — No Database Required
 
-Both examples use the built-in `MOCKDB()` connector. No credentials, no network access, no setup needed.
+Both examples use the built-in `MOCKDB()` connector. After installing the extension, you can run
+them without a database server, credentials, or network access.
 
 ### ETL Pipeline (`pipeline.etlsql`)
 
 ```sql
+-- Lets CREATE CONNECTION update 'demo' when you press F5 again in the same file.
+SET INTERACTIVE_MODE ON;
+
 CREATE CONNECTION demo AS MOCKDB();
 
 BEGIN TRY
@@ -221,28 +227,37 @@ CREATE PAGE SalesDashboard AS DASHBOARD (
 
 ### 📊 Live Dashboard & Visual Reporting (`.rptsql`)
 - **Side-by-Side Preview** — open a `.rptsql` file and watch the interactive dashboard render alongside your code on every save.
-- **25+ Chart Types** — bar, line, combo, scatter, KPI cards, gauges, waterfalls, funnels, heatmaps, treemaps, Sankey, sunburst, Gantt, and choropleth/point maps, plus a `CUSTOM` grammar-of-graphics visual for anything else. All rendered as crisp SVG.
+- **Chart Types** — bar, line, combo, scatter, KPI cards, gauges, waterfalls, funnels, heatmaps, treemaps, Sankey, sunburst, Gantt, and maps, plus a `CUSTOM` grammar-of-graphics visual.
 - **Interactive Controls** — test slicers, cascading filters, date pickers, sliders, and cross-highlighting right in the preview pane.
 - **One-Click Export** — export rendered reports to SVG, PDF, or Markdown directly from VS Code.
 
 ### 🛡️ In-Stream Data Quality (`EXPECT`) & Lineage
 - **Inline Validation Gates** — declare rules directly in queries (`EXPECT NOT NULL`, `EXPECT UNIQUE`, `EXPECT >= 0`, regex matches).
-- **Flexible Failure Actions** — halt pipelines with `ON FAILURE THROW`, warn with `ON FAILURE WARN`, or route invalid records to quarantine tables with `ON FAILURE QUARANTINE`.
+- **Flexible Failure Actions** — halt with `ON FAILURE THROW`, warn and continue with `ON FAILURE WARN`, or use `ON FAILURE QUARANTINE` with a configured quarantine target.
 - **Queryable Lineage** — query column-level lineage and dependencies with `SELECT ... FROM eng.lineage`.
-- **OpenLineage Export** — send execution provenance to any OpenLineage-compatible catalog, such as Marquez or DataHub.
+- **OpenLineage Export** — export recorded provenance in OpenLineage format or send it to a configured endpoint.
 
 ### 🔒 Built-in Security & Safety Guards
-- **Project Sandbox** — scripts can't read files outside your project.
+- **File Access Policy** — engine path checks apply to file operations. Allowed paths depend on the configured sandbox and approved locations.
 - **Credentials Guard** — automatically warns if plaintext passwords or connection strings are detected on save.
-- **Save Policy Encryption** — automatically encrypts flagged plaintext credentials into `ENC:...` strings on save.
+- **Save Policy Encryption** — automatically encrypts flagged plaintext credentials into `ENC:...` strings on save. Once the master password is known (from the script, or because you entered it for that file), credentials are encrypted before VS Code writes the file, including with Auto Save. On the first save without it, the file is written first and encrypted after you enter the password. If you cancel or encryption fails, a message says the file still holds the credential.
+- **Insert Encrypted Value** — run **`F1` → `ETL-SQL: Insert Encrypted Value`** to enter a credential in a password box and insert only its `ENC:...` form. VS Code keeps a plaintext backup of unsaved text until you save, so this is the way to keep a credential off disk entirely.
 
-*Also included: [Notebooks (`.etlnb`)](https://github.com/etl-sql/ETL-SQL/blob/main/docs/guides/tooling/notebook-guide.md) for cell-based development, [AI Spec-to-Script Generation](https://github.com/etl-sql/ETL-SQL/blob/main/docs/spec-import/spec-driven-development.md) from specifications (the spec is sent to a chat model from your installed VS Code chat extension, such as GitHub Copilot), and the [Metadata Explorer Sidebar](https://github.com/etl-sql/ETL-SQL/blob/main/docs/guides/onboarding/getting-started.md).*
+**Specification-driven development with AI assistance.** *Let AI write the checks. You write the query.*
+Use a reviewed structured contract to generate a script starter with checks and metadata. The
+optional editor command sends text specifications to a chat model you select through VS Code.
+Use a provider approved for the data and review the requirements, extraction query, and results.
+The CLI can compile a hand-authored contract locally. PDF trimming is a separate, best-effort
+preparation step. See the [workflow and provider boundary](https://github.com/etl-sql/ETL-SQL/blob/main/docs/spec-import/spec-driven-development.md).
+
+Also included are [notebooks (`.etlnb`)](https://github.com/etl-sql/ETL-SQL/blob/main/docs/guides/tooling/notebook-guide.md) for cell-based development and the [Metadata Explorer sidebar](https://github.com/etl-sql/ETL-SQL/blob/main/docs/guides/onboarding/getting-started.md).
 
 ---
 
 ## Beyond the Editor — The Full ETL-SQL Platform
 
-VS Code is where you author, test, and preview. When you're ready to share dashboards with your team or run pipelines on a schedule, the rest of the self-hosted **ETL-SQL platform** runs the exact same `.etlsql` and `.rptsql` scripts with zero rewrites.
+Author, test, and preview in VS Code, then share reports through Portal or schedule pipelines
+with Orchestrator. Check the target's connectors, permissions, and policy before deploying a script.
 
 | Component | What it gives your team |
 | :--- | :--- |
@@ -257,9 +272,10 @@ Download installers (Windows MSI, Linux DEB, native archives) and read the deplo
 
 ---
 
-## Connectors — Everything You Already Have
+## Connectors
 
-Mix and match any of these freely within a single script.
+Choose the connectors your script needs. Read, write, transfer, and administration support
+depends on the connector. Check the [connector reference](https://github.com/etl-sql/ETL-SQL/blob/main/docs/reference/connectors/README.md) for options and requirements.
 
 | Category | Connectors |
 | :--- | :--- |
@@ -341,5 +357,5 @@ Formatting options (`etlsql.format.*`: keyword casing, indent size, comma placem
 | [Syntax Reference](https://github.com/etl-sql/ETL-SQL/blob/main/docs/syntax-index.md) | Complete language syntax reference and function signatures |
 | [Data Connectors](https://github.com/etl-sql/ETL-SQL/blob/main/docs/reference/connectors/README.md) | Every connector, its options, and authentication patterns |
 | [Lineage Reference](https://github.com/etl-sql/ETL-SQL/blob/main/docs/reference/statements/session-control/lineage.md) | Tags, inheritance rules, `SHOW LINEAGE`, `LINEAGE_TAGS`, OpenLineage export |
-| [Spec-Driven Development](https://github.com/etl-sql/ETL-SQL/blob/main/docs/spec-import/spec-driven-development.md) | Full guide to the AI spec extraction + `gen-script` workflow |
+| [Specification-driven development with AI assistance](https://github.com/etl-sql/ETL-SQL/blob/main/docs/spec-import/spec-driven-development.md) | Structured contracts, optional AI drafting, local compilation, and developer review |
 | [Notebook Guide](https://github.com/etl-sql/ETL-SQL/blob/main/docs/guides/tooling/notebook-guide.md) | Cell execution model, cross-cell state, and notebook IntelliSense |

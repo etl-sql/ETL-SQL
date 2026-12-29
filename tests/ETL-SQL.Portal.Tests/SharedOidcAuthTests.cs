@@ -64,6 +64,36 @@ public sealed class SharedOidcAuthTests : IClassFixture<SharedOidcAuthTests.Shar
             Assert.Equal(users.Single(x => x.Id == token.UserId).TenantId, token.TenantId));
     }
 
+    /// <summary>A row filter compares names without the spaces at their end, so two such users would see each other's rows (#463).</summary>
+    [Fact]
+    public async Task ANameWithSpacesAroundItIsTheSameNameAsWithoutThem()
+    {
+        await _factory.SeedAsync();
+        await SignInAsync(Client("alpha.portal.test"));
+
+        try
+        {
+            _factory.Stub.Identity = new OidcIdentity("spaces-subject", "equal-user ", null, []);
+            Assert.Equal(HttpStatusCode.Redirect, (await CallbackAsync(Client("alpha.portal.test"))).StatusCode);
+
+            _factory.Stub.Identity = new OidcIdentity("spaces-subject", " spaces-user ", null, []);
+            await SignInAsync(Client("alpha.portal.test"));
+            Assert.Equal("spaces-user", await NameAsync());
+
+            _factory.Stub.Identity = new OidcIdentity("spaces-subject", "equal-user ", null, []);
+            await SignInAsync(Client("alpha.portal.test"));
+            Assert.Equal("spaces-user", await NameAsync());
+        }
+        finally { _factory.Stub.Identity = null; }
+
+        async Task<string?> NameAsync()
+        {
+            using var scope = _factory.Services.CreateScope();
+            return (await scope.ServiceProvider.GetRequiredService<PortalDbContext>().Users.AsNoTracking()
+                .SingleAsync(x => x.ExternalSubject == "spaces-subject")).UserName;
+        }
+    }
+
     [Fact]
     public async Task ServiceCredentialAndSignedRuntimeStateRemainTenantBound()
     {
@@ -172,9 +202,7 @@ public sealed class SharedOidcAuthTests : IClassFixture<SharedOidcAuthTests.Shar
 
     private static async Task<(string AccessToken, string RefreshToken)> SignInAsync(HttpClient client)
     {
-        var login = await client.GetAsync("/api/auth/oidc/login");
-        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
-        var callback = await client.GetAsync("/api/auth/oidc/callback?code=test-code&state=shared-state");
+        var callback = await CallbackAsync(client);
         Assert.Equal(HttpStatusCode.OK, callback.StatusCode);
         var html = await callback.Content.ReadAsStringAsync();
         const string prefix = "<script type=\"application/json\" id=\"sso-data\">";
@@ -184,6 +212,13 @@ public sealed class SharedOidcAuthTests : IClassFixture<SharedOidcAuthTests.Shar
         return (
             json.RootElement.GetProperty("token").GetString()!,
             json.RootElement.GetProperty("refreshToken").GetString()!);
+    }
+
+    private static async Task<HttpResponseMessage> CallbackAsync(HttpClient client)
+    {
+        var login = await client.GetAsync("/api/auth/oidc/login");
+        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+        return await client.GetAsync("/api/auth/oidc/callback?code=test-code&state=shared-state");
     }
 
     private static async Task<string> AccessTokenAsync(HttpResponseMessage response)
@@ -209,6 +244,8 @@ public sealed class SharedOidcAuthTests : IClassFixture<SharedOidcAuthTests.Shar
     {
         private int _seeded;
 
+        internal StubSharedOidcAuthenticationService Stub { get; } = new();
+
         protected override void CustomizeConfiguration(Dictionary<string, string?> settings) =>
             settings["Portal:SharedTenancy:Enabled"] = "true";
 
@@ -221,7 +258,7 @@ public sealed class SharedOidcAuthTests : IClassFixture<SharedOidcAuthTests.Shar
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<ISharedOidcAuthenticationService>();
-                services.AddSingleton<ISharedOidcAuthenticationService, StubSharedOidcAuthenticationService>();
+                services.AddSingleton<ISharedOidcAuthenticationService>(Stub);
             });
         }
 
@@ -254,8 +291,11 @@ public sealed class SharedOidcAuthTests : IClassFixture<SharedOidcAuthTests.Shar
         };
     }
 
-    private sealed class StubSharedOidcAuthenticationService : ISharedOidcAuthenticationService
+    internal sealed class StubSharedOidcAuthenticationService : ISharedOidcAuthenticationService
     {
+        /// <summary>The user who signs in. Null for the default user.</summary>
+        public OidcIdentity? Identity { get; set; }
+
         public Task<OidcAuthorizationRequest> BuildAuthorizationRequestAsync(
             SharedIdentityAuthorityBinding authority,
             string redirectUri,
@@ -273,8 +313,9 @@ public sealed class SharedOidcAuthTests : IClassFixture<SharedOidcAuthTests.Shar
         {
             Assert.Equal("shared-verifier", codeVerifier);
             Assert.Equal("shared-nonce", expectedNonce);
-            return Task.FromResult(new OidcIdentity(
-                "equal-subject", "equal-user", "equal@example.test", ["analysts"], authority.Issuer));
+            return Task.FromResult((Identity ?? new OidcIdentity(
+                "equal-subject", "equal-user", "equal@example.test", ["analysts"])) with
+            { Issuer = authority.Issuer });
         }
     }
 }
