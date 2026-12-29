@@ -716,6 +716,10 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         var pivotColType = TransformSchemaProjection.InferAggregateType(aggregate, valueSourceType);
         foreach (var entry in pivotEntries)
         {
+            // COMPAT_BREAK: 0.25
+            if (string.IsNullOrWhiteSpace(entry.ColumnName))
+                throw new ExecutionException($"PIVOT_FIELD '{pivotField}' in '{sourceName}' produced a blank output column name.",
+                    null, stmt.Line, stmt.Column);
             // COMPAT_BREAK: 0.23 - do not overwrite a grouping key or another pivot value.
             if (!seenCols.Add(entry.ColumnName))
             {

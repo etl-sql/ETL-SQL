@@ -73,6 +73,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Check downstream column widths for the full label.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Blank output names fail at the statement (#581)
+
+- **Change** PIVOT and SELECT INTO reject blank column names before writing the result. Later statements no longer run before the error appears.
+- **Who is affected** Scripts using blank pivot labels or output aliases.
+- **Migration** Replace empty or whitespace-only labels and aliases with nonempty names.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.

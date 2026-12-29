@@ -42,6 +42,9 @@ internal static class SelectColumnBinder
 
     public static async Task ValidateAsync(SelectStatement stmt, IExecutionContext context)
     {
+        // COMPAT_BREAK: 0.25
+        if (stmt.IntoTable != null && stmt.Columns.Any(column => column.Alias != null && string.IsNullOrWhiteSpace(column.Alias)))
+            throw new ExecutionException("SELECT INTO requires a nonempty output column name.", null, stmt.Line, stmt.Column);
         if (stmt.Ctes is { Count: > 0 } || stmt.FromTable == null) return;
 
         var sources = new List<(TableReference Table, HashSet<string> Columns)>();

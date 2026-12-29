@@ -136,6 +136,8 @@ FROM #departments;
 
 ## Repeated Column Names
 
+`SELECT INTO` rejects an empty or whitespace-only alias before creating the target.
+
 If two columns of a result have the same name, each column after the first gets a number:
 
 ```sql
