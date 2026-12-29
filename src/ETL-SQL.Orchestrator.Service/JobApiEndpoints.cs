@@ -3342,34 +3342,43 @@ namespace ETL_SQL.Orchestrator.Service
                 using var hostedRun = ETL_SQL.Core.Execution.Effects.HostedExecution.Enter();
                 using var scope = scopeFactory.CreateScope();
                 var executor = scope.ServiceProvider.GetRequiredService<IScriptExecutor>();
-                var result = await executor.ExecuteTextAsync(
-                    request.ScriptText,
-                    request.SessionId,
-                    ct,
-                    request.GetLineageJobName(entry.JobId),
-                    executionIdentity: executionIdentity);
+                var isReport = request.Metadata?.GetValueOrDefault("IsReport") == "true";
+                var jobName = request.GetLineageJobName(entry.JobId);
+                WorkerReport? output = null;
+                ScriptExecutionResult result;
+                if (isReport && executor is IReportWorker worker)
+                    (result, output) = await worker.ExecuteReportAsync(request.ScriptText, request.SessionId, ct, jobName, executionIdentity);
+                else
+                    result = await executor.ExecuteTextAsync(request.ScriptText, request.SessionId, ct, jobName, executionIdentity: executionIdentity);
                 entry.RowsProcessed = result.RowsProcessed;
                 entry.PeakMemoryBytes = result.PeakMemoryBytes;
                 entry.CpuTimeSeconds = result.CpuTimeSeconds;
                 outcome = result.Success ? JobRunStatus.Completed : JobRunStatus.Failed;
                 errorMessage = result.ErrorMessage;
 
-                if (result.Success && entry.Status == JobRunStatus.Running && request.Metadata != null &&
-                    request.Metadata.TryGetValue("IsReport", out var isReport) && isReport == "true")
+                if (result.Success && entry.Status == JobRunStatus.Running && isReport && request.Metadata is not null)
                 {
                     logger.LogInformation("Job {JobId} is a report; building manifest", entry.JobId);
                     ct.ThrowIfCancellationRequested();
-                    if (executor is not ScriptExecutorAdapter adapter || adapter.LastEvaluator is not { } evaluator)
+                    ReportManifest manifest;
+                    if (output is { Manifest.ValueKind: JsonValueKind.Object, Dependencies: not null })
+                    {
+                        manifest = output.Manifest.Deserialize<ReportManifest>()
+                            ?? throw new InvalidOperationException("Missing worker report manifest.");
+                        sharedConnectionDependencies = output.Dependencies;
+                    }
+                    else if (executor is ScriptExecutorAdapter { LastEvaluator: { } evaluator })
+                    {
+                        manifest = await new ManifestBuilder(evaluator).BuildAsync("remote_script.rptsql");
+                        sharedConnectionDependencies = evaluator.SharedConnectionDependencies
+                            .OrderBy(alias => alias, StringComparer.OrdinalIgnoreCase).ToArray();
+                    }
+                    else
                     {
                         // COMPAT_BREAK: 0.22 — an unsupported report executor cannot publish an empty success.
-                        throw new InvalidOperationException("Report manifests require an in-process execution context.");
+                        throw new InvalidOperationException("The executor did not return a report manifest.");
                     }
-                    var builder = new ManifestBuilder(evaluator);
-                    var manifest = await builder.BuildAsync("remote_script.rptsql");
                     reportManifestJson = JsonSerializer.Serialize(manifest);
-                    sharedConnectionDependencies = evaluator.SharedConnectionDependencies
-                        .OrderBy(alias => alias, StringComparer.OrdinalIgnoreCase)
-                        .ToArray();
 
                     var snapshotDir = "Snapshots";
                     Directory.CreateDirectory(snapshotDir);

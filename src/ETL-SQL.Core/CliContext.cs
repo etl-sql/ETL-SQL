@@ -155,6 +155,7 @@ public class CliContext
     /// Only changes diagnostics: workers have no master password to fall back on.
     /// </summary>
     public bool IsOrchestratorWorker { get; set; }
+    public string? ReportPipe { get; set; }
 
     /// <summary>
     /// Protocol-worker runs only: the script bytes the worker read once and verified against the

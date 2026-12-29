@@ -902,6 +902,16 @@ namespace ETL_SQL.App
                         }
                     }
 
+                    if (ctx.ReportPipe is { } handle)
+                    {
+                        using var pipe = new System.IO.Pipes.AnonymousPipeClientStream(System.IO.Pipes.PipeDirection.Out, handle);
+                        var report = await new ManifestBuilder(evaluator).BuildAsync("remote_script.rptsql");
+                        var output = new ETL_SQL.Core.Governance.WorkerReport(
+                            System.Text.Json.JsonSerializer.SerializeToElement(report),
+                            evaluator.SharedConnectionDependencies.OrderBy(alias => alias, StringComparer.OrdinalIgnoreCase).ToArray());
+                        await output.WriteAsync(pipe, evaluator.CancellationToken);
+                    }
+
                     if (sandboxState != null) await sandboxState.FinishAsync(CancellationToken.None);
                     if (ctx.IsJsonMode)
                     {

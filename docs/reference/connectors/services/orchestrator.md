@@ -41,7 +41,7 @@ also present — pairing it with `USER` is what disambiguates the two.
 
 ## Example
 
-Choose one authentication example and run the scheduling block with that connection. The block leaves the job in place. For report refresh, the service needs an in-process execution context to produce a report manifest.
+Choose one authentication example and run the scheduling block with that connection. The block leaves the job in place. For report refresh with process spawning, deploy the matching v0.25.0 worker and service together. Reports use a one-shot worker. The manifest and connection aliases must fit in 64 MiB.
 
 ```sql
 -- Solo: a shared key, no identity.

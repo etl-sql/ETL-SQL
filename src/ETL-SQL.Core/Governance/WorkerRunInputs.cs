@@ -31,6 +31,8 @@ public sealed record WorkerRunInputs(
     string? IdentityKey, int QueueWaitMs = 0, IReadOnlyList<BoundArtifact>? Includes = null,
     JobId JobId = default, bool JobStateRefused = false, string? JobName = null)
 {
+    public string? ReportPipe { get; init; }
+
     /// <summary>Hidden <c>run</c> option that tells the worker to read this payload.</summary>
     public const string CommandLineFlag = "--inputs-stdin";
 
@@ -79,6 +81,8 @@ public sealed record WorkerRunInputs(
                 writer.WriteString("jobId", JobId.Value);
             if (JobStateRefused)
                 writer.WriteBoolean("jobStateRefused", true);
+            if (ReportPipe is not null)
+                writer.WriteString("reportPipe", ReportPipe);
             if (!string.IsNullOrWhiteSpace(JobName))
                 writer.WriteString("jobName", JobName);
             if (Includes is not null)
@@ -162,6 +166,7 @@ public sealed record WorkerRunInputs(
             var jobId = JobId.None;
             var jobStateRefused = false;
             string? jobName = null;
+            string? reportPipe = null;
             List<BoundArtifact>? includes = null;
             foreach (var property in root.EnumerateObject())
             {
@@ -187,6 +192,14 @@ public sealed record WorkerRunInputs(
                     jobStateRefused = true;
                     continue;
                 }
+                if (property.NameEquals("reportPipe"))
+                {
+                    if (reportPipe is not null || property.Value.ValueKind != JsonValueKind.String
+                        || !long.TryParse(property.Value.GetString(), out var handle) || handle <= 2)
+                        throw new InvalidDataException(InvalidPayloadMessage);
+                    reportPipe = property.Value.GetString();
+                    continue;
+                }
                 if (property.NameEquals("jobName"))
                 {
                     if (jobName is not null || property.Value.ValueKind != JsonValueKind.String
@@ -207,7 +220,7 @@ public sealed record WorkerRunInputs(
                     throw new InvalidDataException(InvalidPayloadMessage);
             }
 
-            return new WorkerRunInputs(variables, identityKey, queueWaitMs ?? 0, includes, jobId, jobStateRefused, jobName);
+            return new WorkerRunInputs(variables, identityKey, queueWaitMs ?? 0, includes, jobId, jobStateRefused, jobName) { ReportPipe = reportPipe };
         }
         catch (JsonException)
         {
