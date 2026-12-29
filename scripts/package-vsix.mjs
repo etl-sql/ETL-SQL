@@ -56,6 +56,14 @@ export function packagingIdentity(root, requested) {
     return { name: manifest.name, publisher: manifest.publisher, version };
 }
 
+// A checksum stays off the line that names its file: extension registries scan packages for secrets,
+// and "Confluent.Kafka.dll": "<sha256>" reads as a Confluent key.
+export function packagingReceipt(details, sharedHashes) {
+    return JSON.stringify({ schemaVersion: sharedHashes ? 3 : 1, ...details,
+        ...(sharedHashes ? { layout: 'shared-runtime',
+            files: Object.entries(sharedHashes).map(([file, sha256]) => ({ sha256, path: file })) } : {}) }, null, 2) + '\n';
+}
+
 // Generated files are excluded using the canonical browser ownership rules. New/deleted authored
 // files still change this signature, including the .NET sources consumed by every bundled tool.
 export function packagingInputSignature(root) {
@@ -282,9 +290,8 @@ export async function packageVsix(options, { run: invoke = runPackagingCommand, 
         if (shared) {
             for (const file of files(bin)) sharedHashes[posix(path.relative(bin, file))] = await hash(file);
         }
-        fs.writeFileSync(path.join(assembly, 'packaging-receipt.json'), JSON.stringify({ schemaVersion: shared ? 2 : 1, identity, platform, target,
-            inputSignature, node: process.versions.node, npm: npmVersion, binaries: inspections,
-            ...(shared ? { layout: 'shared-runtime', files: sharedHashes } : {}) }, null, 2) + '\n');
+        fs.writeFileSync(path.join(assembly, 'packaging-receipt.json'), packagingReceipt({ identity, platform, target,
+            inputSignature, node: process.versions.node, npm: npmVersion, binaries: inspections }, shared ? sharedHashes : undefined));
         const selected = (await run(process.execPath, [loadVsixToolchain(root).cli, 'ls'],
             { cwd: assembly, label: 'VSIX file selection', capture: true })).stdout.trim().split(/\r?\n/);
         const selectedSet = new Set(selected.map(posix));

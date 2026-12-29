@@ -151,6 +151,7 @@ assert.ok(!/\bnpx\b/.test(openVsx), 'the job that can publish runs only the lock
 assert.match(openVsxJobs.publish, /npm ci --ignore-scripts --prefix scripts\/openvsx$/m);
 assert.match(JSON.parse(read('scripts/openvsx/package.json')).devDependencies.ovsx, /^\d+\.\d+\.\d+$/);
 assert.deepEqual(openVsx.match(/ovsx publish[^\n]*/g), ['ovsx publish --trusted-publishing --skip-duplicate --packagePath "$vsix"']);
+assert.match(openVsxJobs.publish, /^          OVSX_TIMEOUT: 480000 /m, 'waits longer than the 30 seconds ovsx allows for an answer');
 assert.match(openVsxJobs.publish, /sha256sum --check --strict <<< "\$VERIFIED"\n\s+for vsix/, 'uploads only the files the verify job checked');
 assert.deepEqual(Object.keys(openVsxJobs).filter(job => /id-token: write/.test(openVsxJobs[job])), ['publish']);
 

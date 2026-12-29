@@ -30,7 +30,8 @@ try {
     const runtime = bundledBin(install);
     assert.notEqual(runtime, bin);
     assert.notEqual(runtime, old);
-    for (const [file, digest] of Object.entries(receipt.files)) {
+    assert.ok(receipt.files.length > 0, 'Expected the shared files in the receipt');
+    for (const { path: file, sha256: digest } of receipt.files) {
         assert.equal(createHash('sha256').update(fs.readFileSync(path.join(runtime, file))).digest('hex'), digest, file);
     }
     const server = spawn(path.join(runtime, host), [], { cwd: scratch, stdio: ['pipe', 'pipe', 'inherit'] });

@@ -136,6 +136,7 @@ jobs:
       - name: Publish the platform VSIXs
         timeout-minutes: 35
         env:
+          OVSX_TIMEOUT: 480000 # ms without an answer; ovsx allows 30 s, and Open VSX scans about 150 MB first
           VERIFIED: ${{ needs.verify.outputs.sha256 }}
         run: |
           set -euo pipefail

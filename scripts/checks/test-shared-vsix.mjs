@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { stageSharedRuntime } from '../package-vsix.mjs';
+import { packagingReceipt, stageSharedRuntime } from '../package-vsix.mjs';
 import { restoreArguments, publishArguments } from '../publish-verified-tools.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shared-vsix-'));
@@ -36,6 +36,17 @@ try {
     await assert.rejects(stage, /Shared runtime conflict/);
     fs.unlinkSync(path.join(root, 'server/server.dll'));
     await assert.rejects(stage, /Unexpected shared runtime identity/);
+    // Open VSX refused v0.24.0: "Confluent.Kafka.dll": "<its checksum>" looks like a Confluent key to
+    // its secret scanner (gitleaks), as could any product name followed by a long value (#246).
+    const digest = '24a336ae261178a7af9b8837bc9305ec8163dd28912373dd6ac5b2e12ef380b4';
+    const scanner = /[\w.-]{0,50}?confluent[ \t\w.-]{0,20}[\s'"]{0,3}(?:=|>|:|,)[`'"\s=]{0,5}[a-z0-9]{64}/i;
+    assert.match(JSON.stringify({ 'Confluent.Kafka.dll': digest }, null, 2), scanner);
+    const receipt = packagingReceipt({ platform: 'win-x64' }, { 'Confluent.Kafka.dll': digest, 'cs/a.dll': digest });
+    assert.doesNotMatch(receipt, scanner);
+    assert.deepEqual(JSON.parse(receipt), { schemaVersion: 3, platform: 'win-x64', layout: 'shared-runtime',
+        files: [{ sha256: digest, path: 'Confluent.Kafka.dll' }, { sha256: digest, path: 'cs/a.dll' }] });
+    for (const line of receipt.split('\n')) assert.ok(!(line.includes(digest) && line.includes('.dll')), line);
+    assert.deepEqual(JSON.parse(packagingReceipt({ platform: 'win-x64' })), { schemaVersion: 1, platform: 'win-x64' });
     for (const args of [restoreArguments('project', 'linux-x64', root, true),
         publishArguments('project', 'linux-x64', root, bin, true)]) {
         assert.ok(args.includes('-p:SharedVsix=true'));
