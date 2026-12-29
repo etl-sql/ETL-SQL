@@ -22,7 +22,7 @@ NTH_VALUE(expression, n) [IGNORE NULLS | RESPECT NULLS] OVER (
 
 Returns the value of `expression` at the `n`-th row of the current window frame
 (or the whole partition when no frame clause is present). Returns `NULL` when `n`
-is outside the frame's row range.
+exceeds the number of available rows. A zero or negative position raises an error.
 
 ## Null Behavior
 

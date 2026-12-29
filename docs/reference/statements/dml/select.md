@@ -205,6 +205,10 @@ GROUP BY region;
 
 With `ROLLUP`, `CUBE` and `GROUPING SETS`, a column that a row leaves out is `NULL`. This includes a literal used as a grouping key. Other literals keep their values. `GROUPING(column)` returns 1 for such a row and 0 for the others. You can use it in the select list, `HAVING` and `ORDER BY`: `HAVING GROUPING(region) = 1` keeps only the rows without a region.
 
+A `GROUP BY` position must not refer to an aggregate. A source column used directly in `ORDER BY` must be grouped in a grouped query, even on empty input. Give repeated tables distinct aliases in a self-join.
+
+Window frame offsets cannot be `NULL`. A frame cannot start with `UNBOUNDED FOLLOWING` or end with `UNBOUNDED PRECEDING`. A frame that starts at the current row cannot end with a preceding bound.
+
 `ORDER BY` in a grouped query can use an aggregate or a group expression that is not in the select list, as in `SELECT region FROM #sales GROUP BY region ORDER BY MAX(amount) DESC`. With `DISTINCT`, select it too.
 
 ## Size Limits
