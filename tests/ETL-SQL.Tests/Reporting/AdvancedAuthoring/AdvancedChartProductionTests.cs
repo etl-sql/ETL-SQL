@@ -1086,6 +1086,26 @@ public sealed class AdvancedChartProductionTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task BulletChartShowsTargetsAndValueTicks()
+    {
+        var path = GetSamplePath(Path.Combine("samples", "08_Reporting", "custom_chart_learning_path.rptsql"));
+        await using var service = new DashboardService(path, DashboardTestHelper.CreateMockScopeFactory());
+        var manifest = await service.GetManifestAsync();
+        var svg = manifest.Visuals.Single(v => v.Name == "Step4_BulletChart").NativeSvg!;
+        var elements = System.Xml.Linq.XDocument.Parse(svg).Descendants().ToList();
+        var targets = elements.Where(e => (string?)e.Attribute("class") == "plot-tick").ToList();
+        Assert.Equal(4, targets.Count);
+        Assert.All(targets, tick =>
+        {
+            Assert.Equal(tick.Attribute("x1")!.Value, tick.Attribute("x2")!.Value);
+            Assert.NotEqual(tick.Attribute("y1")!.Value, tick.Attribute("y2")!.Value);
+        });
+        var labels = elements.Where(e => (string?)e.Attribute("class") == "plot-axis-label").Select(e => e.Value);
+        Assert.Contains("0", labels);
+        Assert.Contains("100", labels);
+    }
+
+    [Fact]
     public async Task KitchenSink39_RendersAllThreeCustomVisuals()
     {
         var scriptPath = GetSamplePath(Path.Combine("samples", "10_Kitchen_Sinks", "39_CUSTOM_LAYERS.rptsql"));

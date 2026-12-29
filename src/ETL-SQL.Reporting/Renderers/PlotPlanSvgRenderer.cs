@@ -847,6 +847,14 @@ internal sealed class PlotPlanSvgRenderer
                         builder.AppendLine($"<text x='{N(labelX)}' y='{N(y + 3m)}' text-anchor='{anchor}' font-size='{N(labelFontSize)}' fill='{Esc(labelColor)}'>{Esc(rectLabel)}</text>");
                     }
                 }
+                else if (layer.Mark == MarkKind.Tick)
+                {
+                    var half = slot * layer.BandSize / 2m;
+                    var dx = layer.TickOrientation == TickOrientation.Horizontal ? half : 0m;
+                    var dy = dx == 0m ? half : 0m;
+                    var width = Math.Clamp(layer.TickThickness * 8m, 1m, 8m);
+                    builder.AppendLine($"<line class='plot-tick' x1='{N(x - dx)}' y1='{N(y - dy)}' x2='{N(x + dx)}' y2='{N(y + dy)}' stroke='{Esc(datumColor)}' stroke-width='{N(width)}' data-row-index='{datum.RowIndex}'><title>{Esc(PlotPlanResolver.Display(Channel(datum, FieldChannel.Tooltip) ?? ChartValue.From(value.Value)))}</title></line>");
+                }
                 else if (layer.Mark == MarkKind.Rule)
                 {
                     var ruleHeight = slot * .75m;
@@ -939,6 +947,16 @@ internal sealed class PlotPlanSvgRenderer
             }
         }
         RenderVerticalCategoryAxisLabels(builder, plan, categories, plotHeight, bandScale);
+        if (transposedValueScale is not null)
+        {
+            for (var index = 0; index < transposedValueScale.Ticks.Length; index++)
+            {
+                if (SkipTickLabel(transposedValueScale, index)) continue;
+                var tick = transposedValueScale.Ticks[index];
+                var x = MapHorizontal(PositionNumber(tick.Value) ?? 0m, transposedValueScale, plotWidth);
+                builder.AppendLine($"<text class='plot-axis-label' data-axis-index='{index}' x='{N(x)}' y='{N(Top + plotHeight + 16m)}' text-anchor='middle' {AxisLabelFont(plan)}>{Esc(tick.Label)}</text>");
+            }
+        }
         var xTitle = bandScale?.Title ?? Style(plan, "axis:x:label") ?? Style(plan, "axis:x:title");
         var yTitle = transposedValueScale?.Title ?? Style(plan, "axis:y:label") ?? Style(plan, "axis:y:title");
         if (!string.IsNullOrWhiteSpace(yTitle))
