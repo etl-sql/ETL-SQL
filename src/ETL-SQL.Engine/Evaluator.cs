@@ -87,8 +87,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     private readonly IBufferManager? _bufferManager;
     private readonly Dictionary<string, IDataSource> _localSources = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IDataSource> _replaySourceOverrides = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _pendingJobStateUpdates = new();
-    private readonly Dictionary<string, string> _sessionJobState = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _pendingJobStateUpdates = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _sessionJobState = new(StringComparer.OrdinalIgnoreCase);
 
     public IDictionary<string, IDataSource> Connections => _connections;
 
@@ -100,7 +100,17 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     public IDictionary<string, IDataSource> LocalSources => _localSources;
     public IDictionary<string, IDataSource> ReplaySourceOverrides => _replaySourceOverrides;
     public Dictionary<string, string> PendingJobStateUpdates => _pendingJobStateUpdates;
-    public HashSet<string> WatermarkKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> WatermarkKeys { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
+    internal ConcurrentDictionary<string, Core.Execution.WatermarkSource> WatermarkSources = new(StringComparer.OrdinalIgnoreCase);
+
+    internal void RegisterWatermark(string key, string table, string column)
+    {
+        var source = WatermarkSources.GetOrAdd(key, new Core.Execution.WatermarkSource(table, column));
+        if (!string.Equals(source.Table, table, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(source.Column, column, StringComparison.OrdinalIgnoreCase))
+            throw new ExecutionException("A WATERMARK key cannot track different sources. Give each table and column its own KEY.");
+    }
+
     private Dictionary<string, string> _watermarksBeforeTransaction = [];
     /// <summary>In a fork: the unsaved job state it started with. What differs from it at the end is the branch's own.</summary>
     private Dictionary<string, string> _jobStateAtFork = [];
@@ -293,7 +303,31 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     /// <summary>Hash-mismatch policy for script integrity checks. Settable at runtime via SET SCRIPT_HASH_POLICY.</summary>
     public string ScriptHashPolicy { get => _options.ScriptHashPolicy; set => _options.ScriptHashPolicy = value; }
     /// <summary>When true, string comparisons are case-sensitive. Defaults to false. Settable at runtime via SET CASE_SENSITIVE.</summary>
-    public bool CaseSensitiveComparison { get => _options.CaseSensitiveComparison; set => _options.CaseSensitiveComparison = value; }
+    public bool CaseSensitiveComparison
+    {
+        get => _options.CaseSensitiveComparison;
+        set
+        {
+            if (!JobId.IsAssigned && value != CaseSensitiveComparison)
+            {
+                if (WatermarkSources.Count != 0 || PendingJobStateUpdates.Count != 0)
+                    throw new ExecutionException("Set CASE_SENSITIVE before using job state or watermarks.");
+                var comparer = value ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+                try
+                {
+                    _sessionJobState = new(_sessionJobState, comparer);
+                }
+                catch (ArgumentException ex)
+                {
+                    throw new ExecutionException("Session job state keys differ only in case.", ex);
+                }
+                _pendingJobStateUpdates = new(comparer);
+                WatermarkKeys = new(comparer);
+                WatermarkSources = new(comparer);
+            }
+            _options.CaseSensitiveComparison = value;
+        }
+    }
 
     /// <summary>
     /// When true, <c>EXPECT</c> rules report what they would do without enforcing it. Session
@@ -1294,11 +1328,15 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             _startedScriptPath = CurrentScriptPath;
             PendingJobStateUpdates.Clear();
             WatermarkKeys.Clear();
+            WatermarkSources.Clear();
             // COMPAT_BREAK: 0.25
             if (IsResuming && _restored?.PreflightPins?.JobState is { } pending)
             {
                 if (pending.ScriptPath != JobStateScriptPath)
                     throw new ExecutionException("Resume from the original script path to restore pending job state.");
+                CaseSensitiveComparison = pending.CaseSensitive;
+                foreach (var (key, source) in pending.Sources)
+                    RegisterWatermark(key, source.Table, source.Column);
                 foreach (var (key, value) in pending.Updates)
                     PendingJobStateUpdates[key] = value;
                 WatermarkKeys.UnionWith(pending.WatermarkKeys);
@@ -2299,8 +2337,12 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             _noticeStatement = _noticeStatement,
             _statementNotices = _statementNotices,
             _startedScriptPath = JobStateScriptPath,
-            _jobStateAtFork = new Dictionary<string, string>(PendingJobStateUpdates)
+            _jobStateAtFork = new Dictionary<string, string>(PendingJobStateUpdates, PendingJobStateUpdates.Comparer)
         };
+        fork.WatermarkSources = WatermarkSources;
+        fork._pendingJobStateUpdates = new(PendingJobStateUpdates.Comparer);
+        fork._sessionJobState = new(_sessionJobState.Comparer);
+        fork.WatermarkKeys = new(WatermarkKeys.Comparer);
         // A branch continues from the state that this run has set so far.
         foreach (var (key, value) in PendingJobStateUpdates) fork.PendingJobStateUpdates[key] = value;
         fork.WatermarkKeys.UnionWith(WatermarkKeys);

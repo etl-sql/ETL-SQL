@@ -73,6 +73,38 @@ public sealed class JobStateScopeTests : IDisposable
         Assert.Equal(1, await CountAsync(await RunAsync("job.sql"), "#o"));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("k")]
+    [InlineData("K")]
+    public async Task EmptyOrReassignedKeysFailBeforeSaving(string key)
+    {
+        Write("a.sql", Source + Load + Source.Replace("#s", "#b")
+            + Load.Replace("#s", "#b").Replace("#o", "#p").Replace("'k'", $"'{key}'"));
+        await Assert.ThrowsAsync<ExecutionException>(() => RunAsync("a.sql"));
+        Assert.Empty(Saved("a.sql"));
+    }
+
+    [Fact]
+    public async Task KeyCasingIsIgnoredByDefault()
+    {
+        Write("a.sql", Source + Load.Replace("'k'", "'K'"));
+        await RunAsync("a.sql");
+        Write("a.sql", Source + Load);
+        Assert.Equal(0, await CountAsync(await RunAsync("a.sql"), "#o"));
+    }
+
+    [Fact]
+    public async Task CaseSensitiveKeysStaySeparateAndConflictsFailByDefault()
+    {
+        Write("a.sql.etlstate.json", """{"K":"30","k":"10"}""");
+        Write("a.sql", Source + Load);
+        await Assert.ThrowsAsync<ExecutionException>(() => RunAsync("a.sql"));
+        Write("a.sql", "SET CASE_SENSITIVE ON; " + Source + Load);
+        Assert.Equal(2, await CountAsync(await RunAsync("a.sql"), "#o"));
+        Assert.Equal(2, Saved("a.sql").Count);
+    }
+
     private Dictionary<string, string> Saved(string script)
     {
         var file = At(script) + ".etlstate.json";

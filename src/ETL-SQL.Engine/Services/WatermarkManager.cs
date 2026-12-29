@@ -65,7 +65,12 @@ public static class WatermarkManager
             ?? !(await ReadFlagAsync(table, "STRICT", context) ?? true);
 
         var tableKey = !string.IsNullOrEmpty(table.FullyQualifiedName) ? table.FullyQualifiedName : table.TableName;
-        var stateKey = !string.IsNullOrEmpty(key) ? key : $"{tableKey}:{column}";
+        // COMPAT_BREAK: 0.25
+        if (table.Options.ContainsKey("KEY") && string.IsNullOrWhiteSpace(key))
+            throw new ExecutionException("A WATERMARK KEY cannot be empty. Omit KEY to use the default.");
+        var stateKey = key ?? $"{tableKey}:{column}";
+        if (context is Evaluator evaluator)
+            evaluator.RegisterWatermark(stateKey, tableKey, column);
         var (ordinal, name) = FindOutput(query, column);
         RequireLowestRowsFirst(query, column);
         return new WatermarkConfig(column, key ?? stateKey, initial, inclusive, stateKey, ordinal, name);
@@ -164,7 +169,7 @@ public static class WatermarkManager
     /// <summary>The watermarks that wait for the end of the script, to give to <see cref="Restore"/>.</summary>
     public static Dictionary<string, string> Save(IExecutionContext context) =>
         context.PendingJobStateUpdates.Where(state => context.WatermarkKeys.Contains(state.Key))
-            .ToDictionary(state => state.Key, state => state.Value, StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(state => state.Key, state => state.Value, context.PendingJobStateUpdates.Comparer);
 
     /// <summary>Puts the watermarks back, because the rows that moved them did not stay. Other job state is not changed.</summary>
     public static void Restore(IExecutionContext context, Dictionary<string, string> saved)

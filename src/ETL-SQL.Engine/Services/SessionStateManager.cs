@@ -124,7 +124,8 @@ public class SessionStateManager : ISessionStateManager
             {
                 pins = pins with
                 {
-                    JobState = new(evaluator.JobStateScriptPath, new(evaluator.PendingJobStateUpdates), [.. evaluator.WatermarkKeys])
+                    JobState = new(evaluator.JobStateScriptPath, new(evaluator.PendingJobStateUpdates), [.. evaluator.WatermarkKeys],
+                        evaluator.CaseSensitiveComparison, new(evaluator.WatermarkSources))
                 };
             }
             await store.SavePreflightPinsAsync(pins);

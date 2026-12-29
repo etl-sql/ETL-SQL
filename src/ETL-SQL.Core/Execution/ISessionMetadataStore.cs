@@ -71,4 +71,7 @@ public record SavedTempTable(string TableName, List<ColumnDefinition> Schema, Li
 /// <summary>An index that <c>CREATE INDEX</c> made on a temp table.</summary>
 public record SavedIndex(string Name, List<string> Columns, bool IsUnique);
 
-public sealed record PendingJobState(string? ScriptPath, Dictionary<string, string> Updates, string[] WatermarkKeys);
+public sealed record PendingJobState(string? ScriptPath, Dictionary<string, string> Updates, string[] WatermarkKeys,
+    bool CaseSensitive, Dictionary<string, WatermarkSource> Sources);
+
+public sealed record WatermarkSource(string Table, string Column);

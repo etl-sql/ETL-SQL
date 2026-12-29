@@ -16,6 +16,9 @@ namespace ETL_SQL.Engine.Services;
 /// </summary>
 internal static class LocalJobState
 {
+    internal static StringComparer KeyComparer(IExecutionContext context) =>
+        context.CaseSensitiveComparison ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
     private static readonly JsonSerializerOptions s_indented = new() { WriteIndented = true };
 
     /// <summary>
@@ -87,7 +90,7 @@ internal static class LocalJobState
             context.SecurityService.ValidateWriteAccess(stateFile);
             CheckLegacyState(context, context.CurrentScriptPath, stateFile);
 
-            var state = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var state = new Dictionary<string, string>(KeyComparer(context));
             foreach (var (key, value) in ReadAll(context, stateFile) ?? []) state[key] = value;
             foreach (var (key, value) in changes) state[key] = value;
             File.WriteAllText(stateFile, JsonSerializer.Serialize(state, s_indented));
@@ -107,6 +110,16 @@ internal static class LocalJobState
         var allowed = authorizer.Authorize(context, stateFile, FileSystemAccessKind.Read, validateFileType: false);
         if (!File.Exists(allowed.CanonicalPath)) return null;
         using var stream = authorizer.OpenValidatedRead(context, allowed);
-        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream);
+        using var document = JsonDocument.Parse(stream);
+        if (document.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException("Expected a state object.");
+        var state = new Dictionary<string, string>(KeyComparer(context));
+        foreach (var entry in document.RootElement.EnumerateObject())
+        {
+            if (entry.Value.ValueKind != JsonValueKind.String) throw new JsonException("Expected a state string.");
+            var value = entry.Value.GetString()!;
+            if (!state.TryAdd(entry.Name, value) && state[entry.Name] != value)
+                throw new JsonException("Conflicting values for the same job state key. Reconcile the saved keys before retrying.");
+        }
+        return state;
     }
 }

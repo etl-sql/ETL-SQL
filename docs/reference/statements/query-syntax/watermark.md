@@ -25,7 +25,8 @@ FROM <table_reference> WITH (
 
 - **WATERMARK = 'column_name'** — Column name (timestamp, datetime, integer sequence, or monotonic ID) used to track deltas. Write the name in the script. A variable or an expression is an error.
 - **INITIAL = value** — Initial boundary, as a literal, a variable or an expression, applied on the first run when no prior state exists (e.g., `'2025-01-01'` or `0`). If omitted, all existing rows are ingested on the first run.
-- **KEY = 'state_key'** — Unique identifier key for storing state in the local `.etlstate` file or the Orchestrator database. Defaults to `"{TableName}:{ColumnName}"`.
+- **KEY = 'state_key'** — Unique identifier key for storing state in the local `.etlstate` file or the Orchestrator database. Omit it for the default `"{TableName}:{ColumnName}"`. Empty keys are invalid. Use a separate key for each source table and column in a run.
+- **Key casing** — Local keys ignore case by default. Conflicting saved values for the same key stop the run. To distinguish `K` from `k`, put `SET CASE_SENSITIVE ON;` before the first state update or watermark and keep that setting for the run. This also affects string comparisons.
 - **INCLUSIVE = TRUE | FALSE** — When `TRUE`, evaluates `>= [watermark]`. When `FALSE`, evaluates `> [watermark]` (default: `FALSE`).
 - **STRICT = TRUE | FALSE** — When `TRUE`, enforces strict `>` comparison (default: `TRUE`).
 

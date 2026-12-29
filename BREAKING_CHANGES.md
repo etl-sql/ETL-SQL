@@ -24,6 +24,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Verify which script owns `job.etlstate` before renaming it to `job.sql.etlstate.json` for `job.sql`. Reconcile shared watermarks with the destination first. Starting without state can replay rows.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Watermark keys identify one source (#557)
+
+- **Change** Empty watermark keys and keys reused across tables or columns now stop the run. Local keys ignore case by default, so later runs can skip previously repeated rows.
+- **Who is affected** Scripts using WATERMARK or local job state.
+- **Migration** Give each source a distinct key. Reconcile conflicting saved values or use `SET CASE_SENSITIVE ON` before accessing local state to keep differently cased keys separate.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.
