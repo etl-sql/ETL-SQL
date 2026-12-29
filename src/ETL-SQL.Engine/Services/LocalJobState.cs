@@ -34,11 +34,26 @@ internal static class LocalJobState
         return ReadFile(context, context.JobStateScriptPath, key) ?? ReadFile(context, context.CurrentScriptPath, key);
     }
 
+    // COMPAT_BREAK: 0.25
+    private static bool StateFileExists(string path)
+    {
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.Directory) != 0)
+                throw new IOException("Expected a state file, found a directory.");
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            return false;
+        }
+    }
+
     private static void CheckLegacyState(IExecutionContext context, string scriptPath, string path)
     {
         // The legacy name drops the extension, so ownership cannot be inferred.
         var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
-        bool Exists(string file) => File.Exists(authorizer.Authorize(context, file,
+        bool Exists(string file) => StateFileExists(authorizer.Authorize(context, file,
             FileSystemAccessKind.Read, validateFileType: false).CanonicalPath);
 
         var legacy = Path.ChangeExtension(scriptPath, ".etlstate");
@@ -93,7 +108,27 @@ internal static class LocalJobState
             var state = new Dictionary<string, string>(KeyComparer(context));
             foreach (var (key, value) in ReadAll(context, stateFile) ?? []) state[key] = value;
             foreach (var (key, value) in changes) state[key] = value;
-            File.WriteAllText(stateFile, JsonSerializer.Serialize(state, s_indented));
+            var policy = new FileSystemPolicyAuthorizer(context.SecurityService);
+            var destination = policy.Authorize(context, stateFile, FileSystemAccessKind.Write, validateFileType: false);
+            var directory = Path.GetDirectoryName(destination.CanonicalPath)!;
+            var temporary = policy.Authorize(context, Path.Combine(directory, $".{Guid.NewGuid():N}.etlstate.json"),
+                FileSystemAccessKind.Write, validateFileType: false);
+            var pending = false;
+            try
+            {
+                using (var stream = policy.OpenValidatedWrite(context, temporary, failIfExists: true))
+                {
+                    pending = true;
+                    JsonSerializer.Serialize(stream, state, s_indented);
+                    stream.Flush(flushToDisk: true);
+                }
+                File.Move(temporary.CanonicalPath, destination.CanonicalPath, overwrite: true);
+                pending = false;
+            }
+            finally
+            {
+                if (pending) policy.DeleteValidatedFile(context, temporary);
+            }
         }
         catch (Exception ex)
         {
@@ -108,7 +143,7 @@ internal static class LocalJobState
     {
         var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
         var allowed = authorizer.Authorize(context, stateFile, FileSystemAccessKind.Read, validateFileType: false);
-        if (!File.Exists(allowed.CanonicalPath)) return null;
+        if (!StateFileExists(allowed.CanonicalPath)) return null;
         using var stream = authorizer.OpenValidatedRead(context, allowed);
         using var document = JsonDocument.Parse(stream);
         if (document.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException("Expected a state object.");

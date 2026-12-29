@@ -115,6 +115,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Review unchanged values before loading them into phone fields.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Local state file errors (#627)
+
+- **Change** Local scripts stop if the state path is inaccessible or points to a directory. Saving replaces the previous file only after the new state is fully written.
+- **Who is affected** Scripts with an unusable local state path.
+- **Migration** Check the state file and folder permissions before retrying.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.

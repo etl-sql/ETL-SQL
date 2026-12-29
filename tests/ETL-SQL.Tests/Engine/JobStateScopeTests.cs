@@ -31,6 +31,37 @@ public sealed class JobStateScopeTests : IDisposable
 
     private string At(string name) => Path.Combine(_dir, name);
 
+    [Fact]
+    public async Task StateDirectoryIsNotAnAbsentFile()
+    {
+        Write("a.etlsql", "SELECT GET_JOB_STATE('k') AS v;");
+        Directory.CreateDirectory(At("a.etlsql.etlstate.json"));
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync("a.etlsql"));
+        Assert.Contains("could not be read", error.ToString());
+    }
+
+    [Fact]
+    public async Task SavingReplacesTheFileOnlyAfterWritingTheNewState()
+    {
+        const string old = "{\"k\":\"old\"}";
+        const string file = "a.etlsql.etlstate.json";
+        Write("a.etlsql", "SELECT SET_JOB_STATE('k', 'new');");
+        Write(file, old);
+        if (OperatingSystem.IsWindows())
+        {
+            // Allow in-place writes, but deny replacement while the file is open.
+            using var locked = File.Open(At(file), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync("a.etlsql"));
+            Assert.Contains("could not be saved", error.Message);
+            Assert.Equal(old, await File.ReadAllTextAsync(At(file)));
+            Assert.Equal(2, Directory.GetFiles(_dir).Length);
+        }
+
+        await RunAsync("a.etlsql");
+        Assert.Contains("\"new\"", await File.ReadAllTextAsync(At(file)));
+        Assert.Equal(2, Directory.GetFiles(_dir).Length);
+    }
+
     private void Write(string name, string sql) => File.WriteAllText(At(name), sql);
 
     /// <summary>Runs a script file as a new process would: with a new evaluator.</summary>
@@ -210,6 +241,7 @@ public sealed class JobStateScopeTests : IDisposable
 
     /// <summary>Without its mark the run would load every row again, and end as a success each time.</summary>
     [Theory]
+    [InlineData(Source + Load, "null")]
     [InlineData(Source + Load, "{\"k\": broken")]
     [InlineData("SELECT GET_JOB_STATE('k') AS v;", "{\"k\": broken")]
     [InlineData("PARALLEL BEGIN BEGIN " + Load + " END; SELECT 1; END", "")]
@@ -229,7 +261,7 @@ public sealed class JobStateScopeTests : IDisposable
     [Fact]
     public async Task ARunThatCannotSaveItsStateFails()
     {
-        Write("a.etlsql", Source + Load);
+        Write("a.etlsql", "SELECT SET_JOB_STATE('k', 'new');");
         Directory.CreateDirectory(At("a.etlsql.etlstate.json"));
 
         var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync("a.etlsql"));
