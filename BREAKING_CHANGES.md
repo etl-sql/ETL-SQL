@@ -38,6 +38,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Correct the saved value or INITIAL to match the column type before retrying.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Directory plans are checked before writing (#618)
+
+- **Change** SYNC DIRECTORY, ENCRYPT DIRECTORY and DECRYPT DIRECTORY now check the local file plan before creating output. A rejected plan leaves the destination unchanged.
+- **Who is affected** Scripts that process folders.
+- **Migration** Correct the reported file and retry. Later I/O failures can still leave partial output.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.

@@ -17,9 +17,28 @@ namespace ETL_SQL.Tests.Statements;
 /// A statement that takes a whole folder obeys the same rule as one that names each file in it: a script
 /// cannot read, move, replace or delete ETL-SQL's own files.
 /// </summary>
+[Trait("CompatBreak", "0.25")]
 public sealed class DirectoryContentProtectionTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "etlsql-dircontent-" + Guid.NewGuid().ToString("N"));
+
+    [Theory]
+    [InlineData("SYNC", " WITH (RECURSIVE = ON, OVERWRITE = ON)")]
+    [InlineData("ENCRYPT", " PASSWORD 'fixture'")]
+    [InlineData("DECRYPT", " PASSWORD 'fixture'")]
+    public async Task RefusedDirectoryPlanLeavesDestinationUntouched(string operation, string options)
+    {
+        static void Configure(Evaluator evaluator) =>
+            ((IExecutionContext)evaluator).SecurityService.AdditionalBlockedExtensions.Add(".payroll");
+        Write("data/a.csv", "new content");
+        Write(operation == "DECRYPT" ? "data/sub/b.payroll.pgp" : "data/sub/b.payroll", "fixture");
+        Write("target/a.csv", "old");
+        var sql = $"{operation} DIRECTORY '{P("data")}' TO '{P("target")}'{options};";
+        await Refused(sql, ".payroll", Configure);
+        Assert.Equal("old", File.ReadAllText(P("target/a.csv")));
+        Assert.Single(Directory.GetFileSystemEntries(P("target")));
+        await Refused("SET WHAT_IF ON; " + sql, ".payroll", Configure);
+    }
 
     public DirectoryContentProtectionTests()
     {
