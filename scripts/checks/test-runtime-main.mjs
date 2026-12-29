@@ -137,11 +137,18 @@ assert.ok(win.__reportRuntime__.DESIGN_TOKENS);
 // 5. Verify renderManifest with minimal manifest
 runtime.renderManifest({
     title: 'Test Report',
+    parameters: { clinic: 'All' },
     pages: [],
     visuals: []
 });
 assert.ok(win.__CURRENT_MANIFEST__, 'renderManifest should store manifest in window.__CURRENT_MANIFEST__');
 assert.equal(win.__CURRENT_MANIFEST__.title, 'Test Report');
+
+const state = await import('../../src/ETL-SQL.ReportRuntime/Resources/Shared/rt-state.js');
+assert.equal(state.getBaselineManifest()?.parameters.clinic, 'All');
+win.__CURRENT_MANIFEST__.parameters.clinic = 'North';
+runtime.renderManifest({ pages: [], visuals: [], parameters: { clinic: 'South' } });
+assert.equal(state.getBaselineManifest().parameters.clinic, 'All');
 
 // 6. Verify export readiness promise
 const readyPromise = win.__etlSqlReportWhenExportReady(100);

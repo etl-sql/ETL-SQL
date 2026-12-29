@@ -313,8 +313,8 @@ export function renderManifest(inputManifest: unknown): void {
     renderHeader(frag, manifest);
 
 
-    // Cache baseline manifest (the first one with no parameters set)
-    if (!getBaselineManifest() && (!manifest.parameters || Object.keys(manifest.parameters).length === 0)) {
+    // Capture defaults before launch bookmarks and saved views change the parameters.
+    if (!getBaselineManifest()) {
         setBaselineManifest(JSON.parse(JSON.stringify(manifest)));
     }
     window.__CURRENT_MANIFEST__ = manifest;
