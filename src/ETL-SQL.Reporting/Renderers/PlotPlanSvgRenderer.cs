@@ -665,7 +665,7 @@ internal sealed class PlotPlanSvgRenderer
                 builder.AppendLine($"<g class='plot-overlay' data-overlay-type='{Esc(overlayType)}' data-z-index='{layer.ZIndex}'>");
                 var ruleColor = SafePaint(LayerStyle(layer, "color") ?? LayerStyle(layer, "fill") ?? LayerStyle(layer, "stroke"), "#888888");
                 var strokeWidth = LayerStyle(layer, "stroke_width") ?? LayerStyle(layer, "width") ?? "2";
-                var dashAttributes = LineStyleAttributes(LayerStyle(layer, "lineStyle"));
+                var dashAttributes = RuleDashAttributes(layer);
                 var ruleClass = overlayType == "ReferenceLine" ? " class='plot-reference-line'" : string.Empty;
                 var val = layer.Data.Select(datum => Channel(datum, FieldChannel.Y)).FirstOrDefault(item => item is not null && item.Kind != ChartValueKind.Null);
                 var num = PositionNumber(val);
@@ -861,7 +861,7 @@ internal sealed class PlotPlanSvgRenderer
                     var y1 = y - ruleHeight / 2m;
                     var y2 = y + ruleHeight / 2m;
                     var strokeWidth = LayerStyle(layer, "stroke_width") ?? LayerStyle(layer, "width") ?? "3";
-                    builder.AppendLine($"<line x1='{N(x)}' y1='{N(y1)}' x2='{N(x)}' y2='{N(y2)}' stroke='{Esc(datumColor)}' stroke-width='{Esc(strokeWidth)}'/>");
+                    builder.AppendLine($"<line x1='{N(x)}' y1='{N(y1)}' x2='{N(x)}' y2='{N(y2)}' stroke='{Esc(datumColor)}' stroke-width='{Esc(strokeWidth)}'{RuleDashAttributes(layer)}/>");
                 }
                 else if (layer.Mark == MarkKind.Text)
                 {
@@ -3861,7 +3861,7 @@ internal sealed class PlotPlanSvgRenderer
         var color = SafePaint(LayerStyle(layer, "color") ?? LayerStyle(layer, "fill") ?? LayerStyle(layer, "stroke"), "#888888");
         var label = LayerStyle(layer, "label");
         var strokeWidth = LayerStyle(layer, "stroke_width") ?? LayerStyle(layer, "width") ?? "2";
-        var dashAttributes = LineStyleAttributes(LayerStyle(layer, "lineStyle"));
+        var dashAttributes = RuleDashAttributes(layer);
 
         if (transposedAspect)
         {
@@ -4199,6 +4199,15 @@ internal sealed class PlotPlanSvgRenderer
             builder.AppendLine($"<rect class='plot-overlay-label-bg' x='{N(labelX - 3m)}' y='{N(item.Y - 11m)}' width='{N(labelWidth)}' height='14' rx='2' fill='{Esc(_theme.OverlayBg)}' fill-opacity='.94'/>");
             builder.AppendLine($"<text class='plot-overlay-label' x='{N(labelX)}' y='{N(item.Y)}' text-anchor='start' font-size='9' font-weight='600' fill='{Esc(item.Label.Color)}'>{Esc(item.Label.Text)}</text>");
         }
+    }
+
+    private static string RuleDashAttributes(ResolvedMarkLayer layer)
+    {
+        var dash = LayerStyle(layer, "stroke_dash");
+        if (!string.IsNullOrWhiteSpace(dash) && dash.Split(',').All(part =>
+            decimal.TryParse(part.Trim(), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n) && n > 0))
+            return $" stroke-dasharray='{Esc(dash)}'";
+        return LineStyleAttributes(LayerStyle(layer, "lineStyle"));
     }
 
     private static string LineStyleAttributes(string? lineStyle) => lineStyle?.ToUpperInvariant() switch

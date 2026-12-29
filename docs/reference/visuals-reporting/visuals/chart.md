@@ -2,6 +2,8 @@
 
 Defines renderer-neutral native mark layers, encodings, scales, coordinates, conditional presentation, and facet composition for a `CUSTOM` Report-SQL visual. Data preparation remains visible in ETL-SQL statements and `#temp` tables; `CHART` does not accept embedded Vega-Lite or hidden transforms.
 
+Use `HELP VISUAL CUSTOM;` to open this reference. For a dashed `RULE`, use `STYLE (STROKE_DASH = '6,4')` to alternate six units of line with four units of space.
+
 ## Syntax
 
 ```sql

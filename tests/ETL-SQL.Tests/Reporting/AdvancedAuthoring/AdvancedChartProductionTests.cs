@@ -1086,6 +1086,16 @@ public sealed class AdvancedChartProductionTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task CustomRulePreservesDashPattern()
+    {
+        var path = GetSamplePath(Path.Combine("samples", "08_Reporting", "custom_chart_learning_path.rptsql"));
+        await using var service = new DashboardService(path, DashboardTestHelper.CreateMockScopeFactory());
+        var manifest = await service.GetManifestAsync();
+        var svg = manifest.Visuals.Single(v => v.Name == "Step2_BarWithTarget").NativeSvg!;
+        Assert.Contains("stroke-dasharray='6,4'", svg);
+    }
+
+    [Fact]
     public async Task BulletChartShowsTargetsAndValueTicks()
     {
         var path = GetSamplePath(Path.Combine("samples", "08_Reporting", "custom_chart_learning_path.rptsql"));
