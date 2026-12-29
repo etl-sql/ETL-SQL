@@ -391,8 +391,6 @@ NULL	0	NULL	2
 NULL	1	NULL	1
 NULL	2	NULL	2
 
-# not run: #521
-skipif etlsql
 query III
 SELECT a % 2 AS x, 42 AS k, count(*) AS c FROM t GROUP BY GROUPING SETS ((1), (k), (x), (2)) ORDER BY ALL
 ----

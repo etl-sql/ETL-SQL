@@ -129,6 +129,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Keep one value per option and check the saved watermark against the destination before restarting.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Omitted literal grouping keys (#521)
+
+- **Change** GROUPING SETS, CUBE and ROLLUP now return NULL for literal keys omitted from a group.
+- **Who is affected** Queries that group by a constant in some sets.
+- **Migration** Use a separate constant outside the grouping keys for a label that applies to every row.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.

@@ -268,7 +268,11 @@ public class AggregateEngine
                 else if (IsWindowFunction(finalColumns[i].Expression)) { /* Handled later */ }
                 else if (finalColumns[i].Expression is LiteralExpression literal)
                 {
-                    resRow[i] = await _context.EvaluateValue(literal, resRow);
+                    // COMPAT_BREAK: 0.25
+                    var omitted = allKeys?.Any(g => ReferenceEquals(g, literal) ||
+                        (g is IdentifierExpression { IsSourceColumn: false } id &&
+                         string.Equals(id.Name, finalColumns[i].Alias, StringComparison.OrdinalIgnoreCase))) == true;
+                    resRow[i] = omitted ? null : await _context.EvaluateValue(literal, resRow);
                 }
                 else
                 {
