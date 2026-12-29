@@ -1696,6 +1696,7 @@ public class Parser : IParser
             Consume(TokenType.LPAREN, "Expected '(' after WITH");
             while (Current.Type != TokenType.RPAREN && Current.Type != TokenType.EOF)
             {
+                var option = Current;
                 // Permissive key: allow identifiers or any keyword (needed for MOCKDB(COLUMNS=...))
                 string key;
                 if (IsIdentifier(Current) || LanguageMetadata.IsKeyword(Current.Value))
@@ -1704,7 +1705,9 @@ public class Parser : IParser
                     throw new SyntaxException("Expected option key", Current.Line, Current.Column);
                 Match(TokenType.EQUALS);
                 var val = _expressionParser.ParseExpression();
-                tableRef.Options[key] = val;
+                // COMPAT_BREAK: 0.25
+                if (!tableRef.Options.TryAdd(key, val))
+                    throw new SyntaxException($"Duplicate table option '{key}' in WITH.", option.Line, option.Column);
                 if (!Match(TokenType.COMMA)) break;
             }
             Consume(TokenType.RPAREN, "Expected ')' to close WITH options");

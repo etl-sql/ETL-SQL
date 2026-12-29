@@ -122,6 +122,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Check the state file and folder permissions before retrying.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Duplicate table options (#565)
+
+- **Change** A repeated option in a table WITH list now stops the script. Previously the last value could silently change the watermark.
+- **Who is affected** Scripts repeating table options even with different capitalization.
+- **Migration** Keep one value per option and check the saved watermark against the destination before restarting.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.
