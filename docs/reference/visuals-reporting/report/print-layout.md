@@ -61,7 +61,7 @@ A band's text can carry these tokens:
 | `{{PAGES}}` | How many physical pages the export has. |
 | `{{CURRENT_DATE}}` | The day the report was built, as `yyyy-MM-dd`. |
 | `{{TITLE}}` | The report's title. |
-| `{{@Name}}` | The value of report parameter `@Name`. |
+| `{{@Name}}` | The current value of report parameter `@Name`, including any export override. |
 | `{Column}`, `{Column FORMAT 'N2'}` | A value from the band's own `SOURCE`, first row — the same template every `TEXT` visual supports. |
 
 A token the report cannot fill in, such as a misspelled parameter, prints as written so the mistake is visible.

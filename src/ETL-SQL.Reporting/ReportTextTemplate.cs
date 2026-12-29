@@ -54,7 +54,8 @@ public static partial class ReportTextTemplate
                     case "TITLE": return string.IsNullOrWhiteSpace(manifest.Title) ? match.Value : manifest.Title!;
                 }
 
-                return name.StartsWith('@') && manifest.Parameters.TryGetValue(name[1..], out var parameter)
+                return name.StartsWith('@') && (manifest.Parameters.TryGetValue(name, out var parameter)
+                    || manifest.Parameters.TryGetValue(name[1..], out parameter))
                     ? parameter
                     : match.Value;
             }

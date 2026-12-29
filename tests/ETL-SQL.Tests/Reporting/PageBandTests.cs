@@ -211,6 +211,20 @@ public sealed class PageBandTests
     }
 
     [Fact]
+    public async Task PrintedBandsUseDeclaredParameterNamesAndBodyTitles()
+    {
+        var detail = DetailTable(2);
+        detail.Options["TITLE"] = "Clinic Visits";
+        var manifest = Paginated(Band("h", "Clinic {{@clinic}}", "HEADER"), detail,
+            Band("f", "Selected {{@clinic}}", "FOOTER"));
+        manifest.Parameters["@clinic"] = "South";
+        var page = Assert.Single(await PrintedPages(manifest));
+        Assert.Contains("Clinic South", page);
+        Assert.Contains("Selected South", page);
+        Assert.Contains("Clinic Visits", page);
+    }
+
+    [Fact]
     public async Task AHeaderAndAFooterPrintOnEveryPageWithItsNumber()
     {
         var pages = await PrintedPages(Paginated(
