@@ -11,7 +11,7 @@ using ETL_SQL.Core.Governance;
 namespace ETL_SQL.Engine.Services;
 
 /// <summary>
-/// The state of a run that is not an Orchestrator job: a <c>.etlstate</c> file next to the script that was started
+/// The state of a run that is not an Orchestrator job: a <c>.etlstate.json</c> file next to the script that was started
 /// (<see cref="IExecutionContext.JobStateScriptPath"/>). A script that it calls reads and saves the same state (#605).
 /// </summary>
 internal static class LocalJobState
@@ -31,12 +31,27 @@ internal static class LocalJobState
         return ReadFile(context, context.JobStateScriptPath, key) ?? ReadFile(context, context.CurrentScriptPath, key);
     }
 
+    private static void CheckLegacyState(IExecutionContext context, string scriptPath, string path)
+    {
+        // The legacy name drops the extension, so ownership cannot be inferred.
+        var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
+        bool Exists(string file) => File.Exists(authorizer.Authorize(context, file,
+            FileSystemAccessKind.Read, validateFileType: false).CanonicalPath);
+
+        var legacy = Path.ChangeExtension(scriptPath, ".etlstate");
+        if (!Exists(path) && Exists(legacy))
+            throw new ExecutionException(
+                $"The legacy state file '{legacy}' may belong to another script. Verify ownership and rename it to " +
+                $"'{path}' for this script, or archive it to start fresh and reload rows.");
+    }
+
     private static string? ReadFile(IExecutionContext context, string? scriptPath, string key)
     {
         if (string.IsNullOrEmpty(scriptPath)) return null;
-        var stateFile = Path.ChangeExtension(scriptPath, ".etlstate");
+        var stateFile = scriptPath + ".etlstate.json"; // COMPAT_BREAK: 0.25
         try
         {
+            CheckLegacyState(context, scriptPath, stateFile);
             return ReadAll(context, stateFile)?.GetValueOrDefault(key);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
@@ -63,13 +78,14 @@ internal static class LocalJobState
             return;
         }
 
-        var stateFile = Path.ChangeExtension(context.CurrentScriptPath, ".etlstate");
+        var stateFile = context.CurrentScriptPath + ".etlstate.json";
         try
         {
             var scriptDir = Path.GetDirectoryName(Path.GetFullPath(context.CurrentScriptPath));
             if (string.IsNullOrEmpty(scriptDir) || !SafePath.IsWithinRoot(scriptDir, stateFile))
                 throw new ExecutionException("Refusing to write local job state outside the current script directory.");
             context.SecurityService.ValidateWriteAccess(stateFile);
+            CheckLegacyState(context, context.CurrentScriptPath, stateFile);
 
             var state = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (key, value) in ReadAll(context, stateFile) ?? []) state[key] = value;

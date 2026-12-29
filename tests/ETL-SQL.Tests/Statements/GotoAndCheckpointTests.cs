@@ -195,7 +195,7 @@ namespace ETL_SQL.Tests.Statements
             first.CurrentScriptPath = path;
             first.Variables["@stop"] = 1m;
             await Assert.ThrowsAsync<ExecutionException>(() => first.Evaluate(parsed));
-            Assert.Empty(Directory.GetFiles(_sessionDir, "*.etlstate"));
+            Assert.Empty(Directory.GetFiles(_sessionDir, "*.etlstate.json"));
 
             var (_, resumed, manager) = MakeEvalWithSession(_sessionId, _sessionDir);
             resumed.CurrentScriptPath = path;
@@ -205,12 +205,12 @@ namespace ETL_SQL.Tests.Statements
             fresh.CurrentScriptPath = path;
             await fresh.LoadSessionState((await manager.LoadSession(_sessionId))!);
             await fresh.Evaluate(TestHelpers.Parse("SELECT 1;"));
-            Assert.Empty(Directory.GetFiles(_sessionDir, "*.etlstate"));
+            Assert.Empty(Directory.GetFiles(_sessionDir, "*.etlstate.json"));
 
             resumed.Variables["@stop"] = 0m;
             await resumed.Evaluate(parsed);
             Assert.Contains("k", resumed.WatermarkKeys);
-            var file = Assert.Single(Directory.GetFiles(_sessionDir, "*.etlstate"));
+            var file = Assert.Single(Directory.GetFiles(_sessionDir, "*.etlstate.json"));
             var saved = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(file))!;
             Assert.Equal("20", saved["k"]);
             Assert.Equal("first", saved["batch"]);

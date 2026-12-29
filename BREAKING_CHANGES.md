@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Runtime: Local state keeps the script extension (#556)
+
+- **Change** Scripts such as `job.sql` and `job.etlsql` now keep separate state, so one no longer skips rows loaded by the other.
+- **Who is affected** Local runs using watermarks or job state.
+- **Migration** Verify which script owns `job.etlstate` before renaming it to `job.sql.etlstate.json` for `job.sql`. Reconcile shared watermarks with the destination first. Starting without state can replay rows.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.

@@ -30,7 +30,7 @@ If **key** is `NULL`, no state value is written and the result is `NULL`.
 - State updates are buffered during execution and only committed upon successful top-level script
   completion. A failed script leaves previously saved state untouched, preserving atomic watermarks.
 - In a run of an Orchestrator job, the state is saved in the Orchestrator database. In any other run, it is
-  saved in a JSON `.etlstate` file next to the script that was started. If the file can't be saved, the run fails.
+  saved in a [local state file](../../statements/query-syntax/watermark.md) named `<full-script-name>.etlstate.json` next to the script that was started. If the file can't be saved, the run fails.
 - Jobs in the Docker sandbox do not save state.
 - Checkpoints written since v0.25.0 keep pending updates. Resume from the same script path to commit them on success. A fresh run discards them.
 - Read values back with `GET_JOB_STATE(key)` in the same script on a later run, or from a

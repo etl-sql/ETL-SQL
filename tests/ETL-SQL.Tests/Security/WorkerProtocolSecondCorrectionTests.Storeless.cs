@@ -183,6 +183,7 @@ public sealed partial class WorkerProtocolSecondCorrectionTests
         Assert.Equal(4, view.BaseRevision);
         // The state never went to a local state file either.
         Assert.False(File.Exists(Path.ChangeExtension(evaluator.CurrentScriptPath!, ".etlstate")));
+        Assert.False(File.Exists(evaluator.CurrentScriptPath + ".etlstate.json"));
     }
 
     [Fact]

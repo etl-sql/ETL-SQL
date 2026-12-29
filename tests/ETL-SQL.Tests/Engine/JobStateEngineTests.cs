@@ -24,7 +24,7 @@ namespace ETL_SQL.Tests.Engine
         public void Dispose()
         {
             try { if (File.Exists(_tempFile)) File.Delete(_tempFile); } catch { }
-            var stateFile = Path.ChangeExtension(_tempFile, ".etlstate");
+            var stateFile = _tempFile + ".etlstate.json";
             try { if (File.Exists(stateFile)) File.Delete(stateFile); } catch { }
         }
 
@@ -40,7 +40,7 @@ namespace ETL_SQL.Tests.Engine
             ").TokenizeToScript());
 
             // State file should be generated and hold value after successful completion
-            var stateFile = Path.ChangeExtension(_tempFile, ".etlstate");
+            var stateFile = _tempFile + ".etlstate.json";
             Assert.True(File.Exists(stateFile));
             var content = File.ReadAllText(stateFile);
             Assert.Contains("Watermark", content);
@@ -73,7 +73,7 @@ namespace ETL_SQL.Tests.Engine
             });
 
             // State file should not be updated or exist since it failed
-            var stateFile = Path.ChangeExtension(_tempFile, ".etlstate");
+            var stateFile = _tempFile + ".etlstate.json";
             Assert.False(File.Exists(stateFile));
         }
 

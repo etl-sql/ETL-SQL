@@ -17,6 +17,7 @@ namespace ETL_SQL.Tests.Engine;
 /// #605: job state belongs to the script that was started. Whatever that script calls, a later run finds the state
 /// of an earlier one, and the state is saved only when the whole run ends without an error.
 /// </summary>
+[Trait("CompatBreak", "0.25")]
 public sealed class JobStateScopeTests : IDisposable
 {
     private const string Source = "CREATE TABLE #s (id INT, ts INT); INSERT INTO #s VALUES (1, 10), (2, 20), (3, 30);";
@@ -50,9 +51,31 @@ public sealed class JobStateScopeTests : IDisposable
         return count;
     }
 
+    [Fact]
+    public async Task EachFullScriptNameHasIndependentState()
+    {
+        foreach (var name in new[] { "job.sql", "job.etlsql", "job", "job.v2.sql" })
+        {
+            Write(name, Source + Load);
+            Assert.Equal(3, await CountAsync(await RunAsync(name), "#o"));
+            Assert.Equal(0, await CountAsync(await RunAsync(name), "#o"));
+        }
+    }
+
+    [Fact]
+    public async Task LegacyStateRequiresExplicitMigration()
+    {
+        Write("job.sql", Source + Load);
+        Write("job.etlstate", """{"k":"20"}""");
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync("job.sql"));
+        Assert.Contains("job.sql.etlstate.json", error.ToString());
+        File.Move(At("job.etlstate"), At("job.sql.etlstate.json"));
+        Assert.Equal(1, await CountAsync(await RunAsync("job.sql"), "#o"));
+    }
+
     private Dictionary<string, string> Saved(string script)
     {
-        var file = Path.ChangeExtension(At(script), ".etlstate");
+        var file = At(script) + ".etlstate.json";
         return File.Exists(file) ? JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(file))! : [];
     }
 
@@ -104,9 +127,9 @@ public sealed class JobStateScopeTests : IDisposable
     /// The file access rules hold for a state file too. The run fails: without its mark it would load every row again.
     /// </summary>
     [Theory]
-    [InlineData("a.etlsql", Source + Load, "a.etlstate")]
-    [InlineData("a.etlsql", "SELECT GET_JOB_STATE('k') AS v;", "a.etlstate")]
-    [InlineData("in/child.etlsql", Source + Load, "in/child.etlstate")]
+    [InlineData("a.etlsql", Source + Load, "a.etlsql.etlstate.json")]
+    [InlineData("a.etlsql", "SELECT GET_JOB_STATE('k') AS v;", "a.etlsql.etlstate.json")]
+    [InlineData("in/child.etlsql", Source + Load, "in/child.etlsql.etlstate.json")]
     public async Task AStateFileThatThePolicyRefusesIsNotRead(string script, string sql, string stateFile)
     {
         Write(script, sql);
@@ -129,13 +152,13 @@ public sealed class JobStateScopeTests : IDisposable
     {
         Write("a.etlsql", "SELECT SET_JOB_STATE('n', '7');");
         const string saved = "{\"k\":\"15\"}";
-        Write("a.etlstate", saved);
+        Write("a.etlsql.etlstate.json", saved);
 
-        var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync("a.etlsql", At("a.etlstate")));
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync("a.etlsql", At("a.etlsql.etlstate.json")));
 
         Assert.Contains("could not be saved", error.Message);
         Assert.Contains("administrator-blocked path", error.ToString());
-        Assert.Equal(saved, File.ReadAllText(At("a.etlstate")));
+        Assert.Equal(saved, File.ReadAllText(At("a.etlsql.etlstate.json")));
     }
 
     /// <summary>Without its mark the run would load every row again, and end as a success each time.</summary>
@@ -146,13 +169,13 @@ public sealed class JobStateScopeTests : IDisposable
     public async Task ADamagedStateFileStopsTheRun(string sql, string content)
     {
         Write("a.etlsql", sql.Contains("#s (id", StringComparison.Ordinal) ? sql : Source + sql);
-        Write("a.etlstate", content);
+        Write("a.etlsql.etlstate.json", content);
 
         var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync("a.etlsql"));
 
         Assert.Contains("could not be read", error.ToString());
-        Assert.Contains("a.etlstate", error.ToString());
-        Assert.Equal(content, File.ReadAllText(At("a.etlstate")));
+        Assert.Contains("a.etlsql.etlstate.json", error.ToString());
+        Assert.Equal(content, File.ReadAllText(At("a.etlsql.etlstate.json")));
     }
 
     /// <summary>A folder with the name of the state file can't be written on any system, also not by an administrator.</summary>
@@ -160,12 +183,12 @@ public sealed class JobStateScopeTests : IDisposable
     public async Task ARunThatCannotSaveItsStateFails()
     {
         Write("a.etlsql", Source + Load);
-        Directory.CreateDirectory(At("a.etlstate"));
+        Directory.CreateDirectory(At("a.etlsql.etlstate.json"));
 
         var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync("a.etlsql"));
 
         Assert.Contains("could not be saved", error.Message);
-        Assert.Contains("a.etlstate", error.Message);
+        Assert.Contains("a.etlsql.etlstate.json", error.Message);
     }
 
     /// <summary>
@@ -187,7 +210,7 @@ public sealed class JobStateScopeTests : IDisposable
             Environment.SetEnvironmentVariable(HostedExecution.HostedRunEnvironmentName, before);
         }
 
-        Assert.False(File.Exists(At("a.etlstate")));
+        Assert.False(File.Exists(At("a.etlsql.etlstate.json")));
     }
 
     /// <summary>Before #605 a called script read its own file, so a mark that is only there still counts.</summary>
