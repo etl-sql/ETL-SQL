@@ -1,4 +1,4 @@
-﻿# Orchestrator Configuration
+# Orchestrator Configuration
 
 > **Applies to:** Team · Enterprise · SaaS
 
@@ -211,6 +211,14 @@ The sandbox receives only the job's own body. No host script folder and no bundl
 - A job created with `CREATE JOB ... SCRIPT '<target>'` does **not**. Its body is `RUN SCRIPT '<target>'`, and the target cannot be reached from inside the sandbox, whether it is a host file, a relative path or a pinned `orch://` bundle. A script that includes another script with `RUN SCRIPT` fails the same way.
 
 Run script jobs on an executor that is not sandboxed. Support for script jobs in the sandbox is tracked in [#294](https://github.com/etl-sql/ETL-SQL/issues/294).
+
+### Sandbox job state
+
+From v0.25.0, scheduled inline jobs that use `WATERMARK`, `GET_JOB_STATE` or `SET_JOB_STATE` require a saved job, a verified execution identity for its tenant and a sandbox worker image with the `etl-sql.sandbox.job-state=1` label. Update the configured image to the new pinned digest before running those jobs. Other jobs can continue using the previous image.
+
+The Orchestrator sends the job's state and revision with the read-only assignment. The worker returns its changes through a private directory that is removed with the assignment workspace. The container needs no database connection to the Orchestrator.
+
+The Orchestrator accepts changes only from the matching successful run. If another writer advanced the revision, the job fails and the newer values stay in place. Check rows already written before retrying. On upgrade, reconcile the first watermark with the destination because older sandbox runs did not save it.
 
 ### Sandbox memory
 

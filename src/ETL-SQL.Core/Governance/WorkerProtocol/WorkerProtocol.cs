@@ -463,7 +463,7 @@ public sealed record WorkerReportFrame(
         }
     }
 
-    private static void WriteDelta(Utf8JsonWriter writer, WorkerJobStateDelta? delta)
+    internal static void WriteDelta(Utf8JsonWriter writer, WorkerJobStateDelta? delta)
     {
         if (delta is null)
         {
@@ -489,7 +489,7 @@ public sealed record WorkerReportFrame(
     }
 
     /// <summary>The result's <c>state</c> member: null, or a canonical delta. Malformed is syntax; oversized is a limit.</summary>
-    private static WorkerJobStateDelta? ReadDelta(JsonElement root)
+    internal static WorkerJobStateDelta? ReadDelta(JsonElement root)
     {
         var member = root.GetProperty("state");
         if (member.ValueKind == JsonValueKind.Null) return null;

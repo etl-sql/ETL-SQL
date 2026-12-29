@@ -5,9 +5,28 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Core.Governance;
+using ETL_SQL.Core.Governance.WorkerProtocol;
 using ETL_SQL.Core.Multitenancy;
 
 namespace ETL_SQL.App;
+
+/// <summary>State for the single verified assignment in this sandbox process.</summary>
+internal sealed class SandboxStateSession
+{
+    private SandboxWorkerState? _assignment;
+    public AssignmentJobStateView View { get; private set; } = null!;
+
+    public async Task<string> StartAsync(CancellationToken ct)
+    {
+        _assignment = await SandboxWorkerState.ReadSnapshotAsync(
+            Path.Combine(SandboxIdentityEnvelope.WorkerDirectory, SandboxWorkerState.SnapshotFile), ct);
+        View = new AssignmentJobStateView(_assignment.Snapshot);
+        return _assignment.JobId;
+    }
+
+    public Task FinishAsync(CancellationToken ct) =>
+        _assignment!.WriteResultAsync(Path.Combine(SandboxWorkerState.ResultDirectory, SandboxWorkerState.ResultFile), View, ct);
+}
 
 /// <summary>Trusted CLI bootstrap for an assignment-local, read-only sandbox identity mount.</summary>
 internal static class SandboxWorkerIdentityLoader

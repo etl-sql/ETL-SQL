@@ -28,6 +28,44 @@ public sealed partial class WorkerProtocolSecondCorrectionTests
 {
     private static readonly WorkerJobState StorelessState = WorkerJobState.Create(4, [new("watermark", "2026-12-16"), new("empty", "")]);
 
+    [Fact]
+    public async Task SandboxStateRoundTripBindsChangesToTheOriginalRun()
+    {
+        var parent = new SandboxWorkerState(StateJobId, Guid.NewGuid(), StorelessState);
+        var input = Path.Combine(_dir, "state.json");
+        var result = Path.Combine(_dir, "result.json");
+        await parent.WriteSnapshotAsync(input, default);
+        var worker = await SandboxWorkerState.ReadSnapshotAsync(input, default);
+        var provider = WorkerProvider(worker.Snapshot);
+        var evaluator = AssignedEvaluator(provider);
+        Assert.Equal("2026-12-16", await ScalarAsync(evaluator, "GET_JOB_STATE('watermark')"));
+        await evaluator.Evaluate(new Lexer("SELECT SET_JOB_STATE('watermark', '2026-12-17');").TokenizeToScript());
+        await evaluator.Evaluate(new Lexer("""
+            CREATE TABLE #source (id INT);
+            INSERT INTO #source VALUES (1), (2);
+            SELECT id INTO #loaded FROM #source WITH (WATERMARK = 'id', KEY = 'last_id');
+            """).TokenizeToScript());
+        var view = Assert.IsType<AssignmentJobStateView>(provider.GetRequiredService<IAssignedJobState>());
+        await worker.WriteResultAsync(result, view, default);
+        var change = await parent.ReadResultAsync(result, default);
+        Assert.Equal(4, change.BaseRevision);
+        Assert.Equal([new WorkerJobStateEntry("last_id", "2"), new WorkerJobStateEntry("watermark", "2026-12-17")], change.Set);
+        var next = AssignedEvaluator(WorkerProvider(WorkerJobState.Create(5, change.Set)));
+        await next.Evaluate(new Lexer("""
+            CREATE TABLE #source (id INT);
+            INSERT INTO #source VALUES (1), (2), (3);
+            SELECT id INTO #loaded FROM #source WITH (WATERMARK = 'id', KEY = 'last_id');
+            SELECT id FROM #loaded;
+            """).TokenizeToScript());
+        Assert.Equal(3m, Convert.ToDecimal(Assert.Single(next.LastResult!.Rows)["id"]));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            (parent with { Assignment = Guid.NewGuid() }).ReadResultAsync(result, default));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            (parent with { JobId = "different" }).ReadResultAsync(result, default));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            (parent with { Snapshot = WorkerJobState.Create(5, []) }).ReadResultAsync(result, default));
+    }
+
     private IServiceProvider WorkerProvider(WorkerJobState? state)
     {
         var assignment = HostAssignment(Path.Combine(_dir, "c2-provider-" + Guid.NewGuid().ToString("N"), "run"));

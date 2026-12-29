@@ -143,6 +143,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Group by nonaggregate keys, sort by grouped columns or aggregates, give each table a distinct alias, order the frame bounds, supply non-null offsets and count positions from 1.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Scheduled sandbox jobs retain state (#613)
+
+- **Change** Scheduled inline jobs in the Docker sandbox now keep watermarks and saved values between successful runs. A concurrent change stops the older run from overwriting newer values.
+- **Who is affected** Sandbox jobs using WATERMARK, GET_JOB_STATE or SET_JOB_STATE.
+- **Migration** Update the sandbox worker image, configure a verified tenant identity and check the destination before the first run.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.

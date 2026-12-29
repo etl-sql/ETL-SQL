@@ -109,10 +109,12 @@ END CATCH
 
 With `--resume`, a successful run saves watermarks pending at the checkpoint. Resume from the original script path. Starting fresh discards pending updates.
 
+In v0.25.0 a scheduled inline job in the Docker sandbox reads the saved watermark at the start of its run. The Orchestrator saves the new mark only after a successful run and only if the saved state has not changed meanwhile. See [Sandbox job state](../../../administration/platform/config/orchestrator-configuration.md#sandbox-job-state).
+
 Use `MERGE` to handle repeated rows in these cases where the watermark is missing.
 
 - The checkpoint was written before v0.25.0.
-- The job runs in the Docker sandbox. The sandbox can't reach the Orchestrator database, so no watermark is saved.
+- The job last ran in a Docker sandbox before v0.25.0. Check the destination before its first run with a state-capable worker.
 
 ---
 
