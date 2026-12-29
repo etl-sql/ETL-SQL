@@ -12,7 +12,7 @@ Version numbers follow [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.24.0] — 2026-12-31
+## [0.24.0] — 2026-12-29
 
 ### Breaking Changes
 

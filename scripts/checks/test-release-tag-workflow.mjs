@@ -110,6 +110,8 @@ assert.match(marketplaceCall, /^    permissions:\n      contents: read\n      at
 assert.ok(!/@vscode\/vsce@/.test(release), 'Release must not publish with its own vsce');
 const marketplace = read('.github/workflows/publish-marketplace.yml');
 assert.match(marketplace, /^  workflow_call:\n    inputs:\n      tag:\n/m);
+// Checkout empties the workspace: after the download it deleted v0.24.0's VSIX files before the upload.
+assert.ok(marketplace.indexOf('actions/checkout@') < marketplace.indexOf('gh release download'), 'Marketplace publish checks out before it downloads the VSIX files');
 assert.match(marketplace, /--signer-workflow "\$GITHUB_REPOSITORY\/\.github\/workflows\/release\.yml" --source-ref "refs\/tags\/\$TAG_NAME"/);
 const publishes = marketplace.match(/@vscode\/vsce@\S+ publish[^\n]*/g);
 assert.deepEqual(publishes, [`@vscode/vsce@${vsce} publish --oidc --skip-duplicate --packagePath "$vsix"`]);
