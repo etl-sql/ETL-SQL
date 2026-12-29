@@ -21,7 +21,8 @@ public class CatalogController(
     PortalTenantLineageCatalog lineageCatalog,
     DatasetTenantScope tenantScope,
     PortalTenantCatalogScope catalogScope,
-    PortalConfig portalConfig) : ControllerBase
+    PortalConfig portalConfig,
+    IHostEnvironment? host = null) : ControllerBase
 {
     private int CurrentUserId =>
         int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
@@ -406,8 +407,9 @@ public class CatalogController(
             .LatestPerAsset(await lineageCatalog.GetRecentLineageAsync(scanLimit))
             .ToList();
 
+        var policy = StewardshipProjection.LoadPolicy(host);
         var allItems = latestTargets
-            .Select(e => ETL_SQL.Portal.Services.StewardshipProjection.ToAsset(e, staleAfterDays))
+            .Select(e => ETL_SQL.Portal.Services.StewardshipProjection.ToAsset(e, staleAfterDays, policy))
             .ToList();
 
         var normalizedQuery = q?.Trim();

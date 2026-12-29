@@ -1,5 +1,6 @@
 using ETL_SQL.Common;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Governance;
 using ETL_SQL.Portal.Models;
 
 namespace ETL_SQL.Portal.Services;
@@ -36,10 +37,20 @@ public static class StewardshipProjection
     public static string AssetVersion(StewardshipAssetDto asset) =>
         $"{asset.ScriptPath ?? "(unknown)"}@{asset.RunAt.ToUniversalTime():O}";
 
-    public static StewardshipAssetDto ToAsset(LineageHistoryEntry entry, int staleAfterDays)
+    public static WorkspacePolicyDocument? LoadPolicy(IHostEnvironment? host)
+    {
+        if (host is null || WorkspacePolicyLoader.Find(host.ContentRootPath) is not { } path) return null;
+        var result = WorkspacePolicyLoader.Load(path);
+        if (!result.IsValid) throw new InvalidOperationException("Cannot score assets with an invalid workspace policy.");
+        return result.Policy;
+    }
+
+    public static StewardshipAssetDto ToAsset(LineageHistoryEntry entry, int staleAfterDays, WorkspacePolicyDocument? policy = null)
     {
         var tags = new Dictionary<string, string>(entry.Tags, StringComparer.OrdinalIgnoreCase);
-        var missing = StewardshipTagCatalog.RequiredStewardshipTags
+        var missing = StewardshipScoring.ApplicableRequirements(policy, entry.TargetTable, entry.TargetColumn)
+            .Select(rule => rule.Tag.TrimStart('@'))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .Where(tag => !tags.ContainsKey(tag) || string.IsNullOrWhiteSpace(tags[tag]))
             .ToList();
 

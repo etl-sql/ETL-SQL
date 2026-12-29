@@ -22,7 +22,8 @@ namespace ETL_SQL.Portal.Services;
 public sealed class GovernanceService(
     PortalDbContext db,
     PortalTenantLineageCatalog lineageCatalog,
-    DatasetTenantScope tenantScope)
+    DatasetTenantScope tenantScope,
+    IHostEnvironment? host = null)
 {
     private string TenantId => tenantScope.TenantId;
     private IQueryable<StewardshipSettings> Settings =>
@@ -93,7 +94,7 @@ public sealed class GovernanceService(
         IReadOnlyList<GovernanceDeductionDto> Deductions,
         IReadOnlyList<string> AutomaticBadges);
 
-    public static ScoreResult Score(StewardshipAssetDto asset, StewardshipSettings settings, bool reviewedCurrent)
+    public static ScoreResult Score(StewardshipAssetDto asset, StewardshipSettings settings, bool reviewedCurrent, IReadOnlySet<string>? glossary = null)
     {
         var deductions = new List<GovernanceDeductionDto>();
         var badges = new List<string>();
@@ -121,6 +122,14 @@ public sealed class GovernanceService(
                     Rules.ProtectedData, settings.DeductProtectedData,
                     "Protected data present with no @classification tag"));
             }
+        }
+
+        // COMPAT_BREAK: 0.25 — enabled glossary coverage now affects scores and scan findings.
+        if (settings.EnableGlossaryCheck && glossary is { Count: > 0 }
+            && !string.IsNullOrWhiteSpace(asset.TargetColumn) && !glossary.Contains(asset.TargetColumn))
+        {
+            deductions.Add(new GovernanceDeductionDto(Rules.Glossary, settings.DeductGlossary,
+                $"Column {asset.TargetColumn} has no active glossary term or alias."));
         }
 
         if (asset.IsStale)
@@ -170,6 +179,7 @@ public sealed class GovernanceService(
         try
         {
             var assets = await LoadAssetsAsync(settings, ct);
+            var glossary = await LoadGlossaryAsync(settings, ct);
             var reviews = await Reviews.ToDictionaryAsync(r => r.AssetKey, ct);
             var existing = await Findings.Include(f => f.Decisions).ToListAsync(ct);
             var byKey = existing.ToDictionary(f => (f.AssetKey, f.RuleKey));
@@ -183,7 +193,7 @@ public sealed class GovernanceService(
                 reviews.TryGetValue(key, out var review);
                 var reviewedCurrent = review is not null && review.ReviewedVersion == version;
 
-                var result = Score(asset, settings, reviewedCurrent);
+                var result = Score(asset, settings, reviewedCurrent, glossary);
                 var failing = result.Deductions.Select(d => (d.RuleKey, d.Reason)).ToList();
                 if (result.Score < settings.TargetScore)
                 {
@@ -287,13 +297,24 @@ public sealed class GovernanceService(
         }
     }
 
+    private async Task<HashSet<string>?> LoadGlossaryAsync(StewardshipSettings settings, CancellationToken ct)
+    {
+        if (!settings.EnableGlossaryCheck) return null;
+        var terms = await db.StewardshipGlossaryTerms.AsNoTracking()
+            .Where(t => t.TenantId == TenantId && !t.Disabled)
+            .Select(t => new { t.Term, t.Aliases }).ToListAsync(ct);
+        return terms.SelectMany(t => t.Aliases.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Append(t.Term.Trim())).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
     private async Task<List<StewardshipAssetDto>> LoadAssetsAsync(
         StewardshipSettings settings, CancellationToken ct)
     {
-        _ = ct;
+        ct.ThrowIfCancellationRequested();
+        var policy = StewardshipProjection.LoadPolicy(host);
         var entries = await lineageCatalog.GetRecentLineageAsync(5000);
         return LineageAssetCollapse.LatestPerAsset(entries)
-            .Select(e => StewardshipProjection.ToAsset(e, settings.StaleAfterDays))
+            .Select(e => StewardshipProjection.ToAsset(e, settings.StaleAfterDays, policy))
             .ToList();
     }
 
@@ -312,6 +333,7 @@ public sealed class GovernanceService(
     {
         var settings = await GetSettingsAsync(ct);
         var assets = await LoadAssetsAsync(settings, ct);
+        var glossary = await LoadGlossaryAsync(settings, ct);
         var reviews = await Reviews.AsNoTracking().ToDictionaryAsync(r => r.AssetKey, ct);
         var badges = (await Badges.AsNoTracking().ToListAsync(ct))
             .GroupBy(b => b.AssetKey, StringComparer.OrdinalIgnoreCase)
@@ -331,7 +353,7 @@ public sealed class GovernanceService(
             var version = StewardshipProjection.AssetVersion(asset);
             reviews.TryGetValue(key, out var review);
             var reviewedCurrent = review is not null && review.ReviewedVersion == version;
-            var result = Score(asset, settings, reviewedCurrent);
+            var result = Score(asset, settings, reviewedCurrent, glossary);
 
             rows.Add(new GovernanceAssetDto(
                 key,

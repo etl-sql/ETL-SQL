@@ -112,14 +112,10 @@ public static class StewardshipScoring
         var requiredDenominator = 0;
         // A checked-in policy is authoritative, including an intentionally empty requiredTags list.
         // Without one, retain the product's documented standard stewardship requirements.
-        var requiredRules = policy?.RequiredTags ?? DefaultRequiredTags;
         foreach (var asset in assets)
         {
-            var assetScope = asset.TargetColumn == null ? "TABLE" : "COLUMN";
-            var assetName = asset.TargetColumn == null ? asset.TargetTable : $"{asset.TargetTable}.{asset.TargetColumn}";
-            foreach (var rule in requiredRules.Where(r => r.Scopes.Contains(assetScope, StringComparer.OrdinalIgnoreCase)))
+            foreach (var rule in ApplicableRequirements(policy, asset.TargetTable, asset.TargetColumn))
             {
-                if (rule.Exclude.Any(pattern => WildcardMatches(assetName, pattern))) continue;
                 requiredDenominator++;
                 var tag = rule.Tag.TrimStart('@');
                 if (HasNonEmptyTag(asset.Tags, tag)) requiredNumerator++;
@@ -172,6 +168,16 @@ public static class StewardshipScoring
 
     private static bool HasAnyTag(IReadOnlyDictionary<string, string> tags, params string[] keys) =>
         keys.Any(key => HasNonEmptyTag(tags, key));
+
+    public static IEnumerable<WorkspaceRequiredTagRule> ApplicableRequirements(
+        WorkspacePolicyDocument? policy, string table, string? column)
+    {
+        var scope = column == null ? "TABLE" : "COLUMN";
+        var name = column == null ? table : $"{table}.{column}";
+        return (policy?.RequiredTags ?? DefaultRequiredTags).Where(rule =>
+            rule.Scopes.Contains(scope, StringComparer.OrdinalIgnoreCase)
+            && !rule.Exclude.Any(pattern => WildcardMatches(name, pattern)));
+    }
 
     private static bool WildcardMatches(string value, string pattern)
     {

@@ -157,6 +157,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Update comparisons that expect an interval label on cron jobs.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Portal governance applies configured checks (#662)
+
+- **Change** Portal scores and findings now reflect enabled glossary coverage and workspace tag requirements.
+- **Who is affected** Portal users with custom required tags or active glossary checks.
+- **Migration** Review the Portal workspace policy and active aliases, then rerun the governance scan.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.
