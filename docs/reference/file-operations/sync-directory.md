@@ -36,7 +36,7 @@ SYNC DIRECTORY '/incoming/exports' AT sftp_conn TO 'local_mirror/' WITH (
 );
 ```
 
-Directory operations check planned local file paths before creating output, including in `WHAT_IF`. A rejected plan leaves the destination unchanged. An I/O failure during execution can still leave partial output.
+Directory operations check local file paths before creating output, including in `WHAT_IF`. A rejected plan leaves the destination unchanged. An I/O failure during execution can still leave partial output.
 
 ## Options
 | Option | Description | Default |

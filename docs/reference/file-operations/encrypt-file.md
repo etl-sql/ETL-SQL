@@ -78,7 +78,7 @@ Both write AES-256 with an integrity packet by default. See [PGP algorithms](#pg
   in the script. It is never used to encrypt or decrypt files: a file passphrase has to travel with
   the file, so give `PASSWORD` on the statement.
 
-Directory operations check planned local file paths before creating output, including in `WHAT_IF`. A rejected plan leaves the destination unchanged. An I/O failure during execution can still leave partial output.
+Directory operations check local file paths before creating output, including in `WHAT_IF`. A rejected plan leaves the destination unchanged. An I/O failure during execution can still leave partial output.
 
 ## Options
 
