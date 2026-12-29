@@ -168,12 +168,19 @@ namespace ETL_SQL.Tests.Engine
             Assert.NotNull(quarantined[DataQualityColumns.Reason]);
         }
 
-        [Fact]
-        public async Task QuarantineRule_RecordsReplayManifestForLabeledSingleSource()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task QuarantineRule_RecordsReplayManifestForLabeledSingleSource(bool spawned)
         {
             var provider = new CapturingMetricsProvider();
             var eval = NewEvaluator();
-            eval.JobName = "nightly_import";
+            if (spawned)
+            {
+                eval.JobId = ETL_SQL.Core.Data.JobId.From("nightly-id");
+                eval.AssignedJobName = "nightly_import";
+            }
+            else eval.JobName = "nightly_import";
             eval.CurrentScriptPath = @"C:\jobs\nightly.etlsql";
             eval.JobMetrics = provider;
             await Seed(eval, "(1, 'keep'), (NULL, 'divert')");

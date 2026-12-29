@@ -10,6 +10,8 @@ Data stewards can triage the captured rows, correct root causes, and reprocess t
 
 ## The Quarantine Lifecycle
 
+Scheduled jobs running in a separate worker save quarantine manifests under the assigned job name. In the Portal, **Rules Coverage** reads column rules from the pinned entry file of a published `orch://` job. Publishing a newer version leaves the job on its existing version until you update the job.
+
 ```
 ┌────────────────────────────────────────────────────────┐
 │ 1. Ingestion: SELECT ... ON FAILURE QUARANTINE         │

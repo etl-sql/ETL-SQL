@@ -196,7 +196,7 @@ public sealed class DataQualityController(
         if (string.IsNullOrWhiteSpace(scriptPath))
             return Ok(Array.Empty<DataQualityRuleDefinitionDto>());
 
-        var lineage = await scriptInspection.ReadScriptLineageAsync(scriptPath);
+        var lineage = await scriptInspection.ReadJobLineageAsync(scriptPath);
         var rules = new List<DataQualityRuleDefinitionDto>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in lineage.Where(value => ColumnRuleParser.HasRuleTags(value.Tags)))
@@ -252,7 +252,7 @@ public sealed class DataQualityController(
 
             try
             {
-                var lineage = await scriptInspection.ReadScriptLineageAsync(scriptPath);
+                var lineage = await scriptInspection.ReadJobLineageAsync(scriptPath);
                 foreach (var entry in lineage.Where(value => ColumnRuleParser.HasRuleTags(value.Tags)))
                 {
                     IReadOnlyList<ColumnRuleBinding> bindings;

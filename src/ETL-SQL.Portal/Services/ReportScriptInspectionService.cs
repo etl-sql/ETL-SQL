@@ -3,6 +3,7 @@ using System.Text.Json;
 using ETL_SQL.Analysis.Lineage;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Core.Storage;
 using ETL_SQL.Portal.Data;
@@ -18,7 +19,9 @@ public class ReportScriptInspectionService(
     ILogger<ReportScriptInspectionService> logger,
     IArtifactStorage artifacts,
     SnapshotPackageService snapshotPackages,
-    DatasetTenantScope? datasetScope = null)
+    DatasetTenantScope? datasetScope = null,
+    IBundleStore? bundles = null,
+    ITenantBundleStore? tenantBundles = null)
 {
     private readonly DatasetTenantScope _datasetScope = datasetScope ?? new DatasetTenantScope(portalConfig);
     public async Task<Dictionary<string, string>> ReadScriptMetadataAsync(string scriptPath)
@@ -177,6 +180,61 @@ public class ReportScriptInspectionService(
         return ParseSourceTables(await System.IO.File.ReadAllTextAsync(resolvedScriptPath));
     }
 
+    public async Task<IReadOnlyList<ReportDependencyLineageDto>> ReadJobLineageAsync(string script)
+    {
+        try
+        {
+            var path = script.Trim();
+            if (path.StartsWith("RUN ", StringComparison.OrdinalIgnoreCase))
+            {
+                var parsed = new CoreParser(new Lexer(path).Tokenize(), path).Parse();
+                if (parsed.Diagnostics.Count != 0 || parsed.Statements is not
+                    [RunScriptStatement { PathExpression: LiteralExpression { Value: string target } }])
+                    return [];
+                path = target;
+            }
+
+            if (!BundleUri.TryParse(path, out var uri))
+                return await ReadScriptLineageAsync(path);
+            if (uri?.Version is not int version) return [];
+
+            var file = portalConfig.SharedTenancy.Enabled
+                ? await (tenantBundles ?? throw new InvalidOperationException()).GetFileAsync(
+                    _datasetScope.Context, uri.BundleName, version, uri.Path)
+                : await (bundles ?? throw new InvalidOperationException()).GetFileAsync(
+                    uri.BundleName, version, uri.Path);
+            return file is null ? [] : AnalyzeLineage(file.Content);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Job lineage inspection failed ({ErrorType}).", ex.GetType().Name);
+            return [];
+        }
+    }
+
+    private static IReadOnlyList<ReportDependencyLineageDto> AnalyzeLineage(string scriptText)
+    {
+        var tokens = new Lexer(scriptText).Tokenize();
+        var script = new CoreParser(tokens, scriptText).Parse();
+        var tracker = new LineageTracker(ETL_SQL.Common.NullLogger.Instance);
+        new LineageAnalyzer(tracker).Analyze(script);
+
+        return tracker.GetFullLineage()
+            .Select(e => new ReportDependencyLineageDto(
+                e.TargetTable,
+                e.TargetColumn,
+                e.Operation,
+                e.SourceTables.ToList(),
+                e.SourceColumns.ToList(),
+                SecretRedactor.RedactValues(e.Metadata),
+                e.Line,
+                e.TransformationKind == TransformationKind.Unknown ? null : e.TransformationKind.ToString(),
+                SecretRedactor.Redact(e.TransformationExpression),
+                e.FunctionsApplied,
+                SecretRedactor.Redact(e.DerivedFromDescriptions)))
+            .ToList();
+    }
+
     public async Task<IReadOnlyList<ReportDependencyLineageDto>> ReadScriptLineageAsync(string scriptPath)
     {
         if (!PortalPathGuard.TryResolveScript(
@@ -188,25 +246,7 @@ public class ReportScriptInspectionService(
         try
         {
             var scriptText = await System.IO.File.ReadAllTextAsync(resolvedScriptPath);
-            var tokens = new Lexer(scriptText).Tokenize();
-            var script = new CoreParser(tokens, scriptText).Parse();
-            var tracker = new LineageTracker(ETL_SQL.Common.NullLogger.Instance);
-            new LineageAnalyzer(tracker).Analyze(script);
-
-            return tracker.GetFullLineage()
-                .Select(e => new ReportDependencyLineageDto(
-                    e.TargetTable,
-                    e.TargetColumn,
-                    e.Operation,
-                    e.SourceTables.ToList(),
-                    e.SourceColumns.ToList(),
-                    SecretRedactor.RedactValues(e.Metadata),
-                    e.Line,
-                    e.TransformationKind == TransformationKind.Unknown ? null : e.TransformationKind.ToString(),
-                    SecretRedactor.Redact(e.TransformationExpression),
-                    e.FunctionsApplied,
-                    SecretRedactor.Redact(e.DerivedFromDescriptions)))
-                .ToList();
+            return AnalyzeLineage(scriptText);
         }
         catch (Exception ex)
         {
