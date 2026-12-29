@@ -15,6 +15,17 @@ namespace ETL_SQL.Tests.Docs;
 /// </summary>
 public sealed class HelpResolutionCompatibilityTests
 {
+    [Theory]
+    [InlineData("CREATE JOB")]
+    [InlineData("CREATE SCHEDULE")]
+    [InlineData("TRIGGER")]
+    public async Task JobCommandsResolveSchedulingHelp(string topic)
+    {
+        var (h, l) = NewHarness();
+        await RunAsync(h, "HELP " + topic);
+        Assert.Contains("TRIGGER JOB", l.Output, StringComparison.OrdinalIgnoreCase);
+    }
+
     // Words the handler treats as category/redirect selectors rather than topics.
     private static readonly HashSet<string> CategorySelectors = new(StringComparer.OrdinalIgnoreCase)
         { "CONNECTION", "FUNCTION", "SNIPPETS", "REPORT", "VISUAL", "STATEMENT" };

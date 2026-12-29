@@ -66,12 +66,14 @@ TO 'C:\Recovered\finance-load';
 ```sql
 SELECT * FROM eng.bundles;
 SELECT * FROM eng.bundles WHERE bundle_name = 'finance-load';
-SELECT * FROM eng.bundle_files WHERE bundle_name = 'finance-load' AND version = 3;
+SELECT bundle_name, version, virtual_path FROM eng.bundle_files WHERE bundle_name = 'finance-load' AND version = 3;
 SELECT * FROM eng.bundle_dependencies WHERE bundle_name = 'finance-load' AND version = 3;
 VALIDATE BUNDLE 'finance-load' FROM 'C:\ETL\finance' ENTRY 'main.etlsql';
 ```
 
 ## `CREATE JOB` — Schedule a Job
+
+`eng.jobs.schedule` and the scheduled jobs API field `scheduleLabel` show linked cron expressions and time zones in schedule name order. Jobs without links keep their manual or interval label.
 
 ```sql
 CREATE SCHEDULE EveryThirtyMinutes

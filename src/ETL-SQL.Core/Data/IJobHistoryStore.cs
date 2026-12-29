@@ -136,10 +136,14 @@ public record JobDefinition(
     /// <summary>Next run to show a person: none for a manual-only job, not the parking date.</summary>
     public DateTime? DisplayNextRun => IsManualOnly ? null : NextRun;
 
-    /// <summary>The schedule as listings show it: <c>MANUAL</c>, or the legacy interval.</summary>
-    public string ScheduleLabel => IsManualOnly
-        ? "MANUAL"
-        : $"EVERY {Interval} {Unit}" + (AtTime != null ? $" AT {AtTime}" : "");
+    // COMPAT_BREAK: 0.25 — linked cron schedules take precedence in job listings.
+    public string ScheduleLabel
+    {
+        get => field ?? (IsManualOnly
+            ? "MANUAL"
+            : $"EVERY {Interval} {Unit}" + (AtTime != null ? $" AT {AtTime}" : ""));
+        init;
+    }
 }
 
 public record JobHistoryEntry(

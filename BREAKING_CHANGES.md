@@ -150,6 +150,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Update the sandbox worker image, configure a verified tenant identity and check the destination before the first run.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Job listings show attached schedules (#659)
+
+- **Change** Job listings now show linked cron expressions and time zones in schedule name order.
+- **Who is affected** Scripts reading eng.jobs.schedule or the scheduled jobs API.
+- **Migration** Update comparisons that expect an interval label on cron jobs.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.

@@ -1210,6 +1210,40 @@ namespace ETL_SQL.Orchestrator.Storage
             return jobs;
         }
 
+        private static string JobListing(string jobs) => $"""
+            SELECT j.*, s.cron AS linked_cron, s.time_zone AS linked_zone
+            FROM ({jobs}) j
+            LEFT JOIN job_schedules js ON js.job_id = j.id
+            LEFT JOIN schedules s ON s.id = js.schedule_id AND s.tenant_id = j.tenant_id
+            ORDER BY j.name, j.id, s.name
+            """;
+
+        private static async Task<List<JobDefinition>> ReadJobListingAsync(DbCommand command)
+        {
+            var jobs = new List<JobDefinition>();
+            using var reader = await command.ExecuteReaderAsync();
+            var labels = new List<string>();
+            JobDefinition? job = null;
+            while (await reader.ReadAsync())
+            {
+                if (job is null || job.Id.Value != reader.GetString(reader.GetOrdinal("id")))
+                {
+                    if (job is not null) AddJob();
+                    job = ReadJob(reader);
+                }
+                if (reader["linked_cron"] is string cron)
+                    labels.Add($"{cron} {reader["linked_zone"]}");
+            }
+            if (job is not null) AddJob();
+            return jobs;
+
+            void AddJob()
+            {
+                jobs.Add(labels.Count == 0 ? job! : job! with { ScheduleLabel = string.Join(", ", labels) });
+                labels.Clear();
+            }
+        }
+
         public async Task<IEnumerable<JobDefinition>> GetAllJobsAsync()
         {
             await EnsureInitializedAsync();
@@ -1217,15 +1251,9 @@ namespace ETL_SQL.Orchestrator.Storage
             await connection.OpenAsync();
 
             using var command = connection.CreateCommand();
-            command.CommandText = "SELECT * FROM jobs;";
+            command.CommandText = JobListing("SELECT * FROM jobs");
 
-            var jobs = new List<JobDefinition>();
-            using var reader = await command.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
-            {
-                jobs.Add(ReadJob(reader));
-            }
-            return jobs;
+            return await ReadJobListingAsync(command);
         }
 
         public async Task<IEnumerable<JobDefinition>> GetJobsPageAsync(string? tenantId, int limit, int offset)
@@ -1235,15 +1263,12 @@ namespace ETL_SQL.Orchestrator.Storage
             await connection.OpenAsync();
 
             using var command = connection.CreateCommand();
-            command.CommandText = "SELECT * FROM jobs WHERE tenant_id = @tenant ORDER BY name LIMIT @limit OFFSET @offset;";
+            command.CommandText = JobListing("SELECT * FROM jobs WHERE tenant_id = @tenant ORDER BY name LIMIT @limit OFFSET @offset");
             command.AddParam("@tenant", TenantKey(tenantId));
             command.AddParam("@limit", Math.Clamp(limit, 1, 1000));
             command.AddParam("@offset", Math.Max(0, offset));
 
-            var jobs = new List<JobDefinition>();
-            using var reader = await command.ExecuteReaderAsync();
-            while (await reader.ReadAsync()) jobs.Add(ReadJob(reader));
-            return jobs;
+            return await ReadJobListingAsync(command);
         }
 
         public async Task<IEnumerable<JobDefinition>> GetJobsPageAsync(int limit = 100, int offset = 0)
@@ -1253,14 +1278,11 @@ namespace ETL_SQL.Orchestrator.Storage
             await connection.OpenAsync();
 
             using var command = connection.CreateCommand();
-            command.CommandText = "SELECT * FROM jobs ORDER BY name LIMIT @limit OFFSET @offset;";
+            command.CommandText = JobListing("SELECT * FROM jobs ORDER BY name LIMIT @limit OFFSET @offset");
             command.AddParam("@limit", Math.Clamp(limit, 1, 1000));
             command.AddParam("@offset", Math.Max(0, offset));
 
-            var jobs = new List<JobDefinition>();
-            using var reader = await command.ExecuteReaderAsync();
-            while (await reader.ReadAsync()) jobs.Add(ReadJob(reader));
-            return jobs;
+            return await ReadJobListingAsync(command);
         }
 
         public async Task<JobDefinition?> GetJobAsync(string? tenantId, string name)
