@@ -7,7 +7,7 @@ The ETL-SQL Portal includes a fuzzy, tokenized catalog search engine that allows
 
 ## Features & Capabilities
 
-- **Fuzzy Token Matching** — Tokenizes multi-word queries (`"Q3 Sales"`) and matches title components regardless of word order or casing.
+- **Fuzzy Token Matching** — Each word in a report search must match. Words can match different fields, including lineage, in any order or case. For example, `Sales prices` can match a report titled Sales with a prices column. Shorter queries like `sal` still match Sales.
 - **Typo Tolerance** — Computes Levenshtein edit distance for tokens with length ≥ 3, matching misspelled queries like `"Salse Revenue"` to `"Sales Revenue"`.
 - **Tag & Synonym Discovery** — Matches report tags (`#sales`, `#inventory`), categories, domains, owners, stewards, and certifications.
 - **Metric & Column Search** — Inspects underlying dataset metadata and column names.

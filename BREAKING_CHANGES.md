@@ -164,6 +164,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Migration** Review the Portal workspace policy and active aliases, then rerun the governance scan.
 - **Diagnostic** N/A
 
+### v0.25.0 — Runtime: Catalog search matches all words (#689)
+
+- **Change** Portal report search now requires a match for each word and uses report-specific lineage.
+- **Who is affected** Users who relied on partial matches across multiple search words.
+- **Migration** Use fewer words to broaden the search.
+- **Diagnostic** N/A
+
 ### v0.25.0 — Runtime: Resume keeps pending job state (#612)
 
 - **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.
