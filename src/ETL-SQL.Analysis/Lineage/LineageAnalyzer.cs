@@ -881,26 +881,61 @@ public class LineageAnalyzer
         return result.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private static void CollectFunctionsImpl(Expression expr, List<string> result)
+    // COMPAT_BREAK: 0.25
+    private static void CollectFunctionsImpl(Expression? expr, List<string> result)
     {
+        void Visit(Expression? child) => CollectFunctionsImpl(child, result);
+
         switch (expr)
         {
-            case FunctionCallExpression fc:
-                result.Add(fc.FunctionName.ToUpperInvariant());
-                foreach (var arg in fc.Arguments) CollectFunctionsImpl(arg, result);
-                break;
-            case BinaryExpression be:
-                CollectFunctionsImpl(be.Left, result);
-                CollectFunctionsImpl(be.Right, result);
-                break;
-            case CaseExpression ce:
-                if (ce.InputExpression != null) CollectFunctionsImpl(ce.InputExpression, result);
-                foreach (var (cond, res) in ce.WhenClauses)
+            case FunctionCallExpression call:
+                result.Add(call.FunctionName.ToUpperInvariant());
+                foreach (var argument in call.Arguments) Visit(argument);
+                if (call.JsonTable != null)
+                    foreach (var column in call.JsonTable.Columns)
+                    {
+                        Visit(column.Path);
+                        Visit(column.DefaultOnEmpty);
+                        Visit(column.DefaultOnError);
+                    }
+                if (call.WithinGroupOrderBy != null)
+                    foreach (var order in call.WithinGroupOrderBy) Visit(order.Expression);
+                Visit(call.Filter);
+                if (call.Window is { } window)
                 {
-                    CollectFunctionsImpl(cond, result);
-                    CollectFunctionsImpl(res, result);
+                    foreach (var key in window.PartitionBy) Visit(key);
+                    foreach (var order in window.OrderBy) Visit(order.Expression);
+                    Visit(window.Frame?.StartValue);
+                    Visit(window.Frame?.EndValue);
                 }
-                if (ce.ElseResult != null) CollectFunctionsImpl(ce.ElseResult, result);
+                break;
+            case CaseExpression conditional:
+                Visit(conditional.InputExpression);
+                foreach (var (condition, value) in conditional.WhenClauses)
+                {
+                    Visit(condition);
+                    Visit(value);
+                }
+                Visit(conditional.ElseResult);
+                break;
+            case ListExpression list:
+                foreach (var item in list.Items) Visit(item);
+                break;
+            case StarExpression star:
+                foreach (var replacement in star.Replace) Visit(replacement.Value);
+                break;
+            case UnaryExpression unary: Visit(unary.Expression); break;
+            case MemberAccessExpression member: Visit(member.Expression); break;
+            case IsNullExpression test: Visit(test.Expression); break;
+            case BinaryExpression binary: Visit(binary.Left); Visit(binary.Right); break;
+            case InExpression membership: Visit(membership.Left); Visit(membership.Right); break;
+            case IsDistinctFromExpression distinct: Visit(distinct.Left); Visit(distinct.Right); break;
+            case BetweenExpression range: Visit(range.Left); Visit(range.Start); Visit(range.End); break;
+            case LikeExpression like: Visit(like.Left); Visit(like.Pattern); Visit(like.EscapeChar); break;
+            case AtTimeZoneExpression zone: Visit(zone.Left); Visit(zone.TimeZone); break;
+            // A nested SELECT has its own column lineage.
+            case SubqueryExpression or ExistsExpression:
+            case LiteralExpression or IdentifierExpression or VariableExpression or ParameterExpression:
                 break;
         }
     }

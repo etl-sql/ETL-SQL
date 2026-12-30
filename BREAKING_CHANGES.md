@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Semantic: Column lineage function coverage (#530)
+- **What changed**: Column lineage includes functions nested in predicates and other expression children within the same query.
+- **Who is affected**: Consumers of functions_applied.
+- **Migration**: Allow additional function names in new lineage records.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Runtime: Transform warnings (#585)
 - **What changed**: IMPUTE, OUTLIERS and CLEAN warn about ineffective options while preserving execution.
 - **Who is affected**: Users who collect transform warnings.

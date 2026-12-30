@@ -54,7 +54,7 @@ The `eng.lineage` virtual table exposes recorded provenance events:
 | `line` / `column` | Source location |
 | `transformation_kind` | Classification of the expression (PassThrough, Cast, Aggregation, etc.) |
 | `transformation_expression` | Raw SQL of the expression (omitted for PassThrough) |
-| `functions_applied` | Comma-separated list of function names in the expression |
+| `functions_applied` | Distinct function names in encounter order, including calls inside predicates, filters and window clauses. Nested queries have their own scope. |
 
 `target_physical` and `source_physical` replace a connection's name with a location that still means something outside the
 script. They never contain credentials. They are filled in for SQL Server, PostgreSQL, MySQL and file connections, and are
