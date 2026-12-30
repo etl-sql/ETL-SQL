@@ -394,10 +394,10 @@ namespace ETL_SQL.LanguageServer.Tests
             Assert.Contains(normCols, c => c.Name == "Id" && c.DataType == "INT");
             Assert.Contains(normCols, c => c.Name == "Dt" && c.DataType == "DATE");
             Assert.Contains(normCols, c => c.Name == "Val" && c.DataType == "DECIMAL(18,2)");
-            Assert.Contains(normCols, c => c.Name == "Val_Normalized" && c.DataType == "DECIMAL");
+            Assert.Contains(normCols, c => c.Name == "Val_normalized" && c.DataType == "DECIMAL");
 
             var dupCols = (await _manager.GetColumnDetailsAsync("TEMP", "#dups", uri)).ToList();
-            Assert.Contains(dupCols, c => c.Name == "Val_Normalized" && c.DataType == "DECIMAL");
+            Assert.Contains(dupCols, c => c.Name == "Val_normalized" && c.DataType == "DECIMAL");
         }
     }
 }

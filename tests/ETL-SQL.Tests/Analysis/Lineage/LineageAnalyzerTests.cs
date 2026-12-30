@@ -548,7 +548,7 @@ CREATE VISUAL SalesChart AS BAR (SOURCE = &daily_sales, MAPPINGS (x = day, y = a
             var normCol = Assert.Single(all, e =>
                 e.Operation == "TRANSFORM" &&
                 e.TargetTable == "#norm" &&
-                e.TargetColumn == "Amount_Normalized");
+                e.TargetColumn == "Amount_normalized");
             Assert.Contains("Amount", normCol.SourceColumns);
             Assert.Equal(TransformationKind.Arithmetic, normCol.TransformationKind);
             Assert.Equal("true", normCol.Metadata.GetValueOrDefault("pii"));

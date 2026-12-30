@@ -119,9 +119,9 @@ public sealed class TransformTr09Tests
         var scdSql = "TRANSFORM #dim FROM #src USING SCD2 (KEY_COLS = 'Id', TRACK_COLS = 'Tier');";
         var scdStmt = (TransformStatement)new Parser(new Lexer(scdSql).Tokenize()).Parse().Statements[0];
         var scdCols = TransformSchemaProjection.ProjectColumns(scdStmt, [new ColumnMetadata("Id", "INT"), new ColumnMetadata("Tier", "VARCHAR")]);
-        Assert.Contains(scdCols, c => c.Name == "EffectiveFrom" && c.DataType == "DATE");
-        Assert.Contains(scdCols, c => c.Name == "EffectiveTo" && c.DataType == "DATE");
-        Assert.Contains(scdCols, c => c.Name == "IsCurrent" && c.DataType == "INT");
+        Assert.Contains(scdCols, c => c.Name == "effective_from" && c.DataType == "DATE");
+        Assert.Contains(scdCols, c => c.Name == "effective_to" && c.DataType == "DATE");
+        Assert.Contains(scdCols, c => c.Name == "is_current" && c.DataType == "INT");
     }
 
     [Fact]

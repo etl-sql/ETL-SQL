@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Semantic: TRANSFORM defaults (#566)
+- **What changed**: TRANSFORM uses snake_case for generated names and suffixes. Input spellings and explicit output names are preserved.
+- **Who is affected**: Scripts using generated columns and existing SCD2 dimensions.
+- **Migration**: Use effective_from, effective_to and is_current in new dimensions. Complete unambiguous legacy dimensions keep their history names automatically. To specify the names explicitly, set EFFECTIVE_FROM_COL='EffectiveFrom', EFFECTIVE_TO_COL='EffectiveTo', IS_CURRENT_COL='IsCurrent'. Use FLAG_COL for a stored custom outlier name.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Connector: Listing metadata (#609)
 - **What changed**: Archive and remote listings use file_name and full_path. Worksheet discovery uses sheet_index and sheet_name. Generated headers use lower snake_case.
 - **Who is affected**: Consumers of file listings and workbook metadata.

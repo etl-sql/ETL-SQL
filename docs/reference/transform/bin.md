@@ -1,6 +1,6 @@
 # BIN
 
-Buckets numeric values into equal-width, quantile, or explicit threshold intervals and emits `Bin_Start`, `Bin_End`, and `Bin_Label` columns ready for ranged-rect histograms. `BUCKETIZE` is a synonym for `BIN`.
+Buckets numeric values into equal-width, quantile, or explicit threshold intervals and emits `bin_start`, `bin_end`, and `bin_label` columns ready for ranged-rect histograms. `BUCKETIZE` is a synonym for `BIN`.
 
 ## Syntax
 
@@ -12,9 +12,9 @@ USING BIN (
     [BINS = 5,]
     [THRESHOLDS = '0, 50, 100',]
     [BY_GROUP = 'group_col1, group_col2',]
-    [BIN_START_COL = 'Bin_Start',]
-    [BIN_END_COL = 'Bin_End',]
-    [BIN_LABEL_COL = 'Bin_Label']
+    [BIN_START_COL = 'bin_start',]
+    [BIN_END_COL = 'bin_end',]
+    [BIN_LABEL_COL = 'bin_label']
 );
 ```
 
@@ -25,7 +25,7 @@ USING BIN (
 - **BINS** — Positive integer number of bins for `'EQUAL_WIDTH'` / `'QUANTILE'` (default: `5`), or comma-separated ascending numeric cutpoints when `METHOD = 'THRESHOLDS'`.
 - **THRESHOLDS** — Comma-separated strictly ascending numeric edges for `METHOD = 'THRESHOLDS'` (at least two values).
 - **BY_GROUP** — Optional comma-separated grouping columns; bin edges are computed per group.
-- **BIN_START_COL / BIN_END_COL / BIN_LABEL_COL** — Optional output column names (defaults: `Bin_Start`, `Bin_End`, `Bin_Label`). `NULL` inputs emit `NULL` in all three columns. They can't be names of source columns.
+- **BIN_START_COL / BIN_END_COL / BIN_LABEL_COL** — Optional output column names (defaults: `bin_start`, `bin_end`, `bin_label`). `NULL` inputs emit `NULL` in all three columns. They can't be names of source columns.
 
 QUANTILE can produce fewer occupied bins than BINS when repeated values share a boundary.
 

@@ -343,16 +343,16 @@ USING PERIOD_COMPARISON (
         Assert.Equal(3, rows.Count);
 
         var r1 = rows.Single(r => AsDate(r["Dt"]) == new DateTime(2026, 1, 1));
-        Assert.Null(r1["Val_Diff"]);
-        Assert.Null(r1["Val_Pct"]);
+        Assert.Null(r1["Val_diff"]);
+        Assert.Null(r1["Val_pct"]);
 
         var r2 = rows.Single(r => AsDate(r["Dt"]) == new DateTime(2026, 1, 2));
-        Assert.Equal(50m, Convert.ToDecimal(r2["Val_Diff"]));
-        Assert.Equal(50m, Convert.ToDecimal(r2["Val_Pct"]));
+        Assert.Equal(50m, Convert.ToDecimal(r2["Val_diff"]));
+        Assert.Equal(50m, Convert.ToDecimal(r2["Val_pct"]));
 
         var r3 = rows.Single(r => AsDate(r["Dt"]) == new DateTime(2026, 1, 3));
-        Assert.Equal(-30m, Convert.ToDecimal(r3["Val_Diff"]));
-        Assert.Equal(-20m, Convert.ToDecimal(r3["Val_Pct"]));
+        Assert.Equal(-30m, Convert.ToDecimal(r3["Val_diff"]));
+        Assert.Equal(-20m, Convert.ToDecimal(r3["Val_pct"]));
     }
 
     [Fact]
@@ -382,8 +382,8 @@ USING SHARE_OF_TOTAL (
 
         // Total = 40. A = 10 / 40 = 0.25. B = 30 / 40 = 0.75.
         Assert.Equal(2, rows.Count);
-        Assert.Equal(0.25m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "A")["Val_Share"]));
-        Assert.Equal(0.75m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "B")["Val_Share"]));
+        Assert.Equal(0.25m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "A")["Val_share"]));
+        Assert.Equal(0.75m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "B")["Val_share"]));
     }
 
     [Fact]
@@ -416,9 +416,9 @@ USING NORMALIZE (
         // Min = 10, Max = 30. range = 20.
         // 10 -> 0.0. 20 -> 0.5. 30 -> 1.0.
         Assert.Equal(3, rows.Count);
-        Assert.Equal(0m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Id"]) == 1)["Val_Normalized"]));
-        Assert.Equal(0.5m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Id"]) == 2)["Val_Normalized"]));
-        Assert.Equal(1m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Id"]) == 3)["Val_Normalized"]));
+        Assert.Equal(0m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Id"]) == 1)["Val_normalized"]));
+        Assert.Equal(0.5m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Id"]) == 2)["Val_normalized"]));
+        Assert.Equal(1m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Id"]) == 3)["Val_normalized"]));
     }
 
     [Fact]
@@ -455,9 +455,9 @@ USING ROLLING_AGGREGATE (
         // Row 2: [10, 20] -> 15.
         // Row 3: [20, 30] -> 25.
         Assert.Equal(3, rows.Count);
-        Assert.Equal(10m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Seq"]) == 1)["Val_Rolling"]));
-        Assert.Equal(15m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Seq"]) == 2)["Val_Rolling"]));
-        Assert.Equal(25m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Seq"]) == 3)["Val_Rolling"]));
+        Assert.Equal(10m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Seq"]) == 1)["Val_rolling"]));
+        Assert.Equal(15m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Seq"]) == 2)["Val_rolling"]));
+        Assert.Equal(25m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Seq"]) == 3)["Val_rolling"]));
     }
 
     // A DATE column holds DateOnly; DATETIME holds DateTime.

@@ -357,7 +357,7 @@ public class ScriptScopeTests
         Assert.True(scope.Resolved, scope.Error);
         var compared = Assert.Single(scope.TempTables, t => t.Name == "#compared");
         Assert.Equal(
-            ["OrderId", "Dt", "Amount", "Amount_Diff", "Amount_Pct"],
+            ["OrderId", "Dt", "Amount", "Amount_diff", "Amount_pct"],
             compared.Columns.Select(c => c.Name));
         Assert.Equal("INT", compared.Columns[0].Type);
         Assert.Equal("DATE", compared.Columns[1].Type);
@@ -367,7 +367,7 @@ public class ScriptScopeTests
 
         var dups = Assert.Single(scope.TempTables, t => t.Name == "#dups");
         Assert.Equal(
-            ["OrderId", "Dt", "Amount", "Amount_Diff", "Amount_Pct"],
+            ["OrderId", "Dt", "Amount", "Amount_diff", "Amount_pct"],
             dups.Columns.Select(c => c.Name));
     }
 }
