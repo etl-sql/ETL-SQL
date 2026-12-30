@@ -1830,6 +1830,11 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             {
                 if (!knownCols.Contains(col))
                     throw new ExecutionException($"CLEAN column '{col}' does not exist in source table '{staged.SourceName}'.");
+                // COMPAT_BREAK: 0.25
+                if (sourceSchema.TryGetValue(col, out var definition) &&
+                    definition.DataType.ToUpperInvariant() is "INT" or "INTEGER" or "BIGINT" or "SMALLINT" or "TINYINT" &&
+                    rulesSpec?.Trim().ToUpperInvariant() is "UPPER" or "LOWER")
+                    _logger.Warning("CLEAN case conversion has no effect on integer column {Column}.", col);
                 targetCols.Add(col);
             }
         }
@@ -2015,6 +2020,13 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             : defaultThreshold;
         if (threshold <= 0)
             throw new ExecutionException($"{algoName} THRESHOLD must be positive, got {threshold}.");
+
+        if (method != "PERCENTILE")
+        {
+            foreach (var option in new[] { "LOWER_PCT", "UPPER_PCT" })
+                if (stmt.Options.ContainsKey(option))
+                    _logger.Warning("OUTLIERS {Option} has no effect with METHOD {Method}.", option, method);
+        }
 
         double lowerPct = stmt.Options.ContainsKey("LOWER_PCT")
             ? await EvaluateDoubleOption(stmt.Options, "LOWER_PCT", algoName, threshold, context)
@@ -2290,6 +2302,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             throw new ExecutionException($"{algoName} METHOD must be MEAN, MEDIAN, MODE, or CONSTANT, got '{method}'.");
 
         object? constantValue = null;
+        if (method != "CONSTANT" && stmt.Options.ContainsKey("VALUE"))
+            _logger.Warning("IMPUTE VALUE has no effect with METHOD {Method}.", method);
         if (method == "CONSTANT")
         {
             if (!stmt.Options.TryGetValue("VALUE", out var valExpr))

@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Runtime: Transform warnings (#585)
+- **What changed**: IMPUTE, OUTLIERS and CLEAN warn about ineffective options while preserving execution.
+- **Who is affected**: Users who collect transform warnings.
+- **Migration**: Use VALUE with CONSTANT, percentile bounds with PERCENTILE and case conversion on text.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Runtime: SCD2 diagnostics (#579)
 - **What changed**: SCD2 reports the count of distinct duplicate keys and identifies invalid KEY_COLS and TRACK_COLS at the statement location.
 - **Who is affected**: Scripts and tools that inspect SCD2 errors.

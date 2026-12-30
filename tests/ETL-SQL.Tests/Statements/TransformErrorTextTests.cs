@@ -20,6 +20,26 @@ public sealed class TransformErrorTextTests
 
     [Theory]
     [Trait("CompatBreak", "0.25")]
+    [InlineData("IMPUTE (COLS='id', METHOD='MEAN', VALUE=5)", "VALUE")]
+    [InlineData("OUTLIERS (VALUE_COL='id', METHOD='IQR', LOWER_PCT=10, UPPER_PCT=90)", "LOWER_PCT")]
+    [InlineData("CLEAN (COLS='id', RULES='UPPER')", "id")]
+    public async Task IneffectiveTransformSettingsWarnAndKeepRows(string algorithm, string option)
+    {
+        var services = DependencyInjectionSetup.BuildServiceProvider();
+        await using var lifetime = services as IAsyncDisposable;
+        var evaluator = services.GetRequiredService<Evaluator>();
+        var messages = new List<string>();
+        services.GetRequiredService<ETL_SQL.Common.ILogger>().OnMessage += (text, _, _) => messages.Add(text);
+        var sql = $"CREATE TABLE #src (id INT); INSERT INTO #src VALUES (1),(2); TRANSFORM #dest FROM #src USING {algorithm}; DECLARE @n = (SELECT COUNT(*) FROM #dest);";
+        var script = new Parser(new Lexer(sql).Tokenize(), sql).Parse();
+        Assert.Empty(script.Diagnostics);
+        await evaluator.Evaluate(script);
+        Assert.Equal(2, Convert.ToInt32(evaluator.GetVariable("@n")));
+        Assert.Single(messages, message => message.Contains(option) && message.Contains("has no effect"));
+    }
+
+    [Theory]
+    [Trait("CompatBreak", "0.25")]
     [InlineData(true, "2 duplicate keys")]
     [InlineData(false, "KEY_COLS")]
     public async Task Scd2ErrorsLocateTheStatementWithoutExposingKeyValues(bool duplicates, string expected)
