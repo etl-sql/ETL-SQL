@@ -17,7 +17,7 @@ public class InvalidQueryTests
     [InlineData("SELECT NTH_VALUE(a, 0) OVER (ORDER BY a) FROM #t", "NTH_VALUE")]
     [InlineData("SELECT NTH_VALUE(a, -1) IGNORE NULLS OVER (ORDER BY a) FROM #t", "NTH_VALUE")]
     [InlineData("SELECT COUNT(*) FROM #t RIGHT JOIN #t ON #t.a > 0", "alias")]
-    [InlineData("SELECT a FROM #t GROUP BY a ORDER BY b", "ORDER BY", true)]
+    [InlineData("SELECT a FROM #t GROUP BY a ORDER BY b", "Column 'b' is not in GROUP BY", true)]
     public async Task RejectsInvalidQueries(string query, string message, bool empty = false)
     {
         var sql = "CREATE TABLE #t (a INT,b INT);" + (empty ? "" : "INSERT INTO #t VALUES (1,2),(3,4);") + query + ";";

@@ -81,7 +81,7 @@
       "path": "duckdb/grouping_sets_repeated_term.test",
       "source": "test/sql/aggregate/grouping_sets/grouping_sets_repeated_term.test",
       "upstreamSha256": "28151dbcfc9c2fee8fe5943a6db8d87ac8939463a42993f10f6855221919b965",
-      "sha256": "d62ffe817fb2e1ce5fc34cd3fdeeb0836d6f1700586e6af607958f994ae5bacd",
+      "sha256": "2eb4f7651eee5aee8acf2f027cc1c0106b2d0c5375e4afa493ecd90a58a5c786",
       "adaptation": "expected errors have the text of ETL-SQL; records that do not run are marked"
     },
     {
@@ -157,7 +157,7 @@
       "path": "duckdb/test_group_by_index_named_alias.test",
       "source": "test/sql/aggregate/group/test_group_by_index_named_alias.test",
       "upstreamSha256": "532cf5d48f29d36d154d711fb7a5383b3522fdf0e74946a8b29d3994bc81fdc3",
-      "sha256": "0d3d74483b874aceb12396663f32d988ac93112baa3fa7dc41e2f793addeabc2",
+      "sha256": "f2d6bcb53d9964e2fb496f88b356fa6d957e784d4427e0c65e36dc980eadc715",
       "adaptation": "expected errors have the text of ETL-SQL; records that do not run are marked"
     },
     {

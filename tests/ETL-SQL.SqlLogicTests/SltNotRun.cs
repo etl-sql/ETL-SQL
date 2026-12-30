@@ -11,7 +11,6 @@ internal static class SltNotRun
     /// <summary>A path that ends with / stands for the whole folder.</summary>
     internal static readonly IReadOnlyList<Entry> Entries =
     [
-        new("datafusion/", "#522", 2, "A query that makes no sense, but runs here."),
         new("datafusion/", "::", 2, "A cast with :: at a place where ETL-SQL has only CAST."),
         new("datafusion/", "EXPLAIN", 46, "The plan is different in every database."),
         new("datafusion/", "GROUPING_ID", 5, "GROUPING_ID, and GROUPING with several arguments or none."),
@@ -25,8 +24,6 @@ internal static class SltNotRun
         new("datafusion/", "setting", 28, "SET, RESET or PRAGMA of a setting that only that database has. The queries after it run with our settings."),
         new("datafusion/", "syntax", 12, "Other syntax that ETL-SQL does not have, such as PREPARE, DISTINCT ON, == and JOIN without ON."),
         new("datafusion/", "type", 27, "A list, struct, dictionary or unsigned type, or a table that needs one."),
-        new("duckdb/", "#521", 1, "A constant key keeps its value in the grouping sets without it."),
-        new("duckdb/", "#522", 1, "A query that makes no sense, but runs here."),
         new("duckdb/", "::", 14, "A cast with :: at a place where ETL-SQL has only CAST."),
         new("duckdb/", "EXPLAIN", 4, "The plan is different in every database."),
         new("duckdb/", "GROUPING_ID", 15, "GROUPING_ID, and GROUPING with several arguments or none."),

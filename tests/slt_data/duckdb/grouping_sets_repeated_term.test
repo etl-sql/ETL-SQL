@@ -503,10 +503,10 @@ SELECT a % 2 AS x, x + 100 AS y, count(*) AS c FROM t GROUP BY x, 1, a % 2 ORDER
 0	100	2
 1	101	3
 
-statement error
+statement error GROUP BY cannot contain an aggregate function
 SELECT a % 2 AS x, count(*) AS c FROM t GROUP BY 1, x, 2
 ----
-GROUP BY cannot contain an aggregate function.
+Binder Error: GROUP BY clause cannot contain aggregates!
 
 statement error GROUP BY position 3 is out of range (1..2)
 SELECT a % 2 AS x, count(*) AS c FROM t GROUP BY 1, x, 3
