@@ -122,7 +122,7 @@ export function makeOrchestratorPageSandbox(fixtureId = 'healthy') {
       if (failure === 'detail-unavailable') return json({ error: 'Orchestrator job details are temporarily unavailable. Please retry.' }, 503);
       if (failure === 'detail-malformed') return json([{ unexpected: true }]);
       if (kind === 'dag') return json({ nodes: [], edges: [] });
-      if (kind === 'audit') return json([{ id: 1, tenantId: 'portal-host', actorType: 'User', actorId: 'operator', action: 'JobScriptEdited',
+      if (kind === 'audit') return json([{ id: 1, tenantId: 'portal-host', actorType: 'User', actorId: '7', userId: 7, action: 'JobScriptEdited',
         resourceType: 'Job', resourceId: name, timestamp: '2026-10-09T10:00:00Z', detail: `edited ${name}`, outboxMessages: [] }]);
       if (kind === 'dependencies') return json({ jobName: name, upstream: name === 'daily_sales' ? ['hourly_orders'] : [], downstream: [], sharedSchedules: [],
         nodes: jobs.filter(job => job.name === name || name === 'daily_sales').map(job => ({ id: job.name, name: job.name, displayName: null,
@@ -242,6 +242,7 @@ export function makeOrchestratorPageSandbox(fixtureId = 'healthy') {
           message: `Provisioned '${entry.jobName}' and granted EXECUTE to pipeline owner.`
         });
       }
+      if (path === '/api/admin/users/7') return json({ id: 7, username: 'audit_operator' });
       if (path === '/api/orchestrator/metrics') return json({ online: true, metrics: { activeJobs: 0, queuedJobs: 0, completedToday: 0, failedToday: 0 } });
       if (path === '/api/orchestrator/jobs' && method === 'GET') return json(jobs);
       if (path === '/api/orchestrator/jobs/activity') {

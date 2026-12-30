@@ -591,7 +591,23 @@ export function createJobDetail(options: JobDetailOptions) {
         } else if (tab === 'audit') {
             const host = box('auditLogWrap');
             host.innerHTML = loading('Loading audit trail…');
-            void section(host, 'The audit trail', async opened => readAudit(await read(`${job(name)}/audit`, opened)),
+            void section(host, 'The audit trail', async opened => {
+                const entries = readAudit(await read(`${job(name)}/audit`, opened));
+                if (!options.isAdmin) return entries;
+                // COMPAT_BREAK: 0.25 — resolve only matching user actors through the existing Admin API.
+                const ids = new Set(entries.flatMap(entry => entry.actorType === 'User' && entry.userId
+                    && entry.actorId === String(entry.userId) ? [entry.userId] : []));
+                const names = new Map<number, string>();
+                await Promise.all([...ids].map(async id => {
+                    try {
+                        const user = await read(`/api/admin/users/${id}`, opened);
+                        if (isObject(user) && user.id === id && typeof user.username === 'string' && user.username.trim())
+                            names.set(id, user.username);
+                    } catch { /* Keep the recorded ID when the account cannot be read. */ }
+                }));
+                return entries.map(entry => entry.actorType === 'User' && entry.userId && entry.actorId === String(entry.userId)
+                    ? { ...entry, actorId: names.get(entry.userId) ?? entry.actorId } : entry);
+            },
                 entries => { host.innerHTML = renderJobAuditTrail(entries); });
         } else if (tab === 'deps') {
             const host = box('dependencyDetailsWrap'), container = box('dependencyGraphContainer');

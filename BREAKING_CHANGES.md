@@ -45,9 +45,9 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
-### v0.25.0 — Portal: Job Change Log times (#688)
-- **What changed**: The job Change Log reads stored timestamps without offsets as UTC.
-- **Who is affected**: Operators outside UTC.
+### v0.25.0 — Portal: Job Change Log times and users (#688)
+- **What changed**: The job Change Log reads stored timestamps without offsets as UTC. Admins can see usernames for recorded user IDs.
+- **Who is affected**: Operators outside UTC and Portal administrators.
 - **Migration**: No action required.
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A

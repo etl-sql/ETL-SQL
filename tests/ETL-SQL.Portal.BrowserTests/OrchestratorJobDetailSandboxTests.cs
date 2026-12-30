@@ -48,6 +48,18 @@ public sealed class OrchestratorJobDetailSandboxTests(SandboxStoryFixture fixtur
     }
 
     [Fact]
+    public async Task NonAdminAuditRetainsActorIdWithoutLookingUpUsers()
+    {
+        await using var session = await fixture.NewSessionAsync();
+        var page = session.Page;
+        await OpenAsync(page, "healthy&role=OrchestratorManager");
+        await page.Locator("tr.job-row[data-name='daily_sales'] td").First.ClickAsync();
+        await page.Locator("#detailTabAudit").ClickAsync();
+        await Expect(page.Locator("#auditLogWrap strong")).ToHaveTextAsync("7");
+        Assert.False(await page.EvaluateAsync<bool>(
+            "() => window.__orchestratorMock.calls.some(call => call.path.startsWith('/api/admin/users/'))"));
+    }
+    [Fact]
     public async Task RefreshReloadsTriageAndOpenHistory()
     {
         await using var session = await fixture.NewSessionAsync();
@@ -373,6 +385,7 @@ public sealed class OrchestratorJobDetailSandboxTests(SandboxStoryFixture fixtur
         await Expect(page.Locator("#dependencyDetailsWrap")).ToContainTextAsync("hourly_orders");
         await page.Locator("#detailTabAudit").ClickAsync();
         await Expect(page.Locator("#auditLogWrap")).ToContainTextAsync("JobScriptEdited");
+        await Expect(page.Locator("#auditLogWrap")).ToContainTextAsync("audit_operator");
         await Expect(page.Locator("#auditLogWrap")).ToContainTextAsync("edited daily_sales");
         await Expect(page.Locator("#detailTabAudit")).ToHaveAttributeAsync("aria-selected", "true");
         await page.Locator("#closeDetailBtn").ClickAsync();

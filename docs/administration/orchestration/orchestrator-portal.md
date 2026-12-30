@@ -345,7 +345,7 @@ A later successful run marks the affected job **Recovered** in Triage. An incide
 **Recovered** once every affected job has succeeded since its last failure in that incident.
 Earlier failures stay visible during the selected lookback period.
 
-The job **Change Log** shows audit times in your local time zone. It treats stored timestamps without an offset as UTC when calculating elapsed time.
+The job **Change Log** shows audit times in your local time zone. It treats stored timestamps without an offset as UTC when calculating elapsed time. Admins see the current username for matching user IDs when the account is available. Other viewers see the recorded actor ID.
 
 The Orchestrator tab groups recent failed runs by normalized error signature and separately calls out
 running work and enabled jobs whose scheduled occurrence passed without being claimed. Expanding an
