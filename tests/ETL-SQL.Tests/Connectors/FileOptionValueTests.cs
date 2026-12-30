@@ -211,6 +211,24 @@ public sealed class FileOptionValueTests : IDisposable
     }
 
     [Fact]
+    public async Task MixedHeaders_ExplicitProjectionMatchesGeneratedNames()
+    {
+        var path = PathOf("mixed.csv");
+        await File.WriteAllTextAsync(path, ",Given,column_1\nOne,Two,Three\n", CancellationToken.None);
+        await using var evaluator = New();
+        await RunAsync(evaluator, $"""
+            CREATE CONNECTION ff_nb AS FLATFILE(PATH='{path}', HEADER=ON);
+            SELECT column_1_1, Given, column_1 FROM ff_nb.FILE;
+            """);
+        var result = evaluator.LastResult!;
+        Assert.Equal(new[] { "column_1_1", "Given", "column_1" }, result.ColumnNames);
+        var row = Assert.Single(result.Rows);
+        Assert.Equal("One", row["column_1_1"]);
+        Assert.Equal("Two", row["Given"]);
+        Assert.Equal("Three", row["column_1"]);
+    }
+
+    [Fact]
     public async Task MixedHeaders_KeepSuppliedNames()
     {
         var path = PathOf("mixed.psv");

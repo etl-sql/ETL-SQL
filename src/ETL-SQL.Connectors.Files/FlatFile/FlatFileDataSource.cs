@@ -1353,7 +1353,7 @@ namespace ETL_SQL.Connectors.FlatFile
 
                 if (string.IsNullOrWhiteSpace(headerLine)) return Enumerable.Empty<string>();
                 var headers = SplitLine(headerLine);
-                if (_hasHeader) return GeneratedColumns.FillBlanks(headers.Select(h => h.Trim()).ToList(), "Col").ColumnNames;
+                if (_hasHeader) return HeaderNames(headers);
                 return headers.Select((h, i) => GeneratedColumns.Name(i + 1));
             }
             catch (Exception ex) { _logger?.Debug("[FlatFileDataSource.GetColumnsAsync] Failed to read headers from '{FilePath}': {Message}", _filePath, ex.Message); return Enumerable.Empty<string>(); }
@@ -1386,8 +1386,11 @@ namespace ETL_SQL.Connectors.FlatFile
                 await recordReader.SkipLineAsync(cancellationToken);
             var headerLine = await recordReader.ReadRecordAsync(cancellationToken);
             if (string.IsNullOrWhiteSpace(headerLine)) return Array.Empty<string>();
-            return SplitLine(headerLine).Select(h => h.Trim()).ToList();
+            return HeaderNames(SplitLine(headerLine));
         }
+
+        private static IReadOnlyList<string> HeaderNames(IEnumerable<string> headers) =>
+            GeneratedColumns.FillBlanks(headers.Select(h => h.Trim()).ToList(), "Col").ColumnNames;
 
         private void ValidateFileAccess()
         {
