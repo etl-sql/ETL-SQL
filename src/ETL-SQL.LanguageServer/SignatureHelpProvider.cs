@@ -97,7 +97,7 @@ namespace ETL_SQL.LSP
             { "SIGN",         ("SIGN(number)",                       "Returns 1 (positive), -1 (negative), or 0.",                  new[] { "number" }) },
             { "EXP",          ("EXP(n)",                             "Returns e raised to the power n.",                            new[] { "n" }) },
             { "LOG",          ("LOG(n[, base])",                             "Returns the logarithm of n. The default base is e.",                         new[] { "n", "base" }) },
-            { "LN",           ("LN(n)",                              "Returns the logarithm of n. The default base is e.",                         new[] { "n" }) },
+            { "LN",           ("LN(n)",                              "Returns the natural logarithm of n.",                         new[] { "n" }) },
             { "BITAND",       ("BITAND(a, b)",                       "Performs a bitwise AND operation on two integers.",           new[] { "a", "b" }) },
             { "BITOR",        ("BITOR(a, b)",                        "Performs a bitwise OR operation on two integers.",            new[] { "a", "b" }) },
             { "BITXOR",       ("BITXOR(a, b)",                       "Performs a bitwise XOR operation on two integers.",           new[] { "a", "b" }) },
@@ -111,9 +111,9 @@ namespace ETL_SQL.LSP
             { "COT",          ("COT(number)",                        "Returns the cotangent of the angle in radians.",              new[] { "number" }) },
 
             // Date
-            { "GETDATE",      ("GETDATE()",                          "SQL Server native SQL only. Returns the system date and time.",                   Array.Empty<string>()) },
-            { "NOW",          ("NOW()",                              "SQL Server native SQL only. Returns the system date and time.",                   Array.Empty<string>()) },
-            { "SYSDATE",      ("SYSDATE()",                          "SQL Server native SQL only. Returns the system date and time.",                   Array.Empty<string>()) },
+            { "GETDATE",      ("GETDATE()",                          "Returns the current system date and time.",                   Array.Empty<string>()) },
+            { "NOW",          ("NOW()",                              "Returns the current system date and time.",                   Array.Empty<string>()) },
+            { "SYSDATE",      ("SYSDATE()",                          "Returns the current system date and time.",                   Array.Empty<string>()) },
             { "SYSDATETIME",  ("SYSDATETIME()",                      "SQL Server native SQL only. Returns the system date and time.",                   Array.Empty<string>()) },
             { "DATENAME",     ("DATENAME(part, date)",               "Returns a string representing the specified datepart.",       new[] { "part", "date" }) },
             { "DATEPART",     ("DATEPART(part, date)",               "Returns an integer representing the specified datepart.",     new[] { "part", "date" }) },

@@ -57,6 +57,18 @@ public sealed class ProviderRobustnessTests
         Assert.Equal(result.ActiveParameter + 1, signature.Parameters!.Count());
     }
 
+    /// <summary>The help said that GETDATE and NOW work only in SQL Server. The engine has them.</summary>
+    [Fact]
+    public void AFunctionOfTheEngineIsNotDescribedAsOneOfADatabase()
+    {
+        var functions = new ETL_SQL.Engine.Functions.FunctionRegistry();
+        ETL_SQL.Engine.Functions.StandardFunctions.Register(functions);
+        var help = SignatureHelp(new DocumentStateStore());
+        var wrong = functions.GetRegisteredNames()
+            .Where(name => help.Resolve(name + "(", name.Length + 1)?.Signatures.Single().Documentation?.String?.Contains("native SQL") == true);
+        Assert.Empty(wrong);
+    }
+
     [Theory]
     [InlineData("SELECT REPLACE(UPPER('a'), ")]
     [InlineData("SELECT REPLACE('a,b', ")]
