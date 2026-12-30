@@ -1,7 +1,9 @@
 # PGP_KEY_PAIR
 Generates an OpenPGP key pair (RSA) and writes the private and public key files to the specified path.
 
-Syntax:
+## Syntax
+
+```sql
   CREATE PGP_KEY_PAIR 'output_path'
     WITH (
       BITS       = 3072 | 4096,
@@ -9,6 +11,7 @@ Syntax:
       PASSPHRASE = '<passphrase>',
       OVERWRITE  = ON | OFF
     );
+```
 
 `output_path` is a folder. The public key is written to `public.asc` and the private key to
 `private.asc` inside it, both ASCII-armored.
@@ -19,9 +22,9 @@ TripleDES and SHA-1, and protected the private key with TripleDES; they still wo
 whose software follows the key's list will send TripleDES. Generate a new pair and send partners the
 new public key when you can.
 
-Options:
+## Options
 - **BITS** — key size in bits: 4096 by default, at least 3072
-- **IDENTITY** — the OpenPGP User ID identity string (required)
+- **IDENTITY** — optional OpenPGP user ID. Defaults to `ETL-SQL User <user@etl-sql.local>`.
 - **PASSPHRASE** — passphrase to protect the private key. Optional, but without one a warning is logged.
 - **OVERWRITE** — `ON` replaces an existing `public.asc`/`private.asc`. Default `OFF`: an existing key is an error.
 
@@ -46,5 +49,5 @@ DECRYPT FILE 'data.pgp' TO 'data_restored.csv'
   PASSWORD @pgp_passphrase;
 ```
 
-References:
+## References
 - [Specialized Operations](../../administration/platform/README.md)

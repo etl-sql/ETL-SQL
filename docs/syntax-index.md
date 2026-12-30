@@ -892,16 +892,33 @@ ALTER JOB name ADD SCHEDULE schedule_name
 | `DISPLAY_NAME` | Job name | Operator-facing label |
 
 ### 7.4 CREATE SSH_KEY_PAIR / PGP_KEY_PAIR
+
+[CREATE SSH_KEY_PAIR](reference/file-operations/create-ssh-key-pair.md) writes to a folder.
+
 ```sql
-CREATE SSH_KEY_PAIR name WITH ( ... )
+CREATE SSH_KEY_PAIR 'keys/deploy' WITH (ALGORITHM = 'ECDSA', BITS = 256, OVERWRITE = OFF);
 ```
-| Option | Default | Description |
+
+| SSH option | Default | Description |
 | :--- | :--- | :--- |
-| `BITS` | 2048 / 4096 | Key strength |
-| `ALGORITHM` | 'RSA' | Key algorithm (RSA, ED25519) |
-| `PASSPHRASE` | NULL | Key protection password |
-| `IDENTITY` | NULL | PGP User ID |
-| `COMMENT` | NULL | Metadata comment |
+| `ALGORITHM` | `'RSA'` | RSA or ECDSA |
+| `BITS` | RSA 4096, ECDSA 256 | RSA requires at least 3072. ECDSA accepts 256, 384 or 521. |
+| `COMMENT` | None | Accepted but omitted from the PEM files. |
+
+[CREATE PGP_KEY_PAIR](reference/file-operations/create-pgp-key-pair.md) writes an RSA pair to a folder.
+
+```sql
+CREATE PGP_KEY_PAIR 'keys/exchange' WITH (IDENTITY = 'Data team <data@example.org>', OVERWRITE = OFF);
+```
+
+| PGP option | Default | Description |
+| :--- | :--- | :--- |
+| `BITS` | 4096 | At least 3072 |
+| `IDENTITY` | `ETL-SQL User <user@etl-sql.local>` | OpenPGP user ID |
+
+Both commands accept an optional `PASSPHRASE`. Omitting it leaves the private key unprotected and logs a warning.
+Both default to `OVERWRITE = OFF` and refuse to replace either existing file. Explicit `ON` replaces the pair.
+Keep the old private key for earlier encrypted files and update partners who trust the old public key.
 
 ### 7.5 CREATE DATASET
 ```sql
