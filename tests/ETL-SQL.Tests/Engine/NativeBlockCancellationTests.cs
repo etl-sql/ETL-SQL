@@ -85,6 +85,7 @@ public sealed class NativeBlockCancellationTests
         public string ConnectionString => "endless";
         public string Path => "endless";
         public string Dialect => "SQLITE";
+        public ETL_SQL.Core.Dialects.SqlDialect SqlDialect => TestDialects.Of(Dialect);
         public bool SupportsSqlPushdown => true;
         public Dictionary<string, string>? Options => null;
         public string ConnectorType => "ENDLESS";

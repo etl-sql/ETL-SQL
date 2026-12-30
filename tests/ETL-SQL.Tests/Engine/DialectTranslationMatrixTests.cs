@@ -23,7 +23,7 @@ namespace ETL_SQL.Tests.Engine
             var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
             var compiler = new QueryCompiler(ev);
             var stmt = Parse(query).Statements[0];
-            return compiler.CompileQuery(stmt, dialect).Sql;
+            return compiler.CompileQuery(stmt, TestDialects.Of(dialect)).Sql;
         }
 
         /// <summary>GitHub #749: MySQL reads || as OR, and nobody knows which database is behind an ODBC driver.</summary>

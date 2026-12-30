@@ -298,7 +298,23 @@ public class PushdownClauseTests
     [InlineData("POSTGRES", @"'it''s a\b @p1'")]
     [InlineData("MSSQL", @"'it''s a\b @p1'")]
     public void A_text_in_a_table_definition_stays_the_same(string dialect, string expected) => Assert.Equal(expected + " 'y'",
-        new ETL_SQL.Core.Data.CompiledSql("@p0 @p1", new() { ["@p0"] = @"it's a\b @p1", ["@p1"] = "y" }).ToEscapedSql(dialect));
+        new ETL_SQL.Core.Data.CompiledSql("@p0 @p1", new() { ["@p0"] = @"it's a\b @p1", ["@p1"] = "y" }).ToEscapedSql(TestDialects.Of(dialect)));
+
+    [Theory]
+    [InlineData("MSSQL", "1.5 CAST(1 AS BIT) '2024-02-29'")]
+    [InlineData("ORACLE", "1.5 1 '2024-02-29'")]
+    [InlineData("POSTGRES", "1.5 TRUE '2024-02-29'")]
+    public void A_value_in_a_table_definition_does_not_depend_on_the_language_of_the_computer(string dialect, string expected)
+    {
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = new("de-DE");
+        try
+        {
+            Assert.Equal(expected, new ETL_SQL.Core.Data.CompiledSql("@p0 @p1 @p2",
+                new() { ["@p0"] = 1.5d, ["@p1"] = true, ["@p2"] = new DateOnly(2024, 2, 29) }).ToEscapedSql(TestDialects.Of(dialect)));
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = before; }
+    }
 
     [Fact]
     public async Task Paged_foreach_keeps_the_limit_of_the_query()
@@ -387,7 +403,7 @@ public class PushdownClauseTests
     private static string Compile(string query, string dialect)
     {
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
-        return new QueryCompiler(evaluator).CompileQuery(Assert.Single(Parse(query + ";").Statements), dialect).Sql;
+        return new QueryCompiler(evaluator).CompileQuery(Assert.Single(Parse(query + ";").Statements), TestDialects.Of(dialect)).Sql;
     }
 
     private static async Task<string> RunAsync(string script, IDataSource database)
@@ -417,6 +433,7 @@ public class PushdownClauseTests
         public Dictionary<string, string>? Options => null;
         public string ConnectionString => "mock";
         public string Dialect => dialect;
+        public ETL_SQL.Core.Dialects.SqlDialect SqlDialect => TestDialects.Of(Dialect);
         public bool SupportsSqlPushdown => true;
 
         public async IAsyncEnumerable<DataTable> ExecuteRawSql(string sql, IEnumerable<object?>? parameters = null)

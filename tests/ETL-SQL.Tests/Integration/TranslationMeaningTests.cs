@@ -138,7 +138,7 @@ internal static class TranslationMeaning
                 var sent = new PushdownEngine(NullLogger.Instance).IsPushdownPossible(statement, evaluator, out _);
                 var actual = await Answer(sql);
                 var kind = expected == actual ? "same" : actual.StartsWith("error", StringComparison.Ordinal) ? "ERROR" : "DIFFERENT";
-                var translated = sent ? evaluator.CompileQuery(statement, type).Sql : "";
+                var translated = sent ? evaluator.CompileQuery(statement, TestDialects.Of(type)).Sql : "";
                 lines.Add($"{(sent ? "sent" : "engine")}\t{kind}\t{form}\t{(kind == "same" ? "" : $"{expected}  <>  {actual}")}\t{translated}");
             }
             if (Environment.GetEnvironmentVariable("ETLSQL_TRANSLATION_REPORT") is { Length: > 0 } folder)

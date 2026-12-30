@@ -126,7 +126,7 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
             if (context.IsVerbose)
                 context.Log($"Starting FAST-PATH Streaming FOREACH for {sel.FromTable.TableName} on {sel.FromTable.ConnectionName}");
 
-            var compiled = context.CompileQuery(sel, db.Dialect);
+            var compiled = context.CompileQuery(sel, db.SqlDialect);
             await foreach (var databaseBatch in db.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values))
             {
                 var batch = databaseBatch.WithUniqueColumnNames();
@@ -199,7 +199,7 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
             };
 
             int rowsInPage = 0;
-            var compiled = context.CompileQuery(pagedQuery, db.Dialect);
+            var compiled = context.CompileQuery(pagedQuery, db.SqlDialect);
             await foreach (var databaseBatch in db.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values))
             {
                 var batch = databaseBatch.WithUniqueColumnNames();

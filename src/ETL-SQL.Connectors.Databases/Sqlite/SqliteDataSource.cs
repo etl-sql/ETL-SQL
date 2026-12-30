@@ -114,6 +114,7 @@ namespace ETL_SQL.Connectors.Sqlite
         public string ConnectionString => _connectionString;
         public string Path => "SQLITE";
         public string Dialect => "SQLITE";
+        public ETL_SQL.Core.Dialects.SqlDialect SqlDialect { get; } = new SqliteDialect();
         public bool SupportsSqlPushdown => true;
 
         /// <summary>

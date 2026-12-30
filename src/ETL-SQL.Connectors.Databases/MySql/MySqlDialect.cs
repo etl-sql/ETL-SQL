@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Dialects;
 
-namespace ETL_SQL.Core.Dialects;
+namespace ETL_SQL.Connectors.MySql;
 
 /// <summary>
 /// MySQL 8. It gives a value where other databases, and ETL-SQL, report an error: NULL for a division by zero, and 0 for

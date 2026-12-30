@@ -110,11 +110,11 @@ public class MergeStatementHandler : IStatementHandler
             && CanSend(stmt, targetSql, context))
         {
             _logger.Debug("Strategy: Remote SQL MERGE Pushdown ({Dialect})", targetSql.Dialect);
-            var compiled = context.CompileQuery(stmt, targetSql.Dialect);
+            var compiled = context.CompileQuery(stmt, targetSql.SqlDialect);
             if (context.IsWhatIf)
             {
                 WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, null, "dry-run count not supported for pushed-down MERGE", stmt);
-                _logger.WriteLine($"WHAT IF: Would execute remote SQL pushdown merge on {targetConnName}:\n{compiled.ToEscapedSql(targetSql.Dialect)}", ConsoleColor.Yellow);
+                _logger.WriteLine($"WHAT IF: Would execute remote SQL pushdown merge on {targetConnName}:\n{compiled.ToEscapedSql(targetSql.SqlDialect)}", ConsoleColor.Yellow);
             }
             else
             {

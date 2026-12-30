@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ETL_SQL.Core;
+using ETL_SQL.Core.Dialects;
 
-namespace ETL_SQL.Core.Dialects;
+namespace ETL_SQL.Connectors.Postgres;
 
 public sealed class PostgresDialect : SqlDialect
 {

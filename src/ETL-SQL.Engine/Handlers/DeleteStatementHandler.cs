@@ -41,10 +41,10 @@ public class DeleteStatementHandler(ILogger logger) : IStatementHandler
         if (isInDatabase && connection is IDatabaseSource sqlConn && Services.PushdownEngine.CanSend(stmt, sqlConn, connName, context))
         {
             _logger.Debug("Strategy: Remote SQL DELETE");
-            var compiled = context.CompileQuery(stmt, sqlConn.Dialect, connName);
+            var compiled = context.CompileQuery(stmt, sqlConn.SqlDialect, connName);
             if (context.IsWhatIf)
             {
-                _logger.WriteLine($"WHAT IF: Would execute remote SQL delete on {connName}:\n{compiled.ToEscapedSql(sqlConn.Dialect)}", ConsoleColor.Yellow);
+                _logger.WriteLine($"WHAT IF: Would execute remote SQL delete on {connName}:\n{compiled.ToEscapedSql(sqlConn.SqlDialect)}", ConsoleColor.Yellow);
             }
             else
             {

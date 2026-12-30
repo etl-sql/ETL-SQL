@@ -74,6 +74,7 @@ END";
             public Dictionary<string, string>? Options => null;
             public string ConnectionString => "mock_conn";
             public string Dialect => "MSSQL";
+            public ETL_SQL.Core.Dialects.SqlDialect SqlDialect => TestDialects.Of(Dialect);
             public bool SupportsSqlPushdown => true;
 
             public MockDatabaseSource(string name) { }

@@ -127,11 +127,11 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                 && PushdownEngine.CanSend(stmt, sqlDest, connName, context))
             {
                 _logger.Debug("Strategy: Remote SQL Pushdown (Insert from Select)");
-                var compiled = context.CompileQuery(stmt, sqlDest.Dialect, connName);
+                var compiled = context.CompileQuery(stmt, sqlDest.SqlDialect, connName);
                 if (context.IsWhatIf)
                 {
                     WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, null, "dry-run row count unavailable for pushed-down INSERT ... SELECT", stmt);
-                    _logger.WriteLine($"WHAT IF: Would execute remote SQL pushdown insert on {connName}:\n{compiled.ToEscapedSql(sqlDest.Dialect)}", ConsoleColor.Yellow);
+                    _logger.WriteLine($"WHAT IF: Would execute remote SQL pushdown insert on {connName}:\n{compiled.ToEscapedSql(sqlDest.SqlDialect)}", ConsoleColor.Yellow);
                 }
                 else
                 {
@@ -170,7 +170,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             else if (stmt.Values != null && PushdownEngine.CanSend(stmt, sqlDest, connName, context))
             {
                 _logger.Debug("Strategy: Remote SQL Values ({RowCount} rows)", stmt.Values.Count);
-                var compiled = context.CompileQuery(stmt, sqlDest.Dialect, connName);
+                var compiled = context.CompileQuery(stmt, sqlDest.SqlDialect, connName);
                 if (context.IsWhatIf)
                 {
                     WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, stmt.Values.Count, statement: stmt);

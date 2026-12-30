@@ -52,6 +52,7 @@ public class WriteContractTests
         if (name == "FTP_CONN") (options["USER"], options["ALLOW_PLAINTEXT_AUTH"]) = ("u", "ON");
         await using var source = connector.CreateDataSource(services.GetRequiredService<Evaluator>(), Targets.GetValueOrDefault(name, "x.dat"), options);
         Assert.Equivalent(contract, source.Writes, strict: true);
+        if (source is IDatabaseSource database) Assert.Equal(database.Dialect, database.SqlDialect.Name);
         Assert.Equal(contract.Change == ChangeMethod.ByRow, source is IRowChanges);
         Assert.Equal(contract.Change is ChangeMethod.CheckedRewrite or ChangeMethod.ByRow, source is ICheckedReplacement); // TRANSFORM still rewrites
     }
@@ -61,8 +62,7 @@ public class WriteContractTests
     /// </summary>
     private static readonly Dictionary<string, string> MayNameAConnector = new(StringComparer.Ordinal)
     {
-        ["Evaluator.Expressions.cs"] = "SQL dialects",
-        ["Services/QueryCompiler.cs"] = "SQL dialects",
+        ["Services/QueryCompiler.cs"] = "the types JSON and XML",
         ["Lineage/OpenLineageExporter.cs"] = "the names that OpenLineage gives to systems",
         ["Evaluator.cs"] = "which connections reach the network",
         ["Evaluator.Validation.cs"] = "schemas that belong to a database",

@@ -77,6 +77,7 @@ namespace ETL_SQL.Connectors.BigQuery
         public string ConnectionString => _connectionString;
         public string Path => "BIGQUERY";
         public string Dialect => "BIGQUERY";
+        public ETL_SQL.Core.Dialects.SqlDialect SqlDialect { get; } = new BigQueryDialect();
         public bool SupportsSqlPushdown => true;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "BIGQUERY";

@@ -37,7 +37,7 @@ Every relational or query-capable connector (Snowflake, Databricks, BigQuery, SQ
 
 ### 6.2 Dialect-Aware Translation (The Optimizer Hint)
 The engine translates standard ETL-SQL statements (e.g., `INSERT`, `MERGE`, `SELECT`) into native dialects.
-- **Contract**: The connector must provide its `DialectProfile` (e.g., `SqlDialect.Postgres`, `SqlDialect.Snowflake`).
+- **Contract**: The connector has a class derived from `SqlDialect`, next to its data source, and returns it from `IDatabaseSource.SqlDialect`. Without one, only SQL that every database reads in the same way is sent.
 - **Effect**: If a user writes `SELECT TOP 10 * FROM x` on a Postgres connection, the engine's pushdown logic will automatically translate it to `SELECT * FROM x LIMIT 10` before sending it to the provider.
 
 ### 6.3 Explicit "Pass-Through" Execution

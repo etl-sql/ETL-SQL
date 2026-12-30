@@ -67,7 +67,7 @@ public sealed class AddedFunctionTests
     {
         await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
         var query = (SelectStatement)new Lexer($"SELECT {call} FROM t").TokenizeToScript().Statements[0];
-        Assert.Equal(expected, services.GetRequiredService<Evaluator>().CompileExpression(query.Columns[0].Expression, "MSSQL").Sql);
+        Assert.Equal(expected, services.GetRequiredService<Evaluator>().CompileExpression(query.Columns[0].Expression, TestDialects.Of("MSSQL")).Sql);
     }
 
     private static async Task<object?> ValueOf(string sql)

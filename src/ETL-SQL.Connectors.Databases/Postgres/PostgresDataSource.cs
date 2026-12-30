@@ -80,6 +80,7 @@ namespace ETL_SQL.Connectors.Postgres
         }
 
         public string Dialect => "POSTGRES";
+        public ETL_SQL.Core.Dialects.SqlDialect SqlDialect { get; } = new PostgresDialect();
         public bool SupportsSqlPushdown => true;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "POSTGRES";

@@ -90,6 +90,7 @@ namespace ETL_SQL.Connectors.SqlServer
         }
 
         public string Dialect => "MSSQL";
+        public ETL_SQL.Core.Dialects.SqlDialect SqlDialect { get; } = new MssqlDialect();
         public bool SupportsSqlPushdown => true;
         public string ConnectorType => "MSSQL";
         public WriteContract Writes => SqlServerConnector.Contract;

@@ -67,12 +67,12 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
 
             foreach (var innerStmt in stmt.Body.Statements)
             {
-                var compiled = Translate(innerStmt, db.Dialect, context);
+                var compiled = Translate(innerStmt, db.SqlDialect, context);
                 if (string.IsNullOrWhiteSpace(compiled.Sql)) continue;
 
                 if (context.IsWhatIf)
                 {
-                    _logger.WriteLine($"WHAT IF: Would execute remote block SQL on {connName}:\n{compiled.ToEscapedSql(db.Dialect)}", ConsoleColor.Yellow);
+                    _logger.WriteLine($"WHAT IF: Would execute remote block SQL on {connName}:\n{compiled.ToEscapedSql(db.SqlDialect)}", ConsoleColor.Yellow);
                     continue;
                 }
 
@@ -169,7 +169,7 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
     }
 
     // COMPAT_BREAK: 0.25 — the database got such a statement in ETL-SQL syntax (#535).
-    private static CompiledSql Translate(Statement statement, string dialect, IExecutionContext context)
+    private static CompiledSql Translate(Statement statement, ETL_SQL.Core.Dialects.SqlDialect dialect, IExecutionContext context)
     {
         try
         {

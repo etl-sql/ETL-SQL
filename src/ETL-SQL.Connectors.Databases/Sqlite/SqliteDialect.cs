@@ -1,12 +1,12 @@
+using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Dialects;
 
-namespace ETL_SQL.Core.Dialects;
+namespace ETL_SQL.Connectors.Sqlite;
 
 /// <summary>SQLite. No query is translated for it: its values have no fixed type, so the engine runs every query (#188).</summary>
-public sealed class SqliteDialect : StandardDialect
+public sealed class SqliteDialect() : StandardDialect("SQLITE")
 {
-    public override string Name => "SQLITE";
-
     public override string? WriteBoolean(bool value, bool isResult) => value ? "1" : "0";
 
     public override string WriteIdentity(ColumnDefinition column) =>

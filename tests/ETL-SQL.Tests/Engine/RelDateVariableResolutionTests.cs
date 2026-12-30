@@ -36,7 +36,7 @@ public sealed class RelDateVariableResolutionTests
         var evaluator = await EvaluatorWith("DECLARE @start RELDATE = 'M-1';");
 
         var compiled = new QueryCompiler(evaluator).CompileQuery(
-            Parse("SELECT id FROM db.Orders WHERE date_order >= @start;").Statements[0], dialect);
+            Parse("SELECT id FROM db.Orders WHERE date_order >= @start;").Statements[0], TestDialects.Of(dialect));
 
         var bound = Assert.Single(compiled.Parameters).Value;
         Assert.IsType<DateTime>(bound);

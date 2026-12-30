@@ -371,6 +371,8 @@ public interface IDatabaseSource : IDataSource
             : ExecuteRawSql(sql, parameters, allowBareQuestionMark: false, cancellationToken);
     string ConnectionString { get; }
     string Dialect { get; }
+    /// <summary>How this database writes SQL (#535). By default, only what every database reads in the same way is sent.</summary>
+    ETL_SQL.Core.Dialects.SqlDialect SqlDialect => new ETL_SQL.Core.Dialects.StandardDialect(Dialect);
     Task<IEnumerable<string>> GetViewsAsync();
     Task<IEnumerable<string>> GetViewsAsync(CancellationToken cancellationToken)
     {

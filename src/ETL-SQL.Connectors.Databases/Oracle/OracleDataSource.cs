@@ -29,6 +29,7 @@ namespace ETL_SQL.Connectors.Oracle
         public string ConnectionString => _connectionString;
         public string Path => "ORACLE";
         public string Dialect => "ORACLE";
+        public ETL_SQL.Core.Dialects.SqlDialect SqlDialect { get; } = new OracleDialect();
         public bool SupportsSqlPushdown => true;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "ORACLE";

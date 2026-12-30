@@ -30,9 +30,9 @@ public sealed class NotSentException(string part, string reason) : NotSupportedE
 public class QueryCompiler(Evaluator evaluator)
 {
     /// <summary>Translates a value, such as in DEFAULT, or a condition, such as in CHECK.</summary>
-    public CompiledSql CompileExpression(Expression e, string d = "MSSQL", bool isCondition = false)
+    public CompiledSql CompileExpression(Expression e, SqlDialect dialect, bool isCondition = false)
     {
-        var translation = new Translation(evaluator, SqlDialectRegistry.GetDialect(d), null);
+        var translation = new Translation(evaluator, dialect, null);
         return translation.Finish(isCondition ? translation.Condition(e) : translation.Value(e));
     }
 
@@ -41,9 +41,9 @@ public class QueryCompiler(Evaluator evaluator)
     /// <param name="d">The database.</param>
     /// <param name="connection">The connection that has to hold every table of the query. Null if the statement names tables
     /// without a connection, as in EXEC ... AT.</param>
-    public CompiledSql CompileQuery(Statement s, string d = "MSSQL", string? connection = null)
+    public CompiledSql CompileQuery(Statement s, SqlDialect dialect, string? connection = null)
     {
-        var translation = new Translation(evaluator, SqlDialectRegistry.GetDialect(d), connection);
+        var translation = new Translation(evaluator, dialect, connection);
         return translation.Finish(translation.Query(s, isResult: true));
     }
 
@@ -518,7 +518,7 @@ public class QueryCompiler(Evaluator evaluator)
                 InsertStatement insert => Insert(insert),
                 UpdateStatement update => Update(update),
                 DeleteStatement delete => Delete(delete),
-                CreateTableStatement { OrReplace: false } create => DatabaseTableDefinition.Compile(create, dialect.Name, evaluator, TableName),
+                CreateTableStatement { OrReplace: false } create => DatabaseTableDefinition.Compile(create, dialect, evaluator, TableName),
                 AlterTableStatement alter => Alter(alter),
                 DropTableStatement drop => $"DROP TABLE {(drop.IfExists ? "IF EXISTS " : "")}{TableName(drop.TargetTable)}",
                 TruncateTableStatement truncate => $"TRUNCATE TABLE {TableName(truncate.TargetTable)}",
@@ -686,7 +686,7 @@ public class QueryCompiler(Evaluator evaluator)
         }
 
         private string TableName(TableReference table) =>
-            (SchemaOf(table) is { } schema ? dialect.WriteTableName(schema) + "." : "") + evaluator.GetSqlTableName(table, dialect.Name);
+            (SchemaOf(table) is { } schema ? dialect.WriteTableName(schema) + "." : "") + evaluator.GetSqlTableName(table, dialect);
 
         /// <summary>
         /// The first part of a name such as sales.t, if it is a schema. In a query for one connection, as in EXEC ... AT, the
@@ -738,7 +738,7 @@ public class QueryCompiler(Evaluator evaluator)
             {
                 case AlterTableActionType.ADD:
                     if (alter.NewColumn!.ForeignKey != null) throw NotSent("REFERENCES in ALTER TABLE ... ADD");
-                    return $"ALTER TABLE {table} ADD {DatabaseTableDefinition.Column(alter.NewColumn, dialect.Name, evaluator)}";
+                    return $"ALTER TABLE {table} ADD {DatabaseTableDefinition.Column(alter.NewColumn, dialect, evaluator)}";
                 case AlterTableActionType.DROP_COLUMN:
                     return $"ALTER TABLE {table} DROP COLUMN {dialect.WriteName(alter.ColumnToDelete!)}";
                 case AlterTableActionType.RENAME_COLUMN:

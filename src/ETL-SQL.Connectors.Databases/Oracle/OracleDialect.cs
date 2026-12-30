@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Dialects;
 
-namespace ETL_SQL.Core.Dialects;
+namespace ETL_SQL.Connectors.Oracle;
 
 /// <summary>Oracle. An empty text is NULL there, which no form can change.</summary>
 public sealed class OracleDialect : SqlDialect

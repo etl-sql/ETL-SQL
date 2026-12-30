@@ -32,6 +32,7 @@ public sealed class NativeBlockRetryTests
         public int ExecuteCalls { get; private set; }
         public string ConnectionString => "fault://local";
         public string Dialect => "SQLITE";
+        public ETL_SQL.Core.Dialects.SqlDialect SqlDialect => TestDialects.Of(Dialect);
         public bool SupportsSqlPushdown => true;
         public string Path => "";
         public Dictionary<string, string>? Options => null;

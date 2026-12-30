@@ -293,7 +293,7 @@ SQL Server, PostgreSQL, Oracle, MySQL, Snowflake, BigQuery and ODBC return `true
 
 `QueryCompiler` translates a query for the database that runs it. It writes every part of the language itself or refuses it
 with a `NotSentException` that names the part; it never copies what it does not know. A `SqlDialect` gives the forms of one
-database: how it writes an operator, a function, a type or a name, and which it lacks. `PushdownEngine.WhyNotSent` turns a
+database, and is part of its connector (`IDatabaseSource.SqlDialect`): how it writes an operator, a function, a type or a name, and which it lacks. `PushdownEngine.WhyNotSent` turns a
 refusal into the reason that `EXPLAIN` and the debug log show. A new part of the language needs a sample in
 `TranslationCompletenessTests`, and a new form one in `TranslationMeaningTests`, which compares the database's answer with
 the engine's. The design is in

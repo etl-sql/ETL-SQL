@@ -171,6 +171,7 @@ namespace ETL_SQL.Connectors.Snowflake
         public string ConnectionString => _connectionString;
         public string Path => "SNOWFLAKE";
         public string Dialect => "SNOWFLAKE";
+        public ETL_SQL.Core.Dialects.SqlDialect SqlDialect { get; } = new SnowflakeDialect();
         public bool SupportsSqlPushdown => true;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "SNOWFLAKE";

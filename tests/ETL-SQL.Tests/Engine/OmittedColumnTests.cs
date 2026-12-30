@@ -114,5 +114,5 @@ public class OmittedColumnTests
     private static Statement Parse(string script) => ParseScript(script).Statements.Single();
 
     private static string Compile(string script, string dialect) =>
-        DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<ETL_SQL.Engine.Evaluator>().CompileQuery(Parse(script), dialect).Sql;
+        DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<ETL_SQL.Engine.Evaluator>().CompileQuery(Parse(script), TestDialects.Of(dialect)).Sql;
 }

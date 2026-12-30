@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ETL_SQL.Core;
+using ETL_SQL.Core.Dialects;
 
-namespace ETL_SQL.Core.Dialects;
+namespace ETL_SQL.Connectors.SqlServer;
 
 /// <summary>SQL Server 2017 and later.</summary>
 public sealed class MssqlDialect : SqlDialect

@@ -5,9 +5,9 @@ namespace ETL_SQL.Core.Dialects;
 /// <summary>
 /// A database that is not known. It gets only what every database reads in the same way. The engine runs everything else.
 /// </summary>
-public class StandardDialect : SqlDialect
+public class StandardDialect(string name) : SqlDialect
 {
-    public override string Name => "DEFAULT";
+    public override string Name => name;
 
     private static readonly SqlForms s_forms = new(Standard)
     {

@@ -386,6 +386,9 @@ public interface IDatabaseSource : IDataSource
     /// <summary>Dialect name token (e.g., "MSSQL", "POSTGRES"). Used by the optimizer.</summary>
     string Dialect { get; }
 
+    /// How this database writes SQL. The default sends only what every database reads in the same way.
+    SqlDialect SqlDialect { get; }
+
     /// <summary>View names in the remote database (for eng.views and autocomplete).</summary>
     Task<IEnumerable<string>> GetViewsAsync();
 

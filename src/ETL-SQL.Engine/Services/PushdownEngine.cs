@@ -22,7 +22,7 @@ public class PushdownEngine(ILogger logger)
     {
         try
         {
-            context.CompileQuery(statement, database.Dialect, connection);
+            context.CompileQuery(statement, database.SqlDialect, connection);
             return null;
         }
         catch (NotSentException refused)
@@ -88,7 +88,7 @@ public class PushdownEngine(ILogger logger)
     {
         _logger.Debug("Pushing down SELECT to remote connection: {ConnName}", connectionName);
         var conn = (IDatabaseSource)context.Connections[connectionName];
-        var compiled = context.CompileQuery(stmt, conn.Dialect);
+        var compiled = context.CompileQuery(stmt, conn.SqlDialect);
         var pushdownBatches = conn.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values, context.CancellationToken);
 
         var result = new DataTable();
@@ -162,7 +162,7 @@ public class PushdownEngine(ILogger logger)
     {
         _logger.Debug("[SELECT] Pushing down query (possibly paged) to remote: {ConnName}", connectionName);
         var conn = (IDatabaseSource)context.Connections[connectionName];
-        var compiled = context.CompileQuery(stmt, conn.Dialect);
+        var compiled = context.CompileQuery(stmt, conn.SqlDialect);
         await foreach (var batch in conn.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values, context.CancellationToken)
             .WithCancellation(context.CancellationToken))
         {

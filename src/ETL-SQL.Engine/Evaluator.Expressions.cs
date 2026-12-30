@@ -38,13 +38,13 @@ public partial class Evaluator
     public IAsyncEnumerable<Row> EvaluateStream(Expression? expr, Row context)
         => _expressionEvaluator.EvaluateStream(expr, context);
 
-    public CompiledSql CompileExpression(Expression e, string d = "MSSQL", bool isCondition = false)
+    public CompiledSql CompileExpression(Expression e, ETL_SQL.Core.Dialects.SqlDialect d, bool isCondition = false)
         => _queryCompiler.CompileExpression(e, d, isCondition);
 
-    public CompiledSql CompileQuery(Statement s, string d = "MSSQL", string? connection = null)
+    public CompiledSql CompileQuery(Statement s, ETL_SQL.Core.Dialects.SqlDialect d, string? connection = null)
         => _queryCompiler.CompileQuery(s, d, connection);
 
-    public string GetSqlTableName(TableReference t, string dialect = "MSSQL")
+    public string GetSqlTableName(TableReference t, ETL_SQL.Core.Dialects.SqlDialect dialect)
     {
         var parts = new List<string>();
         if (t.DatabaseName != null) parts.Add(t.DatabaseName);
@@ -59,7 +59,7 @@ public partial class Evaluator
             parts.Add(t.TableName);
         }
 
-        return string.Join(".", parts.Select(ETL_SQL.Core.Dialects.SqlDialectRegistry.GetDialect(dialect).WriteTableName));
+        return string.Join(".", parts.Select(dialect.WriteTableName));
     }
 
     public bool IsSoftEqual(object? l, object? r) => _expressionEvaluator.IsSoftEqual(l, r);

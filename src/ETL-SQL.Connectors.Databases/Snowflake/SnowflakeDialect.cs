@@ -1,6 +1,8 @@
 using System.Linq;
+using ETL_SQL.Core;
+using ETL_SQL.Core.Dialects;
 
-namespace ETL_SQL.Core.Dialects;
+namespace ETL_SQL.Connectors.Snowflake;
 
 /// <summary>Snowflake. Its forms come from the documentation: there is no server to test them with.</summary>
 public sealed class SnowflakeDialect : SqlDialect

@@ -119,10 +119,10 @@ public interface ILineageContext
 public interface ISqlCompilerContext
 {
     /// <summary>Translates a value or, with <paramref name="isCondition"/>, a condition for a database. Refuses what it can't translate.</summary>
-    CompiledSql CompileExpression(Expression e, string dialect = "MSSQL", bool isCondition = false);
+    CompiledSql CompileExpression(Expression e, Dialects.SqlDialect dialect, bool isCondition = false);
     /// <summary>Translates a query for a database. With a <paramref name="connection"/>, every table has to be in that one.</summary>
-    CompiledSql CompileQuery(Statement s, string dialect = "MSSQL", string? connection = null);
-    string GetSqlTableName(TableReference t, string dialect = "MSSQL");
+    CompiledSql CompileQuery(Statement s, Dialects.SqlDialect dialect, string? connection = null);
+    string GetSqlTableName(TableReference t, Dialects.SqlDialect dialect);
 }
 
 public interface ITransactionContext
