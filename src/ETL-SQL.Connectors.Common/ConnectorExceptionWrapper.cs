@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 
 namespace ETL_SQL.Connectors.Shared
@@ -21,8 +22,9 @@ namespace ETL_SQL.Connectors.Shared
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
         private static partial Regex SensitivePatterns();
 
+        // COMPAT_BREAK: 0.25 — a server's message showed values from the data (#619)
         private static string SanitizeMessage(string message) =>
-            SensitivePatterns().Replace(message, "<redacted>");
+            SensitivePatterns().Replace(ErrorText.WithoutValues(message), "<redacted>");
 
         public static TransientFailureKind ClassifyTransportLoss(Exception ex)
         {

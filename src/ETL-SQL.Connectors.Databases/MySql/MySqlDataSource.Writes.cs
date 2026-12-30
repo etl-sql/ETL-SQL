@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
@@ -182,7 +183,7 @@ public partial class MySqlDataSource
         catch (Exception ex) when (ex is ExecutionException || ShouldWrapProviderException(ex))
         {
             if (ex is MySqlException { Number: SavepointMissing }) MarkTransactionEnded();
-            _logger.Warning("MySQL could not undo a failed write; the server discards it itself: {Message}", ex.Message);
+            _logger.Warning("MySQL could not undo a failed write; the server discards it itself: {Message}", ErrorText.WithoutValues(ex.Message));
         }
     }
 
@@ -397,6 +398,8 @@ public partial class MySqlDataSource
     {
         DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         null => DBNull.Value,
+        // The short text of the largest REAL, 3.4028235E+38, is above the limit of a FLOAT column.
+        float number => (double)number,
         _ => value
     };
 

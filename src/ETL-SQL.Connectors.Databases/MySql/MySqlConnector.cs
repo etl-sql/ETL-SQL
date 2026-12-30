@@ -15,7 +15,24 @@ namespace ETL_SQL.Connectors.MySql
     /// </summary>
     public class MySqlConnector : IConnector, IConnectionDiagnosticAuthProbe
     {
-        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.ByRow) { Native = NativeChanges.UpdateAndDelete, AppendsInOneCall = true };
+        private static readonly IReadOnlyDictionary<string, TypeAnswer> Types = TypeAnswers.Of(
+            ("BIT", new(TypeFit.Exact, "tinyint(1)")),
+            ("TINYINT", new(TypeFit.Exact, "tinyint unsigned")),
+            ("SMALLINT", new(TypeFit.Exact, "smallint")),
+            ("INT", new(TypeFit.Exact, "int")),
+            ("BIGINT", new(TypeFit.Exact, "bigint")),
+            ("DECIMAL", new(TypeFit.Exact, "decimal(p, s)")),
+            ("REAL", new(TypeFit.Exact, "float")),
+            ("FLOAT", new(TypeFit.Exact, "double")),
+            ("DATE", new(TypeFit.Converted, "date")),
+            ("TIME", new(TypeFit.Exact, "time(6)", Keeps: "to the microsecond")),
+            ("DATETIME", new(TypeFit.Exact, "datetime(6)", Keeps: "to the microsecond")),
+            ("DATETIMEOFFSET", new(TypeFit.Converted, "datetime(6)", Keeps: "as the moment in UTC, to the microsecond", Back: "... AT TIME ZONE 'UTC'")),
+            ("UNIQUEIDENTIFIER", new(TypeFit.Exact, "char(36)")),
+            ("VARCHAR", new(TypeFit.Exact, "longtext")),
+            ("VARBINARY", new(TypeFit.Exact, "longblob")));
+
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.ByRow) { Native = NativeChanges.UpdateAndDelete, AppendsInOneCall = true, Types = Types };
         public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
 
         public string Name => "MYSQL";

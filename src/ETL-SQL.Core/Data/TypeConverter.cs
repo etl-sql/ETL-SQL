@@ -96,7 +96,7 @@ public static class TypeConverter
             ? new DateTimeOffset(dateOnly.ToDateTime(TimeOnly.MinValue))
             : (!EvaluationUtils.HasTwoNumbers(v.ToString() ?? "") && EvaluationUtils.SafeTryParseDateTimeOffset(v.ToString() ?? "", out var parsed)
                 ? parsed
-                : throw new FormatException($"String '{v}' was not recognized as a valid DateTime."))),
+                : throw new FormatException("The value is not a date."))),
         ["VECTOR"] = v => v.ToString(),
         ["SENSITIVE"] = v => v,
         ["SECRET"] = v => v,
@@ -115,11 +115,14 @@ public static class TypeConverter
     /// </summary>
     private static decimal ToInteger(object value, string type, decimal min, decimal max)
     {
-        var truncated = Math.Truncate(NumberText.ToDecimal(value));
+        // COMPAT_BREAK: 0.25 — a FLOAT becomes a decimal with 15 digits, so a whole number with 16 lost its last one (#636).
+        var truncated = value is double wide && Math.Abs(wide) is >= 1e15 and < 1e28
+            ? (decimal)(Int128)wide
+            : Math.Truncate(NumberText.ToDecimal(value));
         // COMPAT_BREAK: 0.24 — an out-of-range value used to pass through unchanged.
         if (truncated < min || truncated > max)
             throw new OverflowException(
-                $"{truncated.ToString(CultureInfo.InvariantCulture)} is outside the {type} range "
+                $"The value is outside the {type} range "
                 + $"{min.ToString(CultureInfo.InvariantCulture)} to {max.ToString(CultureInfo.InvariantCulture)}.");
         return truncated;
     }
@@ -180,7 +183,7 @@ public static class TypeConverter
             }
             catch (Exception ex)
             {
-                throw new ETL_SQL.Core.Common.Exceptions.ExecutionException($"Failed to cast value '{MessageText(value)}' to type '{typeName}': {ex.Message}", ex);
+                throw CastFailed(value, typeName, ex);
             }
         }
         return value;
@@ -311,7 +314,24 @@ public static class TypeConverter
         _ => (ListValue.Of(value) ?? value).ToString()
     };
 
-    /// <summary>A value as an error message shows it: as the script writes it, never in the format of the server's locale.</summary>
+    // COMPAT_BREAK: 0.25 — the message showed the value, and so did the error inside it (#619)
+    /// <summary>The error for a value that a type can't take. It says why, without the value.</summary>
+    internal static Exception CastFailed(object? value, string? type, Exception reason)
+    {
+        if (reason is ETL_SQL.Core.Common.Exceptions.ExecutionException) return reason;
+        // .NET quotes the value in the messages of its own conversions.
+        var why = ETL_SQL.Core.Common.ErrorText.WithoutValues(reason.Message) == reason.Message ? reason.Message : "The value does not have the form of this type.";
+        return new ETL_SQL.Core.Common.Exceptions.ExecutionException($"Failed to cast {KindOf(value)} value to type '{type}': {why}");
+    }
+
+    /// <summary>What an error message says instead of a value: "a DECIMAL".</summary>
+    public static string KindOf(object? value)
+    {
+        var name = TypeCatalog.OfValue(value)?.Name ?? "unknown";
+        return (name[0] is 'I' or 'u' ? "an " : "a ") + name;
+    }
+
+    /// <summary>A value that the script's author gave, such as an option, as an error message shows it: as the script writes it, never in the format of the server's locale.</summary>
     public static string MessageText(object? value) =>
         (value is IFormattable ? ToInvariantText(value) : value?.ToString()) ?? "";
 
@@ -336,7 +356,7 @@ public static class TypeConverter
     private static DateTime ParseDate(object v) =>
         v.ToString() is { } text && !EvaluationUtils.HasTwoNumbers(text) && EvaluationUtils.SafeTryParseDate(text, out var date)
         ? date
-        : throw new FormatException($"String '{v}' was not recognized as a valid DateTime.");
+        : throw new FormatException("The value is not a date.");
 
     private static object ConvertToDateOnly(object v) => v switch
     {
@@ -358,12 +378,12 @@ public static class TypeConverter
         }
         var text = ToInvariantText(v) ?? "";
         // COMPAT_BREAK: 0.24.0 — .NET reads '11' as 11 days (#394).
-        if (!text.Contains(':')) throw new FormatException($"'{text}' is not a time. Write hours and minutes, such as 11:30.");
+        if (!text.Contains(':')) throw new FormatException("The value is not a time. Write hours and minutes, such as 11:30.");
         // COMPAT_BREAK: 0.24 — .NET reads 24:00:00 as 24 days (#457). A longer time is written as 1.02:03:04.
         var hours = text.AsSpan().Trim().TrimStart('-');
         hours = hours[..hours.IndexOf(':')];
         if (int.TryParse(hours, NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count > 23)
-            throw new FormatException($"'{text}' is not a time. The hours must be below 24.");
+            throw new FormatException("The value is not a time. The hours must be below 24.");
         return TimeSpan.Parse(text, CultureInfo.InvariantCulture);
     }
 

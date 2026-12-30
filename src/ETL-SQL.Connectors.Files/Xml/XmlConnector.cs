@@ -14,7 +14,27 @@ namespace ETL_SQL.Connectors.Xml
     /// </summary>
     public class XmlConnector : IConnector
     {
-        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.StagedFile;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
+        internal static readonly WriteContract Contract = WriteContract.StagedFile with
+        {
+            Types = TypeAnswers.Of(
+                ("BIT", new(TypeFit.Converted, "text")),
+                ("TINYINT", new(TypeFit.Converted, "text")),
+                ("SMALLINT", new(TypeFit.Converted, "text")),
+                ("INT", new(TypeFit.Converted, "text")),
+                ("BIGINT", new(TypeFit.Converted, "text")),
+                ("DECIMAL", new(TypeFit.Converted, "text")),
+                ("REAL", new(TypeFit.Converted, "text")),
+                ("FLOAT", new(TypeFit.Converted, "text")),
+                ("DATE", new(TypeFit.Converted, "text")),
+                ("TIME", new(TypeFit.Converted, "text")),
+                ("DATETIME", new(TypeFit.Converted, "text")),
+                ("DATETIMEOFFSET", new(TypeFit.Converted, "text")),
+                ("UNIQUEIDENTIFIER", new(TypeFit.Converted, "text")),
+                ("VARCHAR", new(TypeFit.Exact, "text", Keeps: "with `TRIM = OFF`. Without it, spaces at both ends are left out")),
+                ("VARBINARY", new(TypeFit.Converted, "base64 text")))
+        };
 
         public string Name => "XML";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();

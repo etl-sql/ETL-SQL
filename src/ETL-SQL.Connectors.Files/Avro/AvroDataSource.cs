@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -38,7 +39,7 @@ namespace ETL_SQL.Connectors.Avro
         public Dictionary<string, string>? Options => _options;
         public IDataSource WithTable(string tableName) => this;
         public string ConnectorType => "AVRO";
-        public WriteContract Writes => WriteContract.StagedFile;
+        public WriteContract Writes => AvroConnector.Contract;
         public object? Snapshot() => null;
         public void Restore(object? snapshot) { }
 
@@ -131,7 +132,7 @@ namespace ETL_SQL.Connectors.Avro
                         var row = currentBatch.NewRow();
                         foreach (var field in schema.Fields)
                         {
-                            row[field.Name] = record[field.Name];
+                            row[field.Name] = FromField(record[field.Name], field);
                         }
                         await currentBatch.AddRowAsync(row);
                     }
@@ -229,7 +230,7 @@ namespace ETL_SQL.Connectors.Avro
                                 foreach (var field in schema.Fields)
                                 {
                                     var val = r[field.Name];
-                                    record.Add(field.Name, CastValue(val, field.Schema, field.Name));
+                                    record.Add(field.Name, CastValue(val, field.Schema, field.Name, written + 1));
                                 }
                                 writer.Append(record);
                                 written++;
@@ -278,7 +279,12 @@ namespace ETL_SQL.Connectors.Avro
                 Schema.Type.String => "VARCHAR",
                 Schema.Type.Bytes => "VARBINARY",
                 Schema.Type.Logical when schema is LogicalSchema { LogicalType: var logical } =>
-                    logical.Name == "date" ? "DATE" : TypeCatalog.OfClass(logical.GetCSharpType(false))?.Name,
+                    logical.Name switch
+                    {
+                        "date" => "DATE",
+                        "decimal" => $"DECIMAL({schema.GetProperty("precision")},{schema.GetProperty("scale") ?? "0"})",
+                        _ => TypeCatalog.OfClass(logical.GetCSharpType(false))?.Name
+                    },
                 _ => null
             });
         }
@@ -296,56 +302,85 @@ namespace ETL_SQL.Connectors.Avro
         }
 
         /// <summary>
-        /// Builds the record schema for a new file. Engine integers are decimal at runtime, so a
-        /// column whose values are all whole numbers is an Avro long, not a double; a fractional
-        /// value makes it double. Every non-null value in the first batch decides the type, so a
-        /// leading null no longer makes a numeric column a string. Names are JSON-escaped.
+        /// Builds the record schema for a new file. Every non-null value in the first batch decides the type, so a leading
+        /// null doesn't make a numeric column a string. A computed number is decimal at runtime, so a column of whole ones
+        /// is an Avro long, unless the column is declared as DECIMAL. Names are JSON-escaped.
         /// </summary>
+        // COMPAT_BREAK: 0.25 — a decimal was stored as a double, which has fewer digits, and a date or bytes as text (#636)
         internal static string GenerateSchemaJson(DataTable batch)
         {
             var fields = new List<string>();
             foreach (var col in batch.ColumnNames)
             {
+                var declared = batch.Schema.TypeAt(batch.Schema.GetIndex(col));
                 string? type = null;
                 foreach (var row in batch.Rows)
                 {
-                    var kind = row[col] switch
+                    var kind = KindOf(row[col], declared);
+                    if (kind == null || kind == type) continue;
+                    type = (type, kind) switch
                     {
-                        null or DBNull => null,
-                        int or long or short or byte or sbyte or uint or ushort => "long",
-                        decimal d => d == decimal.Truncate(d) ? "long" : "double",
-                        double or float => "double",
-                        bool => "boolean",
+                        (null, _) => kind,
+                        ("long", "decimal") or ("decimal", "long") => "decimal",
+                        ("double", "long" or "decimal") or ("long" or "decimal", "double") => "double",
                         _ => "string"
                     };
-                    if (kind == null) continue;
-                    if (type == null || type == kind) { type = kind; continue; }
-                    type = (type, kind) is ("long", "double") or ("double", "long") ? "double" : "string";
                     if (type == "string") break;
                 }
+                type ??= declared?.Type.ValueType is { } empty && empty.IsValueType && KindOf(Activator.CreateInstance(empty), declared) is { } usual ? usual
+                    : declared?.Type.ValueType == typeof(byte[]) ? "bytes"
+                    : "string";
+                var json = type switch
+                {
+                    "decimal" => $"{{\"type\": \"bytes\", \"logicalType\": \"decimal\", \"precision\": {DecimalColumn.Precision}, \"scale\": {DecimalColumn.ScaleFor(declared, batch.Rows.Select(row => row[col]))}}}",
+                    "date" => "{\"type\": \"int\", \"logicalType\": \"date\"}",
+                    _ => $"\"{type}\""
+                };
                 var name = System.Text.Json.JsonSerializer.Serialize(col);
-                fields.Add($"{{\"name\": {name}, \"type\": [\"null\", \"{type ?? "string"}\"], \"default\": null}}");
+                fields.Add($"{{\"name\": {name}, \"type\": [\"null\", {json}], \"default\": null}}");
             }
             return $@"{{""type"": ""record"", ""name"": ""ETLRow"", ""namespace"": ""etl.sql"", ""fields"": [{string.Join(",", fields)}]}}";
         }
 
-        private static object? CastValue(object? val, Schema schema, string fieldName)
+        private static string? KindOf(object? value, DeclaredType? declared) => value switch
+        {
+            null or DBNull => null,
+            int or long or short or byte or sbyte or uint or ushort => "long",
+            decimal number => declared?.Type.ValueType != typeof(decimal) && number == decimal.Truncate(number) && number is >= long.MinValue and <= long.MaxValue
+                ? "long" : "decimal",
+            double or float => "double",
+            bool => "boolean",
+            DateOnly => "date",
+            byte[] => "bytes",
+            _ => "string"
+        };
+
+        /// <summary>A value of a file as ETL-SQL has it.</summary>
+        // COMPAT_BREAK: 0.25 — a decimal was the Avro library's own class, and a date had a time (#636)
+        private static object? FromField(object? value, global::Avro.Field field) => value switch
+        {
+            AvroDecimal number => DecimalColumn.ToDecimal(number.UnscaledValue, number.Scale, $"Avro decimal field '{field.Name}'"),
+            DateTime day when LogicalNameOf(field.Schema) == "date" => DateOnly.FromDateTime(day),
+            _ => value
+        };
+
+        private static string? LogicalNameOf(Schema schema) => (MainSchema(schema) as LogicalSchema)?.LogicalTypeName;
+
+        private static Schema MainSchema(Schema schema) =>
+            schema is UnionSchema union ? union.Schemas.FirstOrDefault(s => s.Tag != Schema.Type.Null) ?? union.Schemas[0] : schema;
+
+        /// <param name="row">The place of the row in this write, from 1.</param>
+        private static object? CastValue(object? val, Schema schema, string fieldName, long row)
         {
             if (val == null || val is DBNull) return null;
-
-            Schema actualSchema = schema;
-            if (schema is UnionSchema us)
-            {
-                actualSchema = us.Schemas.FirstOrDefault(s => s.Tag != Schema.Type.Null) ?? us.Schemas[0];
-            }
+            var actualSchema = MainSchema(schema);
 
             // Integer targets never round: a fractional value in a later batch is an error, not a
             // silently different number.
             if (actualSchema.Tag is Schema.Type.Int or Schema.Type.Long
                 && (val is decimal d && d != decimal.Truncate(d) || val is double dbl && dbl != Math.Truncate(dbl)))
             {
-                throw new ExecutionException(
-                    $"Avro field '{fieldName}' is an integer field; value {val} has a fractional part and would be rounded.");
+                throw TypeAnswers.NotStorable("AVRO", fieldName, row, val, $"DECIMAL({DecimalColumn.Precision},18)");
             }
 
             try
@@ -358,6 +393,7 @@ namespace ETL_SQL.Connectors.Avro
                     Schema.Type.Float => NumberText.ToSingle(val),
                     Schema.Type.Boolean => Convert.ToBoolean(val),
                     Schema.Type.String => TypeConverter.ToInvariantText(val),
+                    Schema.Type.Logical => ToLogicalValue(val, (LogicalSchema)actualSchema, fieldName, row),
                     _ => val
                 };
             }
@@ -366,6 +402,32 @@ namespace ETL_SQL.Connectors.Avro
                 return val;
             }
         }
+
+        private static object ToLogicalValue(object value, LogicalSchema schema, string fieldName, long row)
+        {
+            switch (schema.LogicalTypeName)
+            {
+                case "decimal":
+                    var number = NumberText.ToDecimal(value);
+                    var precision = int.Parse(schema.GetProperty("precision"), CultureInfo.InvariantCulture);
+                    var scale = int.Parse(schema.GetProperty("scale") ?? "0", CultureInfo.InvariantCulture);
+                    DecimalColumn.CheckSize(precision, scale, $"Avro decimal field '{fieldName}'");
+                    return DecimalColumn.Holds(precision, scale, number)
+                        ? new AvroDecimal(DecimalColumn.Unscaled(number, scale), scale)
+                        : throw TypeAnswers.NotStorable("AVRO", fieldName, row, number, DecimalColumn.Instead(precision, scale, number));
+                case "date" when value is DateTime moment && moment.TimeOfDay != TimeSpan.Zero:
+                    throw TypeAnswers.NotStorable("AVRO", fieldName, row, value, "DATE");
+            }
+            // The Avro library moves a time that isn't marked as UTC by the offset of this computer.
+            return value switch
+            {
+                DateOnly date => date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
+                DateTime moment => DateTime.SpecifyKind(moment, DateTimeKind.Utc),
+                DateTimeOffset moment => moment.UtcDateTime,
+                _ => value
+            };
+        }
+
         public Task<IEnumerable<string>> GetColumnsAsync() => GetColumnsAsync(CancellationToken.None);
 
         public async Task<IEnumerable<string>> GetColumnsAsync(CancellationToken cancellationToken)

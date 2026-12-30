@@ -116,6 +116,7 @@ public partial class OdbcDataSource
             if (await WhyNotUndoableAsync(conn, token) is { } refusal) throw new ExecutionException(refusal.ErrorFor("ODBC"));
             if (_transactionState.Transaction == null) own = conn.BeginTransaction();
             var table = await DescribeKeyAsync(conn, own, token);
+            var kinds = await ReadWriteColumnsAsync(conn, own, token);
             var product = ProductName(conn).ToUpperInvariant();
             sql = new RowChangeSql(ConnectorType, _tableName!, table)
             {
@@ -128,7 +129,7 @@ public partial class OdbcDataSource
                     command.Transaction ??= own;
                     return command;
                 },
-                Parameter = (_, value) => new OdbcParameter { Value = value ?? DBNull.Value },
+                Parameter = (name, value) => ParameterFor(value, name, kinds),
                 Read = ReadValue,
                 Insert = rows => InsertRowsAsync(rows, conn, own, token),
                 LockHint = product == "MICROSOFT SQL SERVER" ? " WITH (UPDLOCK, ROWLOCK)" : "",

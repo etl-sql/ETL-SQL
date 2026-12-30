@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using ETL_SQL.Core.Common;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Functions;
 using ETL_SQL.Core.Interfaces;
 using ETL_SQL.Data;
@@ -130,7 +131,7 @@ public static class AuthoritativeHelpResolver
         var options = connector?.GetSupportedOptions();
         if (!string.IsNullOrWhiteSpace(markdown))
         {
-            var supplement = BuildRuntimeOptions(options);
+            var supplement = BuildRuntimeSupplement(options, connector);
             var safeSupplement = supplement is null ? null : SanitizeUntrusted(supplement);
             var isEmbedded = TrustedDocumentation.TryCreate(markdown) is not null;
             var safeBody = SanitizeByProvenance(markdown);
@@ -145,7 +146,7 @@ public static class AuthoritativeHelpResolver
         if (connector is not null)
         {
             var prose = SanitizeUntrusted(connector.GetHelp());
-            var supplement = BuildRuntimeOptions(options);
+            var supplement = BuildRuntimeSupplement(options, connector);
             var safeSupplement = supplement is null ? null : SanitizeUntrusted(supplement);
             return new ResolvedHelp(Join(prose, safeSupplement), "connector", false);
         }
@@ -200,6 +201,30 @@ public static class AuthoritativeHelpResolver
 
     private static string Join(string body, string? supplement) =>
         supplement is null ? body : body.TrimEnd() + Environment.NewLine + Environment.NewLine + supplement;
+
+    private static string? BuildRuntimeSupplement(IDictionary<string, string[]>? options, IConnector? connector)
+    {
+        var parts = new[] { BuildRuntimeOptions(options), BuildStoredTypes(connector) }.OfType<string>().ToList();
+        return parts.Count == 0 ? null : string.Join(Environment.NewLine + Environment.NewLine, parts);
+    }
+
+    private static string? BuildStoredTypes(IConnector? connector)
+    {
+        var types = connector?.DescribeWrites(new Dictionary<string, string>())?.Types;
+        if (types is null || types.Count == 0)
+            return null;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("How Each Type Is Stored, And What Comes Back:");
+        foreach (var type in TypeCatalog.All)
+        {
+            var answer = types[type.Name];
+            var form = answer.Fit == TypeFit.Refused ? "not stored" : answer.StoredAs;
+            sb.AppendLine($"  {type.Name} -> {form}. {TypeAnswers.Describe(type.Name, answer)}");
+        }
+
+        return sb.ToString().TrimEnd();
+    }
 
     private static string? BuildRuntimeOptions(IDictionary<string, string[]>? options)
     {

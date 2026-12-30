@@ -13,7 +13,26 @@ namespace ETL_SQL.Connectors.BigQuery
     public class BigQueryConnector : IConnector
     {
         // COMPAT_BREAK: 0.24 — a table was emptied and then filled, so a failure could lose its rows (#260).
-        internal static readonly WriteContract Contract = WriteContract.RefusesReplacement with { Native = NativeChanges.UpdateAndDelete };
+        internal static readonly WriteContract Contract = WriteContract.RefusesReplacement with
+        {
+            Native = NativeChanges.UpdateAndDelete,
+            Types = TypeAnswers.Of(
+                ("BIT", new(TypeFit.Exact, "BOOL")),
+                ("TINYINT", new(TypeFit.Converted, "INT64")),
+                ("SMALLINT", new(TypeFit.Converted, "INT64")),
+                ("INT", new(TypeFit.Converted, "INT64")),
+                ("BIGINT", new(TypeFit.Exact, "INT64")),
+                ("DECIMAL", new(TypeFit.Exact, "NUMERIC or BIGNUMERIC")),
+                ("REAL", new(TypeFit.Converted, "FLOAT64")),
+                ("FLOAT", new(TypeFit.Exact, "FLOAT64")),
+                ("DATE", new(TypeFit.Converted, "DATE")),
+                ("TIME", new(TypeFit.Exact, "TIME", Keeps: "to the microsecond")),
+                ("DATETIME", new(TypeFit.Exact, "DATETIME", Keeps: "to the microsecond")),
+                ("DATETIMEOFFSET", new(TypeFit.Converted, "TIMESTAMP", Keeps: "as the moment in UTC, to the microsecond", Back: "... AT TIME ZONE 'UTC'")),
+                ("UNIQUEIDENTIFIER", new(TypeFit.Converted, "STRING")),
+                ("VARCHAR", new(TypeFit.Exact, "STRING")),
+                ("VARBINARY", new(TypeFit.Exact, "BYTES")))
+        };
         public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
 
         public string Name => "BIGQUERY";

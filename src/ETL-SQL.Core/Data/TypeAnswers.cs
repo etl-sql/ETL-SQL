@@ -26,7 +26,9 @@ public enum TypeFit
 /// <summary>What a connector does with one ETL-SQL type.</summary>
 /// <param name="StoredAs">The system's own name for the type that the value gets.</param>
 /// <param name="Instead">The type to use in a CAST if the script wants a form that holds every value.</param>
-public sealed record TypeAnswer(TypeFit Fit, string StoredAs, string? Instead = null);
+/// <param name="Keeps">What is kept if the column's own type decides that, such as whole microseconds. Null for everything.</param>
+/// <param name="Back">The expression that gives the value back, with ... for the column. Null for a CAST to the type.</param>
+public sealed record TypeAnswer(TypeFit Fit, string StoredAs, string? Instead = null, string? Keeps = null, string? Back = null);
 
 public static class TypeAnswers
 {
@@ -40,6 +42,21 @@ public static class TypeAnswers
     }
 
     public static readonly IReadOnlyDictionary<string, TypeAnswer> None = FrozenDictionary<string, TypeAnswer>.Empty;
+
+    /// <summary>What becomes of a value, for the author of a script. HELP, the editor and the type mapping page show it.</summary>
+    public static string Describe(string type, TypeAnswer answer)
+    {
+        var instead = answer.Instead is { } other ? $" To avoid that, use `CAST(... AS {other})`." : "";
+        var keeps = answer.Keeps is { } kept ? ", " + kept : "";
+        var value = $"The {(keeps == "" ? "same value" : "value")}{keeps}.{(answer.Back == "..." ? "" : $" Read it with `{answer.Back ?? $"CAST(... AS {type})"}`.")}";
+        return answer.Fit switch
+        {
+            TypeFit.Exact => $"The same value and type{keeps}.",
+            TypeFit.Converted => value,
+            TypeFit.Checked => $"{value} A value that would change stops the statement.{instead}",
+            _ => $"The statement stops before it changes anything.{instead}"
+        };
+    }
 
     /// <summary>
     /// The error for a value that the system can't hold without changing it. It never shows the value, which may be

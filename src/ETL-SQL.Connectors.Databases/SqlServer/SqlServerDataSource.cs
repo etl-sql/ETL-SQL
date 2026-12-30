@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
@@ -323,7 +324,7 @@ namespace ETL_SQL.Connectors.SqlServer
             }
             catch (Exception ex) when (ex is ExecutionException || ShouldWrapProviderException(ex))
             {
-                _logger.Warning("SQL Server could not undo a failed write; the server discards it when the connection closes: {Message}", ex.Message);
+                _logger.Warning("SQL Server could not undo a failed write; the server discards it when the connection closes: {Message}", ErrorText.WithoutValues(ex.Message));
             }
         }
 

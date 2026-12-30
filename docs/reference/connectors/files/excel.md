@@ -76,6 +76,16 @@ unaccepted drift, `IGNORE_EXTRA_COLUMNS=ON` accepts surplus columns, `NULL_MISSI
 absent template columns with `NULL`, and `MAP_BY_HEADER_NAME=ON` aligns by unique source header names.
 Use `EXPECT SCHEMA` after staging if the accepted temp-table shape is part of the pipeline contract.
 
+## Types
+
+[Type mapping](../type-mapping.md#how-each-connector-stores-a-type) lists every type. Excel has its own limits:
+
+- **Numbers have 15 digits.** A whole number over 9,007,199,254,740,992 would change, so it stops the statement. Use `CAST(id AS VARCHAR)`. A fraction, such as `1 / 3.0`, keeps 15 digits.
+- **Dates start in 1900** and have milliseconds. An earlier date stops the statement. Use `CAST(d AS VARCHAR)`.
+- **A cell holds 32,767 characters.** A longer text stops the statement. Use `CAST(t AS VARCHAR(32767))` to cut it.
+- **`DATETIMEOFFSET`, `TIME` and `VARBINARY`** are stored as text, because Excel has no type for them. For an Excel date without its offset, use `CAST(x AS DATETIME)`.
+- **A text that starts like a formula**, with `=`, `+`, `-` or `@`, gets a `'` in front, so that Excel doesn't run it.
+
 ## Authentication
 
 Excel file operations use local file system permissions or storage connector credentials. For password-protected workbooks, supply `PASSWORD`.

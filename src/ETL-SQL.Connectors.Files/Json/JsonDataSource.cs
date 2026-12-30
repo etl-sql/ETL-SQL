@@ -41,7 +41,7 @@ namespace ETL_SQL.Connectors.Json
 
         public IDataSource WithTable(string tableName) => this;
         public string ConnectorType => "JSON";
-        public WriteContract Writes => WriteContract.StagedFile;
+        public WriteContract Writes => JsonConnector.Contract;
         public object? Snapshot() => null;
         public void Restore(object? snapshot) { }
 

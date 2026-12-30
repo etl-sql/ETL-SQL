@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Pipelines;
 using System.Linq;
@@ -238,10 +239,14 @@ public static class JsonExtractor
         }
     }
 
+    /// <summary>A decimal has 28 digits after the point, so 1E-30 became 0 and a number near that lost digits (#636).</summary>
+    private static bool LosesDigits(decimal number, JsonElement element) =>
+        Math.Abs(number) < 1e-11m && double.Parse(number.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture) != element.GetDouble();
+
     private static object? GetJsonValue(JsonElement element, bool trim) => element.ValueKind switch
     {
         JsonValueKind.String => trim ? element.GetString()?.Trim() : element.GetString(),
-        JsonValueKind.Number => element.TryGetDecimal(out var d) ? d : (object?)element.GetDouble(),
+        JsonValueKind.Number => element.TryGetDecimal(out var d) && !LosesDigits(d, element) ? d : (object?)element.GetDouble(),
         JsonValueKind.True => true,
         JsonValueKind.False => false,
         JsonValueKind.Null => null,

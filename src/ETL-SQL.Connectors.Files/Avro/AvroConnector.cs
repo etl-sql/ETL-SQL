@@ -13,7 +13,27 @@ namespace ETL_SQL.Connectors.Avro
     /// </summary>
     public class AvroConnector : IConnector
     {
-        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.StagedFile;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
+        internal static readonly WriteContract Contract = WriteContract.StagedFile with
+        {
+            Types = TypeAnswers.Of(
+                ("BIT", new(TypeFit.Exact, "boolean")),
+                ("TINYINT", new(TypeFit.Converted, "long")),
+                ("SMALLINT", new(TypeFit.Converted, "long")),
+                ("INT", new(TypeFit.Converted, "long")),
+                ("BIGINT", new(TypeFit.Exact, "long")),
+                ("DECIMAL", new(TypeFit.Checked, "decimal(38, 18 or more)", "DECIMAL(38,18)", Back: "...")),
+                ("REAL", new(TypeFit.Converted, "double")),
+                ("FLOAT", new(TypeFit.Exact, "double")),
+                ("DATE", new(TypeFit.Exact, "date")),
+                ("TIME", new(TypeFit.Converted, "string")),
+                ("DATETIME", new(TypeFit.Converted, "string")),
+                ("DATETIMEOFFSET", new(TypeFit.Converted, "string")),
+                ("UNIQUEIDENTIFIER", new(TypeFit.Converted, "string")),
+                ("VARCHAR", new(TypeFit.Exact, "string")),
+                ("VARBINARY", new(TypeFit.Exact, "bytes")))
+        };
 
         public string Name => "AVRO";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();

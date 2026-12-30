@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
@@ -304,7 +305,7 @@ namespace ETL_SQL.Connectors.Postgres
             }
             catch (Exception ex) when (ex is ExecutionException || ShouldWrapProviderException(ex))
             {
-                _logger.Warning("PostgreSQL could not undo a failed write; the server discards it when the connection closes: {Message}", ex.Message);
+                _logger.Warning("PostgreSQL could not undo a failed write; the server discards it when the connection closes: {Message}", ErrorText.WithoutValues(ex.Message));
             }
         }
 
@@ -583,13 +584,11 @@ namespace ETL_SQL.Connectors.Postgres
 
         /// <summary>
         /// Says which rule failed, and in which line and column (#593). From the server's context it takes only the line number
-        /// and names that the caller gives. The server's message itself stays, without quoted values for class 22.
+        /// and names that the caller gives. The server's message itself stays, without values.
         /// </summary>
         internal static string DescribeCopyError(string? sqlState, string message, string where, string table, IEnumerable<string> columns)
         {
-            // Quotes hold names of constraints, columns and tables, except in class 22.
-            if (sqlState?.StartsWith("22", StringComparison.Ordinal) == true)
-                message = QuotedValue().Replace(message, "(value not shown)");
+            message = ErrorText.WithoutValues(message);
 
             // "COPY orders, line 2, column id: ..." The words depend on the language of the server.
             var name = table[(table.LastIndexOf('.') + 1)..].Trim('"');
@@ -605,9 +604,6 @@ namespace ETL_SQL.Connectors.Postgres
             }
             return $"{sqlState}: {message} ({place})";
         }
-
-        [GeneratedRegex("[\"\u00AB\u00BB\u201C\u201D\u201E].*[\"\u00AB\u00BB\u201C\u201D\u201E]|[\"\u00AB\u00BB\u201C\u201D\u201E].*$|(?<=: )0x.*$", RegexOptions.Singleline)]
-        private static partial Regex QuotedValue();
 
         /// <summary>The declaration for a PostgreSQL type name, which has its sizes inside: <c>timestamp(3) without time zone</c>.</summary>
         internal static string? PostgresTypeName(string name)
@@ -688,6 +684,9 @@ namespace ETL_SQL.Connectors.Postgres
                 "yyyy-MM-dd HH:mm:ss.ffffff+00", System.Globalization.CultureInfo.InvariantCulture),
             DateOnly dateOnly => dateOnly.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
             TimeOnly time => time.ToString("HH:mm:ss.ffffff", System.Globalization.CultureInfo.InvariantCulture),
+            // PostgreSQL rounds a seventh digit, so the last moment of a day became 24:00. Over a day, only an INTERVAL holds it.
+            TimeSpan time => (time.Days == 0 ? "" : $"{time.Days} days ") + (time < TimeSpan.Zero ? "-" : "")
+                + time.ToString(@"hh\:mm\:ss\.ffffff", System.Globalization.CultureInfo.InvariantCulture),
             DateTime dateTime => dateTime.ToString("yyyy-MM-dd HH:mm:ss.ffffff",
                 System.Globalization.CultureInfo.InvariantCulture),
             IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),

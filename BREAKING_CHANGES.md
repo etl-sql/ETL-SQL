@@ -73,6 +73,55 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.25.0 — Runtime: error messages no longer show values from the data (#619)
+- **What changed**: An error of a conversion, a table rule, a data quality rule or a database named the value. It now names the column, the type and, for a load into a table, the row number.
+- **Who is affected**: Scripts that look for a value or for the old words in `ERROR_MESSAGE()`.
+- **Migration**: Look for the column or the rule instead. Use a quarantine rule to see the rows that a load refuses.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: Avro and Parquet files store decimals, dates and bytes with their own types (#636)
+- **What changed**: A new Avro file stored a `DECIMAL` as a `double`, which has fewer digits, and a `DATE` or `VARBINARY` as text. They are now Avro's `decimal`, `date` and `bytes`. Reading a file with an Avro `decimal` gives a `DECIMAL`. Parquet cut a decimal after 18 digits without a message. A new file now has room for more, and a number that still doesn't fit stops the statement. Parquet stores `VARBINARY` as bytes instead of text. A Parquet `DATE` column is read as a `DATE` instead of a `DATETIME`.
+- **Who is affected**: Programs that read these files and expect a `double` or text. Scripts that add decimals with more than 18 digits after the point to a Parquet file.
+- **Migration**: Use `CAST(amount AS FLOAT)` or `CAST(d AS VARCHAR)` to keep the old types, and `CAST(x AS DECIMAL(38,18))` to round. Adding rows to an old file keeps its types.
+- **Diagnostic**: `VALUE_NOT_STORABLE`, and the notice `VALUES_CHECKED`
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: Excel refuses numbers, dates and texts that it would change (#636)
+- **What changed**: A whole number over 9,007,199,254,740,992 lost its last digits, a date before 1900 became another date, and a text over 32,767 characters was written although Excel does not allow it. Each now stops the statement. A `DATETIMEOFFSET` lost its offset and is now text. `VARBINARY` was written as `System.Byte[]` and is now hexadecimal text. `BIT` is a real Excel `TRUE` or `FALSE` instead of text.
+- **Who is affected**: Scripts that write long ids, old dates or offsets to Excel.
+- **Migration**: Use `CAST(id AS VARCHAR)` for long ids and old dates, and `CAST(x AS DATETIME)` for an Excel date without its offset.
+- **Diagnostic**: `VALUE_NOT_STORABLE`, and the notice `VALUES_CHECKED`
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: small corrections in XML, JSON and FLATFILE (#636)
+- **What changed**: XML writes `VARBINARY` as base64 instead of a row of digits that nobody could read back, a `TIME` as `10:11:12` instead of `PT10H11M12S`, and a carriage return so that it comes back. JSON reads a very small number, such as `1.5E-30`, as a `FLOAT` instead of 0. FLATFILE with `TRIM = OFF` keeps the spaces at the start of a field. `CAST` of a `FLOAT` with 16 digits to `BIGINT` gives the exact number.
+- **Who is affected**: Programs that read a `TIME` from these XML files, and scripts that use `TRIM = OFF` with FLATFILE.
+- **Migration**: Accept `10:11:12` for a time, and use `TRIM = ON` or `LTRIM` where leading spaces are not wanted.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: MongoDB keeps the clock time of a DATETIME, and refuses a time that it would change (#636)
+- **What changed**: A `DATETIME` was moved from the time zone of the ETL-SQL computer to UTC, so 10:00 could come back as 16:00. It now keeps its clock time. MongoDB stores whole milliseconds and no offset. A time with parts of a millisecond, or a `DATETIMEOFFSET` with an offset other than `+00:00`, was changed without a message. It now stops the statement. `UNIQUEIDENTIFIER` and `TIME` values, which failed, can be written.
+- **Who is affected**: Scripts that load dates and times into MongoDB, above all `GETDATE()`. Dates that an earlier version wrote on a computer outside UTC are shifted by its offset.
+- **Migration**: Use `CAST(GETDATE() AS DATETIME2(3))`. For a moment with an offset, use `at_time AT TIME ZONE 'UTC'`, or `CAST(at_time AS VARCHAR)` to keep the offset. If you load a collection in several runs, load it again completely, so that old and new dates mean the same.
+- **Diagnostic**: `VALUE_NOT_STORABLE`, and the notice `VALUES_CHECKED`
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: a BigQuery NUMERIC is a DECIMAL, and more types can be written to BigQuery and Snowflake (#636)
+- **What changed**: A `NUMERIC` or `BIGNUMERIC` column of BigQuery came back as a class of its client library, which failed in expressions. It is now a `DECIMAL`, and a number with more digits than that is an error. BigQuery takes `DATE`, `TINYINT`, `UNIQUEIDENTIFIER` and `GETDATE()`, and Snowflake takes `DATE` and `TIME`. All of these failed.
+- **Who is affected**: Scripts that worked around this with `CAST` keep working.
+- **Migration**: Use `CAST(n AS STRING)` in the query that BigQuery runs for numbers with more than 28 digits.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: MySQL FLOAT columns and times through ODBC keep all their digits (#636)
+- **What changed**: A MySQL `FLOAT` was read with six digits, so 16777215 became 16777200. It is now read with all its digits. Through ODBC, a `DATETIME` with a fraction, a `DATE`, a `DATETIMEOFFSET` and a NULL for a binary column failed, and a `TIME` lost its fraction. They now arrive as they are.
+- **Who is affected**: Scripts that compare or join MySQL `FLOAT` values with numbers that were rounded to six digits.
+- **Migration**: Use `ROUND` where the script needs fewer digits.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Connector: Neo4j stores dates, times and bytes as its own types (#636)
 - **What changed**: Dates and times were stored as text, and bytes as quoted Base64 text. They are now Neo4j's `DATE`, `LOCAL TIME`, `LOCAL DATETIME`, `ZONED DATETIME` and `BYTES`. When they are read, they are ETL-SQL dates and times, not the driver's own objects. In the JSON that `EXECUTE` returns for a node, a map or a list, a date is ISO text and a point has `srid`, `x` and `y`. A decimal that a Neo4j `FLOAT` would round, and a time outside one day, stop the statement.
 - **Who is affected**: Scripts that load dates, times, bytes or decimals with more than about 15 digits into Neo4j, and Cypher that treats such a property as text. With a date in `KEY_COLUMNS`, a load no longer finds nodes that hold the date as text, and creates new ones.

@@ -318,6 +318,17 @@ public sealed class MySqlAllOrNothingReplaceTests(MySqlAllOrNothingReplaceTests.
             && Encoding.Latin1.GetString(data, 0, count).EndsWith("commit", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>#636: a FLOAT came back with six digits, so a sum was wrong and a copy lost digits.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task AFloat_IsReadWithAllItsDigits_AlsoWhenRowsChange()
+    {
+        await Execute("DROP TABLE IF EXISTS d", "CREATE TABLE d (a VARCHAR(20) NOT NULL PRIMARY KEY, b VARCHAR(20), f FLOAT)", "INSERT INTO d VALUES ('7', 'keep', 16777215), ('8', 'keep', 1234567)");
+        Assert.Null((await Run("SELECT f INTO #f FROM db.d WHERE a = '7'; ASSERT (SELECT f FROM #f) = 16777215;")).Error);
+        Assert.Null((await Run("CREATE TABLE #s (a VARCHAR(5)); INSERT INTO #s VALUES ('8'); MERGE INTO db.d AS t USING #s AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';")).Error);
+        Assert.Equal("7:keep,8:new", await ((IReplaceTestServer)server).ReadAsync());
+    }
+
     [Fact]
     [Trait("CompatBreak", "0.24")]
     public async Task ATableWithoutTransactions_IsNotReplacedOrRewritten()
@@ -584,6 +595,15 @@ public interface IReplaceTestServer : ICommitTarget, IContractFixture
     IDataSource IContractFixture.Connect(IExecutionContext context, int? port) => IContractFixture.Create(Type, context, ConnectionString(port));
     Task IContractFixture.SeedAsync() => ExecuteAsync("DROP TABLE IF EXISTS d", "CREATE TABLE d (a VARCHAR(20) NOT NULL PRIMARY KEY, b VARCHAR(20))",
         "INSERT INTO d VALUES ('7', 'keep'), ('8', 'keep')");
+    Task IContractFixture.CreateTypeTableAsync(string storedAs) => ExecuteAsync("DROP TABLE IF EXISTS d", $"CREATE TABLE d (a VARCHAR(20), v {storedAs})");
+    object? IContractFixture.WhatIsKept(object? value) => value switch
+    {
+        DateTime moment => moment.AddTicks(-(moment.Ticks % TimeSpan.TicksPerMicrosecond)),
+        DateTimeOffset moment => moment.ToUniversalTime().AddTicks(-(moment.Ticks % TimeSpan.TicksPerMicrosecond)),
+        TimeSpan time => time - TimeSpan.FromTicks(time.Ticks % TimeSpan.TicksPerMicrosecond),
+        "" => null, // Oracle
+        _ => value
+    };
     Task<string> IContractFixture.RowsAsync() => ReadAsync();
     Task IContractFixture.OtherSessionAsync(string change) => ExecuteAsync(change switch
     {

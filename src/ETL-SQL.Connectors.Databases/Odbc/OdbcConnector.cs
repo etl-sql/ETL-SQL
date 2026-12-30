@@ -13,7 +13,24 @@ namespace ETL_SQL.Connectors.Odbc
     /// </summary>
     public class OdbcConnector : IConnector
     {
-        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.ByRow) { Native = NativeChanges.UpdateAndDelete };
+        private static readonly IReadOnlyDictionary<string, TypeAnswer> Types = TypeAnswers.Of(
+            ("BIT", new(TypeFit.Exact, "bit")),
+            ("TINYINT", new(TypeFit.Exact, "tinyint")),
+            ("SMALLINT", new(TypeFit.Exact, "smallint")),
+            ("INT", new(TypeFit.Exact, "int")),
+            ("BIGINT", new(TypeFit.Exact, "bigint")),
+            ("DECIMAL", new(TypeFit.Exact, "decimal(p, s)")),
+            ("REAL", new(TypeFit.Exact, "real")),
+            ("FLOAT", new(TypeFit.Exact, "float")),
+            ("DATE", new(TypeFit.Converted, "date")),
+            ("TIME", new(TypeFit.Exact, "time")),
+            ("DATETIME", new(TypeFit.Exact, "datetime2")),
+            ("DATETIMEOFFSET", new(TypeFit.Exact, "datetimeoffset")),
+            ("UNIQUEIDENTIFIER", new(TypeFit.Exact, "uniqueidentifier")),
+            ("VARCHAR", new(TypeFit.Exact, "nvarchar(max)")),
+            ("VARBINARY", new(TypeFit.Exact, "varbinary(max)")));
+
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.ByRow) { Native = NativeChanges.UpdateAndDelete, Types = Types };
         public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
 
         public string Name => "ODBC";

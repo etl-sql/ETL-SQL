@@ -1,6 +1,7 @@
 using System.Reflection;
 using ETL_SQL.App;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
 using ETL_SQL.Engine;
@@ -33,6 +34,9 @@ public interface IContractFixture
 
     /// <summary>Leaves an empty table with the text column a and a column v of a type that <see cref="TypeAnswer.StoredAs"/> names.</summary>
     Task CreateTypeTableAsync(string storedAs) => SeedAsync();
+
+    /// <summary>What the column keeps of a value, where <see cref="TypeAnswer.Keeps"/> says that it isn't everything.</summary>
+    object? WhatIsKept(object? value) => value;
 
     private static readonly Lazy<IConnectorRegistry> Registry = new(() =>
         DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<IConnectorRegistry>());
@@ -101,8 +105,10 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
         var wrong = new List<string>();
         foreach (var (name, answer) in Contract().Types)
         {
-            var values = TypeLimits.Of(name);
-            await fixture.CreateTypeTableAsync(answer.StoredAs);
+            // DECIMAL(p, s) has the size that the table's owner chose.
+            var column = answer.StoredAs.Replace("(p, s)", "(28, 10)");
+            var values = TypeLimits.Of(name).Where(value => column == answer.StoredAs || DeclaredType.Of(column)!.Holds(value)).ToArray();
+            await fixture.CreateTypeTableAsync(column);
             // A type that is checked can refuse a value, so each one gets its own statement.
             var loads = answer.Fit is TypeFit.Exact or TypeFit.Converted ? [values] : values.Select(value => new[] { value }).ToArray();
             var number = 100;
@@ -119,18 +125,56 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
                 if (answer.Fit == TypeFit.Refused) wrong.Add($"{name}: declared as refused, but it was written");
 
                 await using var ev = Evaluator();
-                var v = answer.Fit == TypeFit.Exact ? "v" : $"CAST(v AS {name})";
-                await ev.Evaluate(new Parser(new Lexer($"SELECT a, {v} AS v FROM {Target};").Tokenize(), "").Parse());
+                var v = answer.Fit == TypeFit.Exact ? "v" : (answer.Back ?? $"CAST(... AS {name})").Replace("...", "v");
+                var sql = $"SELECT a, v INTO #back FROM {Target};\nSELECT a, {v} AS v FROM #back;"; // the engine makes the CAST, not the database
+                if (await ReplaceTestRun.RunAsync(ev, sql) is { } unreadable)
+                {
+                    wrong.Add($"{name}: could not be read: {unreadable.Message}");
+                    continue;
+                }
                 var found = ev.LastResult!.Rows.ToDictionary(row => $"{row["a"]}", row => row["v"]);
                 for (var i = 0; i < load.Length; i++)
                 {
                     var key = $"{first + i}";
                     if (!found.TryGetValue(key, out var value)) wrong.Add($"{name}: the row for {TypeLimits.Text(load[i])} is missing");
-                    else if (!TypeLimits.Same(load[i], value)) wrong.Add($"{name}: {TypeLimits.Text(load[i])} came back as {TypeLimits.Text(value)}");
+                    else if (!TypeLimits.Same(answer.Keeps == null ? load[i] : fixture.WhatIsKept(load[i]), value)) wrong.Add($"{name}: {TypeLimits.Text(load[i])} came back as {TypeLimits.Text(value)}");
                 }
             }
         }
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+
+    /// <summary>#619: an error says what was wrong and where. It never shows a value from the data, also not if the server's own message does.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public virtual async Task AnError_NeverShowsAValue()
+    {
+        const string value = "Zq7Secret";
+        var errors = new List<string>();
+        async Task Try(string what, string sql)
+        {
+            if (await Run(sql) is { } error) errors.Add($"{what}: {error}");
+        }
+
+        await fixture.SeedAsync();
+        await Try("two rows with the same key", $"INSERT INTO {Target} (a, b) VALUES ('{value}', 'x'), ('{value}', 'y');");
+        await Try("a row", $"INSERT INTO {Target} (a, b) VALUES ('{value}', 'x');");
+        await Try("a key that exists", $"INSERT INTO {Target} (a, b) VALUES ('{value}', 'y');");
+        await Try("an update to a key that exists", $"UPDATE {Target} SET a = '{value}' WHERE a = '7';");
+        await Try("a long text", $"INSERT INTO {Target} (a, b) VALUES ('1', '{string.Concat(Enumerable.Repeat(value, 1000))}');");
+        if (fixture.Table != null && fixture.Connector is not ("MONGODB" or "NEO4J"))
+        {
+            await Try("a native duplicate", $"EXECUTE db BEGIN INSERT INTO {fixture.Table} SELECT a, b FROM {fixture.Table} END;");
+            await Try("a native conversion", $"EXECUTE db BEGIN SELECT CAST(a AS DECIMAL(5)) AS n FROM {fixture.Table} END;");
+        }
+        foreach (var type in new[] { "INT", "FLOAT", "DATE", "TIME", "DATETIME", "UNIQUEIDENTIFIER", "VARBINARY" })
+        {
+            await fixture.CreateTypeTableAsync(Contract().Types[type].StoredAs.Replace("(p, s)", "(28, 10)"));
+            await Try($"a text for {type}", $"INSERT INTO {Target} (a, v) VALUES ('1', '{value}');");
+        }
+
+        var shown = errors.Where(error => error.Contains("Zq7", StringComparison.OrdinalIgnoreCase)).ToList();
+        Assert.True(shown.Count == 0, string.Join("\n", shown));
     }
 
     /// <summary>#633: what the connector says before the write is true for an ordinary table: nothing stands in the way.</summary>
@@ -328,7 +372,7 @@ public class ConnectorContractCoverageTests
 }
 
 /// <summary>A file in its own folder. A file has no other sessions and no rule against duplicates.</summary>
-public abstract class FileContractFixture(string connector, string extension) : IContractFixture, IDisposable
+public abstract class FileContractFixture(string connector, string extension, bool trims = false) : IContractFixture, IDisposable
 {
     private readonly string _root = Directory.CreateDirectory(Path.GetFullPath($"xar_{Guid.NewGuid():N}")).FullName;
     private string File => Path.Combine(_root, "d." + extension);
@@ -339,7 +383,17 @@ public abstract class FileContractFixture(string connector, string extension) : 
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
     public IDataSource Connect(IExecutionContext context, int? port = null) =>
-        IContractFixture.Create(connector, context, File, new(StringComparer.OrdinalIgnoreCase) { ["PATH"] = File });
+        IContractFixture.Create(connector, context, File, trims
+            ? new(StringComparer.OrdinalIgnoreCase) { ["PATH"] = File, ["TRIM"] = "OFF" }
+            : new(StringComparer.OrdinalIgnoreCase) { ["PATH"] = File });
+
+    public virtual object? WhatIsKept(object? value) => value;
+
+    public Task CreateTypeTableAsync(string storedAs)
+    {
+        System.IO.File.Delete(File);
+        return Task.CompletedTask;
+    }
 
     public async Task SeedAsync()
     {
@@ -362,10 +416,25 @@ public abstract class FileContractFixture(string connector, string extension) : 
     }
 }
 
-public sealed class FlatFileContractFixture() : FileContractFixture("FLATFILE", "csv");
-public sealed class JsonContractFixture() : FileContractFixture("JSON", "json");
-public sealed class XmlContractFixture() : FileContractFixture("XML", "xml");
-public sealed class ExcelContractFixture() : FileContractFixture("EXCEL", "xlsx");
+public sealed class FlatFileContractFixture() : FileContractFixture("FLATFILE", "csv", trims: true)
+{
+    public override object? WhatIsKept(object? value) => value is string text && string.IsNullOrWhiteSpace(text) ? null : value;
+}
+
+public sealed class JsonContractFixture() : FileContractFixture("JSON", "json", trims: true);
+public sealed class XmlContractFixture() : FileContractFixture("XML", "xml", trims: true);
+public sealed class ExcelContractFixture() : FileContractFixture("EXCEL", "xlsx")
+{
+    public override object? WhatIsKept(object? value) => value switch
+    {
+        decimal number => (decimal)(double)number, // 15 digits
+        DateTime moment => moment.AddTicks(-(moment.Ticks % TimeSpan.TicksPerMillisecond)),
+        "" => null,
+        string text => text.Replace("\r\n", "\n"),
+        _ => value
+    };
+}
+
 public sealed class AvroContractFixture() : FileContractFixture("AVRO", "avro");
 public sealed class ParquetContractFixture() : FileContractFixture("PARQUET", "parquet");
 
@@ -383,6 +452,7 @@ public sealed class SqliteContractFixture : IContractFixture, IDisposable
     public string? Table => "d";
     public IDataSource Connect(IExecutionContext context, int? port = null) => IContractFixture.Create("SQLITE", context, $"Data Source={_file}");
     public Task SeedAsync() => Query("DROP TABLE IF EXISTS d; CREATE TABLE d (a TEXT PRIMARY KEY, b TEXT); INSERT INTO d VALUES ('7','keep'),('8','keep')");
+    public Task CreateTypeTableAsync(string storedAs) => Query($"DROP TABLE IF EXISTS d; CREATE TABLE d (a TEXT, v {storedAs})");
     public Task<string> RowsAsync() => Query("SELECT COALESCE(GROUP_CONCAT(a || ':' || b), '') FROM (SELECT a, b FROM d ORDER BY a)");
     public Task OtherSessionAsync(string change) => throw new NotSupportedException();
 

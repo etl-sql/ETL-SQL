@@ -42,7 +42,7 @@ namespace ETL_SQL.Connectors.Xml
 
         public IDataSource WithTable(string tableName) => this;
         public string ConnectorType => "XML";
-        public WriteContract Writes => WriteContract.StagedFile;
+        public WriteContract Writes => XmlConnector.Contract;
 
         public XmlDataSource(IExecutionContext context, string filePath, Dictionary<string, string>? options = null)
         {
@@ -209,7 +209,7 @@ namespace ETL_SQL.Connectors.Xml
                             case XmlNodeType.Element when sub.Depth > 1:
                                 childHasElements = true;
                                 break;
-                            case XmlNodeType.Text or XmlNodeType.CDATA when sub.Depth == 2:
+                            case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace when sub.Depth == 2:
                                 childText.Append(sub.Value);
                                 break;
                             case XmlNodeType.EndElement when sub.Depth == 1:
@@ -278,6 +278,15 @@ namespace ETL_SQL.Connectors.Xml
             return reader.Depth;
         }
 
+        // COMPAT_BREAK: 0.25 — bytes became a row of digits, a time a duration, and a DATE had the format of the computer (#636)
+        /// <summary>Numbers, BIT and moments have the form of XML Schema, and so do bytes, as base64.</summary>
+        private static object? ToContent(object value) => value switch
+        {
+            byte[] bytes => Convert.ToBase64String(bytes),
+            DateOnly or TimeOnly or TimeSpan => ETL_SQL.Core.Data.TypeConverter.ToInvariantText(value),
+            _ => ETL_SQL.Core.Data.ListValue.Of(value)?.ToString() ?? value
+        };
+
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
@@ -324,7 +333,9 @@ namespace ETL_SQL.Connectors.Xml
                         OmitXmlDeclaration = true,
                         // The reader decodes with ENCODING; the writer has to encode with it too, or a
                         // Latin-1 or UTF-16 round trip comes back as different characters.
-                        Encoding = WriteEncoding
+                        Encoding = WriteEncoding,
+                        // A reader turns a carriage return into a line feed, unless it is written as a character reference.
+                        NewLineHandling = NewLineHandling.Entitize
                     };
 
                     // INSERT INTO an XML file arrives with append: true. The existing row elements
@@ -366,7 +377,7 @@ namespace ETL_SQL.Connectors.Xml
                                         }
                                         current = sub;
                                     }
-                                    current.Add(new XElement(parts.Last(), ETL_SQL.Core.Data.ListValue.Of(val)?.ToString() ?? val));
+                                    current.Add(new XElement(parts.Last(), ToContent(val)));
                                 }
                                 rowElem.WriteTo(writer);
                                 written++;

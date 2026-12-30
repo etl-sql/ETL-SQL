@@ -58,7 +58,7 @@ public sealed class PostgresLoadTextTests
     [InlineData("22003", "value \"MARKER\" is out of range for type integer", "COPY t, line 3, column amount: \"MARKER\"",
         "22003: value (value not shown) is out of range for type integer (COPY t, line 3, column amount)")]
     [InlineData("22021", "invalid byte sequence for encoding \"UTF8\": 0xff MARKER", "COPY t, line 3",
-        "22021: invalid byte sequence for encoding (value not shown): (value not shown) (COPY t, line 3)")]
+        "22021: invalid byte sequence for encoding (value not shown) (COPY t, line 3)")]
     [InlineData("22P02", "ungültige Eingabesyntax für Typ integer: »MARKER«", "COPY t, Zeile 3, Spalte amount: »MARKER«",
         "22P02: ungültige Eingabesyntax für Typ integer: (value not shown) (COPY t, line 3, column amount)")]
     [InlineData("23502", "null value in column \"amount\" of relation \"t\" violates not-null constraint", "COPY t, line 3, column amount: null input",

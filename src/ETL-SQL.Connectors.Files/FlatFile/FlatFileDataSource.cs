@@ -108,7 +108,7 @@ namespace ETL_SQL.Connectors.FlatFile
         public Dictionary<string, string>? Options => _options;
         public IDataSource WithTable(string tableName) => this;
         public string ConnectorType => "FLATFILE";
-        public WriteContract Writes => WriteContract.StagedFile;
+        public WriteContract Writes => FlatFileConnector.Contract;
 
         private static Encoding WithoutByteOrderMark(Encoding encoding) => encoding switch
         {
@@ -486,9 +486,12 @@ namespace ETL_SQL.Connectors.FlatFile
                     continue;
                 }
 
+                // COMPAT_BREAK: 0.25 — TRIM = OFF lost the spaces at the start of a field (#636). Those before a quote are not part of it.
                 if (char.IsWhiteSpace(c) && c != _delimiter && sb.Length == 0)
                 {
-                    i++;
+                    var start = i;
+                    while (i < line.Length && char.IsWhiteSpace(line[i]) && line[i] != _delimiter) i++;
+                    if (!_trim && !(_textQualifier.HasValue && i < line.Length && line[i] == q)) sb.Append(line, start, i - start);
                     continue;
                 }
 

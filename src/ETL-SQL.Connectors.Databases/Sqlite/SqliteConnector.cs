@@ -9,8 +9,26 @@ namespace ETL_SQL.Connectors.Sqlite
 {
     public class SqliteConnector : IConnector
     {
+        private static readonly IReadOnlyDictionary<string, TypeAnswer> Types = TypeAnswers.Of(
+            ("BIT", new(TypeFit.Converted, "INTEGER")),
+            ("TINYINT", new(TypeFit.Converted, "INTEGER")),
+            ("SMALLINT", new(TypeFit.Converted, "INTEGER")),
+            ("INT", new(TypeFit.Converted, "INTEGER")),
+            ("BIGINT", new(TypeFit.Exact, "INTEGER")),
+            ("DECIMAL", new(TypeFit.Converted, "TEXT")),
+            ("REAL", new(TypeFit.Converted, "REAL")),
+            ("FLOAT", new(TypeFit.Exact, "REAL")),
+            ("DATE", new(TypeFit.Converted, "TEXT")),
+            ("TIME", new(TypeFit.Converted, "TEXT")),
+            ("DATETIME", new(TypeFit.Converted, "TEXT")),
+            ("DATETIMEOFFSET", new(TypeFit.Converted, "TEXT")),
+            ("UNIQUEIDENTIFIER", new(TypeFit.Converted, "TEXT")),
+            ("VARCHAR", new(TypeFit.Exact, "TEXT")),
+            ("VARBINARY", new(TypeFit.Exact, "BLOB")));
+
         internal static readonly WriteContract Contract = new(ReplaceMethod.NotSupported, ChangeMethod.Rewrite)
         {
+            Types = Types,
             Notices =
             [
                 new(WriteAction.UpdateAndDelete, NoticeLevel.Refused, "ETLSQL-SQLITE-PROFILE-Mutation",

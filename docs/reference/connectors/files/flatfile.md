@@ -23,7 +23,7 @@ Aliases: `CSV`, `TSV`
 | `ENCODING` | `UTF8`, `ANSI`, `UTF16`, `LATIN1`, `UNICODE` (default: `UTF8`). A written `UTF8` file starts with a byte order mark (`EF BB BF`) unless `BOM=OFF` | No |
 | `BOM` | `ON`/`OFF` — start a written `UTF8`, `UTF16` or `UTF32` file with a byte order mark (default: `ON`). Use `OFF` for readers that do not expect one, such as Python's `csv` module opened with `encoding='utf-8'`, which would otherwise read the first header as `﻿id`. Appending never adds a second mark. Reading is unaffected: a byte order mark is always recognized and skipped | No |
 | `CULTURE` | Locale for reading and writing dates and numbers (e.g. `en-US`, `de-DE`). Without it, files are read and written the same on every host: dates as ISO `yyyy-MM-dd HH:mm:ss`, numbers with `.` | No |
-| `NULL_AS` | How nulls are represented. **No default** — when omitted, blank and other field values pass through unchanged. Single token: `NULL` · `EMPTY` · `BACKSLASH_N`. Multi-value list: `NULL_AS=['NULL','EMPTY']` (see [NULL_AS defaults and multi-value syntax](#null_as-defaults-and-multi-value-syntax)). | No |
+| `NULL_AS` | How nulls are represented. A blank field is always `NULL`. This adds other texts, such as the word `NULL`. Single token: `NULL` · `EMPTY` · `BACKSLASH_N`. Multi-value list: `NULL_AS=['NULL','EMPTY']` (see [NULL_AS defaults and multi-value syntax](#null_as-defaults-and-multi-value-syntax)). | No |
 | `DATE_FORMAT` | Custom date pattern for reading and writing (e.g. `'yyyy-MM-dd'`) | No |
 | `START_AT` | Number of lines to skip before the header | No |
 | `END_AT` | Number of rows to skip at the end of the file | No |
@@ -78,6 +78,8 @@ asserted against the accepted temp-table shape.
 An option value that cannot be used, such as a misspelled `DELIMITER`, is an error. A switch takes `ON`, `TRUE`, `YES`
 or `1`, and `OFF`, `FALSE`, `NO` or `0`.
 
+[Type mapping](../type-mapping.md#how-each-connector-stores-a-type) lists how each type is written.
+
 A character that the `ENCODING` does not have, such as `€` in `ANSI`, cannot be written, and is an error. Use `UTF8`, or
 `windows-1252`.
 
@@ -92,15 +94,15 @@ delimiter can be written if there is an `ESCAPE_CHAR`.
 
 ## NULL_AS defaults and multi-value syntax
 
-`NULL_AS` has **no default**. When the option is omitted, every field in the file — including blank
-fields — is read as a string. This is intentional so that files storing empty strings are not silently
-converted to `NULL` without an explicit opt-in.
+A blank field is always `NULL`, with or without this option, because a flat file can't tell an empty text from a missing
+value. `NULL_AS` adds other texts that mean `NULL`, and says what is written for one. Without it, a `NULL` is written as a
+blank field.
 
 ### Recommended defaults
 
 | Scenario | Recommended setting |
 | :--- | :--- |
-| Standard CSV where blank means null | `NULL_AS='EMPTY'` |
+| Standard CSV where blank means null | None |
 | Files that write the literal word `NULL` for missing values | `NULL_AS='NULL'` |
 | Unix/Postgres-style exports that use `\n` | `NULL_AS='BACKSLASH_N'` |
 | Files that may use either convention | `NULL_AS=['EMPTY','NULL']` |

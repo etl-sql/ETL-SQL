@@ -11,7 +11,27 @@ namespace ETL_SQL.Connectors.Excel
 {
     public class ExcelConnector : IConnector
     {
-        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.StagedFile;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
+        internal static readonly WriteContract Contract = WriteContract.StagedFile with
+        {
+            Types = TypeAnswers.Of(
+                ("BIT", new(TypeFit.Exact, "boolean")),
+                ("TINYINT", new(TypeFit.Converted, "number")),
+                ("SMALLINT", new(TypeFit.Converted, "number")),
+                ("INT", new(TypeFit.Converted, "number")),
+                ("BIGINT", new(TypeFit.Checked, "number", "VARCHAR")),
+                ("DECIMAL", new(TypeFit.Checked, "number", "VARCHAR", Keeps: "with 15 digits if it has a fraction")),
+                ("REAL", new(TypeFit.Converted, "number")),
+                ("FLOAT", new(TypeFit.Converted, "number")),
+                ("DATE", new(TypeFit.Checked, "date", "VARCHAR")),
+                ("TIME", new(TypeFit.Converted, "text")),
+                ("DATETIME", new(TypeFit.Checked, "date", "VARCHAR", Keeps: "to the millisecond", Back: "...")),
+                ("DATETIMEOFFSET", new(TypeFit.Converted, "text")),
+                ("UNIQUEIDENTIFIER", new(TypeFit.Converted, "text")),
+                ("VARCHAR", new(TypeFit.Exact, "text", Keeps: "with a line feed for each line break. An empty text is read as NULL. A text that starts like a formula gets a ' in front")),
+                ("VARBINARY", new(TypeFit.Converted, "hexadecimal text")))
+        };
 
         public string Name => "EXCEL";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();

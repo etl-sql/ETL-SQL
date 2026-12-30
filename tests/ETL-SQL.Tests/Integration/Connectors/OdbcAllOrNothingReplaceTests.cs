@@ -30,12 +30,15 @@ public sealed class OdbcAllOrNothingReplaceTests(OdbcAllOrNothingReplaceTests.Se
     [SqlServerOdbcFact] public override Task AMerge_UpdatesDeletesAndInserts() => base.AMerge_UpdatesDeletesAndInserts();
     [SqlServerOdbcFact] public override Task AConnectionLostWhileRowChangesAreCommitted_NeverClaimsAWrongOutcome() => base.AConnectionLostWhileRowChangesAreCommitted_NeverClaimsAWrongOutcome();
 
+    [SqlServerOdbcFact] public override Task EveryTypeComesBackTheSame_OrIsRefused() => base.EveryTypeComesBackTheSame_OrIsRefused();
+
     public sealed class Server : ICommitTarget, IContractFixture, IAsyncLifetime
     {
         public string Connector => "ODBC";
         public string Table => "d";
         public IDataSource Connect(IExecutionContext context, int? port = null) => IContractFixture.Create("ODBC", context, Odbc(port));
         public Task SeedAsync() => QueryAsync("DROP TABLE IF EXISTS d; CREATE TABLE d (a VARCHAR(20) NOT NULL PRIMARY KEY, b VARCHAR(20)); INSERT INTO d VALUES ('7', 'keep'), ('8', 'keep')");
+        public Task CreateTypeTableAsync(string storedAs) => QueryAsync($"DROP TABLE IF EXISTS d; CREATE TABLE d (a VARCHAR(20), v {storedAs})");
         public Task<string> RowsAsync() => QueryAsync("SELECT STRING_AGG(a + ':' + b, ',') WITHIN GROUP (ORDER BY a) FROM d");
         public Task OtherSessionAsync(string change) => QueryAsync(change switch
         {
@@ -95,6 +98,25 @@ public sealed class OdbcAllOrNothingReplaceTests(OdbcAllOrNothingReplaceTests.Se
         Assert.Equal("8:new", await Rows());
         Assert.Null(await Run("SELECT a, b INTO db.d FROM db.d WHERE a = 'none';"));
         Assert.Equal("", await Rows());
+    }
+
+    /// <summary>#636: GETDATE() has seven digits after the second, and every such load failed. The old DATETIME type takes milliseconds.</summary>
+    [SqlServerOdbcFact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task TimesAndNulls_FitTheColumn_AlsoWhenRowsChange()
+    {
+        await server.QueryAsync("DROP TABLE IF EXISTS k; CREATE TABLE k (id INT PRIMARY KEY, old DATETIME, happened DATETIME2, d DATE, o DATETIMEOFFSET, t TIME, b VARBINARY(10))");
+        const string values = "CAST('2026-12-23 01:02:03.1234567' AS DATETIME2(7)) AS old, CAST('2026-12-23 01:02:03.1234567' AS DATETIME2(7)) AS happened, CAST('2026-12-23' AS DATE) AS d, "
+            + "CAST('2026-12-23T01:02:03.5-06:00' AS DATETIMEOFFSET) AS o, CAST('01:02:03.25' AS TIME) AS t, NULL AS b";
+        const string expected = "2026-12-23T01:02:03.123|2026-12-23T01:02:03.1234567|2026-12-23|2026-12-23 01:02:03.5000000 -06:00|01:02:03.2500000|none";
+        Task<string> Row(int id) => server.QueryAsync($"SELECT CONCAT(CONVERT(VARCHAR(30), old, 126), '|', CONVERT(VARCHAR(30), happened, 126), '|', d, '|', o, '|', t, '|', IIF(b IS NULL, 'none', 'some')) FROM k WHERE id = {id}");
+
+        Assert.Null(await Run($"INSERT INTO db.k (id, old, happened, d, o, t, b) SELECT 1 AS id, {values};"));
+        Assert.Equal(expected, await Row(1));
+        await server.QueryAsync("INSERT INTO k (id, b) VALUES (2, 0x01)");
+        Assert.Null(await Run($"SELECT 2 AS id, {values} INTO #s; MERGE INTO db.k AS t USING #s AS s ON t.id = s.id WHEN MATCHED THEN UPDATE SET old = s.old, happened = s.happened, d = s.d, o = s.o, t = s.t, b = s.b;"));
+        Assert.Equal(expected, await Row(2));
+        Assert.Null(await Run("SELECT o INTO #o FROM db.k WHERE id = 1; ASSERT (SELECT CAST(o AS VARCHAR) FROM #o) = CAST(CAST('2026-12-23T01:02:03.5-06:00' AS DATETIMEOFFSET) AS VARCHAR);"));
     }
 
     [SqlServerOdbcFact]

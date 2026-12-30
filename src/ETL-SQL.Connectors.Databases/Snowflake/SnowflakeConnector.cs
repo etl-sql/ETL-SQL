@@ -13,7 +13,26 @@ namespace ETL_SQL.Connectors.Snowflake
     public class SnowflakeConnector : IConnector
     {
         // COMPAT_BREAK: 0.24 — a table was emptied and then filled, so a failure could lose its rows (#260).
-        internal static readonly WriteContract Contract = WriteContract.RefusesReplacement with { Native = NativeChanges.UpdateAndDelete };
+        internal static readonly WriteContract Contract = WriteContract.RefusesReplacement with
+        {
+            Native = NativeChanges.UpdateAndDelete,
+            Types = TypeAnswers.Of(
+                ("BIT", new(TypeFit.Exact, "BOOLEAN")),
+                ("TINYINT", new(TypeFit.Converted, "NUMBER")),
+                ("SMALLINT", new(TypeFit.Converted, "NUMBER")),
+                ("INT", new(TypeFit.Converted, "NUMBER")),
+                ("BIGINT", new(TypeFit.Exact, "NUMBER")),
+                ("DECIMAL", new(TypeFit.Exact, "NUMBER(p, s)")),
+                ("REAL", new(TypeFit.Converted, "FLOAT")),
+                ("FLOAT", new(TypeFit.Exact, "FLOAT")),
+                ("DATE", new(TypeFit.Converted, "DATE")),
+                ("TIME", new(TypeFit.Converted, "TIME")),
+                ("DATETIME", new(TypeFit.Exact, "TIMESTAMP_NTZ")),
+                ("DATETIMEOFFSET", new(TypeFit.Exact, "TIMESTAMP_TZ")),
+                ("UNIQUEIDENTIFIER", new(TypeFit.Converted, "VARCHAR")),
+                ("VARCHAR", new(TypeFit.Exact, "VARCHAR")),
+                ("VARBINARY", new(TypeFit.Exact, "BINARY")))
+        };
         public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
 
         public string Name => "SNOWFLAKE";

@@ -1145,7 +1145,7 @@ namespace ETL_SQL.Connectors.Neo4j
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                _context?.Logger.Warning("Neo4j had already ended a transaction whose write failed: {Message}", ex.Message);
+                _context?.Logger.Warning("Neo4j had already ended a transaction whose write failed: {Message}", ErrorText.WithoutValues(ex.Message));
             }
         }
 

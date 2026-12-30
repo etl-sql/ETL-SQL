@@ -93,7 +93,7 @@ public static class NumberText
         var number = Convert.ToDouble(value, CultureInfo.InvariantCulture);
         // COMPAT_BREAK: 0.24 — 1e309 was infinity (#456). The text Infinity still is.
         if (double.IsInfinity(number) && value is string digits && digits.AsSpan().ContainsAnyInRange('0', '9'))
-            throw new OverflowException($"{digits.Trim()} is too large for FLOAT.");
+            throw new OverflowException("The value is too large for FLOAT.");
         return number;
     }
 
@@ -102,7 +102,7 @@ public static class NumberText
         var wide = ToDouble(value);
         var number = value is string text && double.IsFinite(wide) ? float.Parse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture) : (float)wide;
         if (float.IsInfinity(number) && double.IsFinite(wide))
-            throw new OverflowException($"{Convert.ToString(value, CultureInfo.InvariantCulture)} is too large for REAL.");
+            throw new OverflowException("The value is too large for REAL.");
         return number;
     }
 
@@ -118,6 +118,6 @@ public static class NumberText
     private static void RequireValidGroups(string text)
     {
         if (!HasValidGroups(text))
-            throw new FormatException($"'{text}' is not a number. A comma can only separate groups of three digits, as in 1,234. Write a decimal point, as in 1.5.");
+            throw new FormatException("The value is not a number. A comma can only separate groups of three digits, as in 1,234. Write a decimal point, as in 1.5.");
     }
 }

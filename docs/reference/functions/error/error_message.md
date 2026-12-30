@@ -23,7 +23,7 @@ Returns `NULL` outside an active `CATCH` error context.
 ## Remarks
 
 - Use `ERROR_MESSAGE()` inside `BEGIN CATCH ... END CATCH`.
-- Do not print raw provider exception details or secret-bearing values. ETL-SQL connector boundaries should sanitize provider errors before they reach script code.
+- The message says what was wrong and where, but never shows a value from the data. See [What an error message contains](../../../guides/pipelines/error-handling-and-retries.md#what-an-error-message-contains).
 
 ## Examples
 

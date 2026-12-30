@@ -111,10 +111,6 @@ public partial class PostgresDataSource
             // With REPEATABLE READ the server itself refuses a row that changed after the transaction began.
             throw new DestinationChangedException(_tableName!);
         }
-        catch (PostgresException ex) when (ex.SqlState.StartsWith("22", StringComparison.Ordinal))
-        {
-            throw ConnectorExceptionWrapper.Wrap("PostgreSQL", new InvalidOperationException($"{ex.SqlState}: {QuotedValue().Replace(ex.MessageText, "(value not shown)")}"));
-        }
         catch (Exception ex) when (ShouldWrapProviderException(ex))
         {
             throw ConnectorExceptionWrapper.WrapOrCancel("PostgreSQL", ex, cancellationToken);

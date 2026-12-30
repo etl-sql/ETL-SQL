@@ -57,6 +57,10 @@ INSERT INTO xml_vault.ROOT SELECT * FROM #catalog;
 SELECT * FROM xml_vault.ROOT;
 ```
 
+## Types
+
+Numbers, dates and `BIT` have the form of XML Schema, and `VARBINARY` is base64. [Type mapping](../type-mapping.md#how-each-connector-stores-a-type) lists every type.
+
 ## Troubleshooting
 
 - **XPath / Root Element**: Configure `ROW_TAG` to designate repeating record elements.

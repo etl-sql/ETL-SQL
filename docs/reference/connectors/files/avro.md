@@ -49,6 +49,14 @@ INSERT INTO avro_secure.FILE SELECT * FROM #events;
 SELECT * FROM avro_secure.FILE;
 ```
 
+## Types
+
+A new file gets its schema from `SCHEMA_FILE`, or from the types of the query. [Type mapping](../type-mapping.md#how-each-connector-stores-a-type) lists every type.
+
+- **`DECIMAL`** is stored exactly, as Avro's `decimal` with 38 digits. 18 of them are after the point, or more if the column's type or its first rows need them. A number that doesn't fit stops the statement. Use `CAST(x AS DECIMAL(38,18))` to round it.
+- **`DATE`** and **`VARBINARY`** are Avro's `date` and `bytes`. `DATETIME`, `DATETIMEOFFSET` and `TIME` are text, because Avro's own types have fewer digits after the second.
+- **`INSERT INTO` keeps the schema of the file.** A file from a version before 0.25 has decimals as `double`, and dates and bytes as text. New rows are written the same way. To change the types, load the file into a temp table and write it with `SELECT … INTO`.
+
 ## Troubleshooting
 
 - **Schema Evolution Failure**: Verify writer schema is compatible with reader schema.

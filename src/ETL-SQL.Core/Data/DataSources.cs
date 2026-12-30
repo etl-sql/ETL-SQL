@@ -444,7 +444,7 @@ internal readonly record struct IntegerConstraint(int Digits, string Sign)
         var value = Convert.ToDecimal(number, System.Globalization.CultureInfo.InvariantCulture);
         if (Sign == "+" && value < 0 || Sign == "-" && value > 0
             || Math.Abs(value).ToString(System.Globalization.CultureInfo.InvariantCulture).Length > Digits)
-            throw new ExecutionException($"Failed to cast value '{TypeConverter.MessageText(number)}' to type '{typeName}': the type does not allow it.");
+            throw new ExecutionException($"Failed to cast {TypeConverter.KindOf(number)} value to type '{typeName}': the type does not allow it.");
         return number;
     }
 }
@@ -626,6 +626,10 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         return ValidateRowCore(row, activeBatches);
     }
 
+    /// <summary>The row of the data that is being written, from 1. It is 0 outside of a load.</summary>
+    private long _loadingRow;
+    private string Place => _loadingRow > 0 ? $" (row {_loadingRow})" : "";
+
     private async Task ValidateRowCore(Row row, IEnumerable<DataTable> activeBatches)
     {
         // Lazy: this runs once per ingested row and almost always finds nothing — an eager list was
@@ -652,7 +656,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                     }
                     else
                     {
-                        (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' (value '{TypeConverter.MessageText(val)}') cannot be converted to target type {col.DataType}. Detail: {ex.Message}");
+                        (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' cannot be converted to target type {col.DataType}. Detail: {ex.Message}");
                     }
                 }
             }
@@ -669,7 +673,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                     }
                     else
                     {
-                        (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' is trying to insert a string with length {Characters.Count(strVal)} into a {maxLen.Value} character column (Value: '{strVal}')");
+                        (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' is trying to insert a string with length {Characters.Count(strVal)} into a {maxLen.Value} character column");
                     }
                 }
             }
@@ -692,22 +696,22 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                         {
                             if (SkipsInvalidRows)
                             {
-                                throw new RowSkipException($"Column '{col.ColumnName}' (value '{TypeConverter.MessageText(val)}') violates positive-only constraint INT({declaredDigits},+).", $"Column '{col.ColumnName}' violates positive-only constraint INT({declaredDigits},+).");
+                                throw new RowSkipException($"Column '{col.ColumnName}' violates positive-only constraint INT({declaredDigits},+).");
                             }
                             else
                             {
-                                (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' (value '{TypeConverter.MessageText(val)}') violates positive-only constraint INT({declaredDigits},+).");
+                                (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' violates positive-only constraint INT({declaredDigits},+).");
                             }
                         }
                         else if (signChar == "-" && numVal > 0)
                         {
                             if (SkipsInvalidRows)
                             {
-                                throw new RowSkipException($"Column '{col.ColumnName}' (value '{TypeConverter.MessageText(val)}') violates negative-only constraint INT({declaredDigits},-).", $"Column '{col.ColumnName}' violates negative-only constraint INT({declaredDigits},-).");
+                                throw new RowSkipException($"Column '{col.ColumnName}' violates negative-only constraint INT({declaredDigits},-).");
                             }
                             else
                             {
-                                (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' (value '{TypeConverter.MessageText(val)}') violates negative-only constraint INT({declaredDigits},-).");
+                                (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' violates negative-only constraint INT({declaredDigits},-).");
                             }
                         }
                         else
@@ -717,12 +721,12 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                             {
                                 if (SkipsInvalidRows)
                                 {
-                                    throw new RowSkipException($"Column '{col.ColumnName}' value '{TypeConverter.MessageText(val)}' exceeds declared digit limit of {declaredDigits}.", $"Column '{col.ColumnName}' exceeds declared digit limit of {declaredDigits}.");
+                                    throw new RowSkipException($"Column '{col.ColumnName}' exceeds declared digit limit of {declaredDigits}.");
                                 }
                                 else
                                 {
                                     long maxVal = declaredDigits <= 18 ? (long)Math.Pow(10, declaredDigits) - 1 : long.MaxValue;
-                                    (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' value '{TypeConverter.MessageText(val)}' exceeds declared digit limit of {declaredDigits} (max {declaredDigits} digits, range -{maxVal} to {maxVal}).");
+                                    (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' exceeds declared digit limit of {declaredDigits} (max {declaredDigits} digits, range -{maxVal} to {maxVal}).");
                                 }
                             }
                         }
@@ -762,15 +766,15 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             // 3. Column-level FK
             if (col.ForeignKey != null && Validator != null)
             {
-                if (!await HasParentAsync(col.ForeignKey, [col.ColumnName], row, $"Foreign key violation on column {col.ColumnName} (value: {TypeConverter.MessageText(val)})"))
+                if (!await HasParentAsync(col.ForeignKey, [col.ColumnName], row, $"Foreign key violation on column {col.ColumnName}"))
                 {
                     if (SkipsInvalidRows)
                     {
-                        throw new RowSkipException($"Foreign key violation on column {col.ColumnName} (value: {TypeConverter.MessageText(val)})", $"Foreign key violation on column {col.ColumnName}");
+                        throw new RowSkipException($"Foreign key violation on column {col.ColumnName}");
                     }
                     else
                     {
-                        (errors ??= new List<string>()).Add($"Foreign key violation on column {col.ColumnName} (value: {TypeConverter.MessageText(val)})");
+                        (errors ??= new List<string>()).Add($"Foreign key violation on column {col.ColumnName}");
                     }
                 }
             }
@@ -782,11 +786,11 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                 {
                     if (SkipsInvalidRows)
                     {
-                        throw new RowSkipException($"Unique constraint violation on column {col.ColumnName} (value: {TypeConverter.MessageText(val)})", $"Unique constraint violation on column {col.ColumnName}");
+                        throw new RowSkipException($"Unique constraint violation on column {col.ColumnName}");
                     }
                     else
                     {
-                        (errors ??= new List<string>()).Add($"Unique constraint violation on column {col.ColumnName} (value: {TypeConverter.MessageText(val)})");
+                        (errors ??= new List<string>()).Add($"Unique constraint violation on column {col.ColumnName}");
                     }
                 }
             }
@@ -811,16 +815,15 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
             }
             else if (tc is TableForeignKeyConstraint fk && Validator != null)
             {
-                var vals = string.Join(", ", fk.Columns.Select(col => row[col]?.ToString() ?? "NULL"));
-                if (!await HasParentAsync(fk.Reference, fk.Columns, row, $"Foreign key violation: {tc.ConstraintName ?? "unnamed"} (values: {vals})"))
+                if (!await HasParentAsync(fk.Reference, fk.Columns, row, $"Foreign key violation: {tc.ConstraintName ?? "unnamed"}"))
                 {
                     if (SkipsInvalidRows)
                     {
-                        throw new RowSkipException($"Foreign key violation: {tc.ConstraintName ?? "unnamed"} (values: {vals})", $"Foreign key violation: {tc.ConstraintName ?? "unnamed"}");
+                        throw new RowSkipException($"Foreign key violation: {tc.ConstraintName ?? "unnamed"}");
                     }
                     else
                     {
-                        (errors ??= new List<string>()).Add($"Foreign key violation: {tc.ConstraintName ?? "unnamed"} (values: {vals})");
+                        (errors ??= new List<string>()).Add($"Foreign key violation: {tc.ConstraintName ?? "unnamed"}");
                     }
                 }
             }
@@ -873,7 +876,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
 
         if (errors is { Count: > 0 })
         {
-            throw new ExecutionException(string.Join(Environment.NewLine, errors));
+            throw new ExecutionException(string.Join(Environment.NewLine, errors) + Place);
         }
     }
 
@@ -1502,6 +1505,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
 
         try
         {
+            _loadingRow = 0;
             await foreach (var b in batches.WithCancellation(cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -1580,6 +1584,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                     string? firstSkipReason = null;
                     foreach (var row in b.Rows)
                     {
+                        _loadingRow++;
                         try
                         {
                             var rowClone = takeOwnership ? row : row.Clone();
@@ -1589,7 +1594,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                             {
                                 var reason = $"Unique index violation on columns ({string.Join(",", columns)})";
                                 if (SkipsInvalidRows) throw new RowSkipException(reason);
-                                throw new ExecutionException($"{reason} for value {_index.GetRowKey(columns, rowClone)}");
+                                throw new ExecutionException(reason + Place);
                             }
                             await processedBatch.AddRowAsync(rowClone);
                             ObserveIdentity(rowClone);
@@ -1600,7 +1605,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                             // load reports the rows it lost instead of shrinking silently. The logged
                             // reason names the rule and column, never the row's values.
                             skippedRows++;
-                            firstSkipReason ??= ex.Reason;
+                            firstSkipReason ??= ex.Message;
                         }
                     }
                     if (skippedRows > 0)

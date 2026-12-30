@@ -98,10 +98,10 @@ SELECT id, FIRST_VALUE(id) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURREN
 3
 
 # Arithmetic on text that is not a number fails; it was NULL. + on text still concatenates.
-statement error Cannot apply '-' to 'abc' and '5': both operands must be numbers
+statement error Cannot apply '-' to a VARCHAR and
 SELECT 'abc' - 5;
 
-statement error Cannot apply '*' to 'abc' and '5': both operands must be numbers
+statement error Cannot apply '*' to a VARCHAR and
 SELECT 'abc' * 5;
 
 query T

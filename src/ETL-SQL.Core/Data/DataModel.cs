@@ -813,8 +813,7 @@ public class DataTable
             {
                 if (!await Validator.ValidateForeignKey(constraint.ForeignKey, constraint.Columns, row))
                 {
-                    var vals = string.Join(", ", constraint.Columns.Select(c => row[c]?.ToString() ?? "NULL"));
-                    throw new Core.Common.Exceptions.ExecutionException($"Foreign key violation: {constraint.Name ?? "unnamed"} (values: {vals})");
+                    throw new Core.Common.Exceptions.ExecutionException($"Foreign key violation: {constraint.Name ?? "unnamed"}");
                 }
             }
         }
@@ -851,7 +850,7 @@ public class DataTable
             }
 
             if (!cache.Add(row))
-                ThrowUniqueViolation(constraint, row);
+                ThrowUniqueViolation(constraint);
         }
     }
 
@@ -859,11 +858,10 @@ public class DataTable
     // compiler allocates that closure at method entry — once per AddRowAsync call, even with zero
     // constraints (~1 GB per 10M rows in the Gate F round-trip profile). In a separate throw helper
     // the closure only exists on the violation path.
-    private static void ThrowUniqueViolation(TableConstraintInfo constraint, Row row)
+    private static void ThrowUniqueViolation(TableConstraintInfo constraint)
     {
-        var vals = string.Join(", ", constraint.Columns.Select(c => row[c]?.ToString() ?? "NULL"));
         throw new Core.Common.Exceptions.ExecutionException(
-            $"Unique constraint violation: {constraint.Name ?? "unnamed"} (values: {vals})");
+            $"Unique constraint violation: {constraint.Name ?? "unnamed"}");
     }
 
     private bool RequiresAsyncValidation(TableConstraintInfo constraint) =>

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
@@ -122,6 +123,7 @@ namespace ETL_SQL.Connectors.MySql
                 // FOR UPDATE reads the latest rows, not those from the start of the transaction, and locks them.
                 await using var cmd = CreateCommand($"SELECT * FROM {QuoteIdentifier(_tableName)}{(forUpdate ? " FOR UPDATE" : "")}", conn);
                 if (_activeTransaction != null) cmd.Transaction = _activeTransaction;
+                await PrepareAsync(cmd, effectiveCancellationToken);
                 await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
 
                 var columns = new List<string>();
@@ -209,6 +211,25 @@ namespace ETL_SQL.Connectors.MySql
             return ConnectorExceptionWrapper.ClassifyTransportLoss(ex);
         }
 
+        [GeneratedRegex(@"^[\s(]*(SELECT|WITH)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        private static partial Regex IsQuery();
+
+        // COMPAT_BREAK: 0.25 — a FLOAT was read with six digits (#636)
+        /// <summary>MySQL sends a FLOAT as text with only six digits. The result of a prepared statement is binary, and has them all.</summary>
+        private async Task PrepareAsync(MySqlCommand command, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await command.PrepareAsync(cancellationToken);
+            }
+            catch (MySqlException ex) when (ex.Number is 1295 or 1461)
+            {
+                // The server can't prepare this statement, or has no room for another. Any other error, such as a deadlock,
+                // must reach the caller, because it can end the transaction.
+                _logger.Debug("MySQL could not prepare a query, so it runs as text: error {Number}", ex.Number);
+            }
+        }
+
         private async IAsyncEnumerable<DataTable> ExecuteRawSqlCore(
             string sql,
             IEnumerable<object?>? parameters = null,
@@ -240,6 +261,7 @@ namespace ETL_SQL.Connectors.MySql
                         cmd.CommandText, "@", ETL_SQL.Core.Common.SqlParameterDialect.MySql, paramCount);
                 }
 
+                if (IsQuery().IsMatch(cmd.CommandText)) await PrepareAsync(cmd, effectiveCancellationToken);
                 await using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
 
                 int resultSetIndex = 0;

@@ -466,7 +466,7 @@ public static class EvaluationUtils
         }
         catch (Exception ex)
         {
-            throw new ExecutionException($"Failed to cast value '{TypeConverter.MessageText(value)}' to type '{type}': {ex.Message}", ex);
+            throw TypeConverter.CastFailed(value, type, ex);
         }
     }
 
