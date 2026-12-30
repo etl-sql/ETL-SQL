@@ -151,6 +151,7 @@ export interface RuntimeManifest {
     theme?: string;
     styles?: Record<string, unknown>;
     parameters?: Record<string, unknown>;
+    defaultParameters?: Record<string, unknown>;
     parameterMetadata?: Record<string, RuntimeParameterMeta>;
     bookmarks?: RuntimeBookmark[];
     pages?: RuntimePage[];
@@ -315,7 +316,10 @@ export function renderManifest(inputManifest: unknown): void {
 
     // Capture defaults before launch bookmarks and saved views change the parameters.
     if (!getBaselineManifest()) {
-        setBaselineManifest(JSON.parse(JSON.stringify(manifest)));
+        // A reloaded page gets the reader's current values; the report's own values come beside them.
+        const baseline = JSON.parse(JSON.stringify(manifest));
+        baseline.parameters = { ...baseline.parameters, ...baseline.defaultParameters };
+        setBaselineManifest(baseline);
     }
     window.__CURRENT_MANIFEST__ = manifest;
 

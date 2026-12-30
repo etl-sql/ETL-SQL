@@ -49,6 +49,8 @@ namespace ETL_SQL.ReportHosting
         private ReportManifest? _manifest;
         private Evaluator? _evaluator;
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _parameters = new(StringComparer.OrdinalIgnoreCase);
+        // The report's own parameter values: what the script gives a parameter while no reader value replaces it.
+        private readonly Dictionary<string, string> _defaultParameters = new(StringComparer.OrdinalIgnoreCase);
         // Parameter requests add pages outside _lock while a rebuild under it reads the set, so every
         // access takes this gate and the builder gets a copy.
         private readonly HashSet<string> _runPages = new(StringComparer.OrdinalIgnoreCase);
@@ -502,6 +504,21 @@ namespace ETL_SQL.ReportHosting
         // One cache key per parameter: "@Region" and "Region" name the same variable.
         private static string ParameterKey(string name) => name.TrimStart('@');
 
+        /// <summary>
+        /// Puts the report's own parameter values beside the current ones, so a page that is reloaded
+        /// after a reader's choice still knows what to reset to. Call it after a run of the script,
+        /// under the lock. Only parameters the manifest already carries are named.
+        /// </summary>
+        private void StampDefaultParameters(ReportManifest manifest)
+        {
+            manifest.DefaultParameters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, value) in manifest.Parameters)
+            {
+                if (!_parameters.ContainsKey(ParameterKey(name))) _defaultParameters[name] = value;
+                if (_defaultParameters.TryGetValue(name, out var own)) manifest.DefaultParameters[name] = own;
+            }
+        }
+
         private static ReportManifest CloneManifest(ReportManifest manifest)
         {
             var cloned = JsonSerializer.Deserialize<ReportManifest>(JsonSerializer.Serialize(manifest))
@@ -743,6 +760,7 @@ namespace ETL_SQL.ReportHosting
                     var failBuilder = new ManifestBuilder(evaluator);
                     _manifest = await failBuilder.BuildAsync(_scriptPath);
                     _manifest.Error = ex.Message;
+                    StampDefaultParameters(_manifest);
                     StampDefaultLayouts(_manifest);
                     return onlyIfMissing ? CloneManifest(_manifest) : _manifest;
                 }
@@ -752,6 +770,7 @@ namespace ETL_SQL.ReportHosting
                 HashSet<string> runPages;
                 lock (_runPagesGate) runPages = new HashSet<string>(_runPages, StringComparer.OrdinalIgnoreCase);
                 _manifest = await builder.BuildAsync(_scriptPath, runPages: runPages);
+                StampDefaultParameters(_manifest);
                 StampDefaultLayouts(_manifest);
 
                 return onlyIfMissing ? CloneManifest(_manifest) : _manifest;

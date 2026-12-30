@@ -74,6 +74,7 @@ const doc = {
         return null;
     },
     createElement(tag) { return new MockElement(tag); },
+    createElementNS(ns, tag) { return new MockElement(tag); },
     createDocumentFragment() { return new MockElement('fragment'); },
     querySelectorAll() { return []; },
     addEventListener() {},
@@ -151,6 +152,36 @@ assert.equal(state.getBaselineManifest()?.parameters.clinic, 'All');
 win.__CURRENT_MANIFEST__.parameters.clinic = 'North';
 runtime.renderManifest({ pages: [], visuals: [], parameters: { clinic: 'South' } });
 assert.equal(state.getBaselineManifest().parameters.clinic, 'All');
+
+
+// After a page reload the first manifest already holds the reader's choice; the report's own
+// defaults come with it and are what Reset and the active-filter count compare with.
+state.setBaselineManifest(null);
+runtime.renderManifest({ pages: [], visuals: [], parameters: { clinic: 'South', year: '2026' }, defaultParameters: { clinic: 'All' } });
+assert.deepEqual(state.getBaselineManifest().parameters, { clinic: 'All', year: '2026' });
+assert.equal(win.__CURRENT_MANIFEST__.parameters.clinic, 'South');
+
+// SHOW_ACTIVE_COUNT marks a drawer as it marks an inline container: on its header, and on the
+// trigger, which is all that shows while the drawer is closed.
+const layout = await import('../../src/ETL-SQL.ReportRuntime/Resources/Shared/rt-layout.js');
+function drawerCounts(showCount, clinic) {
+    state.parameters.clinic = clinic;
+    const page = new MockElement('section'), grid = new MockElement('div');
+    page.classList.add('page');
+    page.appendChild(grid);
+    const drawer = { name: 'Filters', isCollapsible: true, structure: 'A', slotMap: { A: 'Pick' },
+        options: { MODE: 'DRAWER', SHOW_ACTIVE_COUNT: showCount } };
+    layout.renderLayout(grid, { structure: 'D', slotMap: { D: 'Filters' } }, { pages: [], containers: [drawer],
+        visuals: [{ name: 'Pick', visualType: 'TEXT', options: {}, rows: [], columns: [],
+            actions: [{ trigger: 'ON_CHANGE', type: 'SET_PARAMETER', parameterName: 'clinic' }] }] }, null);
+    const found = [];
+    (function walk(node) { if (/active-count/.test(node.className ?? '')) found.push(node.textContent); node.children.forEach(walk); })(page);
+    return found;
+}
+assert.deepEqual(drawerCounts('ON', 'North'), ['1', '1 active']);
+assert.deepEqual(drawerCounts('ON', 'All'), []);
+assert.deepEqual(drawerCounts('OFF', 'North'), []);
+state.parameters.clinic = 'South';
 
 const transport = await import('../../src/ETL-SQL.ReportRuntime/Resources/Shared/rt-transport.js');
 const previous = rootEl.children[0];
