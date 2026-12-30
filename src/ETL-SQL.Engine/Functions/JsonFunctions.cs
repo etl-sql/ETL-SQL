@@ -272,7 +272,7 @@ namespace ETL_SQL.Engine.Functions
         // ── Table-valued functions ────────────────────────────────────────────
 
         /// <summary>
-        /// Expands a JSON array at the given path into a table with one VALUE column.
+        /// Expands a JSON array at the given path into a table with one value column.
         /// Each element becomes a row. Object elements are serialised as JSON strings.
         /// Example: SELECT * FROM JSON_TABLE('{"items":[1,2,3]}', '$.items')
         /// </summary>
@@ -300,8 +300,8 @@ namespace ETL_SQL.Engine.Functions
 
                 // Scalar — wrap single value
                 var dt = new DataTable();
-                dt.SetColumns(new[] { "VALUE" });
-                await dt.AddRowAsync(new Row { ["VALUE"] = ScalarFromElement(element.Value) });
+                dt.SetColumns(new[] { "value" });
+                await dt.AddRowAsync(new Row { ["value"] = ScalarFromElement(element.Value) });
                 return dt;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && ex is not StackOverflowException) { return new DataTable(); }
@@ -446,11 +446,11 @@ namespace ETL_SQL.Engine.Functions
             }
             else
             {
-                // Array of scalars → single VALUE column
+                // Array of scalars → single value column
                 var dt = new DataTable();
-                dt.SetColumns(new[] { "VALUE" });
+                dt.SetColumns(new[] { "value" });
                 foreach (var item in rows)
-                    await dt.AddRowAsync(new Row { ["VALUE"] = ScalarFromElement(item) });
+                    await dt.AddRowAsync(new Row { ["value"] = ScalarFromElement(item) });
                 return dt;
             }
         }
@@ -458,27 +458,27 @@ namespace ETL_SQL.Engine.Functions
         private static async Task<DataTable> BuildTableFromObject(JsonElement obj)
         {
             var dt = new DataTable();
-            dt.SetColumns(new[] { "KEY", "VALUE" });
+            dt.SetColumns(new[] { "key", "value" });
             foreach (var prop in obj.EnumerateObject())
-                await dt.AddRowAsync(new Row { ["KEY"] = prop.Name, ["VALUE"] = ScalarFromElement(prop.Value) });
+                await dt.AddRowAsync(new Row { ["key"] = prop.Name, ["value"] = ScalarFromElement(prop.Value) });
             return dt;
         }
 
         private static async Task<DataTable> BuildKeyValueTypeTable(JsonElement element)
         {
             var dt = new DataTable();
-            dt.SetColumns(new[] { "KEY", "VALUE", "TYPE" });
+            dt.SetColumns(new[] { "key", "value", "type" });
 
             if (element.ValueKind == JsonValueKind.Object)
             {
                 foreach (var prop in element.EnumerateObject())
-                    await dt.AddRowAsync(new Row { ["KEY"] = prop.Name, ["VALUE"] = prop.Value.GetRawText().Trim('"'), ["TYPE"] = (decimal)JsonTypeId(prop.Value) });
+                    await dt.AddRowAsync(new Row { ["key"] = prop.Name, ["value"] = prop.Value.GetRawText().Trim('"'), ["type"] = (decimal)JsonTypeId(prop.Value) });
             }
             else if (element.ValueKind == JsonValueKind.Array)
             {
                 int idx = 0;
                 foreach (var item in element.EnumerateArray())
-                    await dt.AddRowAsync(new Row { ["KEY"] = idx++.ToString(), ["VALUE"] = item.GetRawText().Trim('"'), ["TYPE"] = (decimal)JsonTypeId(item) });
+                    await dt.AddRowAsync(new Row { ["key"] = idx++.ToString(), ["value"] = item.GetRawText().Trim('"'), ["type"] = (decimal)JsonTypeId(item) });
             }
             return dt;
         }

@@ -8,6 +8,8 @@ LINT 'path/to/script.etlsql';
 
 ```
 
+Each finding has `severity`, `rule`, `line` and `message` columns.
+
 ## Rule code prefixes
 | Prefix | Category | Examples |
 |---|---|---|

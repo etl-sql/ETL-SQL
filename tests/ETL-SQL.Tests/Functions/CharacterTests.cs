@@ -64,7 +64,7 @@ public class CharacterTests
     [InlineData("NGRAMS('abcd', 3)", "abc | bcd")]
     [InlineData("NGRAM_TOKENS('😀b')", " 😀b | 😀b ")]
     public async Task Runs_of_characters_are_whole(string call, string expected) =>
-        Assert.Equal("Value: " + expected, await QueryResultText.RunAsync($"SELECT Value FROM {call} AS n;", sorted: false));
+        Assert.Equal("value: " + expected, await QueryResultText.RunAsync($"SELECT value FROM {call} AS n;", sorted: false));
 
     [Theory]
     [InlineData("REGEXP_SUBSTR('a😀b', '.', 2)", "😀")]

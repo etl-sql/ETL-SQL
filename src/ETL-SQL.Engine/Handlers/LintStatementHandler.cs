@@ -68,18 +68,18 @@ public class LintStatementHandler : IStatementHandler
         var results = await linter.AnalyzeAsync(script, new DefaultLintContext { DocumentUri = lintDocumentUri ?? string.Empty });
 
         var table = new DataTable();
-        table.AddColumn("Severity");
-        table.AddColumn("Rule");
-        table.AddColumn("Line");
-        table.AddColumn("Message");
+        table.AddColumn("severity");
+        table.AddColumn("rule");
+        table.AddColumn("line");
+        table.AddColumn("message");
 
         foreach (var res in results.OrderBy(r => r.LineNumber))
         {
             var row = new Row();
-            row["Severity"] = res.Severity.ToString();
-            row["Rule"] = res.RuleName;
-            row["Line"] = res.LineNumber;
-            row["Message"] = res.Message;
+            row["severity"] = res.Severity.ToString();
+            row["rule"] = res.RuleName;
+            row["line"] = res.LineNumber;
+            row["message"] = res.Message;
             await table.AddRowAsync(row);
         }
 

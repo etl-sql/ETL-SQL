@@ -2029,14 +2029,14 @@ statement error COMPARE DATASETS: m1 has more than one row with the same key (k)
 COMPARE DATASETS m1 WITH m2 KEY (k) INTO #diff;
 
 query I
-SELECT u.Value FROM UNNEST([30, 10, 20]) AS u ORDER BY u.Value
+SELECT u.value FROM UNNEST([30, 10, 20]) AS u ORDER BY u.value
 ----
 10
 20
 30
 
 query I
-SELECT u.Value FROM FLATTEN([[1, 2], [3, 4]]) AS u ORDER BY 1
+SELECT u.value FROM FLATTEN([[1, 2], [3, 4]]) AS u ORDER BY 1
 ----
 1
 2
@@ -2049,12 +2049,12 @@ SELECT COUNT(*) FROM UNNEST(NULL) AS u
 0
 
 query I
-SELECT u.Value FROM UNNEST(7) AS u
+SELECT u.value FROM UNNEST(7) AS u
 ----
 7
 
 query II
-SELECT t.id, u.Value FROM t t CROSS APPLY UNNEST([t.id, t.id + 10]) AS u WHERE t.id < 3 ORDER BY t.id, u.Value
+SELECT t.id, u.value FROM t t CROSS APPLY UNNEST([t.id, t.id + 10]) AS u WHERE t.id < 3 ORDER BY t.id, u.value
 ----
 1
 1
@@ -2319,7 +2319,7 @@ b
 4
 
 query TITI
-SELECT s, d, CLASSIFIER, n FROM #p MATCH_RECOGNIZE (PARTITION BY s ORDER BY d MEASURES COUNT(*) AS n ALL ROWS PER MATCH PATTERN (UP+ DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m ORDER BY s, d
+SELECT s, d, classifier, n FROM #p MATCH_RECOGNIZE (PARTITION BY s ORDER BY d MEASURES COUNT(*) AS n ALL ROWS PER MATCH PATTERN (UP+ DOWN) DEFINE UP AS p > PREV(p), DOWN AS p < PREV(p)) AS m ORDER BY s, d
 ----
 a
 2

@@ -211,9 +211,9 @@ namespace ETL_SQL.Engine.Engines
             var names = new List<string>();
             if (clause.AllRowsPerMatch)
             {
-                names.Add("MATCH_NUMBER");
+                names.Add("match_number");
                 names.AddRange(sourceColumns);
-                names.Add("CLASSIFIER");
+                names.Add("classifier");
             }
             names.AddRange(clause.PartitionBy.Select(expr => expr.ToSql()));
             names.AddRange(clause.Measures.Select(measure => measure.Alias ?? measure.Expression.ToSql()));
@@ -227,16 +227,16 @@ namespace ETL_SQL.Engine.Engines
 
             if (currentRowIndex != null)
             {
-                output["MATCH_NUMBER"] = (decimal)matchNumber;
+                output["match_number"] = (decimal)matchNumber;
 
-                // ALL ROWS PER MATCH: copy source row columns and emit CLASSIFIER
+                // ALL ROWS PER MATCH: copy source row columns and emit classifier
                 if (rows.Count > currentRowIndex.Value)
                 {
                     foreach (var (col, val) in rows[currentRowIndex.Value].Columns)
                         output[col] = val;
                 }
 
-                output["CLASSIFIER"] = match.VariableAt(currentRowIndex.Value);
+                output["classifier"] = match.VariableAt(currentRowIndex.Value);
             }
 
             if (rows.Count > 0)

@@ -19,7 +19,7 @@ SELECT * FROM JSON_TABLE(json, row_path COLUMNS (...))
 
 ## Returns
 
-Returns a table shaped by the `COLUMNS` clause.
+Declared `COLUMNS` keep their names. Without a column list, scalar array elements use `value` and object rows keep their property names.
 
 ## Null Behavior
 

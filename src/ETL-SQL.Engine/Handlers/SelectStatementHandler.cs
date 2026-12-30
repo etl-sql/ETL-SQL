@@ -953,7 +953,8 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         var effectiveBatches = streamingEngine.ReplayBatches(firstBatch, enumerator);
         var batchColumns = firstBatch is { ColumnNames.Count: > 0 }
             ? firstBatch.ColumnNames
-            : await DeclaredInMemoryColumnsAsync(stmt, context) ?? new List<string>();
+            // COMPAT_BREAK: 0.25 — keep the observed table-function schema even when no batch was returned.
+            : context.ReturnedColumns(stmt.FromTable)?.ToList() ?? await DeclaredInMemoryColumnsAsync(stmt, context) ?? new List<string>();
         await using var starSources = await StarSources.ResolveAsync(stmt, batchColumns, firstBatch, context, _logger);
         stmt = starSources.Statement;
         var (finalColumns, colNames) = metadataHelper.ExpandColumns(stmt, batchColumns, starSources.Tables, firstBatch?.Schema);

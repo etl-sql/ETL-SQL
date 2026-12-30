@@ -221,6 +221,8 @@ replay against the current build-side table.
 
 ## Remediation Replay
 
+The replay summary contains `job_name`, `script_path`, `section_label`, `source_table`, `quarantine_target`, `released_rows`, `input_schema_fingerprint` and `status`.
+
 `REPLAY QUARANTINE <table>` resolves the orchestrator replay manifest for the current job and
 quarantine target, verifies that the target is replayable, claims rows by moving `__dq_status` from
 `released` to `replaying`, strips engine-owned `__dq_*` evidence columns, and resumes the recorded

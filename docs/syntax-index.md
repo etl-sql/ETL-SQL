@@ -1344,7 +1344,7 @@ Used in the `FROM` clause to combine rows from multiple sources.
 | `JOIN LATERAL` / `, LATERAL` | Type | ANSI alias for `CROSS APPLY` (correlated subquery) |
 | `LEFT JOIN LATERAL` | Type | ANSI alias for `OUTER APPLY` |
 | `ASOF [LEFT] JOIN` | Type | Nearest-match join on one inequality + optional equality keys |
-| `USER_GROUPS()` / `USER_ROLES()` | Table function | Viewer identity helpers. Each returns a table with one `Value` column. |
+| `USER_GROUPS()` / `USER_ROLES()` | Table function | Viewer identity helpers. Each returns a table with one `value` column. |
 | `UNNEST(list)` / `FLATTEN(list)` | Table function | Expands a list/array into rows (use in FROM / CROSS APPLY) |
 | `HASH JOIN` | Hint | Forces hash-based join algorithm |
 | `LOOP JOIN` | Hint | Forces nested-loop join algorithm |

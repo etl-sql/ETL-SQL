@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Semantic: Generated statement and function columns (#610)
+- **What changed**: Fixed result labels now use lower snake_case. Empty table functions retain observed headings when selected into a table.
+- **Who is affected**: Scripts and clients reading generated metadata.
+- **Migration**: Use value for one-column functions, dummy for DUAL and the updated statement references for summaries. EXPLAIN retains readable captions. FOR JSON and FOR XML keep their compatibility labels for existing consumers. Declared columns and source properties keep their names.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Semantic: Calendar output names (#608)
 - **What changed**: GENERATE CALENDAR emits 27 lower snake_case columns in the existing order. Temporary calendar lookups retain legacy aliases.
 - **Who is affected**: Calendar queries, stored schemas and file consumers.

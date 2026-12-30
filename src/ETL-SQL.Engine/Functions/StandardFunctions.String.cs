@@ -74,7 +74,7 @@ namespace ETL_SQL.Engine.Functions
 
             registry.RegisterWithHelp("STUFF", Stuff, "STUFF(str, start, len, new_str): Replaces a portion of a string with another string.");
             registry.RegisterWithHelp("STRING_ESCAPE", StringEscape, "STRING_ESCAPE(text, type): Escapes special characters (e.g. 'json').");
-            registry.RegisterWithHelp("STRING_SPLIT", StringSplit, "STRING_SPLIT(str, sep): Splits a string into a list of substrings.");
+            registry.RegisterWithHelp("STRING_SPLIT", StringSplit, "STRING_SPLIT(str, sep): Returns one value column of substrings.");
             registry.RegisterWithHelp("ASCII", (args, ctx) => Text(args[0]) == null || Text(args[0])!.Length == 0 ? null : (decimal)Characters.CodePoint(Text(args[0])!), "ASCII(str): Returns the ASCII code of the first character.");
             registry.RegisterWithHelp("CHAR", Char, "CHAR(n): Converts an ASCII or Unicode code to a character.");
             registry.RegisterWithHelp("FORMAT", Format, "FORMAT(val, fmt): Formats a value based on a .NET format string.");
@@ -219,17 +219,17 @@ namespace ETL_SQL.Engine.Functions
 
         private static async Task<object?> StringSplit(List<object?> args, IExecutionContext ctx)
         {
-            if (args.Count < 2 || args[0] == null) return new DataTable();
+            var dt = new DataTable();
+            dt.SetColumns(new[] { "value" });
+            if (args.Count < 2 || args[0] == null) return dt;
             string s = Text(args[0])!;
             string sep = Text(args[1]) ?? ",";
 
-            var dt = new DataTable();
-            dt.SetColumns(new[] { "Value" });
 
             var parts = s.Split(new[] { sep }, StringSplitOptions.None);
             foreach (var part in parts)
             {
-                await dt.AddRowAsync(new Row { ["Value"] = part.Trim() });
+                await dt.AddRowAsync(new Row { ["value"] = part.Trim() });
             }
 
             return dt;

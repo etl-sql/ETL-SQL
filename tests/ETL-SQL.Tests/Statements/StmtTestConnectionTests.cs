@@ -85,7 +85,8 @@ namespace ETL_SQL.Tests.Statements
                 await Execute("TEST CONNECTION diag_tcp;", evaluator);
 
                 var table = Assert.IsType<DataTable>(context.LastResult);
-                var status = table.Rows.ToDictionary(r => (string)r["Layer"]!, r => (string)r["Status"]!);
+                Assert.Equal("layer status detail remedy".Split(' '), table.ColumnNames);
+                var status = table.Rows.ToDictionary(r => (string)r["layer"]!, r => (string)r["status"]!);
 
                 Assert.Equal("OK", status.GetValueOrDefault("DNS"));
                 Assert.Equal("OK", status.GetValueOrDefault("TCP"));
@@ -205,13 +206,13 @@ namespace ETL_SQL.Tests.Statements
             await Execute("TEST CONNECTION diag_mock;", evaluator);
 
             var table = Assert.IsType<DataTable>(context.LastResult);
-            Assert.Equal(new[] { "Layer", "Status", "Detail", "Remedy" }, table.ColumnNames.ToArray());
+            Assert.Equal(new[] { "layer", "status", "detail", "remedy" }, table.ColumnNames.ToArray());
 
-            var policy = table.Rows.Single(r => (string?)r["Layer"] == "POLICY");
-            Assert.Equal("OK", policy["Status"]);
+            var policy = table.Rows.Single(r => (string?)r["layer"] == "POLICY");
+            Assert.Equal("OK", policy["status"]);
 
-            var network = table.Rows.Single(r => (string?)r["Layer"] == "NETWORK");
-            Assert.Equal("SKIPPED", network["Status"]);
+            var network = table.Rows.Single(r => (string?)r["layer"] == "NETWORK");
+            Assert.Equal("SKIPPED", network["status"]);
         }
 
         [Fact]

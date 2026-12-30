@@ -34,18 +34,18 @@ public class TestConnectionStatementHandler(IConnectorRegistry connectorRegistry
         var report = await engine.DiagnoseAsync(context, stmt.ConnectionName, timeoutSeconds, context.CancellationToken);
 
         var table = new DataTable();
-        table.AddColumn("Layer");
-        table.AddColumn("Status");
-        table.AddColumn("Detail");
-        table.AddColumn("Remedy");
+        table.AddColumn("layer");
+        table.AddColumn("status");
+        table.AddColumn("detail");
+        table.AddColumn("remedy");
 
         foreach (var step in report.Steps)
         {
             var row = new Row();
-            row["Layer"] = step.Layer;
-            row["Status"] = step.Status.ToString().ToUpperInvariant();
-            row["Detail"] = step.Detail;
-            row["Remedy"] = step.Remedy ?? string.Empty;
+            row["layer"] = step.Layer;
+            row["status"] = step.Status.ToString().ToUpperInvariant();
+            row["detail"] = step.Detail;
+            row["remedy"] = step.Remedy ?? string.Empty;
             await table.AddRowAsync(row);
         }
 

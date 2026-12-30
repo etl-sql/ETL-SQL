@@ -286,7 +286,7 @@ namespace ETL_SQL.Tests.Functions
             var script = new Parser(new Lexer("SELECT * FROM NGRAMS('hello', 3)").Tokenize()).Parse();
             var results = new List<DataTable>();
             await foreach (var b in _ev.ExecuteQuery(script.Statements[0])) results.Add(b);
-            var values = results.SelectMany(t => t.Rows).Select(r => r["Value"]?.ToString()).ToList();
+            var values = results.SelectMany(t => t.Rows).Select(r => r["value"]?.ToString()).ToList();
             Assert.Contains("hel", values);
             Assert.Contains("ell", values);
             Assert.Contains("llo", values);
@@ -311,7 +311,7 @@ namespace ETL_SQL.Tests.Functions
             var script = new Parser(new Lexer("SELECT * FROM NGRAM_TOKENS('cat')").Tokenize()).Parse();
             var results = new List<DataTable>();
             await foreach (var b in _ev.ExecuteQuery(script.Statements[0])) results.Add(b);
-            var values = results.SelectMany(t => t.Rows).Select(r => r["Value"]?.ToString()).ToList();
+            var values = results.SelectMany(t => t.Rows).Select(r => r["value"]?.ToString()).ToList();
             // space-padded: " ca", "cat", "at "
             Assert.Contains(" ca", values);
             Assert.Contains("cat", values);
@@ -324,7 +324,7 @@ namespace ETL_SQL.Tests.Functions
             var script = new Parser(new Lexer("SELECT * FROM NGRAM_TOKENS('CAT')").Tokenize()).Parse();
             var results = new List<DataTable>();
             await foreach (var b in _ev.ExecuteQuery(script.Statements[0])) results.Add(b);
-            var values = results.SelectMany(t => t.Rows).Select(r => r["Value"]?.ToString()).ToList();
+            var values = results.SelectMany(t => t.Rows).Select(r => r["value"]?.ToString()).ToList();
             Assert.Contains("cat", values);
         }
 

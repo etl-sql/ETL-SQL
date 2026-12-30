@@ -228,7 +228,7 @@ public class MetadataManager : IMetadataManager
             StampCache(colKey);
         }
         var dualKey = key + ":DUAL";
-        _columns[dualKey] = new List<ColumnMetadata> { new("DUMMY", "VARCHAR") };
+        _columns[dualKey] = new List<ColumnMetadata> { new("dummy", "VARCHAR") };
         StampCache(dualKey);
         StampCache(key);
 
@@ -748,7 +748,7 @@ public class MetadataManager : IMetadataManager
 
             if (tableName.Equals("DUAL", StringComparison.OrdinalIgnoreCase))
             {
-                return new[] { new ColumnMetadata("DUMMY", "VARCHAR") };
+                return new[] { new ColumnMetadata("dummy", "VARCHAR") };
             }
 
             var conn = GetConnection(connectionName, uri);
@@ -1088,7 +1088,7 @@ public class MetadataManager : IMetadataManager
         {
             if (obj.Equals("DUAL", StringComparison.OrdinalIgnoreCase))
             {
-                columnsMap[obj] = new List<ColumnMetadata> { new ColumnMetadata("DUMMY", "VARCHAR") };
+                columnsMap[obj] = new List<ColumnMetadata> { new ColumnMetadata("dummy", "VARCHAR") };
                 continue;
             }
 

@@ -97,7 +97,7 @@ namespace ETL_SQL.Tests.Functions
             var list = new List<string>();
             await foreach (var batch in batches)
             {
-                foreach (var row in batch.Rows) list.Add(row["VALUE"]?.ToString() ?? "");
+                foreach (var row in batch.Rows) list.Add(row["value"]?.ToString() ?? "");
             }
             Assert.Equal(4, list.Count);
             Assert.Equal("A", list[0]);

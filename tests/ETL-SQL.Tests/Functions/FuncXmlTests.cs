@@ -132,8 +132,8 @@ namespace ETL_SQL.Tests.Functions
             var script = $"SELECT * FROM XMLTABLE('{xml}', '/items/item')";
             var rows = await CollectRows(ev, script);
             Assert.Equal(3, rows.Count);
-            Assert.Equal("A", rows[0]["VALUE"]?.ToString());
-            Assert.Equal("C", rows[2]["VALUE"]?.ToString());
+            Assert.Equal("A", rows[0]["value"]?.ToString());
+            Assert.Equal("C", rows[2]["value"]?.ToString());
         }
 
         // ── EXTRACTVALUE alias ────────────────────────────────────────────────

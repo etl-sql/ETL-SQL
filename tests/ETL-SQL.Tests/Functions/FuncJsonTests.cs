@@ -146,8 +146,8 @@ namespace ETL_SQL.Tests.Functions
             var script = "SELECT * FROM JSON_TABLE('[\"A\",\"B\",\"C\"]', '$')";
             var rows = await CollectRows(ev, script);
             Assert.Equal(3, rows.Count);
-            Assert.Equal("A", rows[0]["VALUE"]?.ToString());
-            Assert.Equal("C", rows[2]["VALUE"]?.ToString());
+            Assert.Equal("A", rows[0]["value"]?.ToString());
+            Assert.Equal("C", rows[2]["value"]?.ToString());
         }
 
         [Fact]
@@ -168,7 +168,7 @@ namespace ETL_SQL.Tests.Functions
             var script = "SELECT * FROM JSON_TABLE('{\"data\":{\"rows\":[10,20,30]}}', '$.data.rows')";
             var rows = await CollectRows(ev, script);
             Assert.Equal(3, rows.Count);
-            Assert.Equal(20m, Convert.ToDecimal(rows[1]["VALUE"]));
+            Assert.Equal(20m, Convert.ToDecimal(rows[1]["value"]));
         }
 
         [Fact]
@@ -220,8 +220,8 @@ namespace ETL_SQL.Tests.Functions
             var script = "SELECT * FROM OPENJSON('{\"name\":\"Alice\",\"age\":30}')";
             var rows = await CollectRows(ev, script);
             Assert.Equal(2, rows.Count);
-            Assert.Contains(rows, r => r["KEY"]?.ToString() == "name" && r["VALUE"]?.ToString() == "Alice");
-            Assert.Contains(rows, r => r["KEY"]?.ToString() == "age");
+            Assert.Contains(rows, r => r["key"]?.ToString() == "name" && r["value"]?.ToString() == "Alice");
+            Assert.Contains(rows, r => r["key"]?.ToString() == "age");
         }
 
         [Fact]

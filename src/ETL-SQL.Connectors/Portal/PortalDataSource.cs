@@ -755,20 +755,20 @@ namespace ETL_SQL.Connectors.Portal
                 null);
 
             var table = new DataTable();
-            table.AddColumn("Layer");
-            table.AddColumn("Status");
-            table.AddColumn("Detail");
-            table.AddColumn("Remedy");
+            table.AddColumn("layer");
+            table.AddColumn("status");
+            table.AddColumn("detail");
+            table.AddColumn("remedy");
 
             if (result.TryGetProperty("steps", out var steps) && steps.ValueKind == JsonValueKind.Array)
             {
                 foreach (var step in steps.EnumerateArray())
                 {
                     var row = new Row();
-                    row["Layer"] = TryGetString(step, "layer");
-                    row["Status"] = TryGetString(step, "status")?.ToUpperInvariant();
-                    row["Detail"] = TryGetString(step, "detail");
-                    row["Remedy"] = TryGetString(step, "remedy") ?? string.Empty;
+                    row["layer"] = TryGetString(step, "layer");
+                    row["status"] = TryGetString(step, "status")?.ToUpperInvariant();
+                    row["detail"] = TryGetString(step, "detail");
+                    row["remedy"] = TryGetString(step, "remedy") ?? string.Empty;
                     await table.AddRowAsync(row);
                 }
             }

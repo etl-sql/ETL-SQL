@@ -15,7 +15,7 @@ namespace ETL_SQL.Tests.Statements
         [Fact]
         public async Task Unnest_ArrayLiteral_ExpandsToRows()
         {
-            var rows = await Run("SELECT u.Value AS v FROM UNNEST([10, 20, 30]) AS u ORDER BY u.Value;");
+            var rows = await Run("SELECT u.value AS v FROM UNNEST([10, 20, 30]) AS u ORDER BY u.value;");
             Assert.Equal(new[] { 10m, 20m, 30m }, rows.Select(r => (decimal)r["v"]!).ToArray());
         }
 
@@ -23,10 +23,10 @@ namespace ETL_SQL.Tests.Statements
         public async Task Unnest_CrossApply_Correlated()
         {
             var rows = await Run(@"
-                SELECT t.x AS x, u.Value AS v
+                SELECT t.x AS x, u.value AS v
                 FROM (VALUES (1), (2)) AS t(x)
                 CROSS APPLY UNNEST([t.x, t.x * 10]) AS u
-                ORDER BY t.x, u.Value;");
+                ORDER BY t.x, u.value;");
 
             Assert.Equal(4, rows.Count);
             Assert.Equal(1m, rows[0]["v"]);   // t.x=1 -> 1
@@ -39,7 +39,7 @@ namespace ETL_SQL.Tests.Statements
         public async Task Flatten_NestedLists_FlattensOneLevel()
         {
             // Note: inner lists need 2+ elements; a single-element [x] is parsed as a quoted identifier.
-            var rows = await Run("SELECT u.Value AS v FROM FLATTEN([[1, 2], [3, 4]]) AS u;");
+            var rows = await Run("SELECT u.value AS v FROM FLATTEN([[1, 2], [3, 4]]) AS u;");
             Assert.Equal(new[] { 1m, 2m, 3m, 4m }, rows.Select(r => (decimal)r["v"]!).OrderBy(v => v).ToArray());
         }
 
