@@ -58,7 +58,7 @@ END;
 - **Share links** — The generated URL resolves report metadata as JSON.
 - **Embed tokens** — Use the generated embed URL to resolve the report metadata. It returns JSON.
 - Both token types can carry an optional `EXPIRES` date (ISO 8601 date or datetime). Omitting `EXPIRES` uses the Portal default expiration.
-- **Revocation** — Future resolution requests with a revoked token fail.
+- **Revocation** — A revoked token stops working at once.
 - `CREATE SHARE LINK` and `CREATE EMBED TOKEN` return the token and its URL once. The Portal stores only a hash, so `eng.share_links()` and `eng.embed_tokens()` return the name, id, creation timestamp, expiry date, and creator, with `token` and `url` empty.
 - **Access** — Treat both URLs as secrets. Normal Portal access checks apply to the report path.
 - See: PORTAL_REPORT, PORTAL_PERMISSIONS, PORTAL_SHOW

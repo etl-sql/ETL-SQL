@@ -55,6 +55,7 @@ The example handles the error locally. To propagate a failure to the caller, use
 
 ## References
 
+- [Control Flow Reference](README.md)
 - [TRY...CATCH](try-catch.md)
 - [Transactions](../statements/session-control/transaction.md)
 - [Script resilience and checkpoints](../../guides/pipelines/script-resilience-and-checkpoints.md)
