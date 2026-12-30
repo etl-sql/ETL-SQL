@@ -264,7 +264,7 @@ v0.24.0 and doesn't depend on this design.
 
 ## Addition: queries that a database runs (#535)
 
-**Status:** proposed on 30 December 2026. The Product Owner has not approved it yet, and nothing of it is built.
+**Status:** approved by the Product Owner on 30 December 2026, including the three decisions below. Nothing of it is built yet.
 
 ### Why
 
@@ -315,13 +315,13 @@ that a database lacks. Nothing fails when a new part of the language is added an
   answers. SQL Server, PostgreSQL, MySQL and Oracle run it in Docker. Snowflake and BigQuery have only the first check.
 - The checks must fail on the code before #359 and #533.
 
-### Decisions for the Product Owner
+### Decisions of the Product Owner
 
 1. **Approach B**, and the rule above.
 2. **Some queries will run in the engine that a database runs today.** The rows are then read first, which can be slower.
    Common parts (`LIKE`, `CASE`, `BETWEEN`, `IS NULL`, `IN`, arithmetic, the usual functions) get their forms first, so
    they are still sent.
-3. **Where the same text means something else.** Proposed:
+3. **Where the same text means something else:**
    - *Calculations and the order of NULL* follow the script. If the database differs, the translator writes a form that
      gives the same answer, or does not send the query. A division of two columns in MySQL is an example: the
      translator doesn't know whether both are integers, so the engine runs it unless a `CAST` says so.
