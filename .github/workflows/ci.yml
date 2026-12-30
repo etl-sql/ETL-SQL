@@ -175,11 +175,6 @@ jobs:
         timeout-minutes: 5
         run: node scripts/generate-third-party-inventory.js --check
 
-      - name: Audit NuGet packages for known vulnerabilities
-        timeout-minutes: 15
-        shell: pwsh
-        run: .\scripts\Test-VulnerablePackages.ps1
-
       - name: Verify formatting
         shell: pwsh
         timeout-minutes: 12
@@ -492,15 +487,6 @@ jobs:
         working-directory: scripts/vsix
         run: npm ci
 
-      - name: Audit browser toolchain packages for known vulnerabilities
-        timeout-minutes: 15
-        shell: pwsh
-        run: |
-          foreach ($root in @('scripts/typecheck', 'scripts/lint', 'scripts/codemirror', 'scripts/vsix', 'scripts/openvsx')) {
-            npm audit --prefix $root
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-
       - name: Lint the browser sources
         timeout-minutes: 15
         run: node scripts/lint-browser.mjs
@@ -591,18 +577,6 @@ jobs:
         timeout-minutes: 8
         shell: bash
         run: npm ci 2>&1 | tee "$GITHUB_WORKSPACE/release-validation/vscode/restore-ui.log"
-
-      - name: Audit npm packages for known vulnerabilities
-        working-directory: src/etl-sql-vscode
-        timeout-minutes: 6
-        shell: bash
-        run: npm audit 2>&1 | tee "$GITHUB_WORKSPACE/release-validation/vscode/audit-extension.log"
-
-      - name: Audit UI npm packages for known vulnerabilities
-        working-directory: src/etl-sql-vscode/ui
-        timeout-minutes: 6
-        shell: bash
-        run: npm audit 2>&1 | tee "$GITHUB_WORKSPACE/release-validation/vscode/audit-ui.log"
 
       - name: Compile extension
         working-directory: src/etl-sql-vscode

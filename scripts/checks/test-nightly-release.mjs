@@ -36,6 +36,28 @@ for (const status of ['in_progress', 'queued', 'completed']) {
     if (writes.length === 2) assert.deepEqual(writes[1].slice(2), ['nightly-tests.yml', '--repo', 'owner/repo', '--ref', 'release/v0.22.0']);
   }
 }
+// A commit is checked once per night, and never again after a green run (#293). Several schedule times
+// make up for late GitHub schedules, so the same night can ask more than once.
+const night = Date.parse('2026-12-30T06:00:00Z');
+const asked = runs => {
+  const writes = [];
+  dispatch('owner/repo', args => {
+    if (args[0] === 'workflow') { writes.push(args[2]); return ''; }
+    const endpoint = args.at(-1);
+    if (endpoint.includes('matching-refs')) return JSON.stringify([[ref('0.22.0')]]);
+    if (endpoint.includes('releases?')) return JSON.stringify([releases]);
+    if (endpoint.includes('actions/workflows?')) return JSON.stringify({ workflows: [] });
+    return JSON.stringify({ workflow_runs: runs });
+  }, night);
+  return writes.length;
+};
+const earlier = change => ({ status: 'completed', conclusion: 'failure', head_sha: sha, created_at: '2026-12-30T01:20:00Z', ...change });
+assert.equal(asked([earlier({ conclusion: 'success', created_at: '2026-12-20T01:20:00Z' })]), 0, 'green on this commit');
+assert.equal(asked([earlier()]), 0, 'already tried this night');
+assert.equal(asked([earlier({ created_at: '2026-12-29T01:20:00Z' })]), 1, 'a red commit is tried again the next night');
+assert.equal(asked([earlier({ conclusion: 'success', head_sha: 'c'.repeat(40) })]), 1, 'a new commit is checked');
+const scheduler = readFileSync(new URL('../../.github/workflows/nightly-release-scheduler.yml', import.meta.url), 'utf8');
+assert.ok(scheduler.match(/- cron:/g).length > 1, 'GitHub started the single schedule 6 to 10 hours late');
 assert.throws(() => dispatch('owner/repo', args => {
   const endpoint = args.at(-1);
   if (endpoint.includes('matching-refs')) return JSON.stringify([[ref('0.22.0')]]);
@@ -183,28 +205,33 @@ assert.equal((await rehearse(options, { ...deps(github, selecting), phase: 'wait
 assert.equal((await rehearse(options, { ...deps(github, selecting), phase: 'collect' })).ok, true);
 assert.equal(github.dispatched.length, 0);
 
-// "Runner not acquired" reruns the failed jobs once and is reported as infrastructure, never the candidate.
+// "Runner not acquired" reruns the failed jobs, with a pause, and is reported as infrastructure, never the
+// candidate. On 2026-12-29 quick restarts did not get an arm64 Mac; restarts about 25 minutes apart did.
 const notAcquiredMessage = 'The job was not acquired by Runner of type hosted even after multiple attempts';
 const nativeFails = attempts => (file, attempt) => file === 'native-packages.yml' && attempt <= attempts ? 'failure' : 'success';
-github = fakeGitHub({ conclusion: nativeFails(1), annotation: () => notAcquiredMessage });
+github = fakeGitHub({ conclusion: nativeFails(3), annotation: () => notAcquiredMessage });
+let before = clock;
 result = await rehearse(options, deps(github, selecting));
 assert.equal(result.ok, true, JSON.stringify(result));
-assert.equal(github.reruns.length, 1, 'One rerun for the one run whose runner was not acquired.');
-assert.match(result.steps.find(step => step.name === 'native-packages.yml').detail, /success \(attempt 2\)/);
-github = fakeGitHub({ conclusion: nativeFails(2), annotation: () => notAcquiredMessage });
-result = await rehearse(options, deps(github, selecting));
-assert.equal(github.reruns.length, 1, 'Retried once only.');
+assert.equal(github.reruns.length, 3);
+assert.ok(clock - before >= 3 * 25 * 60000, `three pauses, got ${(clock - before) / 60000} minutes`);
+assert.match(result.steps.find(step => step.name === 'native-packages.yml').detail, /success \(attempt 4\)/);
+github = fakeGitHub({ existing: mine.map(run => ({ ...run, run_attempt: 6 })), conclusion: nativeFails(9), annotation: () => notAcquiredMessage });
+result = await rehearse(options, { ...deps(github, selecting), phase: 'wait' });
+assert.equal(github.reruns.length, 0, 'No more than six attempts.');
 assert.equal(result.failureKind, 'infrastructure');
 assert.equal(result.failedStep, 'native-packages.yml');
-assert.match(summarize(result, { sha, branch }), /FAIL \(infrastructure, not the candidate\) at "native-packages.yml"/);
+assert.match(result.steps.find(step => step.name === 'native-packages.yml').detail, /no machine after 6 attempts/);
+assert.match(summarize(result, { sha, branch }), /FAIL \(no machine from GitHub, not the candidate\) at "native-packages.yml"/);
+// The first wait ends during a pause: the second wait goes on, it is not a failure yet.
+github = fakeGitHub({ conclusion: nativeFails(9), annotation: () => notAcquiredMessage });
+result = await rehearse(options, { ...deps(github, selecting), phase: 'start' });
+result = await rehearse(options, { ...deps(github, selecting), phase: 'wait', waitMinutes: 40 });
+assert.deepEqual([result.ok, result.settled, github.reruns.length], [true, false, 1]);
 github = fakeGitHub({ conclusion: nativeFails(1) });
 result = await rehearse(options, deps(github, selecting));
 assert.equal(github.reruns.length, 0, 'An ordinary failure is never retried.');
 assert.equal(result.failureKind, 'product');
-github = fakeGitHub({ existing: mine.map(run => ({ ...run, run_attempt: 2 })), conclusion: nativeFails(2), annotation: () => notAcquiredMessage });
-result = await rehearse(options, { ...deps(github, selecting), phase: 'wait' });
-assert.equal(github.reruns.length, 0, 'A run already on its second attempt is not retried again.');
-assert.equal(result.failureKind, 'infrastructure');
 
 // Dry-run phase: starts release.yml once with the candidate and its version, waits, never collects.
 github = fakeGitHub();

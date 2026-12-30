@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    CI gate: fails when any NuGet package (direct or transitive) has a known vulnerability.
+    Lists the NuGet packages (direct and transitive) with a known vulnerability.
 
 .DESCRIPTION
     Runs `dotnet list package --vulnerable --include-transitive` across the solution using the shared
@@ -8,21 +8,22 @@
     fallback for the .NET 10.0.300 SDK + CPM NullReferenceException). The dependency graph must already
     be restored (`dotnet restore ETL-SQL.slnx`) — the audit runs with --no-restore.
 
-    This is the fast vulnerable-only gate for every CI run; the full three-mode audit
-    (outdated/deprecated/vulnerable) still runs in Test-PreRelease.ps1.
-
     Exit code 0 = no known-vulnerable packages; non-zero = vulnerable packages found, or no
-    authoritative audit could run (never silently skipped). See SECURITY.md
-    ("Dependency Vulnerability Management") for the response procedure when this gate blocks a build.
+    authoritative audit could run (never silently skipped). With -ReportPath the findings are written
+    as JSON for scripts/library-advisories.mjs, and only an audit that could not run is a failure.
+    See SECURITY.md section 14.1 for the response procedure.
 #>
 [CmdletBinding()]
 param(
-    [string]$Solution = "ETL-SQL.slnx"
+    [string]$Solution = "ETL-SQL.slnx",
+    [string]$Root,
+    [string]$ReportPath
 )
 
 $ErrorActionPreference = "Stop"
 $ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Definition
-$RepoRoot = (Resolve-Path (Join-Path $ScriptRoot "..")).Path
+$RepoRoot = (Resolve-Path ($Root ? $Root : (Join-Path $ScriptRoot ".."))).Path
+$Solution = Join-Path $RepoRoot $Solution
 . (Join-Path $ScriptRoot "lib/DependencyAudit.ps1")
 
 try {
@@ -45,8 +46,13 @@ foreach ($finding in $findings) {
     }
 }
 
+if ($ReportPath) {
+    ConvertTo-Json -InputObject $findings -Depth 8 | Set-Content -LiteralPath $ReportPath -Encoding utf8NoBOM
+    exit 0
+}
+
 if ($findings.Count -gt 0) {
-    Write-Host "Known-vulnerable packages block the build. Follow the response procedure in SECURITY.md ('Dependency Vulnerability Management')." -ForegroundColor Red
+    Write-Host "Known-vulnerable packages block a release. Follow the response procedure in SECURITY.md section 14.1." -ForegroundColor Red
     exit 1
 }
 

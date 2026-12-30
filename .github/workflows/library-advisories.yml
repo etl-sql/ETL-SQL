@@ -1,0 +1,106 @@
+# #645: the daily check for known advisories in NuGet and npm packages, on main and on each unreleased
+# release branch. It opens one issue per advisory. Tag Release has the gate; builds and tests have none.
+name: Library Advisories
+
+on:
+  schedule:
+    - cron: '11 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: library-advisories
+  cancel-in-progress: false
+
+jobs:
+  branches:
+    name: Find the branches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      names: ${{ steps.find.outputs.names }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .node-version
+      - name: List main and the unreleased release branches
+        id: find
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "names=$(node scripts/dispatch-nightly-release.mjs --list)" >> "$GITHUB_OUTPUT"
+
+  check:
+    name: Check ${{ matrix.branch }}
+    needs: branches
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJSON(needs.branches.outputs.names) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 8
+        with:
+          ref: ${{ matrix.branch }}
+          path: checked
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .node-version
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: 10.0.x
+      # A branch from before v0.25.0 still turns advisories into errors, which would stop its restore.
+      - name: Restore
+        shell: pwsh
+        timeout-minutes: 12
+        run: ./scripts/Invoke-CertificationProcess.ps1 -Command dotnet -CommandArguments @('restore', 'checked/ETL-SQL.slnx', '-p:NuGetAudit=false') -EvidenceDirectory release-validation/advisories/restore -TimeoutSeconds 600
+      - name: List the known advisories
+        shell: pwsh
+        timeout-minutes: 15
+        env:
+          ADVISORY_BRANCH: ${{ matrix.branch }}
+        run: ./scripts/Invoke-CertificationProcess.ps1 -Command node -CommandArguments @('scripts/library-advisories.mjs', 'audit', 'checked', 'release-validation/advisories/report.json') -EvidenceDirectory release-validation/advisories/check -TimeoutSeconds 780
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        timeout-minutes: 5
+        with:
+          name: library-advisories-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: release-validation/advisories/
+          if-no-files-found: error
+          retention-days: 30
+
+  report:
+    name: Open issues for new advisories
+    needs: check
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        timeout-minutes: 5
+        with:
+          pattern: library-advisories-*
+          path: reports
+      - name: Open one issue per new advisory
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create library-advisory --repo "$GITHUB_REPOSITORY" --color B60205 --description "Known advisory in a library we use" --force
+          node scripts/library-advisories.mjs issues "$GITHUB_REPOSITORY" reports/*/report.json

@@ -44,6 +44,7 @@ export function collectorSteps({ repository, sha, version, previousTag, director
 }
 
 const settled = run => run.status === 'completed';
+const maxAttempts = 6, retryPauseMinutes = 25;
 const failedConclusions = ['failure', 'timed_out', 'cancelled', 'startup_failure'];
 
 // One phase per job, because no job may run longer than 180 minutes. Every phase finds the runs
@@ -110,8 +111,8 @@ export async function rehearse({ repository, sha, branch, directory, version, pr
   let runs = current();
   const missing = tracked.find((workflow, index) => !runs[index]);
   if (missing) return fail(`Start ${missing.file}`, 'This rehearsal has no run for it; rerun the start job.');
-  // "Runner not acquired" is GitHub capacity, not the candidate: rerun the failed jobs once and keep
-  // waiting. The rule matches the candidate supervisor: one matching failed job makes the attempt
+  // "Runner not acquired" is GitHub capacity, not the candidate: rerun the failed jobs, with a pause, and
+  // keep waiting. The rule matches the candidate supervisor: one matching failed job makes the attempt
   // retryable, because jobs that need it fail with it.
   const notAcquired = run => {
     if (!settled(run) || run.conclusion === 'success') return false;
@@ -121,36 +122,46 @@ export async function rehearse({ repository, sha, branch, directory, version, pr
       return classifyFailure({ annotations: (Array.isArray(annotations) ? annotations : []).map(a => String(a.message ?? '')) })?.id === 'runner-not-acquired';
     });
   };
-  const rerun = new Set();
-  // Returns true while a rerun is requested or not yet visible as a new attempt.
+  const failedAt = new Map(), requested = new Set();
+  // Returns true while a rerun is planned, or requested and not yet visible as a new attempt.
   const retryNotAcquired = () => {
+    let waiting = false;
     for (const run of runs) {
-      if (run.run_attempt !== 1 || rerun.has(run.id) || !notAcquired(run)) continue;
-      report(`${run.file} ${run.id}: runner not acquired; rerunning its failed jobs once (infrastructure, not the candidate).`);
-      gh(['run', 'rerun', String(run.id), '--failed', '--repo', repository]);
-      rerun.add(run.id);
+      const key = `${run.id}:${run.run_attempt}`;
+      if (!requested.has(key)) {
+        if (run.run_attempt >= maxAttempts || (!failedAt.has(key) && !notAcquired(run))) continue;
+        if (!failedAt.has(key)) {
+          failedAt.set(key, now());
+          report(`${run.file} ${run.id}: no machine from GitHub (attempt ${run.run_attempt}); retrying in ${retryPauseMinutes} minutes.`);
+        }
+        if (now() - failedAt.get(key) >= retryPauseMinutes * 60000) {
+          gh(['run', 'rerun', String(run.id), '--failed', '--repo', repository]);
+          requested.add(key);
+        }
+      }
+      waiting = true;
     }
-    return runs.some(run => rerun.has(run.id) && run.run_attempt === 1);
+    return waiting;
   };
+  let retrying = false;
   if (phase === 'wait' || phase === 'all' || phase === 'dry-run') {
     const deadline = now() + waitMinutes * 60000;
     for (;;) {
-      const retrying = retryNotAcquired();
+      retrying = retryNotAcquired();
       if ((runs.every(settled) && !retrying) || now() >= deadline) break;
       report(runs.map(run => `${run.file} ${run.id}: ${run.status}`).join('; '));
       await sleep(60000);
       runs = current();
     }
   }
-  const infrastructure = run => run.run_attempt > 1 && notAcquired(run);
   steps.push(...runs.map(run => ({ name: run.file, ok: settled(run) && run.conclusion === 'success', runId: run.id,
     url: run.html_url, detail: (settled(run) ? run.conclusion : `still ${run.status}`) +
       (run.run_attempt > 1 ? ` (attempt ${run.run_attempt})` : '') })));
   const failedRun = runs.find(run => settled(run) && run.conclusion !== 'success');
   if (failedRun) {
-    // A runner that is still not acquired after the retry is reported as infrastructure.
-    if (infrastructure(failedRun)) {
-      steps.find(step => step.name === failedRun.file).detail += ': runner not acquired after one retry (infrastructure)';
+    if (retrying && phase === 'wait') return { ok: true, sha, settled: false, steps };
+    if (notAcquired(failedRun)) {
+      steps.find(step => step.name === failedRun.file).detail += `: no machine after ${failedRun.run_attempt} attempts`;
       return { ok: false, sha, failedStep: failedRun.file, failureKind: 'infrastructure', steps };
     }
     return { ok: false, sha, failedStep: failedRun.file, failureKind: 'product', steps };
@@ -178,7 +189,7 @@ export async function rehearse({ repository, sha, branch, directory, version, pr
 }
 
 export function summarize(result, { sha, branch }) {
-  const verdict = result.ok ? 'PASS' : `FAIL${result.failureKind === 'infrastructure' ? ' (infrastructure, not the candidate)' : ''} at "${result.failedStep}"`;
+  const verdict = result.ok ? 'PASS' : `FAIL${result.failureKind === 'infrastructure' ? ' (no machine from GitHub, not the candidate)' : ''} at "${result.failedStep}"`;
   const rows = result.steps.map(step => `| ${step.ok ? 'pass' : '**fail**'} | ${step.url ? `[${step.name}](${step.url})` : step.name} | ${String(step.detail ?? '').replace(/\|/g, '/')} |`);
   return [`## Nightly release rehearsal: ${verdict}`, '', `Candidate \`${sha}\` on \`${branch}\`.`, '',
     '| Result | Step | Detail |', '| :--- | :--- | :--- |', ...rows, ''].join('\n');

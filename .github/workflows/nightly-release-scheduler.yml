@@ -1,7 +1,11 @@
 name: Schedule Active Release Checks
 
 on:
+  # GitHub started the single 06:23 schedule 6 to 10 hours late in December 2026, in the working day.
+  # The first of these that arrives starts the night; the script does not check a commit twice (#293).
   schedule:
+    - cron: '17 1 * * *'
+    - cron: '47 3 * * *'
     - cron: '23 6 * * *'
   workflow_dispatch:
 

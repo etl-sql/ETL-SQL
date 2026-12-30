@@ -36,6 +36,21 @@ function missingCoverage(message, workflow) {
   return Object.assign(new Error(message), { code: 'INCOMPLETE_COVERAGE', workflow });
 }
 
+// After a failed-jobs rerun GitHub can list a passed job of an earlier attempt twice: as an exact copy, or
+// as an entry that never got a runner. Only those extra entries are dropped; any other duplicate remains.
+function withoutRelisted(jobs) {
+  const kept = [];
+  for (const job of jobs) {
+    const passed = jobs.filter(other => other !== job && other.name === job.name && other.status === 'completed' && other.conclusion === 'success');
+    const neverStarted = ['queued', 'pending', 'waiting'].includes(job.status) && !job.conclusion && !job.completed_at &&
+      !job.runner_id && !job.steps?.length;
+    const copyOfKept = job.status === 'completed' && job.conclusion === 'success' && job.started_at && job.completed_at && job.runner_id &&
+      kept.some(other => passed.includes(other) && ['started_at', 'completed_at', 'runner_id'].every(field => other[field] === job[field]));
+    if (!(passed.length && neverStarted) && !copyOfKept) kept.push(job);
+  }
+  return kept;
+}
+
 async function collectRequiredEvidence(repository, sha, {
   query = ghApi, now = Date.now(), policy = hostedPolicy, branch, partial = false,
 } = {}) {
@@ -73,7 +88,7 @@ async function collectRequiredEvidence(repository, sha, {
     const latestJobs = new Map();
     const history = [];
     for (let attempt = 1; attempt <= run.run_attempt; attempt++) {
-      const attemptJobs = paged(await query(`repos/${repository}/actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100`), 'jobs');
+      const attemptJobs = withoutRelisted(paged(await query(`repos/${repository}/actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100`), 'jobs'));
       if (new Set(attemptJobs.map(job => job.name)).size !== attemptJobs.length) throw new Error('Duplicate job names within an attempt.');
       for (const job of attemptJobs) {
         if (job.run_id !== run.id || job.head_sha !== sha) throw new Error('Job belongs to another candidate or run.');
