@@ -198,14 +198,14 @@ namespace ETL_SQL.Connectors.Neo4j
         public Task<IEnumerable<string>> GetColumnsAsync(string tableName, CancellationToken cancellationToken) =>
             GetColumnsInternalAsync(tableName, cancellationToken);
 
-        private async Task<IEnumerable<string>> GetColumnsInternalAsync(string tableName, CancellationToken cancellationToken, IAsyncQueryRunner? within = null)
+        private async Task<IEnumerable<string>> GetColumnsInternalAsync(string tableName, CancellationToken cancellationToken, IAsyncQueryRunner? within = null, bool all = false)
         {
             if (string.IsNullOrEmpty(tableName)) return Enumerable.Empty<string>();
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
 
             var driver = GetDriver();
             var database = _options?.GetValueOrDefault("DATABASE", "neo4j") ?? "neo4j";
-            var schemaSampleSize = GetNonNegativeIntOption("SCHEMA_SAMPLE_SIZE", 1000);
+            var schemaSampleSize = all ? 0 : GetNonNegativeIntOption("SCHEMA_SAMPLE_SIZE", 1000);
 
             var columns = new List<string>();
 
@@ -350,13 +350,15 @@ namespace ETL_SQL.Connectors.Neo4j
             [EnumeratorCancellation] CancellationToken cancellationToken = default,
             IAsyncQueryRunner? within = null)
         {
-            await foreach (var batch in ReadRowsAsync(batchSize, _ => { }, within, cancellationToken)) yield return batch;
+            await foreach (var batch in ReadRowsAsync(batchSize, null, null, within, cancellationToken)) yield return batch;
         }
 
-        /// <param name="onItem">Sees each node or relationship when its row is added.</param>
+        /// <param name="columns">Null takes them from the schema sample.</param>
+        /// <param name="keys">Given when a statement chooses the rows to change: gets the key of each row.</param>
         private async IAsyncEnumerable<DataTable> ReadRowsAsync(
             int batchSize,
-            Action<IEntity> onItem,
+            IReadOnlyList<string>? columns,
+            List<RowKey>? keys,
             IAsyncQueryRunner? within,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
@@ -367,7 +369,15 @@ namespace ETL_SQL.Connectors.Neo4j
             var driver = GetDriver();
             var database = _options?.GetValueOrDefault("DATABASE", "neo4j") ?? "neo4j";
 
-            var columnNames = (await GetColumnsInternalAsync(_tableName, effectiveCancellationToken, within)).ToList();
+            var columnNames = columns ?? (await GetColumnsInternalAsync(_tableName, effectiveCancellationToken, within)).ToList();
+            var known = columnNames.ToHashSet(StringComparer.Ordinal);
+            void AddKey(IEntity item)
+            {
+                if (keys == null) return;
+                // Added after the columns were read. The statement would not see it.
+                if (!item.Properties.Keys.All(known.Contains)) throw new DestinationChangedException(_tableName);
+                keys.Add(KeyOf(item));
+            }
 
             var currentBatch = new DataTable();
             currentBatch.SetColumns(columnNames);
@@ -408,7 +418,7 @@ namespace ETL_SQL.Connectors.Neo4j
                         }
 
                         await currentBatch.AddRowAsync(row);
-                        onItem(node);
+                        AddKey(node);
 
                         if (currentBatch.Rows.Count >= batchSize)
                         {
@@ -459,7 +469,7 @@ namespace ETL_SQL.Connectors.Neo4j
                         }
 
                         await currentBatch.AddRowAsync(row);
-                        onItem(rel);
+                        AddKey(rel);
 
                         if (currentBatch.Rows.Count >= batchSize)
                         {

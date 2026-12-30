@@ -230,7 +230,7 @@ compare the results with the ones of the old version. A difference is usually a 
   as `.sql` or `.py` files. Keep generated `.sql` files out of folders that a script cleans up.
 - **`TRANSFORM` refuses** a result column with the name of a source column, `REJECT_INTO` with the source table, and an
   option that is given twice.
-- **`UPDATE`, `DELETE` and `MERGE` on MongoDB can be refused** with `REWRITE_LOSES_DATA`. On Neo4j that applies to v0.24 only. Earlier versions
+- **`UPDATE`, `DELETE` and `MERGE` on a single MongoDB server can be refused** with `REWRITE_LOSES_DATA`. In v0.24 that also applies to Neo4j and to MongoDB replica sets. Earlier versions
   silently removed relationships, labels and fields, and turned nested values into text. Check graphs and collections
   that such scripts changed.
 - **File writes are staged in the target's folder.** The account needs permission to create files there. Tools that

@@ -105,7 +105,9 @@ One service in the engine picks the action. Statement handlers never look at the
 ```csharp
 public interface IRowChanges : IDataSource
 {
-    IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(int batchSize, CancellationToken cancellationToken);
+    Task<bool> CanChangeByRowAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<string>> GetColumnsForChangeAsync(CancellationToken cancellationToken);
+    IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(IReadOnlyList<string> columns, int batchSize, CancellationToken cancellationToken);
     Task<WriteResult> ApplyAsync(IAsyncEnumerable<RowChange> changes, CancellationToken cancellationToken);
 }
 
@@ -122,6 +124,10 @@ public sealed record RowChange(RowChangeKind Kind, RowKey? Key, IReadOnlyDiction
   compares it, and fails with `DESTINATION_CHANGED` if it differs or is gone. (The approved sketch handed back the whole
   row as it was read. That misses a property outside the schema sample, takes more space, and some values, such as a
   Neo4j date, can't be saved to disk.)
+- **The columns are complete.** A statement chooses rows by what it reads, so a sample is not enough: `DELETE … WHERE x IS
+  NULL` would take rows that do have an `x`. If a row has something that is not among the columns, the read fails.
+- **`CanChangeByRowAsync` answers for one table.** It says no for a MongoDB server without transactions, and for a table
+  without a usable key. Such a table keeps the checked rewrite.
 - **Deletes come first, then updates, then inserts**, so `MERGE` can replace a row by another with the same key.
 - **`TRANSFORM` of its own target keeps the checked rewrite.** It computes the whole table, not single changes.
 - **The engine saves the list of changes first**, in the encrypted store when it is large. Locks are held only for the

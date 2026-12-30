@@ -33,16 +33,19 @@ namespace ETL_SQL.Connectors.Neo4j
             return new RowKey(item.ElementId, RowFingerprint.Of(values));
         }
 
-        public IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(int batchSize, CancellationToken cancellationToken) =>
-            ConnectorExceptionWrapper.WrapAsync(ReadForChangeCoreAsync(batchSize, cancellationToken), "Neo4j", ShouldWrapProviderException);
+        public async Task<IReadOnlyList<string>> GetColumnsForChangeAsync(CancellationToken cancellationToken) =>
+            [.. await GetColumnsInternalAsync(_tableName ?? "", cancellationToken, all: true)];
 
-        private async IAsyncEnumerable<KeyedBatch> ReadForChangeCoreAsync(int batchSize, [EnumeratorCancellation] CancellationToken cancellationToken)
+        public IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(IReadOnlyList<string> columns, int batchSize, CancellationToken cancellationToken) =>
+            ConnectorExceptionWrapper.WrapAsync(ReadForChangeCoreAsync(columns, batchSize, cancellationToken), "Neo4j", ShouldWrapProviderException);
+
+        private async IAsyncEnumerable<KeyedBatch> ReadForChangeCoreAsync(IReadOnlyList<string> columns, int batchSize, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var keys = new List<RowKey>();
-            await foreach (var batch in ReadRowsAsync(batchSize, item => keys.Add(KeyOf(item)), within: null, cancellationToken))
+            await foreach (var batch in ReadRowsAsync(batchSize, columns, keys, within: null, cancellationToken))
             {
-                yield return new KeyedBatch(batch, keys);
-                keys = [];
+                yield return new KeyedBatch(batch, keys.ToList());
+                keys.Clear();
             }
         }
 
@@ -57,7 +60,7 @@ namespace ETL_SQL.Connectors.Neo4j
             {
                 await WriteInOneTransactionAsync(GetDriver(), DatabaseName, async tx =>
                 {
-                    await foreach (var part in InPartsAsync(changes, token))
+                    await foreach (var part in RowChange.InPartsAsync(changes, ChangesPerQuery, token))
                     {
                         confirmed += part[0].Kind switch
                         {
@@ -97,10 +100,6 @@ namespace ETL_SQL.Connectors.Neo4j
                     throw new ExecutionException(
                         $"NEO4J [NODE_HAS_RELATIONSHIPS]: a node that this statement deletes from {_tableName} has relationships, and they would be deleted with it. Nothing was changed. "
                         + "Delete those relationships first, or use DETACH DELETE in EXECUTE.");
-                if (names.Any(name => item.Properties.Keys.Any(key => key != name && key.Equals(name, StringComparison.OrdinalIgnoreCase))))
-                    throw new ExecutionException(
-                        $"NEO4J [AMBIGUOUS_PROPERTY]: {_tableName} has properties whose names differ only in upper and lower case, so it is not clear which one to change. Nothing was changed. "
-                        + "Use Cypher in EXECUTE.");
             }
             if (found != part.Count) throw new DestinationChangedException(_tableName!);
 
@@ -120,22 +119,6 @@ namespace ETL_SQL.Connectors.Neo4j
                 })
             });
             return (await changed.SingleAsync())["changed"].As<long>();
-        }
-
-        /// <summary>Changes of the same kind to the same columns, as many as fit in one query.</summary>
-        private static async IAsyncEnumerable<List<RowChange>> InPartsAsync(IAsyncEnumerable<RowChange> changes, [EnumeratorCancellation] CancellationToken cancellationToken)
-        {
-            var part = new List<RowChange>();
-            await foreach (var change in changes.WithCancellation(cancellationToken))
-            {
-                if (part.Count > 0 && (part.Count == ChangesPerQuery || part[0].Kind != change.Kind || !part[0].Values.Keys.SequenceEqual(change.Values.Keys)))
-                {
-                    yield return part;
-                    part = [];
-                }
-                part.Add(change);
-            }
-            if (part.Count > 0) yield return part;
         }
 
         private static async IAsyncEnumerable<DataTable> RowsOf(List<RowChange> inserts)

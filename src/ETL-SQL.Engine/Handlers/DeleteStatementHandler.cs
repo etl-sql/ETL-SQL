@@ -127,10 +127,10 @@ public class DeleteStatementHandler(ILogger logger) : IStatementHandler
                     context, connName, connection, stmt.TargetTable, baseline, materialized.ToAsyncEnumerable());
             }
 
-            if (DestinationReplacement.ByRow(connection) is { } byRow)
+            await using var changes = await DestinationReplacement.ByRowAsync(context, connection);
+            if (changes != null)
             {
-                await using var changes = new RowChangeList(context, byRow);
-                await foreach (var batch in byRow.ReadForChangeAsync(context.EffectiveBatchSize, context.CancellationToken))
+                await foreach (var batch in changes.ReadAsync())
                     for (var i = 0; i < batch.Keys.Count; i++)
                         if (await DeletesAsync(batch.Rows.Rows[i])) await changes.DeleteAsync(batch.Keys[i]);
                 await changes.ApplyAsync();

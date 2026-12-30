@@ -103,14 +103,8 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
 
             // A row accepts any column name, so SET on a misspelt column added that column to the
             // updated rows and the statement succeeded.
-            var knownColumns = new HashSet<string>(await connection.GetColumnsAsync(context.CancellationToken), StringComparer.OrdinalIgnoreCase);
-            if (knownColumns.Count > 0)
-            {
-                var unknown = stmt.Assignments.FirstOrDefault(a =>
-                    !knownColumns.Contains(a.ColumnName) && !DataQualityColumns.IsDataQualityColumn(a.ColumnName));
-                if (unknown != null)
-                    throw new ExecutionException($"Unknown column '{unknown.ColumnName}' in UPDATE of {connName}. Known columns: {string.Join(", ", knownColumns)}.");
-            }
+            await using var changes = await DestinationReplacement.ByRowAsync(context, connection);
+            EnsureKnownColumns("UPDATE", connName, stmt.Assignments, changes?.Columns ?? await connection.GetColumnsAsync(context.CancellationToken));
 
             if (context.IsWhatIf)
             {
@@ -190,10 +184,9 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
                     context, connName, connection, stmt.TargetTable, baseline, materialized.ToAsyncEnumerable());
             }
 
-            if (DestinationReplacement.ByRow(connection) is { } byRow)
+            if (changes != null)
             {
-                await using var changes = new RowChangeList(context, byRow);
-                await foreach (var batch in byRow.ReadForChangeAsync(context.EffectiveBatchSize, context.CancellationToken))
+                await foreach (var batch in changes.ReadAsync())
                 {
                     ForgetTypes(batch.Rows);
                     for (var i = 0; i < batch.Keys.Count; i++)
@@ -249,6 +242,15 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
             FunctionCallExpression call => !context.TryGetFunction(call.FunctionName, out _) && call.Arguments.All(Own),
             _ => false
         };
+    }
+
+    internal static void EnsureKnownColumns(string statement, string table, IEnumerable<Assignment> assignments, IEnumerable<string> columns)
+    {
+        var known = new HashSet<string>(columns, StringComparer.OrdinalIgnoreCase);
+        if (known.Count == 0) return;
+        var unknown = assignments.FirstOrDefault(a => !known.Contains(a.ColumnName) && !DataQualityColumns.IsDataQualityColumn(a.ColumnName));
+        if (unknown != null)
+            throw new ExecutionException($"Unknown column '{unknown.ColumnName}' in {statement} of {table}. Known columns: {string.Join(", ", known)}.");
     }
 
     private static void Assign(Row row, List<Assignment> assignments, object?[] values)

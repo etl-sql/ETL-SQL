@@ -89,12 +89,13 @@ empties the table, writes the rows and commits in one transaction.
 ### `MERGE`, `UPDATE`, `DELETE` and `TRANSFORM` that rewrite the whole table
 
 `MERGE`, except between two tables of the same SQL Server database, reads the whole table and writes it back. So does an
-`UPDATE` or `DELETE` that the engine computes itself, as it does for MongoDB, and a `TRANSFORM` that reads its own target:
+`UPDATE` or `DELETE` that the engine computes itself, as it does for a single MongoDB server, and a `TRANSFORM` that reads its own target:
 every `SCD2` load, and any algorithm without `FROM` or with the target after `FROM`. The database first compares its rows
 with the ones the statement read.
 
-Neo4j is different: `MERGE`, `UPDATE` and `DELETE` there change only the matching nodes or relationships, and only another
-session's change to one of those stops them. A `TRANSFORM` works as described here.
+Neo4j and a MongoDB replica set are different: `MERGE`, `UPDATE` and `DELETE` there change only the matching nodes,
+relationships or documents, and only another session's change to one of those stops them. A `TRANSFORM` works as described
+here.
 
 - **If another session changed them**, the statement fails with `DESTINATION_CHANGED` and changes nothing. Run it again.
 - **The table is locked** from that comparison to the commit. MongoDB has no such lock, so a change in the moment between

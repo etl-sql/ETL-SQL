@@ -17,11 +17,11 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
-### v0.25.0 — Connector: UPDATE, DELETE and MERGE on Neo4j change only the matching rows (#342)
-- **What changed**: These statements used to delete all nodes with the label and create them again. They now change the matching nodes or relationships in place. Most statements that failed with `REWRITE_LOSES_DATA` work. Three cases are new: deleting a node that has relationships is refused, setting a column that ETL-SQL adds, such as `_labels` or `_to_id`, is refused (it was ignored, or moved the relationship), and changes that other sessions make to other rows no longer stop the statement.
-- **Who is affected**: Scripts that run `UPDATE`, `DELETE` or `MERGE` on a `NEO4J` connection.
-- **Migration**: Delete the relationships before their nodes, or use `DETACH DELETE` in `EXECUTE`. To move a relationship, delete it and insert a new one.
-- **Diagnostic**: `NODE_HAS_RELATIONSHIPS`, `COLUMN_NOT_STORED`
+### v0.25.0 — Connector: UPDATE, DELETE and MERGE on Neo4j and MongoDB change only the matching rows (#342)
+- **What changed**: These statements used to write all nodes with the label, or the whole collection, back. They now change the matching nodes, relationships or documents in place. Most statements that failed with `REWRITE_LOSES_DATA` work, and changes that other sessions make to other rows no longer stop them. New refusals: deleting a node that has relationships, setting a column that ETL-SQL adds, such as `_labels` or `_to_id` (it was ignored, or moved the relationship), changing a MongoDB `_id`, a misspelt column in the `UPDATE SET` of `MERGE` (it was ignored), and names that differ only in upper and lower case.
+- **Who is affected**: Scripts that run `UPDATE`, `DELETE` or `MERGE` on a `NEO4J` connection, or on a `MONGODB` connection to a replica set or sharded cluster. A single MongoDB server works as before.
+- **Migration**: Delete the relationships before their nodes, or use `DETACH DELETE` in `EXECUTE`. To move a relationship or change an `_id`, delete the old one and insert a new one. Correct misspelt columns.
+- **Diagnostic**: `NODE_HAS_RELATIONSHIPS`, `COLUMN_NOT_STORED`, `AMBIGUOUS_COLUMN`
 - **Earliest removal**: N/A
 
 ### v0.25.0 — Connector: A write that loses rows stops the run (#633)

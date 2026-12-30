@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -11,8 +13,20 @@ namespace ETL_SQL.Data;
 /// </summary>
 public interface IRowChanges : IDataSource
 {
-    /// <summary>Reads all rows, each with the key that <see cref="ApplyAsync"/> gets back.</summary>
-    IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(int batchSize, CancellationToken cancellationToken);
+    /// <summary>
+    /// Whether this table can be changed by row. If not, the statement writes the whole table back, as it does for
+    /// <see cref="ChangeMethod.CheckedRewrite"/>.
+    /// </summary>
+    Task<bool> CanChangeByRowAsync(CancellationToken cancellationToken) => Task.FromResult(true);
+
+    /// <summary>Every column that any row has, not a sample. A statement decides from them which rows to change or delete.</summary>
+    Task<IReadOnlyList<string>> GetColumnsForChangeAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads all rows with these columns, each with the key that <see cref="ApplyAsync"/> gets back. Fails if a row has
+    /// something else, which another session must have added meanwhile.
+    /// </summary>
+    IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(IReadOnlyList<string> columns, int batchSize, CancellationToken cancellationToken);
 
     /// <summary>
     /// Makes all of the changes, or none. Before it changes a row, it locks it and compares <see cref="RowKey.Version"/>;
@@ -34,4 +48,22 @@ public enum RowChangeKind { Delete, Update, Insert }
 
 /// <param name="Key">The row to change. Null for an insert.</param>
 /// <param name="Values">Only what the statement sets. Everything else in the row must stay as it is. Empty for a delete.</param>
-public sealed record RowChange(RowChangeKind Kind, RowKey? Key, IReadOnlyDictionary<string, object?> Values);
+public sealed record RowChange(RowChangeKind Kind, RowKey? Key, IReadOnlyDictionary<string, object?> Values)
+{
+    /// <summary>Puts changes of the same kind to the same columns together, at most <paramref name="size"/>, for one request.</summary>
+    public static async IAsyncEnumerable<List<RowChange>> InPartsAsync(
+        IAsyncEnumerable<RowChange> changes, int size, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var part = new List<RowChange>();
+        await foreach (var change in changes.WithCancellation(cancellationToken))
+        {
+            if (part.Count > 0 && (part.Count == size || part[0].Kind != change.Kind || !part[0].Values.Keys.SequenceEqual(change.Values.Keys)))
+            {
+                yield return part;
+                part = [];
+            }
+            part.Add(change);
+        }
+        if (part.Count > 0) yield return part;
+    }
+}

@@ -159,8 +159,8 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
     [Trait("CompatBreak", "0.24")]
     public virtual async Task ACheckedRewrite_NeverUndoesAnotherSessionsChange()
     {
-        if (Contract().Change != ChangeMethod.CheckedRewrite) return;
         await using var ev = Evaluator();
+        if (Contract().Change is not (ChangeMethod.CheckedRewrite or ChangeMethod.ByRow) || await ChangesByRowAsync(ev)) return;
         await RewriteTest.KeepsTheOtherSessionsChangeAsync(Target, () => fixture.Connect(ev), fixture.SeedAsync, fixture.RowsAsync,
             "insert", "update", "delete", fixture.OtherSessionAsync);
     }
@@ -169,8 +169,8 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
     [Trait("CompatBreak", "0.25")]
     public virtual async Task ARowChange_StopsOnlyIfAnotherSessionChangedTheSameRow()
     {
-        if (Contract().Change != ChangeMethod.ByRow) return;
         await using var ev = Evaluator();
+        if (!await ChangesByRowAsync(ev)) return;
         await RowChangeTest.StopsOnlyForItsOwnRowsAsync(Target, () => fixture.Connect(ev), fixture.SeedAsync, fixture.RowsAsync, fixture.OtherSessionAsync);
     }
 
@@ -178,7 +178,8 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
     [Fact]
     public virtual async Task RowChangesThatFailPartWay_LeaveEveryRow()
     {
-        if (Contract().Change != ChangeMethod.ByRow || !fixture.RefusesDuplicates) return;
+        await using var ev = Evaluator();
+        if (!fixture.RefusesDuplicates || !await ChangesByRowAsync(ev)) return;
         await fixture.SeedAsync();
         Assert.NotNull(await Run(
             $"CREATE TABLE #s (a VARCHAR(20), b VARCHAR(20)); INSERT INTO #s VALUES ('8', 'x'), ('1', 'x'), ('2', 'x');\n"
@@ -217,6 +218,29 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
         }
     }
 
+    /// <summary>The commit of a row change is cut too. A driver may ask the server again, if that is safe there.</summary>
+    [Fact]
+    public virtual async Task AConnectionLostWhileRowChangesAreCommitted_NeverClaimsAWrongOutcome()
+    {
+        await using var direct = Evaluator();
+        if (fixture is not ICommitTarget server || !await ChangesByRowAsync(direct)) return;
+        foreach (var serverGetsIt in new[] { true, false })
+        {
+            await fixture.SeedAsync();
+            await using var proxy = new CommitCuttingProxy(server, forwardCommit: serverGetsIt);
+            var error = await ReplaceTestRun.RunAsync(Evaluator(port: proxy.Port), $"UPDATE {Target} SET b = 'new' WHERE a = '7';");
+            Assert.NotEqual(0, proxy.Commits);
+            if (error != null) Assert.Contains("unknown", error.Message);
+            Assert.Equal(error == null || serverGetsIt ? "7:new,8:keep" : Kept, await fixture.RowsAsync());
+        }
+    }
+
+    private async Task<bool> ChangesByRowAsync(Evaluator ev)
+    {
+        await fixture.SeedAsync();
+        return Contract().Change == ChangeMethod.ByRow && await ((IRowChanges)Destination(ev)).CanChangeByRowAsync(CancellationToken.None);
+    }
+
     private bool KeepsRowsOnFailure() => Contract().Replace is ReplaceMethod.Staged or ReplaceMethod.Transaction;
 
     private WriteContract Contract() => fixture.Connect(ETL_SQL.Core.Common.SystemExecutionContext.Instance).Writes;
@@ -253,6 +277,7 @@ public class ConnectorContractCoverageTests
         var covered = Assembly.GetExecutingAssembly().GetTypes()
             .Where(t => !t.IsAbstract && t.IsSubclassOf(typeof(ConnectorContractTests)))
             .Select(t => ((IContractFixture)Activator.CreateInstance(t.GetConstructors().Single().GetParameters().Single().ParameterType)!).Connector)
+            .Distinct() // MongoDB has a single server and a replica set
             .Concat(Excused.Keys);
         Assert.Equal(writable.Order(StringComparer.Ordinal), covered.Order(StringComparer.Ordinal));
     }

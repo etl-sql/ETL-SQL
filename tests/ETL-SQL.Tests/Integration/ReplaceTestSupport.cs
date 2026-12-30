@@ -77,9 +77,11 @@ internal sealed class ChangedAfterRead(IDataSource table, Func<Task> change) : I
         await change();
     }
 
-    public async IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(int batchSize, [EnumeratorCancellation] CancellationToken cancellationToken)
+    public Task<bool> CanChangeByRowAsync(CancellationToken cancellationToken) => ((IRowChanges)table).CanChangeByRowAsync(cancellationToken);
+    public Task<IReadOnlyList<string>> GetColumnsForChangeAsync(CancellationToken cancellationToken) => ((IRowChanges)table).GetColumnsForChangeAsync(cancellationToken);
+    public async IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(IReadOnlyList<string> columns, int batchSize, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await foreach (var batch in ((IRowChanges)table).ReadForChangeAsync(batchSize, cancellationToken)) yield return batch;
+        await foreach (var batch in ((IRowChanges)table).ReadForChangeAsync(columns, batchSize, cancellationToken)) yield return batch;
         if (_changed) yield break;
         _changed = true;
         await change();

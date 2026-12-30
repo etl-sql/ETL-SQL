@@ -19,7 +19,7 @@ namespace ETL_SQL.Connectors.Mongodb
     /// Records its own sends (route MONGODB): one entry per batch write, per collection drop,
     /// and per aggregate the engine runs as an effect; a failed batch, which may have applied a prefix, is uncertain.
     /// </remarks>
-    public class MongodbDataSource : IDatabaseSource, IRecordsOwnSends, ICheckedReplacement
+    public partial class MongodbDataSource : IDatabaseSource, IRecordsOwnSends, ICheckedReplacement, IRowChanges
     {
         private string _connectionString;
         private readonly string _databaseName;
@@ -410,7 +410,9 @@ namespace ETL_SQL.Connectors.Mongodb
         private async IAsyncEnumerable<DataTable> ReadBatchesCore(
             int batchSize,
             [EnumeratorCancellation] CancellationToken cancellationToken = default,
-            bool fromPrimary = false)
+            bool fromPrimary = false,
+            IReadOnlyList<string>? columns = null,
+            List<RowKey>? keys = null)
         {
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No collection specified for MongoDB data source read.");
@@ -421,7 +423,8 @@ namespace ETL_SQL.Connectors.Mongodb
             var coll = db.GetCollection<BsonDocument>(_tableName);
             if (fromPrimary) coll = coll.WithReadPreference(ReadPreference.Primary);
 
-            var columnNames = (await GetColumnsInternalAsync(effectiveCancellationToken, fromPrimary)).ToList();
+            var columnNames = columns ?? (await GetColumnsInternalAsync(effectiveCancellationToken, fromPrimary)).ToList();
+            var known = columnNames.ToHashSet(StringComparer.Ordinal);
 
             IAsyncCursor<BsonDocument> cursor;
             try
@@ -458,6 +461,12 @@ namespace ETL_SQL.Connectors.Mongodb
                             }
                         }
                         await currentBatch.AddRowAsync(row);
+                        if (keys != null)
+                        {
+                            // Added after the columns were read. The statement would not see it.
+                            if (!doc.Names.All(known.Contains)) throw new DestinationChangedException(_tableName);
+                            keys.Add(KeyOf(doc));
+                        }
 
                         if (currentBatch.Rows.Count >= batchSize)
                         {

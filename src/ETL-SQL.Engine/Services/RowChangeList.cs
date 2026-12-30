@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 
@@ -13,7 +14,7 @@ namespace ETL_SQL.Engine.Services;
 /// The rows that one UPDATE, DELETE or MERGE changes (#342). The whole list is saved first, in the encrypted store when it is
 /// large. So the statement sees no change of its own while it reads, and rows are locked only for the write.
 /// </summary>
-internal sealed class RowChangeList(IExecutionContext context, IRowChanges destination) : IAsyncDisposable
+internal sealed class RowChangeList(IExecutionContext context, IRowChanges destination, IReadOnlyList<string> columns) : IAsyncDisposable
 {
     // No column of a table can have such a name.
     private const string Id = "\u0001id";
@@ -25,7 +26,28 @@ internal sealed class RowChangeList(IExecutionContext context, IRowChanges desti
     }
 
     private readonly Dictionary<string, Group> _groups = new(StringComparer.Ordinal);
-    private Dictionary<string, string>? _storedNames;
+    private readonly Dictionary<string, string> _storedNames = StoredNames(destination, columns);
+
+    /// <summary>Every column of the table, spelled as it is stored.</summary>
+    public IReadOnlyCollection<string> Columns => _storedNames.Keys;
+
+    private static Dictionary<string, string> StoredNames(IRowChanges destination, IReadOnlyList<string> columns)
+    {
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in columns)
+        {
+            // A row has one value for both, so a condition could pick the wrong rows.
+            if (!names.TryAdd(name, name))
+                throw new ExecutionException(
+                    $"{destination.ConnectorType} [AMBIGUOUS_COLUMN]: '{names[name]}' and '{name}' differ only in upper and lower case, so it is not clear which one the statement means. "
+                    + "Nothing was changed. Rename one of them.");
+        }
+        return names;
+    }
+
+    /// <summary>The rows to choose from.</summary>
+    public IAsyncEnumerable<KeyedBatch> ReadAsync() =>
+        destination.ReadForChangeAsync(columns, context.EffectiveBatchSize, context.CancellationToken);
 
     public Task DeleteAsync(RowKey key) => AddAsync(RowChangeKind.Delete, key, [], _ => null);
 
@@ -38,11 +60,6 @@ internal sealed class RowChangeList(IExecutionContext context, IRowChanges desti
     private async Task AddAsync(RowChangeKind kind, RowKey? key, IEnumerable<string> columns, Func<string, object?> valueOf)
     {
         // A script may write a column in another case. The system can take that for a new one, so it gets its own spelling.
-        if (_storedNames == null)
-        {
-            _storedNames = new(StringComparer.OrdinalIgnoreCase);
-            foreach (var name in await destination.GetColumnsAsync(context.CancellationToken)) _storedNames.TryAdd(name, name);
-        }
         var names = columns.Select(name => _storedNames.GetValueOrDefault(name, name)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
         var signature = $"{(int)kind}\u0001{string.Join('\u0001', names)}";

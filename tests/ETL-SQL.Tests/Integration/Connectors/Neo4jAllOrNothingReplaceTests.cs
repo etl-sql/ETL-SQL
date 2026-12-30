@@ -186,7 +186,7 @@ public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.
     [InlineData("MATCH (x:D {a: '7'}), (y:D {a: '8'}) CREATE (x)-[:R {v: 'one'}]->(y)", "REWRITE_LOSES_DATA")]
     [InlineData("MATCH (x:D) SET x:Extra", "REWRITE_LOSES_DATA")]
     [InlineData("MATCH (x:D) SET x.day = date('2026-12-23'), x.at = datetime('2026-12-23T01:02:03.123456789+01:00'), x.span = duration('P1M2D'), x.local = localdatetime('2026-12-23T01:02:03.5'), x.t = time('01:02:03+01:00'), x.lt = localtime('01:02:03.000000001')", null)]
-    [InlineData("MATCH (x:D) SET x._id = 'own', x._LABELS = 'own'", "REWRITE_LOSES_DATA|Duplicate column")]
+    [InlineData("MATCH (x:D) SET x._id = 'own'", "REWRITE_LOSES_DATA")]
     [InlineData("MATCH (x:D) SET x.place = point({x: 1, y: 2}), x.there = point({longitude: 1.5, latitude: 2, height: 3})", null)]
     public async Task WhatAStatementDoesNotName_StaysAsItIs(string setup, string? rewriteRefusal)
     {
@@ -211,7 +211,7 @@ public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.
             await Query(setup);
             var before = await Everything(withIds: false);
             var error = await Run(settings + "TRANSFORM db.NODE_D USING DEDUPLICATE (KEY_COLS = 'a');");
-            if (rewriteRefusal != null) Assert.Matches(rewriteRefusal, $"{error}");
+            if (rewriteRefusal != null) Assert.Contains(rewriteRefusal, $"{error}");
             else if (settings.Length == 0) Assert.Null(error);
             else Assert.Contains("SPILL_TYPE_NOT_SUPPORTED", $"{error}"); // #636: Neo4j's own types cannot be saved to disk yet
             Assert.True(before == await Everything(withIds: false), $"{settings} {error}\n{before}\n{await Everything(withIds: false)}");
@@ -251,7 +251,7 @@ public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.
     {
         await Seed();
         await using var db = Source("NODE_D", ("SCHEMA_SAMPLE_SIZE", "1"));
-        var read = await db.ReadForChangeAsync(10, CancellationToken.None).ToListAsync();
+        var read = await db.ReadForChangeAsync(await db.GetColumnsForChangeAsync(CancellationToken.None), 10, CancellationToken.None).ToListAsync();
         var key = read.Single().Keys[1];
         await Query($"MATCH (n:D) WHERE elementId(n) = '{key.Id}' SET n.rare = 1");
         await Assert.ThrowsAsync<DestinationChangedException>(() => db.ApplyAsync(
@@ -259,12 +259,31 @@ public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.
         Assert.Equal(Kept, await Rows());
     }
 
+    /// <summary>The condition, and the guard for quarantined rows, must see every property, not only those in the schema sample.</summary>
+    [Theory]
+    [InlineData("DELETE FROM db.NODE_D WHERE rare IS NULL;", "8:keep", false)]
+    [InlineData("UPDATE db.NODE_D SET b = 'new' WHERE rare = 'x';", "7:keep,8:new", false)]
+    [InlineData("UPDATE db.NODE_D SET RARE = 'y' WHERE a = '8';", Kept, false)]
+    [InlineData("MERGE INTO db.NODE_D AS t USING scripted AS s ON t.rare = s.a WHEN NOT MATCHED BY SOURCE AND t.rare IS NULL THEN DELETE;", "8:keep", false)]
+    [InlineData("DELETE FROM db.NODE_D;", Kept, true)]
+    public async Task AStatementSeesPropertiesOutsideTheSample(string statement, string expected, bool refused)
+    {
+        await Seed();
+        await Query("MATCH (n:D {a: '8'}) SET n.rare = 'x', n.__dq_status = 'quarantined'");
+        var ev = ReplaceTestRun.Evaluator(new ScriptedSource(0, fail: false, lastValue: "x", lastKey: "none"));
+        ev.Connections["db"] = Source(null, null, ev, ("SCHEMA_SAMPLE_SIZE", "1"));
+        Assert.Equal(refused, await ReplaceTestRun.RunAsync(ev, statement) is not null);
+        Assert.Equal(expected, await Rows());
+        Assert.Equal(statement.Contains("RARE") ? "y" : "x", await Query("MATCH (n:D {a: '8'}) RETURN n.rare"));
+    }
+
     [Fact]
     public async Task PropertiesThatDifferOnlyInCase_AreNotGuessed()
     {
         await Seed();
         await Query("MATCH (n:D {a: '8'}) SET n.B = 'upper'");
-        Assert.Contains("AMBIGUOUS_PROPERTY", $"{await Run("UPDATE db.NODE_D SET b = 'new' WHERE a = '8';")}");
+        foreach (var statement in new[] { "UPDATE db.NODE_D SET b = 'new' WHERE a = '8';", "DELETE FROM db.NODE_D WHERE b IS NULL;" })
+            Assert.Contains("AMBIGUOUS_COLUMN", $"{await Run(statement)}");
         Assert.Equal("keepupper", await Query("MATCH (n:D {a: '8'}) RETURN n.b + n.B"));
     }
 

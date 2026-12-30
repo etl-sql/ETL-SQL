@@ -60,6 +60,19 @@ public sealed class RowChangeTests
         Assert.Empty(table.Applied);
     }
 
+    /// <summary>A system without fixed columns would add the misspelt one.</summary>
+    [Theory]
+    [InlineData("UPDATE db.t SET naem = 'new';")]
+    [InlineData("MERGE INTO db.t AS t USING #s AS s ON t.id = s.id WHEN MATCHED THEN UPDATE SET t.naem = 'new';")]
+    [InlineData("MERGE INTO db.t AS t USING #s AS s ON t.id = s.id WHEN NOT MATCHED BY SOURCE THEN UPDATE SET naem = 'new';")]
+    public async Task AMisspeltColumn_IsRefused(string statement)
+    {
+        var table = new Table();
+        var (error, _) = await Run(table, Source + statement);
+        Assert.Contains("Unknown column 'naem'", error?.Message);
+        Assert.Empty(table.Applied);
+    }
+
     [Fact]
     public async Task AChangeThatIsNotConfirmed_FailsTheStatement()
     {
@@ -102,7 +115,9 @@ public sealed class RowChangeTests
         public WriteContract Writes => new(ReplaceMethod.Transaction, ChangeMethod.ByRow);
         public Task<IEnumerable<string>> GetColumnsAsync() => Task.FromResult<IEnumerable<string>>(["id", "name", "size"]);
 
-        public async IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(int batchSize, [EnumeratorCancellation] CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<string>> GetColumnsForChangeAsync(CancellationToken cancellationToken) => [.. await GetColumnsAsync()];
+
+        public async IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(IReadOnlyList<string> columns, int batchSize, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             await Task.CompletedTask;
             foreach (var ids in new[] { 1, 2, 3 }.Chunk(batchSize))
@@ -129,7 +144,7 @@ public sealed class RowChangeTests
 
         public async IAsyncEnumerable<DataTable> ReadBatches(int batchSize = 10000)
         {
-            await foreach (var batch in ReadForChangeAsync(batchSize, CancellationToken.None)) yield return batch.Rows;
+            await foreach (var batch in ReadForChangeAsync([], batchSize, CancellationToken.None)) yield return batch.Rows;
         }
 
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false)

@@ -165,7 +165,11 @@ public class MergeStatementHandler : IStatementHandler
         TableSchema? targetSchema = null;
         var sourceRows = await ReadBoundedRows(source, "source");
         var baseline = new RewriteBaseline();
-        var byRow = DestinationReplacement.ByRow(target);
+        await using var byRow = await DestinationReplacement.ByRowAsync(context, target);
+        // A rewrite leaves out a misspelt column. By row, a system without fixed columns would add it.
+        if (byRow != null)
+            UpdateStatementHandler.EnsureKnownColumns("MERGE", stmt.TargetTable.TableName,
+                stmt.MatchedClauses.SelectMany(clause => clause.UpdateAssignments ?? []).Concat(stmt.NotMatchedClauses.SelectMany(clause => clause.UpdateAssignments ?? [])), byRow.Columns);
         var keys = new Dictionary<Row, RowKey>(ReferenceEqualityComparer.Instance);
         var targetRows = byRow != null ? await ReadKeyedRows(byRow)
             : await ReadBoundedRows(target, "target", DestinationReplacement.ChecksRewrites(target) && !context.IsWhatIf ? baseline : null);
@@ -336,9 +340,8 @@ public class MergeStatementHandler : IStatementHandler
                 context, stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName, target, stmt.TargetTable, baseline, new[] { finalBatch }.ToAsyncEnumerable());
         }
 
-        async Task ApplyByRowAsync(IRowChanges destination)
+        async Task ApplyByRowAsync(RowChangeList list)
         {
-            await using var list = new RowChangeList(context, destination);
             foreach (var (row, changed) in changes)
             {
                 if (changed.New == null) await list.DeleteAsync(keys[row]);
@@ -348,10 +351,10 @@ public class MergeStatementHandler : IStatementHandler
             await list.ApplyAsync();
         }
 
-        async Task<List<Row>> ReadKeyedRows(IRowChanges dataSource)
+        async Task<List<Row>> ReadKeyedRows(RowChangeList list)
         {
             var rows = new List<Row>();
-            await foreach (var batch in dataSource.ReadForChangeAsync(context.EffectiveBatchSize, context.CancellationToken))
+            await foreach (var batch in list.ReadAsync())
             {
                 Retain(batch.Rows.Rows, "target", rows);
                 for (var i = 0; i < batch.Keys.Count; i++) keys.Add(batch.Rows.Rows[i], batch.Keys[i]);

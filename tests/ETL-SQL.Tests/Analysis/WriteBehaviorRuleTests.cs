@@ -42,7 +42,7 @@ public class WriteBehaviorRuleTests
     [InlineData("MERGE INTO sf.t AS T USING #s AS S ON T.id = S.id WHEN MATCHED THEN UPDATE SET T.a = S.a;", "REPLACE_UNSAFE")]
     [InlineData("DELETE FROM sf.t WHERE id IN (SELECT id FROM #u);", "REPLACE_UNSAFE")]
     [InlineData("DELETE FROM sf.t WHERE id IN (SELECT id FROM sf.u);", "")]
-    [InlineData("UPDATE mongo.t SET a = 1 WHERE id = 1;", "REWRITE_LOSES_DATA,FULL_REWRITE")]
+    [InlineData("UPDATE mongo.t SET a = 1 WHERE id = 1;", "REWRITE_LOSES_DATA")]
     [InlineData("DELETE FROM neo.t WHERE id = 1;", "")]
     [InlineData("MERGE INTO neo.t AS T USING #s AS S ON T.id = S.id WHEN MATCHED THEN UPDATE SET T.a = S.a;", "FULL_REWRITE")] // it holds both sides in memory
     [InlineData("MERGE INTO kafka.t AS T USING #s AS S ON T.id = S.id WHEN MATCHED THEN UPDATE SET T.a = S.a;", "WRITE_NOT_SUPPORTED")]
