@@ -53,6 +53,49 @@ const dockerfiles = [
   'src/ETL-SQL.App/Dockerfile.sandbox',
   'tools/lean-worker-experiment/Dockerfile',
 ];
+// #293: tooling that no product lane uses starts no product lane.
+for (const file of ['changelog.d/645.md', 'scripts/README.md', '.github/dependabot.yml', '.github/workflows/tag-release.yml',
+  '.github/workflows/library-advisories.yml', 'scripts/candidate-supervisor.mjs', 'scripts/hosted-release-policy.json',
+  'scripts/lib/candidate-failure-signatures.mjs', 'scripts/knip/package-lock.json', 'scripts/run-ha-soak-certification.mjs',
+  'scripts/Test-ScalePairedTiming.ps1']) {
+  const result = selectLanes([file]);
+  assert.deepEqual(result.lanes, ['source-preflight'], file);
+  assert.equal(result.nativePackages, false, file);
+}
+assert.deepEqual(selectLanes(['scripts/checks/test-publish-npm.mjs']).lanes, ['source-preflight', 'browser-consumer-contracts']);
+for (const file of ['.github/workflows/ci.yml', '.github/workflows/native-packages.yml', '.github/workflows/msi-upgrade.yml',
+  '.github/workflows/deb-upgrade.yml', '.github/workflows/release-certification.yml', '.github/actions/build-release/action.yml',
+  'scripts/test-lane.ps1', 'scripts/select-ci-lanes.mjs', 'scripts/collect-windows-payload.mjs', 'scripts/a-new-script.mjs', 'scripts/lib/a-new-helper.mjs', 'src/new/file.cs']) {
+  assert.equal(selectLanes([file]).lanes.length, manifest.lanes.length, `${file} selects every lane`);
+}
+{
+  // Follow every script name from what the product lanes and package builds run: CI outside the preflight,
+  // the package workflows, the product, its tests and tools. A script found this way must not match a rule that selects no lane for scripts.
+  const root = fileURLToPath(new URL('../..', import.meta.url));
+  const tracked = spawnSync('git', ['-C', root, 'ls-files'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).stdout.split('\n').filter(Boolean);
+  const scripts = tracked.filter(file => file.startsWith('scripts/') && !file.startsWith('scripts/checks/') && !/(?:package(?:-lock)?\.json|README\.md)$/.test(file));
+  const byName = Map.groupBy(scripts, file => path.basename(file));
+  const read = file => { try { return readFileSync(path.join(root, file), 'utf8'); } catch { return ''; } };
+  // Comments may name a script without running it.
+  assert.doesNotMatch(tracked.filter(file => file.startsWith('.github/')).map(read).join('\n'), /Test-PreRelease\.ps1|test-pre-release\.sh/);
+  const code = text => text.replace(/<!--[\s\S]*?-->|<#[\s\S]*?#>/g, '').replace(/^\s*(?:#|\/\/|\*).*$/gm, '');
+  const mentioned = text => [...new Set(code(text).match(/[\w.-]+\.(?:mjs|cjs|js|ps1|sh|json|py|cs|csproj)\b/g) ?? [])].flatMap(name => byName.get(name) ?? []);
+  const ci = read('.github/workflows/ci.yml').replaceAll('\r\n', '\n');
+  const jobs = ci.replace(/^  source-preflight:\n[\s\S]*?(?=^  [\w-]+:\n)/m, '');
+  assert.ok(jobs.length < ci.length && jobs.includes('build-verification:'));
+  const starts = tracked.filter(file => /^(?:src|tests|tools|\.github\/actions)\/.*\.(?:cs|csproj|ps1|sh|mjs|ts|yml|props|targets)$|(?:^|\/)Dockerfile[^/]*$|^src\/etl-sql-vscode\/(?:ui\/)?package\.json$|^Directory\.Build\.(?:props|targets)$/.test(file));
+  const packages = ['native-packages', 'msi-upgrade', 'deb-upgrade'].map(name => read(`.github/workflows/${name}.yml`)).join('\n');
+  const queue = [...mentioned(jobs), ...mentioned(packages), ...starts.flatMap(file => mentioned(read(file)))], used = new Set();
+  while (queue.length) {
+    const file = queue.pop();
+    if (used.has(file)) continue;
+    used.add(file);
+    // The preflight always runs. Test-PreRelease is an optional tool for a workstation; no workflow runs it.
+    if (!/\/(?:release-preflight\.mjs|Test-PreRelease\.ps1|test-pre-release\.sh)$/.test(file)) queue.push(...mentioned(read(file)));
+  }
+  assert.ok(used.has('scripts/test-lane.ps1') && used.has('scripts/sync-assets.js') && used.size > 60, `${used.size} scripts in use`);
+  assert.deepEqual([...used].filter(file => selectLanes([file]).lanes.length === 1), [], 'a product lane uses these scripts, so they need its lanes');
+}
 for (const file of dockerfiles) {
   const result = selectLanes([file]);
   // docker-images builds only the first stage. #663 proposed .NET 11 images, and nothing built or ran them.

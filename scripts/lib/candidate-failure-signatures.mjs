@@ -23,7 +23,8 @@ export const candidateFailureSignatures = [
     evidence: 'MSI 41710848250 attempts 1-2, 2026-11-03, during a GitHub Git Operations degradation',
   },
   {
-    id: 'runner-not-acquired', kind: 'infra', source: 'annotation',
+    // Quick restarts did not get an arm64 Mac on 2026-12-29; restarts about 25 minutes apart did.
+    id: 'runner-not-acquired', kind: 'infra', source: 'annotation', pauseMinutes: 25, maxAttempts: 6,
     pattern: /The job was not acquired by Runner of type hosted even after multiple attempts/,
     evidence: 'Release Certification 41676286923 and 41710847926 (macOS arm64 capacity), 2026-11-03',
   },
@@ -63,4 +64,4 @@ export function classifyFailure({ log = '', annotations = [] } = {}) {
 }
 
 // The highest run attempt at which a failure of this kind may still be rerun.
-export function maxAttemptFor(signature) { return limits[signature.kind]; }
+export function maxAttemptFor(signature) { return signature.maxAttempts ?? limits[signature.kind]; }

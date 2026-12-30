@@ -1,7 +1,7 @@
 name: Release Candidate Supervisor
 
-# Starts with every push to a release branch and watches all workflow runs for that exact SHA,
-# including Release Certification, native packages and DEB dispatched after the push.
+# Starts with every push to a release branch and watches all workflow runs for that exact SHA. A push
+# builds no packages (#293): the nightly does, or a person starts them for a release.
 # Known infrastructure/flaky failures are rerun automatically; a real defect cancels the long
 # package runs and opens an issue within minutes. See scripts/candidate-supervisor.mjs.
 on:
@@ -20,37 +20,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Native packages and DEB have no push trigger: their release evidence must be a dispatched run.
-  # Every release-branch push starts both, as every push runs MSI in full: Release and Tag Release
-  # require exact-candidate package runs, so even a docs-only candidate needs them (v0.22.0's
-  # docs-only candidate was refused until they were dispatched by hand).
-  start-packages:
-    name: Start package certification
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 8
-        with:
-          sparse-checkout: scripts
-      - name: Dispatch native and DEB certification
-        timeout-minutes: 5
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # A dispatch runs the branch HEAD. If a newer push moved it, that push starts its own.
-          head="$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)"
-          if [ "$head" != "$GITHUB_SHA" ]; then
-            echo "$GITHUB_REF_NAME moved to $head; the newer push starts package certification."
-            exit 0
-          fi
-          for workflow in native-packages.yml deb-upgrade.yml; do
-            gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f from_push=true
-          done
-          echo "Started native and DEB certification for $GITHUB_SHA."
-
   supervise:
     runs-on: ubuntu-latest
     timeout-minutes: 180

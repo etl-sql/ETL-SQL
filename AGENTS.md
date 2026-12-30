@@ -262,6 +262,15 @@ completion as independent acceptance, and never close an issue before its accept
 obligations are met. Routine closure stays with Engineering. Explicit PO acceptance still applies where
 it has been established.
 
+**When the checks run** (Product Owner, 2026-12-28):
+
+| Level | What runs |
+|---|---|
+| Change | Only the tests the change affects, on the workstation. No full local run |
+| Push, at most about one a day | Source checks and the CI lanes that `scripts/ci-impact.json` selects. A file without a rule selects every lane. No packages |
+| Night | Packages, full certification and a release dry run on the newest release branch commit, once per commit |
+| Release | Everything, on the exact commit, including open library advisories |
+
 ### GitHub Project maintenance
 
 The **ETL-SQL Product Development** GitHub Project must show where each issue actually stands, so
@@ -910,7 +919,7 @@ lanes. The local pre-release gate (`Test-PreRelease`) stays an optional develope
 drivers no longer read its state.
 
 Hosted PR native packages skip ReadyToRun precompilation while retaining self-contained bundles
-and the selected installed/CLI/webview checks. Local, nightly, release-branch push and full manual
+and the selected installed/CLI/webview checks. Local, nightly and full manual
 certification keep ReadyToRun enabled. Publication requires typed optimized-package evidence and
 cannot promote the faster PR artifacts. Their complete hosted timing still needs measurement.
 

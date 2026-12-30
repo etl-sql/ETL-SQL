@@ -47,9 +47,10 @@ diagnosed recovery. These are scheduling budgets, not measured acceptance or per
 tests. Claims requiring a long controlled-host soak need their own capacity plan. Record queue,
 execution and operator delays separately; report a missed target instead of widening the target.
 
-Every push to a release branch runs MSI in full and starts native package and DEB certification
-itself (titled "(push)"), even a docs-only push: Release and Tag Release accept only exact-candidate
-package runs, and native win-x64 waits for the Windows payload a full MSI run publishes.
+A push to a release branch builds no packages. The nightly run builds and certifies MSI, DEB and the
+native packages on the newest commit, once per commit. Release and Tag Release accept only package runs on
+the exact candidate, so when the nightly has not checked the frozen commit yet, start them on purpose with
+the commands below. Native win-x64 waits for the Windows payload of the MSI run, so start both.
 Dispatch only the producers still missing for the frozen candidate; first inspect existing exact-SHA
 runs to avoid duplicates. Full CI dispatch is journaled by the shared helper:
 
@@ -133,7 +134,7 @@ without dispatching another full certification. CodeQL and the other release req
 need their own evidence. Hosted reuse and timing acceptance remain open.
 
 Windows ZIP/VSIX publication requires the exact candidate's successful dispatched `native-packages.yml`
-run on a release branch within seven days (the push, the nightly or a person may start it). If the
+run on a release branch within seven days (the nightly or a person may start it). If the
 frozen candidate has none, dispatch it before tagging:
 
 ```powershell
@@ -801,8 +802,8 @@ approval are unchanged. A dry run rehearses the collector without the approval a
 
 ### Certification schedule and evidence ledger
 
-Use this schedule on every release. Since v0.22.0 every row runs on GitHub-hosted runners: CI,
-CodeQL and the installer workflows on every push, and the rest in **Release Evidence** once per
+Use this schedule on every release. Since v0.22.0 every row runs on GitHub-hosted runners: CI
+and CodeQL on every push, the installer workflows at night, and the rest in **Release Evidence** once per
 candidate (see [Release Evidence and approval](#release-evidence-and-approval)). The commands below
 reproduce a row locally for diagnosis; a local run is never release evidence. Every blocking
 artifact must name the exact clean candidate commit, its topology/platform, command, result, and

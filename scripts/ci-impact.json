@@ -23,13 +23,31 @@
   "rules": [
     {
       "name": "Planning and release documentation",
-      "pattern": "^(?:(?:TODO|ROADMAP|CHANGELOG|AGENTS|CLAUDE|GEMINI)\\.md|docs/(?:releases|architecture)/.+\\.md)$",
+      "pattern": "^(?:(?:TODO|ROADMAP|CHANGELOG|AGENTS|CLAUDE|GEMINI)\\.md|changelog\\.d/.+\\.md|docs/(?:releases|architecture)/.+\\.md)$",
       "lanes": [],
       "nativePackages": false
     },
     {
       "name": "Release evidence collectors and release workflow checks",
-      "pattern": "^scripts/(?:collect-[\\w-]+\\.mjs|checks/test-(?:release|hosted|operator|collected|certified)[\\w-]*\\.mjs)$",
+      "pattern": "^scripts/(?:collect-(?!windows-payload)[\\w-]+\\.mjs|checks/test-(?:release|hosted|operator|collected|certified)[\\w-]*\\.mjs)$",
+      "lanes": [],
+      "nativePackages": false
+    },
+    {
+      "name": "Release and repository tooling that no product lane uses",
+      "pattern": "^scripts/(?:candidate-supervisor|nightly-rehearsal|dispatch-nightly-release|library-advisories|ensure-release-certification|finalize-release-metadata|check-release-(?:metadata|tag)|wait-release-run|report-package-upload-recovery|check-(?:ai-slop-comments|flaky-test-delays|repo-hygiene|workflow-timeouts|workflows)|repo-inventory|Measure-Knip|run-ha-soak-certification|billion-row-evidence)\\.mjs$",
+      "lanes": [],
+      "nativePackages": false
+    },
+    {
+      "name": "Release and repository policy files and checks that no product lane uses",
+      "pattern": "^scripts/(?:(?:accepted-advisories|hosted-release-policy|release-evidence-policy|repo-hygiene-allowlist)\\.json|(?:audit-docs|audit-syntax-index|check-shell-line-endings|generate-syntax-index)\\.js|(?:Get-TestLaneInventory|Invoke-Release|Test-(?:ScalePairedTiming|ScaleCommitComparison|BillionRowCertification|BillionRowEvidence|ColumnarStorageGate|ColumnarOperatorGate|ReleaseEvidenceReports))\\.ps1|(?:invoke-release|set-version)\\.sh|lib/candidate-failure-signatures\\.mjs|knip/[^/]+\\.json|README\\.md)$",
+      "lanes": [],
+      "nativePackages": false
+    },
+    {
+      "name": "Workflows outside regular CI and package builds",
+      "pattern": "^\\.github/(?:dependabot\\.yml|workflows/(?!(?:ci|native-packages|msi-upgrade|deb-upgrade|release-certification)\\.yml$)[\\w-]+\\.yml)$",
       "lanes": [],
       "nativePackages": false
     },
@@ -61,6 +79,12 @@
       "name": "MSI certification scripts and focused fixtures",
       "pattern": "^scripts/(?:Test-Msi(?:Portal)?Upgrade\\.ps1|checks/(?:Test-Msi(?:Checkpoint|BackupEvidence)\\.ps1|test-msi-(?:candidate|build-watchdog)\\.mjs))$",
       "lanes": ["msi-upgrade"],
+      "nativePackages": false
+    },
+    {
+      "name": "Checks of scripts and browser sources",
+      "pattern": "^scripts/checks/[\\w-]+\\.mjs$",
+      "lanes": ["browser-consumer-contracts"],
       "nativePackages": false
     },
     {

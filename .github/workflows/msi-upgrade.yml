@@ -4,12 +4,9 @@ name: MSI In-Place Upgrade
 # assert anything — roughly 26 minutes. Shared package-impact rules select changes that can affect
 # the payload; classified documentation and browser-test-only edits skip the expensive jobs.
 # The workflow itself always runs for pull requests so the final gate reports success when the
-# certification is intentionally skipped. Release-branch pushes, release calls and manual dispatches
+# certification is intentionally skipped. The nightly, release calls and manual dispatches
 # run it in full.
 on:
-  push:
-    branches:
-      - 'release/**'
   pull_request:
     branches:
       - main
@@ -99,12 +96,12 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $actualSha -cne $env:CERTIFICATION_SHA) {
             throw 'MSI checkout does not match the candidate SHA.'
           }
-          # A release-branch push is a release candidate: Release needs its full MSI run and the
-          # Windows payload it publishes (native win-x64 waits on it), even for a docs-only push.
+          # A dispatched run is a release candidate: Release needs its full MSI run and the Windows
+          # payload it publishes (native win-x64 waits on it), even for a docs-only commit.
           $force = $env:EVENT_NAME -in @('workflow_dispatch', 'push') -or $env:RELEASE_CALL -eq 'true'
           if ($force) {
             'should_run=true' >> $env:GITHUB_OUTPUT
-            Write-Host 'Running full MSI certification for a release-branch push, release call or manual dispatch.'
+            Write-Host 'Running full MSI certification for a release call or a dispatched run.'
             exit 0
           }
 

@@ -21,12 +21,13 @@ const cancelledByPerson = run => run.jobs.some(job =>
 
 // Pure decision step. snapshot.runs: latest attempt of each run for the SHA, each with its jobs;
 // failed jobs carry classification input { log, annotations }. state persists across polls.
-// Returns { actions, outcome } where outcome is 'running' | 'passed' | 'defect' | 'exhausted'.
-export function decide(snapshot, state) {
+// Returns { actions, outcome } where outcome is 'running' | 'passed' | 'cancelled' | 'no-machine' | 'defect' | 'exhausted'.
+export function decide(snapshot, state, now = Date.now()) {
   const actions = [];
   state.cancelledRuns ??= new Set();
   state.reported ??= new Set();
   state.personCancelled ??= new Set();
+  const noMachine = new Set(); // GitHub never gave these runs a machine; that says nothing about the commit
   const byName = new Map(snapshot.runs.map(run => [run.name, run]));
   let defect = null, exhausted = null;
   for (const run of snapshot.runs) {
@@ -47,6 +48,7 @@ export function decide(snapshot, state) {
     const key = `${run.id}:${run.attempt}`;
     if (state.reported.has(key)) continue;
     const blocking = retryable.find(f => run.attempt >= maxAttemptFor(f.signature));
+    if (blocking?.signature.id === 'runner-not-acquired') { noMachine.add(run.id); continue; }
     if (blocking) { exhausted ??= { run, job: blocking.job, signature: blocking.signature }; continue; }
     const waits = retryable.map(f => f.signature.waitFor).filter(Boolean);
     const pending = waits.find(wait => {
@@ -62,6 +64,8 @@ export function decide(snapshot, state) {
           other.attempt >= 3) exhausted ??= { run, job: retryable[0].job, signature: retryable[0].signature };
       continue;
     }
+    const pause = Math.max(...retryable.map(f => (f.signature.pauseMinutes ?? 0) * 60000));
+    if (now - Math.max(...failures.map(f => Date.parse(f.job.completed_at))) < pause) continue;
     state.reported.add(key);
     actions.push({ type: 'rerun', runId: run.id, name: run.name, attempt: run.attempt,
       reasons: [...new Set(retryable.map(f => f.signature.id))] });
@@ -80,8 +84,9 @@ export function decide(snapshot, state) {
     return { actions, outcome: defect ? 'defect' : 'exhausted' };
   }
   const settled = snapshot.runs.length > 0 && snapshot.runs.every(run => run.status === 'completed' &&
-    (run.conclusion === 'success' || state.cancelledRuns.has(run.id) || state.personCancelled.has(run.id)));
+    (run.conclusion === 'success' || state.cancelledRuns.has(run.id) || state.personCancelled.has(run.id) || noMachine.has(run.id)));
   if (!settled || actions.length) return { actions, outcome: 'running' };
+  if (noMachine.size) return { actions, outcome: 'no-machine' };
   return { actions, outcome: snapshot.runs.some(run => state.personCancelled.has(run.id)) ? 'cancelled' : 'passed' };
 }
 
@@ -125,10 +130,9 @@ export function readSnapshot(repository, sha, { query = gh, logCache = new Map()
       }
       Object.assign(job, logCache.get(key));
     }
-    // Only scripts/nightly-rehearsal.mjs and the push dispatch the long package runs with the workflow
-    // token. The push's runs are titled "... (push)" and, like a person's dispatch, stay cancellable.
-    const startedByNightly = run.event === 'workflow_dispatch' && run.triggering_actor?.login === 'github-actions[bot]' &&
-      !/ \(push\)$/.test(run.display_title ?? '');
+    // Only scripts/nightly-rehearsal.mjs dispatches the long package runs with the workflow token. A
+    // person's dispatch stays cancellable.
+    const startedByNightly = run.event === 'workflow_dispatch' && run.triggering_actor?.login === 'github-actions[bot]';
     runs.push({ id: run.id, name: run.name, status: run.status, conclusion: run.conclusion,
       attempt: run.run_attempt, url: run.html_url, jobs, startedByNightly });
   }
@@ -177,15 +181,16 @@ export async function supervise(repository, sha, { query = gh, sleep = ms => new
   const state = {}, logCache = new Map(), start = now();
   for (;;) {
     const snapshot = readSnapshot(repository, sha, { query, logCache });
-    const { actions, outcome } = decide(snapshot, state);
+    const { actions, outcome } = decide(snapshot, state, now());
     apply(actions, repository, sha, { query, log });
     if (outcome === 'defect' || outcome === 'exhausted') return outcome;
-    // Late-dispatched producers (native packages, DEB) appear within a minute or two of the push.
+    // Runs can appear a minute or two after the push.
     if (outcome === 'passed' && now() - start >= settleMs) { log(`All ${snapshot.runs.length} candidate runs passed.`); return 'passed'; }
     if (outcome === 'cancelled' && now() - start >= settleMs) {
       log(`A person cancelled ${[...state.personCancelled].join(', ')}; the other candidate runs passed. Not a defect.`);
       return 'cancelled';
     }
+    if (outcome === 'no-machine') { log('::warning::GitHub had no machine for a job after six attempts. Every other result is green; repeat the failed jobs later.'); return outcome; }
     if (now() - start >= deadlineMs) { log('Supervisor deadline reached; runs are still in progress.'); return 'deadline'; }
     await sleep(pollMs);
   }
@@ -198,5 +203,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.exit(2);
   }
   const outcome = await supervise(repository, sha);
-  process.exitCode = ['passed', 'deadline', 'cancelled'].includes(outcome) ? 0 : 1;
+  process.exitCode = ['passed', 'deadline', 'cancelled', 'no-machine'].includes(outcome) ? 0 : 1;
 }

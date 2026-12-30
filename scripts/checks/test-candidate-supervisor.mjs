@@ -202,8 +202,6 @@ for (const log of ['FAIL upgrade: no one-time sign-in for an existing Portal',
     { id: 31, name: 'MSI In-Place Upgrade', event: 'workflow_dispatch', triggering_actor: { login: 'github-actions[bot]' } },
     { id: 32, name: 'DEB Installed Upgrade', event: 'workflow_dispatch', triggering_actor: { login: 'owner' } },
     { id: 33, name: 'CI', event: 'push', triggering_actor: { login: 'github-actions[bot]' } },
-    { id: 34, name: 'Native Package Certification', display_title: 'Native Package Certification (push)', event: 'workflow_dispatch',
-      triggering_actor: { login: 'github-actions[bot]' } },
   ].map(r => ({ ...r, head_sha: sha, status: 'in_progress', conclusion: null, run_attempt: 1, html_url: `u${r.id}` }));
   const query = args => {
     const route = args.find(a => a.startsWith('repos/')) ?? '';
@@ -212,7 +210,27 @@ for (const log of ['FAIL upgrade: no one-time sign-in for an existing Portal',
     throw new Error(`unexpected gh ${args.join(' ')}`);
   };
   const marked = Object.fromEntries(readSnapshot('owner/repo', sha, { query }).runs.map(r => [r.id, r.startedByNightly]));
-  assert.deepEqual(marked, { 31: true, 32: false, 33: false, 34: false }, 'only the nightly\'s workflow-token dispatch is the nightly\'s');
+  assert.deepEqual(marked, { 31: true, 32: false, 33: false }, 'only the nightly\'s workflow-token dispatch is the nightly\'s');
+}
+
+// 6b. A job without a machine (arm64 Mac capacity, 2026-12-29) is retried after a pause, up to six times. It
+// is not a failure of the commit: nothing is cancelled and no issue is opened (#645).
+{
+  const noMachine = (attempt, minute) => ({ runs: [
+    run(1, 'CI', 'completed', 'failure', [job('Studio Performance Budgets (macos)', 'cancelled', { minute, ...samples['runner-not-acquired'] }),
+      job('Merge Gate', 'failure', { minute })], attempt),
+    run(2, 'CodeQL Security Analysis', 'completed', 'success', [job('Analyze')]),
+    run(3, 'MSI In-Place Upgrade', 'in_progress', null, [job('Build', null)])] });
+  const state = {};
+  assert.deepEqual(decide(noMachine(1, 10), state, Date.parse(t(20))), { actions: [], outcome: 'running' }, 'pause first');
+  assert.deepEqual(decide(noMachine(1, 10), state, Date.parse(t(36))).actions.map(a => a.type), ['rerun']);
+  assert.deepEqual(decide(noMachine(5, 10), {}, Date.parse(t(36))).actions.map(a => a.type), ['rerun']);
+  const last = noMachine(6, 10);
+  assert.deepEqual(decide(last, {}, Date.parse(t(59))), { actions: [], outcome: 'running' }, 'other runs go on');
+  last.runs[2] = run(3, 'MSI In-Place Upgrade', 'completed', 'success', [job('Build')]);
+  assert.deepEqual(decide(last, {}, Date.parse(t(59))), { actions: [], outcome: 'no-machine' });
+  last.runs[2] = run(3, 'MSI In-Place Upgrade', 'completed', 'failure', [job('Build', 'failure', { log: 'error CS1002: ; expected' })]);
+  assert.equal(decide(last, {}, Date.parse(t(59))).outcome, 'defect', 'a real defect is still reported');
 }
 
 // 7. Real job logs carry terminal colour codes, which gh prints only with --allow-escape-sequences.
@@ -282,46 +300,14 @@ for (const log of ['FAIL upgrade: no one-time sign-in for an existing Portal',
   assert.equal(judged.actions.at(-1).job.name, 'Publish Windows payload');
 }
 
-// 9. Every release-branch push starts native and DEB certification itself, titled "(push)", even a
-// docs-only push (Release needs exact-candidate package runs), unless a newer push moved the HEAD.
+// 9. A push builds no packages (#293): the nightly does, and a person starts them for the commit chosen
+// for a release. Release evidence must be a dispatched run on that commit.
 {
-  const read = name => readFileSync(new URL(`../../${name}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-  const workflow = read('.github/workflows/candidate-supervisor.yml');
-  const step = workflow.split(/^      - /m).find(block => block.startsWith('name: Dispatch native and DEB certification\n'));
-  assert.ok(step, 'candidate-supervisor.yml: missing the package dispatch step');
-  const commands = step.match(/^        run: \|\n((?:          [^\n]*\n|\n)+)/m)[1].replace(/^          /gm, '');
-  for (const name of ['native-packages', 'deb-upgrade']) {
-    const source = read(`.github/workflows/${name}.yml`);
-    assert.match(source, /^  workflow_dispatch:\n    inputs:\n      from_push:\n(?:        .*\n)*?        type: boolean\n        default: false\n/m, name);
-    assert.match(source, /^run-name: \$\{\{ inputs\.from_push && '[^']+ \(push\)' \|\|/m, name);
-    assert.doesNotMatch(source, /^  push:/m, `${name} evidence must stay a dispatched run`);
-  }
-  const bash = process.platform === 'win32' && existsSync('C:/Program Files/Git/bin/bash.exe') ? 'C:/Program Files/Git/bin/bash.exe' : 'bash';
-  const root = mkdtempSync(path.join(tmpdir(), 'supervisor-dispatch-'));
-  const sha = 'e'.repeat(40);
-  const execute = ({ head = sha } = {}) => {
-    const log = path.join(root, 'calls.log').replaceAll('\\', '/');
-    rmSync(log, { force: true });
-    const mock = `node() { printf 'node %s\\n' "$*" >> "${log}"; }
-git() { printf 'git %s\\n' "$*" >> "${log}"; printf '%s\\trefs/heads/release/v1.2.3\\n' "$HEAD_SHA"; }
-gh() { printf 'gh %s\\n' "$*" >> "${log}"; }
-`;
-    const result = spawnSync(bash, ['-c', mock + commands], { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 15000,
-      env: { ...process.env, GITHUB_SHA: sha, GITHUB_REF_NAME: 'release/v1.2.3', GITHUB_REPOSITORY: 'owner/repo',
-        HEAD_SHA: head } });
-    assert.equal(result.error, undefined);
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    return existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
-  };
-  try {
-    const calls = execute();
-    assert.ok(!calls.some(call => call.startsWith('node ')), 'no impact selection: every push certifies packages');
-    assert.deepEqual(calls.filter(call => call.startsWith('gh ')), [
-      'gh workflow run native-packages.yml --repo owner/repo --ref release/v1.2.3 -f from_push=true',
-      'gh workflow run deb-upgrade.yml --repo owner/repo --ref release/v1.2.3 -f from_push=true']);
-    assert.ok(!execute({ head: 'a'.repeat(40) }).some(call => call.startsWith('gh ')), 'a moved branch is left to the newer push');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+  const read = name => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  assert.doesNotMatch(read('candidate-supervisor'), /gh workflow run/);
+  for (const name of ['msi-upgrade', 'native-packages', 'deb-upgrade']) {
+    assert.doesNotMatch(read(name), /^  push:/m, name);
+    assert.match(read(name), /^  workflow_dispatch:/m, name);
   }
 }
 

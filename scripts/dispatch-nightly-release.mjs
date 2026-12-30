@@ -31,7 +31,9 @@ export function candidateBranches(repository, gh = github) {
   const pages = endpoint => JSON.parse(gh(['api', '--paginate', '--slurp', `repos/${repository}/${endpoint}`])).flat();
   return activeBranches(pages('git/matching-refs/heads/release/'), pages('releases?per_page=100'));
 }
-export function dispatch(repository, gh = github) {
+// A second schedule of the same night comes within this time; the next night comes after it.
+const oneNight = 18 * 3600000;
+export function dispatch(repository, gh = github, now = Date.now()) {
   const candidates = candidateBranches(repository, gh);
   // Nightly Tests runs the lanes no push runs (performance, scale assessment, fuzz smoke). It is
   // dispatched beside the rehearsal so its result never decides whether a night is green, and only
@@ -51,6 +53,11 @@ export function dispatch(repository, gh = github) {
       if (!Array.isArray(runs)) throw new Error(`Missing ${workflow.label} run inventory.`);
       if (runs.some(run => run.status !== 'completed')) {
         console.log(`${workflow.label} already active for ${candidate.branch}; leaving it running.`);
+        continue;
+      }
+      const same = runs.filter(run => run.head_sha === candidate.sha);
+      if (same.some(run => run.conclusion === 'success' || now - Date.parse(run.created_at) < oneNight)) {
+        console.log(`${workflow.label} already checked ${candidate.branch} at ${candidate.sha}; nothing to do.`);
         continue;
       }
       gh(['workflow', 'run', workflow.file, '--repo', repository, '--ref', candidate.branch, ...workflow.fields(candidate)]);
