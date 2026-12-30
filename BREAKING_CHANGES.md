@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Syntax: Retired SHOW guidance (#554)
+- **What changed**: Unknown SHOW statements direct authors to engine catalog queries. Completion omits the retired statement.
+- **Who is affected**: Authors and clients consuming parser diagnostics.
+- **Migration**: Use SELECT on eng.* tables for inspection.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Semantic: Column lineage function coverage (#530)
 - **What changed**: Column lineage includes functions nested in predicates and other expression children within the same query.
 - **Who is affected**: Consumers of functions_applied.

@@ -595,7 +595,8 @@ public class SystemParser : ParserComponent
         if (Match(TokenType.DATASET) || Match(TokenType.DATASETS) || MatchIdentifier("DATASETS"))
             throw new SyntaxException("SHOW DATASETS has been retired. Use SELECT * FROM eng.datasets.", startToken.Line, startToken.Column);
 
-        throw new SyntaxException("Expected PROFILE, JOBS, JOB HISTORY, CONNECTIONS, TABLES, COLUMNS, VARIABLES, SCRIPT TAGS, TAGS, VERSION, LINEAGE, LINEAGE HISTORY, or DATASETS after SHOW", startToken.Line, startToken.Column);
+        // COMPAT_BREAK: 0.25
+        throw new SyntaxException("SHOW has been retired. Query the engine catalog, for example SELECT * FROM eng.tables.", startToken.Line, startToken.Column);
     }
 
     public Statement ParseExplain(Token startToken)

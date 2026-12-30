@@ -129,7 +129,7 @@ Statements are the top-level actions in an ETL-SQL script.
 | `eng.active_sessions` | Portal Admin | [Engine Catalog](reference/eng/README.md) | [Portal eng.* Catalog](reference/eng/portal-catalog.md) |
 | `Service Accounts` | Portal Admin | [Statement Reference](reference/statements/README.md) | [Service Accounts](reference/portal-commands/service-accounts.md) |
 | `Admin Identity CLI` | Portal Admin | [Portal Admin](reference/portal-commands/README.md) | [admin identity cli](reference/portal-commands/admin-identity-cli.md) |
-| `PORTAL SHOW` | Portal Admin | [Portal Admin](reference/portal-commands/README.md) | [portal show](reference/portal-commands/portal-show.md) |
+| `EXECUTE portal` | Portal Admin | [Portal Admin](reference/portal-commands/README.md) | [Query Portal eng.* tables](reference/portal-commands/portal-show.md) |
 | `EXPECT SCHEMA` | DDL / Validation | [Statement Reference](reference/statements/README.md) | [EXPECT SCHEMA](reference/statements/ddl/expect-schema.md) |
 | `TEST CONNECTION` | DDL / Diagnostics | [Statement Reference](reference/statements/README.md) | [TEST CONNECTION](reference/statements/ddl/test-connection.md) |
 | `CREATE BINDING` | DDL / Declarative | [Statement Reference](reference/statements/README.md) | [CREATE BINDING](reference/statements/ddl/create-binding.md) |
