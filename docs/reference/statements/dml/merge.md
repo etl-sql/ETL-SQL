@@ -64,7 +64,7 @@ and `DELETED.*` give all columns of that side.
   second run with the same source lists none. Without that condition, each run lists an `UPDATE` for every matching row, even
   if its values stay the same.
 - **`$action` says what the `MERGE` decided, not what was written.** When the engine runs the `MERGE` on a table in a
-  database, it writes the whole table back, and `OUTPUT` still lists only the changed rows.
+  database, it writes the whole table back if the table has no usable primary key, and `OUTPUT` still lists only the changed rows.
 - **Create the `INTO` table first.** If no row changes, `OUTPUT` writes nothing.
 - **`SET WHAT_IF ON` gives no `OUTPUT` rows**, because nothing changes.
 

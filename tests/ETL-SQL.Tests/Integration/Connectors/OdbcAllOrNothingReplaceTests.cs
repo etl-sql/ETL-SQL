@@ -23,6 +23,12 @@ public sealed class OdbcAllOrNothingReplaceTests(OdbcAllOrNothingReplaceTests.Se
     [SqlServerOdbcFact] public override Task AFailedReplacementInATransaction_NeverLosesTheRows() => base.AFailedReplacementInATransaction_NeverLosesTheRows();
     [SqlServerOdbcFact] public override Task ACheckedRewrite_NeverUndoesAnotherSessionsChange() => base.ACheckedRewrite_NeverUndoesAnotherSessionsChange();
     [SqlServerOdbcFact] public override Task AConnectionLostWhileTheRowsArePublished_ReportsAnUnknownOutcome_AndIsNotRetried() => base.AConnectionLostWhileTheRowsArePublished_ReportsAnUnknownOutcome_AndIsNotRetried();
+    [SqlServerOdbcFact] public override Task TheRowsItConfirms_AreTheRowsThatArrived() => base.TheRowsItConfirms_AreTheRowsThatArrived();
+    [SqlServerOdbcFact] public override Task TheCheckBeforeAWrite_ChangesNothing_AndAcceptsAnOrdinaryTable() => base.TheCheckBeforeAWrite_ChangesNothing_AndAcceptsAnOrdinaryTable();
+    [SqlServerOdbcFact] public override Task ARowChange_StopsOnlyIfAnotherSessionChangedTheSameRow() => base.ARowChange_StopsOnlyIfAnotherSessionChangedTheSameRow();
+    [SqlServerOdbcFact] public override Task RowChangesThatFailPartWay_LeaveEveryRow() => base.RowChangesThatFailPartWay_LeaveEveryRow();
+    [SqlServerOdbcFact] public override Task AMerge_UpdatesDeletesAndInserts() => base.AMerge_UpdatesDeletesAndInserts();
+    [SqlServerOdbcFact] public override Task AConnectionLostWhileRowChangesAreCommitted_NeverClaimsAWrongOutcome() => base.AConnectionLostWhileRowChangesAreCommitted_NeverClaimsAWrongOutcome();
 
     public sealed class Server : ICommitTarget, IContractFixture, IAsyncLifetime
     {
@@ -89,6 +95,41 @@ public sealed class OdbcAllOrNothingReplaceTests(OdbcAllOrNothingReplaceTests.Se
         Assert.Equal("8:new", await Rows());
         Assert.Null(await Run("SELECT a, b INTO db.d FROM db.d WHERE a = 'none';"));
         Assert.Equal("", await Rows());
+    }
+
+    [SqlServerOdbcFact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task RowChanges_KeepGeneratedColumnsAndTablesThatReferToTheTable()
+    {
+        await server.QueryAsync("""
+            DROP TABLE IF EXISTS child; DROP TABLE IF EXISTS m;
+            CREATE TABLE m (k1 INT NOT NULL, k2 VARCHAR(20) NOT NULL, b VARCHAR(20), n INT IDENTITY, twice AS (k1 * 2), PRIMARY KEY (k1, k2));
+            CREATE TABLE child (k1 INT, k2 VARCHAR(20), FOREIGN KEY (k1, k2) REFERENCES m (k1, k2));
+            INSERT INTO m (k1, k2, b) SELECT value, CONCAT('k', value), 'keep' FROM GENERATE_SERIES(1, 250); INSERT INTO child VALUES (1, 'k1')
+            """);
+        Assert.Null(await Run("SELECT k1, k2 INTO #s FROM db.m WHERE k1 <= 220;\nMERGE INTO db.m AS t USING #s AS s ON t.k1 = s.k1 AND t.k2 = s.k2 "
+            + "WHEN MATCHED AND s.k1 > 210 THEN DELETE WHEN MATCHED THEN UPDATE SET b = 'new';"));
+        Assert.Equal("210/30/240", await server.QueryAsync("SELECT CONCAT(SUM(IIF(b = 'new' AND k1 <= 210, 1, 0)), '/', SUM(IIF(b = 'keep' AND k1 > 220, 1, 0)), '/', COUNT(IIF(n = k1, 1, NULL))) FROM m"));
+    }
+
+    [SqlServerOdbcTheory]
+    [InlineData("BIGINT", "9007199254740993", "2", true)]
+    [InlineData("DECIMAL(28,10)", "1.0000000001", "2", true)]
+    [InlineData("NVARCHAR(20)", "N'Ünï]\"ł'", "N'x'", true)]
+    [InlineData("CHAR(10)", "'ab'", "'x'", true)]
+    [InlineData("UNIQUEIDENTIFIER", "'0E984725-C51C-4BF4-9960-E1C80E27ABA0'", "NEWID()", true)]
+    [InlineData("DATETIME2(7)", "'2026-01-02T03:04:05.1234567'", "'2026-01-03'", false)]
+    [InlineData("FLOAT", "0.1", "2", false)]
+    public async Task ARowIsFoundByItsKey_IfTheTypeAllowsThat(string type, string first, string second, bool byRow)
+    {
+        await server.QueryAsync("DROP TABLE IF EXISTS k");
+        await server.QueryAsync($"CREATE TABLE k (id {type} NOT NULL PRIMARY KEY, b VARCHAR(20)); INSERT INTO k VALUES ({first}, 'keep'), ({second}, 'delete')");
+        await using var db = new OdbcDataSource(SystemExecutionContext.Instance, server.Odbc());
+        var table = db.WithTable("k");
+        Assert.Equal(byRow, await ((IRowChanges)table).CanChangeByRowAsync(CancellationToken.None));
+        if (!byRow) return;
+        await RowKeyTest.ChangesItsRowsAsync(table, "keep");
+        Assert.Equal("new", await server.QueryAsync("SELECT STRING_AGG(b, ',') FROM k"));
     }
 
     [SqlServerOdbcFact]

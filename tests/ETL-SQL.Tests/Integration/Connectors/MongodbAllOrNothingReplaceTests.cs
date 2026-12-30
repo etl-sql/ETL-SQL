@@ -17,13 +17,13 @@ namespace ETL_SQL.Tests.Integration.Connectors;
 [Trait("Connector", "MONGODB")]
 public sealed class MongodbAllOrNothingReplaceTests(MongodbAllOrNothingReplaceTests.Server server) : ConnectorContractTests(server), IClassFixture<MongodbAllOrNothingReplaceTests.Server>
 {
-    public sealed class Server : ICommitTarget, IContractFixture, IAsyncLifetime
+    public class Server : ICommitTarget, IContractFixture, IAsyncLifetime
     {
         public string Connector => "MONGODB";
         public string Table => "d";
         private IMongoCollection<BsonDocument> Documents => Database.GetCollection<BsonDocument>("d");
         public IDataSource Connect(IExecutionContext context, int? port = null) =>
-            IContractFixture.Create("MONGODB", context, $"mongodb://127.0.0.1:{port ?? Port}", new(StringComparer.OrdinalIgnoreCase) { ["DATABASE"] = "test_db" });
+            IContractFixture.Create("MONGODB", context, $"mongodb://127.0.0.1:{port ?? Port}/?directConnection=true", new(StringComparer.OrdinalIgnoreCase) { ["DATABASE"] = "test_db" });
 
         public async Task SeedAsync()
         {
@@ -44,22 +44,38 @@ public sealed class MongodbAllOrNothingReplaceTests(MongodbAllOrNothingReplaceTe
         /// <summary>Only _id is unique, and these rows do not set it. ASourceOrAWriteThatFails covers a refused document.</summary>
         public bool RefusesDuplicates => false;
 
-        private readonly IContainer _container = new ContainerBuilder("mongo:6.0").WithPortBinding(27017, true)
-            .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(27017)).Build();
+        private readonly IContainer _container;
+        private readonly bool _replicaSet;
+
+        public Server() : this(replicaSet: false) { }
+
+        protected Server(bool replicaSet)
+        {
+            _replicaSet = replicaSet;
+            var container = new ContainerBuilder("mongo:6.0").WithPortBinding(27017, true)
+                .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(27017));
+            _container = (replicaSet ? // An interrupted transaction stays open this long. The default is a minute.
+                container.WithCommand("--replSet", "rs0", "--bind_ip_all", "--setParameter", "transactionLifetimeLimitSeconds=5") : container).Build();
+        }
+
         public int Port => _container.GetMappedPublicPort(27017);
         public IMongoDatabase Database { get; private set; } = null!;
 
         public async Task InitializeAsync()
         {
             await _container.StartAsync();
-            Database = new MongoClient($"mongodb://127.0.0.1:{Port}").GetDatabase("test_db");
+            Database = new MongoClient($"mongodb://127.0.0.1:{Port}/?directConnection=true").GetDatabase("test_db");
+            if (!_replicaSet) return;
+            var started = await _container.ExecAsync(["mongosh", "--quiet", "--eval",
+                "rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] }); while (!db.hello().isWritablePrimary) sleep(50);"]);
+            Assert.True(started.ExitCode == 0, started.Stderr);
         }
 
         public async Task DisposeAsync() => await _container.DisposeAsync();
 
-        /// <summary>The rename is what publishes the new documents.</summary>
+        /// <summary>The rename is what publishes a new collection.</summary>
         public bool IsCommit(byte[] data, int count) =>
-            Encoding.Latin1.GetString(data, 0, count).Contains("renameCollection", StringComparison.Ordinal);
+            Encoding.Latin1.GetString(data, 0, count) is var text && (text.Contains("renameCollection", StringComparison.Ordinal) || text.Contains("commitTransaction", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -402,16 +402,20 @@ namespace ETL_SQL.Connectors.Excel
             }
         }
 
+        /// <summary>The new rows that the workbook writer took.</summary>
+        private sealed class WrittenRows { public long Rows; }
+
         private async Task<object> BuildSheetValueAsync(
             List<Dictionary<string, object?>> existingRows,
             List<string> existingColumns,
             IAsyncEnumerable<ETL_SQL.Data.DataTable> batches,
+            WrittenRows written,
             CancellationToken cancellationToken)
         {
             // Peek the first row so a zero-row write with known columns can hand MiniExcel an empty
             // DataTable, preserving the header row (#252). Non-empty writes still stream row-by-row.
             var columns = existingColumns;
-            var enumerator = SheetRows(existingRows, columns, batches, cancellationToken).GetAsyncEnumerator(cancellationToken);
+            var enumerator = SheetRows(existingRows, columns, batches, written, cancellationToken).GetAsyncEnumerator(cancellationToken);
             if (await enumerator.MoveNextAsync())
             {
                 return PrependAndContinue(enumerator.Current, enumerator);
@@ -444,6 +448,7 @@ namespace ETL_SQL.Connectors.Excel
             List<Dictionary<string, object?>> existingRows,
             List<string> existingColumns,
             IAsyncEnumerable<ETL_SQL.Data.DataTable> batches,
+            WrittenRows written,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             // An appended sheet keeps its own columns; a new one takes them from the first batch that has any.
@@ -474,6 +479,7 @@ namespace ETL_SQL.Connectors.Excel
                     {
                         mapped[col] = inBatch.Contains(col) ? CoerceValue(row[col]) : CoerceValue(null);
                     }
+                    written.Rows++;
                     yield return mapped;
                 }
             }
@@ -481,7 +487,10 @@ namespace ETL_SQL.Connectors.Excel
         public Task WriteBatches(IAsyncEnumerable<ETL_SQL.Data.DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(
+        public Task WriteBatches(IAsyncEnumerable<ETL_SQL.Data.DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(
             IAsyncEnumerable<ETL_SQL.Data.DataTable> batches,
             bool append,
             CancellationToken cancellationToken)
@@ -496,7 +505,7 @@ namespace ETL_SQL.Connectors.Excel
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeWrite(_context, _filePath);
             try
             {
-                await WriteBatchesCore(batches, append, EffectiveCancellationToken(cancellationToken));
+                return await WriteBatchesCore(batches, append, EffectiveCancellationToken(cancellationToken));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
@@ -504,7 +513,7 @@ namespace ETL_SQL.Connectors.Excel
             }
         }
 
-        private async Task WriteBatchesCore(
+        private async Task<WriteResult> WriteBatchesCore(
             IAsyncEnumerable<ETL_SQL.Data.DataTable> batches,
             bool append,
             CancellationToken effectiveCancellationToken)
@@ -514,6 +523,7 @@ namespace ETL_SQL.Connectors.Excel
 
             var existingRows = new List<Dictionary<string, object?>>();
             var existingColumns = new List<string>();
+            var written = new WrittenRows();
             var book = new Dictionary<string, object>();
             bool targetInserted = false;
             bool patchedExistingXlsx = false;
@@ -535,7 +545,7 @@ namespace ETL_SQL.Connectors.Excel
 
                         var singleSheetBook = new Dictionary<string, object>
                         {
-                            [sheetName] = await BuildSheetValueAsync(existingRows, existingColumns, batches, effectiveCancellationToken)
+                            [sheetName] = await BuildSheetValueAsync(existingRows, existingColumns, batches, written, effectiveCancellationToken)
                         };
                         using var generatedStream = new MemoryStream();
                         effectiveCancellationToken.ThrowIfCancellationRequested();
@@ -607,7 +617,7 @@ namespace ETL_SQL.Connectors.Excel
                                 {
                                     ExtractSheetRows(table, existingColumns, existingRows, effectiveCancellationToken);
                                 }
-                                book[sheetName] = await BuildSheetValueAsync(existingRows, existingColumns, batches, effectiveCancellationToken);
+                                book[sheetName] = await BuildSheetValueAsync(existingRows, existingColumns, batches, written, effectiveCancellationToken);
                                 targetInserted = true;
                             }
                             else if (table != null)
@@ -624,7 +634,7 @@ namespace ETL_SQL.Connectors.Excel
                     {
                         // New rows go to the workbook as they arrive. Only an append holds rows in memory, and
                         // only the sheet it has to rewrite.
-                        book[sheetName] = await BuildSheetValueAsync(existingRows, existingColumns, batches, effectiveCancellationToken);
+                        book[sheetName] = await BuildSheetValueAsync(existingRows, existingColumns, batches, written, effectiveCancellationToken);
                     }
 
                     using (var stream = new FileStream(tempFile, FileMode.Create, FileAccess.Write))
@@ -659,6 +669,7 @@ namespace ETL_SQL.Connectors.Excel
                 {
                     TempFileHelper.SafeDelete(zippedTemp, _logger);
                 }
+                return new WriteResult(written.Rows);
             }
             finally
             {

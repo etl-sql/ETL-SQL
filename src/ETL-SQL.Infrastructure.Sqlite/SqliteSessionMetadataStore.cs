@@ -312,7 +312,7 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
             cmd.CommandText = "INSERT OR REPLACE INTO temp_tables (name, schema_json) VALUES (@name, @schema)";
             cmd.Parameters.AddWithValue("@name", table.TableName);
             cmd.Parameters.AddWithValue("@schema", await ProtectCheckpointAsync(
-                JsonSerializer.Serialize(new SavedDefinition(table.Schema, table.Rules, table.RowCount, table.LastIdentity, table.Indexes))));
+                JsonSerializer.Serialize(new SavedDefinition(table.Schema, table.Rules, table.RowCount, table.LastIdentity, table.Indexes, table.CarriedTypes))));
             await cmd.ExecuteNonQueryAsync();
 
             foreach (var chunk in table.ChunkNames)
@@ -347,7 +347,7 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
                 // Older versions wrote only the list of columns.
                 var json = await UnprotectCheckpointAsync(reader.GetString(1));
                 var saved = json.StartsWith('[')
-                    ? new SavedDefinition(JsonSerializer.Deserialize<List<ColumnDefinition>>(json) ?? [], null, null, null, null)
+                    ? new SavedDefinition(JsonSerializer.Deserialize<List<ColumnDefinition>>(json) ?? [], null, null, null, null, null)
                     : JsonSerializer.Deserialize<SavedDefinition>(json)!;
                 table = new TempTableLoadRow(saved);
                 tables[name] = table;
@@ -359,7 +359,7 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
 
         return tables
             .Select(kvp => new SavedTempTable(kvp.Key, kvp.Value.Definition.Columns, kvp.Value.ChunkNames,
-                kvp.Value.Definition.Rules, kvp.Value.Definition.RowCount, kvp.Value.Definition.LastIdentity, kvp.Value.Definition.Indexes))
+                kvp.Value.Definition.Rules, kvp.Value.Definition.RowCount, kvp.Value.Definition.LastIdentity, kvp.Value.Definition.Indexes, kvp.Value.Definition.CarriedTypes))
             .ToList();
     }
 
@@ -534,7 +534,8 @@ public class SqliteSessionMetadataStore : ISessionMetadataStore
         }
     }
 
-    private sealed record SavedDefinition(List<ColumnDefinition> Columns, string? Rules, long? RowCount, long? LastIdentity, List<SavedIndex>? Indexes);
+    private sealed record SavedDefinition(List<ColumnDefinition> Columns, string? Rules, long? RowCount, long? LastIdentity, List<SavedIndex>? Indexes,
+        Dictionary<string, string>? CarriedTypes);
 
     private sealed record TempTableLoadRow(SavedDefinition Definition)
     {

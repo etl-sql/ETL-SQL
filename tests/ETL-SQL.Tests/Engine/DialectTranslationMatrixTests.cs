@@ -26,6 +26,15 @@ namespace ETL_SQL.Tests.Engine
             return compiler.CompileQuery(stmt, dialect).Sql;
         }
 
+        /// <summary>GitHub #749: MySQL reads || as OR, and nobody knows which database is behind an ODBC driver.</summary>
+        [Fact]
+        [Trait("CompatBreak", "0.25")]
+        public void TextIsNotJoinedWithAnOr()
+        {
+            Assert.Equal("SELECT (CONCAT((CONCAT(a, @p0)), b)) FROM t1", Compile("SELECT a || '-' || b FROM t1;", "MYSQL"));
+            Assert.Throws<NotSupportedException>(() => Compile("SELECT a || b FROM t1;", "ODBC"));
+        }
+
         [Theory]
         [InlineData("SELECT SYSDATE FROM t1;", "SELECT GETDATE() FROM [t1]", "SELECT NOW() FROM t1", "SELECT SYSDATE FROM T1")]
         [InlineData("SELECT NOW() FROM t1;", "SELECT GETDATE() FROM [t1]", "SELECT NOW() FROM t1", "SELECT SYSDATE FROM T1")]

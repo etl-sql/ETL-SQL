@@ -352,6 +352,7 @@ public static class DefaultGrammar
 
         withOptionValueNode.AddTokenTransition(TokenType.COMMA, withCommaNode, ",");
         withOptionValueNode.AddTokenTransition(TokenType.RPAREN, withCloseParenNode, ")");
+        withCloseParenNode.AddTransitionTo("AT", atNode, SuggestionType.Keyword); // the two clauses can come in either order
 
         withOptionValueNode.AddTransition(new StateTransition(
             t => t.Type == TokenType.IDENTIFIER || t.Type == TokenType.VARIABLE || IsWord(t.Value),

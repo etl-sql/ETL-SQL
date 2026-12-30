@@ -105,6 +105,7 @@ namespace ETL_SQL.Connectors.Parquet
                 await using var reader = await ParquetReader.CreateAsync(stream, readOptions, cancellationToken: effectiveCancellationToken);
                 var dataFields = ValidateSupportedReadSchema(reader.Schema);
                 var colNames = dataFields.Select(f => f.Name).ToList();
+                var types = dataFields.Select(DeclaredTypeOf).ToList();
                 long targetBytes = _context?.EffectiveBatchTargetBytes ?? ETL_SQL.Core.Spill.SpillFanOut.DefaultTargetBatchBytes;
                 var yieldedAny = false;
 
@@ -130,6 +131,7 @@ namespace ETL_SQL.Connectors.Parquet
                         {
                             currentBatch = new DataTable();
                             currentBatch.SetColumns(colNames);
+                            currentBatch.Schema.SetTypes(types);
                         }
 
                         var etlRow = currentBatch.NewRow();
@@ -161,6 +163,7 @@ namespace ETL_SQL.Connectors.Parquet
                 {
                     var empty = new DataTable();
                     empty.SetColumns(colNames);
+                    empty.Schema.SetTypes(types);
                     yield return empty;
                 }
             }
@@ -173,12 +176,15 @@ namespace ETL_SQL.Connectors.Parquet
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeWrite(_context, _filePath);
             try
             {
-                await WriteBatchesCore(batches, append, EffectiveCancellationToken(cancellationToken));
+                return await WriteBatchesCore(batches, append, EffectiveCancellationToken(cancellationToken));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ParquetException or InvalidDataException)
             {
@@ -186,7 +192,7 @@ namespace ETL_SQL.Connectors.Parquet
             }
         }
 
-        private async Task WriteBatchesCore(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken effectiveCancellationToken)
+        private async Task<WriteResult> WriteBatchesCore(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken effectiveCancellationToken)
         {
             await using var enumerator = batches.GetAsyncEnumerator(effectiveCancellationToken);
             if (!await enumerator.MoveNextAsync())
@@ -195,7 +201,7 @@ namespace ETL_SQL.Connectors.Parquet
                 // Nothing names the new columns, so a replaced file keeps its own and loses its rows.
                 if (!append && System.IO.File.Exists(ReadPath))
                     await TruncateToEmptyFileAsync(effectiveCancellationToken);
-                return;
+                return new WriteResult(0);
             }
             _logger.Debug("[ParquetDataSource.WriteBatches] Starting write to '{FilePath}'...", _filePath);
 
@@ -208,6 +214,7 @@ namespace ETL_SQL.Connectors.Parquet
 
             string targetPath = ETL_SQL.Core.Common.FileConnectorPathHelper.GetWorkFilePath(_context, _filePath, _encryption.Enabled);
             string? publicationFile = null;
+            long written = 0;
 
             var dir = System.IO.Path.GetDirectoryName(_filePath);
             if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
@@ -270,6 +277,7 @@ namespace ETL_SQL.Connectors.Parquet
                                 await WriteColumnToGroupAsync(rgWriter, dataFields[i], batch.Rows, effectiveCancellationToken);
                             }
                         }
+                        written += batch.Rows.Count;
                         hasMore = await enumerator.MoveNextAsync();
                         if (hasMore) batch = enumerator.Current;
                     }
@@ -286,6 +294,7 @@ namespace ETL_SQL.Connectors.Parquet
 
                 effectiveCancellationToken.ThrowIfCancellationRequested();
                 ETL_SQL.Core.Common.FileConnectorPathHelper.PublishStagedFile(fileToPublish, _filePath);
+                return new WriteResult(written);
             }
             finally
             {
@@ -462,6 +471,22 @@ namespace ETL_SQL.Connectors.Parquet
                 nonNullable[i] = NormalizeParquetValue(nonNullable[i], field);
             }
             return nonNullable;
+        }
+
+        /// <summary>The type of the values that <see cref="NormalizeParquetValue"/> returns for a column.</summary>
+        private static DeclaredType? DeclaredTypeOf(DataField field)
+        {
+            if (field is DecimalDataField { Precision: <= 38 } number && number.Scale <= number.Precision)
+                return DeclaredType.Of($"DECIMAL({number.Precision},{number.Scale})");
+            var stored = Nullable.GetUnderlyingType(field.ClrType) ?? field.ClrType;
+            var returned = stored == typeof(sbyte) ? typeof(short)
+                : stored == typeof(ushort) ? typeof(int)
+                : stored == typeof(uint) ? typeof(long)
+                : stored == typeof(ulong) || stored == typeof(BigDecimal) ? typeof(decimal)
+                : stored == typeof(Half) ? typeof(double)
+                : stored == typeof(TimeOnly) ? typeof(TimeSpan)
+                : stored;
+            return DeclaredType.Of(TypeCatalog.OfClass(returned)?.Name);
         }
 
         /// <summary>

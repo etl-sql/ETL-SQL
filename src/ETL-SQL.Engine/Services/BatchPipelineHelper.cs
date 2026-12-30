@@ -82,9 +82,17 @@ internal sealed class BatchPipelineHelper
     {
         var newBatch = new DataTable();
         newBatch.SetColumns(targetCols);
+        newBatch.Schema.SetTypes(targetCols.Select((target, i) => batch.Schema.TypeAt(SourceOf(i, batch.Schema, targetCols))).ToList());
         foreach (Row oldRow in batch.Rows)
             await newBatch.AddRowAsync(MapRow(oldRow, batch.ColumnNames, newBatch));
         return newBatch;
+    }
+
+    /// <summary>The source column that <see cref="MapRow"/> uses for a target column, or -1.</summary>
+    private static int SourceOf(int target, TableSchema source, List<string> targetCols)
+    {
+        if (source.GetIndex(targetCols[target]) is >= 0 and var named) return named;
+        return target < source.ColumnCount && !targetCols.Contains(source.GetName(target), StringComparer.OrdinalIgnoreCase) ? target : -1;
     }
 
     private static Row MapRow(Row oldRow, IReadOnlyList<string> sourceCols, DataTable targetTable)

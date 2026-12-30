@@ -31,6 +31,9 @@ public interface IContractFixture
 
     bool RefusesDuplicates => true;
 
+    /// <summary>Leaves an empty table with the text column a and a column v of a type that <see cref="TypeAnswer.StoredAs"/> names.</summary>
+    Task CreateTypeTableAsync(string storedAs) => SeedAsync();
+
     private static readonly Lazy<IConnectorRegistry> Registry = new(() =>
         DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<IConnectorRegistry>());
 
@@ -69,6 +72,76 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
             var rows = await fixture.RowsAsync();
             Assert.True((refused ? Kept : expected) == rows, $"{statement} left {rows}");
         }
+    }
+
+    /// <summary>#633: the connector says how many rows arrived, for rows that are added and for rows that replace the others.</summary>
+    [Fact]
+    public virtual async Task TheRowsItConfirms_AreTheRowsThatArrived()
+    {
+        async Task<WriteResult> Write(bool append)
+        {
+            await fixture.SeedAsync();
+            await using var ev = Evaluator();
+            return await Destination(ev).WriteAsync(
+                new[] { ScriptedSource.Batch("1", "new"), ScriptedSource.Batch("2", "new") }.ToAsyncEnumerable(), append, CancellationToken.None);
+        }
+
+        Assert.Equal(new WriteResult(2), await Write(append: true));
+        Assert.Equal("1:new,2:new," + Kept, await fixture.RowsAsync());
+        if (Contract().Replace == ReplaceMethod.NotSupported) return;
+        Assert.Equal(new WriteResult(2), await Write(append: false));
+        Assert.Equal("1:new,2:new", await fixture.RowsAsync());
+    }
+
+    /// <summary>#636: what a connector says about each type is true, also for the largest and smallest values.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public virtual async Task EveryTypeComesBackTheSame_OrIsRefused()
+    {
+        var wrong = new List<string>();
+        foreach (var (name, answer) in Contract().Types)
+        {
+            var values = TypeLimits.Of(name);
+            await fixture.CreateTypeTableAsync(answer.StoredAs);
+            // A type that is checked can refuse a value, so each one gets its own statement.
+            var loads = answer.Fit is TypeFit.Exact or TypeFit.Converted ? [values] : values.Select(value => new[] { value }).ToArray();
+            var number = 100;
+            foreach (var load in loads)
+            {
+                var first = number;
+                var error = await Run($"INSERT INTO {Target} SELECT a, v FROM scripted;", new TypedSource(name, load.Select(value => ($"{number++}", value)).ToList()));
+                if (error != null)
+                {
+                    var allowed = answer.Fit == TypeFit.Refused || answer.Fit == TypeFit.Checked && $"{error}".Contains("VALUE_NOT_STORABLE");
+                    if (!allowed) wrong.Add($"{name}: {error.Message}");
+                    continue;
+                }
+                if (answer.Fit == TypeFit.Refused) wrong.Add($"{name}: declared as refused, but it was written");
+
+                await using var ev = Evaluator();
+                var v = answer.Fit == TypeFit.Exact ? "v" : $"CAST(v AS {name})";
+                await ev.Evaluate(new Parser(new Lexer($"SELECT a, {v} AS v FROM {Target};").Tokenize(), "").Parse());
+                var found = ev.LastResult!.Rows.ToDictionary(row => $"{row["a"]}", row => row["v"]);
+                for (var i = 0; i < load.Length; i++)
+                {
+                    var key = $"{first + i}";
+                    if (!found.TryGetValue(key, out var value)) wrong.Add($"{name}: the row for {TypeLimits.Text(load[i])} is missing");
+                    else if (!TypeLimits.Same(load[i], value)) wrong.Add($"{name}: {TypeLimits.Text(load[i])} came back as {TypeLimits.Text(value)}");
+                }
+            }
+        }
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+
+    /// <summary>#633: what the connector says before the write is true for an ordinary table: nothing stands in the way.</summary>
+    [Fact]
+    public virtual async Task TheCheckBeforeAWrite_ChangesNothing_AndAcceptsAnOrdinaryTable()
+    {
+        await fixture.SeedAsync();
+        await using var ev = Evaluator();
+        foreach (var action in new[] { WriteAction.Add, WriteAction.Replace, WriteAction.UpdateAndDelete, WriteAction.Merge })
+            Assert.Empty(await Destination(ev).CheckAsync(new WritePlan(action), CancellationToken.None));
+        Assert.Equal(Kept, await fixture.RowsAsync());
     }
 
     [Fact]
@@ -121,7 +194,7 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
         await fixture.SeedAsync();
         // COMMIT may be refused, but the previous rows stay either way.
         await Run($"BEGIN TRANSACTION;\nBEGIN TRY\nSELECT a, b INTO {Target} FROM scripted;\nEND TRY\nBEGIN CATCH\nPRINT 'caught';\nEND CATCH;\nCOMMIT;",
-            fixture.RefusesDuplicates ? new(3, fail: false, lastValue: "x", lastKey: "1") : new(3, fail: true));
+            fixture.RefusesDuplicates ? new ScriptedSource(3, fail: false, lastValue: "x", lastKey: "1") : new(3, fail: true));
         Assert.Equal(Kept, await fixture.RowsAsync());
     }
 
@@ -129,10 +202,45 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
     [Trait("CompatBreak", "0.24")]
     public virtual async Task ACheckedRewrite_NeverUndoesAnotherSessionsChange()
     {
-        if (Contract().Change != ChangeMethod.CheckedRewrite) return;
         await using var ev = Evaluator();
+        if (Contract().Change is not (ChangeMethod.CheckedRewrite or ChangeMethod.ByRow) || await ChangesByRowAsync(ev)) return;
         await RewriteTest.KeepsTheOtherSessionsChangeAsync(Target, () => fixture.Connect(ev), fixture.SeedAsync, fixture.RowsAsync,
             "insert", "update", "delete", fixture.OtherSessionAsync);
+    }
+
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public virtual async Task ARowChange_StopsOnlyIfAnotherSessionChangedTheSameRow()
+    {
+        await using var ev = Evaluator();
+        if (!await ChangesByRowAsync(ev)) return;
+        await RowChangeTest.StopsOnlyForItsOwnRowsAsync(Target, () => fixture.Connect(ev), fixture.SeedAsync, fixture.RowsAsync, fixture.OtherSessionAsync);
+    }
+
+    /// <summary>All of a statement's changes are made, or none: here the system refuses the last one.</summary>
+    [Fact]
+    public virtual async Task RowChangesThatFailPartWay_LeaveEveryRow()
+    {
+        await using var ev = Evaluator();
+        if (!fixture.RefusesDuplicates || !await ChangesByRowAsync(ev)) return;
+        await fixture.SeedAsync();
+        Assert.NotNull(await Run(
+            $"CREATE TABLE #s (a VARCHAR(20), b VARCHAR(20)); INSERT INTO #s VALUES ('8', 'x'), ('1', 'x'), ('2', 'x');\n"
+            + $"MERGE INTO {Target} AS t USING #s AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new' WHEN NOT MATCHED THEN INSERT (a, b) VALUES ('1', s.b);"));
+        Assert.Equal(Kept, await fixture.RowsAsync());
+    }
+
+    /// <summary>One MERGE that updates, deletes and inserts, also a row with the key that it deletes.</summary>
+    [Fact]
+    public virtual async Task AMerge_UpdatesDeletesAndInserts()
+    {
+        if (Contract().Change is not (ChangeMethod.ByRow or ChangeMethod.CheckedRewrite)) return;
+        await fixture.SeedAsync();
+        Assert.Null(await Run(
+            $"CREATE TABLE #s (k VARCHAR(20), a VARCHAR(20)); INSERT INTO #s VALUES ('7', '7'), ('none', '8');\n"
+            + $"MERGE INTO {Target} AS t USING #s AS s ON t.a = s.k WHEN MATCHED THEN UPDATE SET b = 'new' "
+            + "WHEN NOT MATCHED THEN INSERT (a, b) VALUES (s.a, 'added') WHEN NOT MATCHED BY SOURCE THEN DELETE;"));
+        Assert.Equal("7:new,8:added", await fixture.RowsAsync());
     }
 
     [Fact]
@@ -153,20 +261,44 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
         }
     }
 
+    /// <summary>The commit of a row change is cut too. A driver may ask the server again, if that is safe there.</summary>
+    [Fact]
+    public virtual async Task AConnectionLostWhileRowChangesAreCommitted_NeverClaimsAWrongOutcome()
+    {
+        await using var direct = Evaluator();
+        if (fixture is not ICommitTarget server || !await ChangesByRowAsync(direct)) return;
+        foreach (var serverGetsIt in new[] { true, false })
+        {
+            await fixture.SeedAsync();
+            await using var proxy = new CommitCuttingProxy(server, forwardCommit: serverGetsIt);
+            var error = await ReplaceTestRun.RunAsync(Evaluator(port: proxy.Port), // A MERGE, because the database itself may run an UPDATE.
+                $"SELECT '7' AS a INTO #s;\nMERGE INTO {Target} AS t USING #s AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';");
+            Assert.NotEqual(0, proxy.Commits);
+            if (error != null) Assert.Contains("unknown", error.Message);
+            Assert.Equal(error == null || serverGetsIt ? "7:new,8:keep" : Kept, await fixture.RowsAsync());
+        }
+    }
+
+    private async Task<bool> ChangesByRowAsync(Evaluator ev)
+    {
+        await fixture.SeedAsync();
+        return Contract().Change == ChangeMethod.ByRow && await ((IRowChanges)Destination(ev)).CanChangeByRowAsync(CancellationToken.None);
+    }
+
     private bool KeepsRowsOnFailure() => Contract().Replace is ReplaceMethod.Staged or ReplaceMethod.Transaction;
 
     private WriteContract Contract() => fixture.Connect(ETL_SQL.Core.Common.SystemExecutionContext.Instance).Writes;
 
     private IDataSource Destination(Evaluator ev) => fixture.Table == null ? ev.Connections["db"] : ev.Connections["db"].WithTable(fixture.Table);
 
-    private Evaluator Evaluator(ScriptedSource? source = null, int? port = null)
+    protected Evaluator Evaluator(IDataSource? source = null, int? port = null)
     {
         var ev = ReplaceTestRun.Evaluator(source);
         ev.Connections["db"] = fixture.Connect(ev, port);
         return ev;
     }
 
-    private Task<Exception?> Run(string sql, ScriptedSource? source = null) => ReplaceTestRun.RunAsync(Evaluator(source), sql);
+    private Task<Exception?> Run(string sql, IDataSource? source = null) => ReplaceTestRun.RunAsync(Evaluator(source), sql);
 }
 
 /// <summary>Every connector that replaces or changes data takes part in the suite, or has a reason not to.</summary>
@@ -189,6 +321,7 @@ public class ConnectorContractCoverageTests
         var covered = Assembly.GetExecutingAssembly().GetTypes()
             .Where(t => !t.IsAbstract && t.IsSubclassOf(typeof(ConnectorContractTests)))
             .Select(t => ((IContractFixture)Activator.CreateInstance(t.GetConstructors().Single().GetParameters().Single().ParameterType)!).Connector)
+            .Distinct() // MongoDB has a single server and a replica set
             .Concat(Excused.Keys);
         Assert.Equal(writable.Order(StringComparer.Ordinal), covered.Order(StringComparer.Ordinal));
     }
@@ -259,7 +392,7 @@ public sealed class SqliteContractFixture : IContractFixture, IDisposable
         File.Delete(_file);
     }
 
-    private async Task<string> Query(string sql)
+    internal async Task<string> Query(string sql)
     {
         await using var connection = new SqliteConnection($"Data Source={_file};Pooling=False");
         await connection.OpenAsync();
@@ -269,4 +402,31 @@ public sealed class SqliteContractFixture : IContractFixture, IDisposable
     }
 }
 
-public sealed class SqliteContractTests(SqliteContractFixture f) : ConnectorContractTests(f), IClassFixture<SqliteContractFixture>;
+public sealed class SqliteContractTests(SqliteContractFixture f) : ConnectorContractTests(f), IClassFixture<SqliteContractFixture>
+{
+    /// <summary>#633: a trigger can leave a row out, and SQLite reports no error then.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task ARowThatATriggerLeavesOut_FailsTheStatement_AndNothingIsSaved()
+    {
+        await f.SeedAsync();
+        await f.Query("CREATE TRIGGER skips BEFORE INSERT ON d WHEN NEW.a = '2' BEGIN SELECT RAISE(IGNORE); END");
+        await using var ev = ReplaceTestRun.Evaluator(null);
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => f.Connect(ev).WithTable("d").WriteBatches(
+            new[] { ScriptedSource.Batch("1", "new"), ScriptedSource.Batch("2", "new") }.ToAsyncEnumerable(), append: true));
+        Assert.Contains("SQLITE [ROWS_NOT_CONFIRMED]: 2 rows were sent, and the system confirmed 1", error.Message);
+        Assert.Equal("7:keep,8:keep", await f.RowsAsync());
+    }
+
+    /// <summary>SQLite does not count the rows that a view's triggers write, so nothing can be confirmed.</summary>
+    [Fact]
+    public async Task AViewWithATrigger_CanStillBeWritten()
+    {
+        await f.SeedAsync();
+        await f.Query("DROP VIEW IF EXISTS v; CREATE VIEW v AS SELECT a, b FROM d; CREATE TRIGGER into_d INSTEAD OF INSERT ON v BEGIN INSERT INTO d VALUES (NEW.a, NEW.b); END");
+        await using var ev = ReplaceTestRun.Evaluator(null);
+        Assert.Equal(WriteResult.NotStated, await f.Connect(ev).WithTable("v").WriteAsync(
+            new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), append: true, CancellationToken.None));
+        Assert.Equal("1:new,7:keep,8:keep", await f.RowsAsync());
+    }
+}

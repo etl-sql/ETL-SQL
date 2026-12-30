@@ -1045,11 +1045,16 @@ body.theme-dark, body.vscode-dark, .theme-dark {
     pointer-events: none;
   }
   .drawer-trigger {
-    width: 40px; height: 40px; background: #fff; border: 1px solid #ddd;
+    position: relative; width: 40px; height: 40px; background: #fff; border: 1px solid #ddd;
     border-left: none; border-radius: 0 8px 8px 0; display: flex;
     align-items: center; justify-content: center; cursor: pointer;
     box-shadow: 2px 0 10px rgba(0,0,0,0.1); pointer-events: auto;
     transition: all 0.2s; font-size: 20px; color: #5470c6;
+  }
+  .drawer-trigger-active-count {
+    position: absolute; top: -6px; right: -6px; min-width: 16px; height: 16px; padding: 0 4px;
+    box-sizing: border-box; border-radius: 9999px; background: #3730a3; color: #fff;
+    font-size: 11px; font-weight: 700; line-height: 16px; text-align: center;
   }
   .drawer-trigger:hover { background: #f0f4ff; transform: translateX(4px); }
   .theme-dark .drawer-trigger { background: #252526; border-color: #444; color: #fff; }
@@ -1069,6 +1074,7 @@ body.theme-dark, body.vscode-dark, .theme-dark {
   }
   .theme-dark .drawer-header { background: #2d2d2d; border-color: #444; }
   .drawer-title { font-weight: bold; font-size: 1.1em; color: #5470c6; }
+  .drawer-header .container-active-count-badge { margin-right: auto; }
 
   .drawer-actions { display: flex; gap: 8px; }
   .drawer-action-btn { cursor: pointer; opacity: 0.6; transition: opacity 0.2s; font-size: 18px; }

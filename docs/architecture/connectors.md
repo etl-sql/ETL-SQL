@@ -244,7 +244,7 @@ which connector they have. `IDataSource.Writes` returns the same declaration at 
 | Field | Meaning |
 | :--- | :--- |
 | `Replace` | How everything is replaced: `Staged`, `Transaction`, `EmptyThenFill`, `Sends` (each row is sent, so there is nothing to replace) or `NotSupported` |
-| `Change` | How a computed `UPDATE`, `DELETE` or `MERGE` is written: `CheckedRewrite`, `Rewrite` or `NotSupported` |
+| `Change` | How a computed `UPDATE`, `DELETE` or `MERGE` is written: `ByRow`, `CheckedRewrite`, `Rewrite` or `NotSupported` |
 | `Native` | The statements that the database can run itself |
 | `KeepsQueryColumns` | A replacement takes the query's columns, not those of the old rows |
 | `AppendsInOneCall` | Added rows must arrive in one call |
@@ -295,6 +295,15 @@ public interface IDataSource : IAsyncDisposable
     /// For file targets, this appends or overwrites depending on connector semantics.
     /// </summary>
     Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false);
+
+    /// <summary>
+    /// The same, and says how many rows the system took. The engine calls this one. If the numbers differ, call
+    /// WriteResult.RequireAll before the commit, so that nothing is saved.
+    /// </summary>
+    Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken);
+
+    /// <summary>What the real table allows, asked before the statement reads or changes anything. Default: no objection.</summary>
+    Task<IReadOnlyList<WriteNotice>> CheckAsync(WritePlan plan, CancellationToken cancellationToken);
 
     /// <summary>
     /// Removes all rows from the data source.
@@ -720,7 +729,7 @@ Used when adding production-grade features (e.g., `CONNECTION_TIMEOUT`, `MIN_POO
 Used when implementing a brand-new target (e.g., Snowflake, SAP, Salesforce).
 
 1. **The Factory** (`IConnector`): Implement all metadata methods. `Name`, `Aliases`, `GetSupportedOptions()`, `GetExcludedKeywords()`, and `GetHelp()` must be completed before the DI registration is merged.
-2. **The Active Session** (`IDataSource`): Wrap the target SDK. Implement `ReadBatches()` and `WriteBatches()` in terms of the SDK's streaming or bulk-copy APIs — never accumulate all rows in memory.
+2. **The Active Session** (`IDataSource`): Wrap the target SDK. Implement `ReadBatches()` and `WriteAsync()` in terms of the SDK's streaming or bulk-copy APIs — never accumulate all rows in memory. `WriteAsync()` returns the number of rows that the system confirmed, not the number you sent.
 3. **SQL bridge** (`IDatabaseSource`): If the target is SQL-capable, implement `IDatabaseSource` with `SupportsSqlPushdown = true` and a valid `Dialect` value.
 4. **Transactions** (`ITransactionalDataSource`): Implement if the target supports ACID transactions.
 5. **DI Registration**: Register the new connector as a singleton `IConnector` in `DependencyInjectionSetup`. The `ConnectorRegistry` constructor collects all `IConnector` singletons automatically.

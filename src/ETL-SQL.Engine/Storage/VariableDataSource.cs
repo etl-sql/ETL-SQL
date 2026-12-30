@@ -85,7 +85,7 @@ namespace ETL_SQL.Engine.Storage
             {
                 if (!columnSet)
                 {
-                    result.SetColumns(batch.ColumnNames);
+                    result.SetColumnsOf(batch);
                     columnSet = true;
                 }
                 foreach (var row in batch.Rows)

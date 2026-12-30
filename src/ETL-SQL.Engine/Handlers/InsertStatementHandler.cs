@@ -107,6 +107,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
         await GuardDataQualityEvidenceInsertAsync(stmt, connName, destination, context);
         // GitHub #188, amendment 11 §5: refused before the destination is written, WHAT_IF included.
         SqliteExecutionProfile.EnsureInsertAllowed(stmt, destination, context);
+        await DestinationReplacement.CheckAsync(context, destination, WriteAction.Add, stmt);
         if (stmt.Output != null) await OutputClauseHelper.ValidateNamesAsync(stmt.Output, context, await destination.GetColumnsAsync(context.CancellationToken));
 
         if (destination is AppendOnlyColumnDataSource && stmt.IsReplace && !context.IsWhatIf)
@@ -290,6 +291,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             var positions = names.Select(name => given.FindIndex(g => g.Equals(name, StringComparison.OrdinalIgnoreCase))).ToArray();
             var complete = new DataTable();
             complete.SetColumns(names);
+            complete.Schema.SetTypes(positions.Select(batch.Schema.TypeAt).ToList());
             var omitted = OmittedColumns.Of(destination, given);
             foreach (var row in batch.Rows)
             {
@@ -352,7 +354,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                 if (stmt.Columns != null || destination is InMemoryDataSource { IdentityColumn: not null }) batches = AddOmittedColumns(batches, destination, context);
             }
 
-            var boundBatches = context.InterceptProgress(batches);
+            var boundBatches = DestinationReplacement.CheckTypesAsync(context, destination, context.InterceptProgress(batches), stmt);
             int count = 0;
             var allInsertedRows = new List<Row>();
             async IAsyncEnumerable<DataTable> CountBatches(IAsyncEnumerable<DataTable> source)

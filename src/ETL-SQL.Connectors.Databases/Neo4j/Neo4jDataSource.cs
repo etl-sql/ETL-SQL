@@ -16,7 +16,7 @@ using Neo4j.Driver;
 
 namespace ETL_SQL.Connectors.Neo4j
 {
-    public class Neo4jDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement
+    public partial class Neo4jDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement, IRowChanges
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -198,14 +198,14 @@ namespace ETL_SQL.Connectors.Neo4j
         public Task<IEnumerable<string>> GetColumnsAsync(string tableName, CancellationToken cancellationToken) =>
             GetColumnsInternalAsync(tableName, cancellationToken);
 
-        private async Task<IEnumerable<string>> GetColumnsInternalAsync(string tableName, CancellationToken cancellationToken, IAsyncQueryRunner? within = null)
+        private async Task<IEnumerable<string>> GetColumnsInternalAsync(string tableName, CancellationToken cancellationToken, IAsyncQueryRunner? within = null, bool all = false)
         {
             if (string.IsNullOrEmpty(tableName)) return Enumerable.Empty<string>();
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
 
             var driver = GetDriver();
             var database = _options?.GetValueOrDefault("DATABASE", "neo4j") ?? "neo4j";
-            var schemaSampleSize = GetNonNegativeIntOption("SCHEMA_SAMPLE_SIZE", 1000);
+            var schemaSampleSize = all ? 0 : GetNonNegativeIntOption("SCHEMA_SAMPLE_SIZE", 1000);
 
             var columns = new List<string>();
 
@@ -350,6 +350,18 @@ namespace ETL_SQL.Connectors.Neo4j
             [EnumeratorCancellation] CancellationToken cancellationToken = default,
             IAsyncQueryRunner? within = null)
         {
+            await foreach (var batch in ReadRowsAsync(batchSize, null, null, within, cancellationToken)) yield return batch;
+        }
+
+        /// <param name="columns">Null takes them from the schema sample.</param>
+        /// <param name="keys">Given when a statement chooses the rows to change: gets the key of each row.</param>
+        private async IAsyncEnumerable<DataTable> ReadRowsAsync(
+            int batchSize,
+            IReadOnlyList<string>? columns,
+            List<RowKey>? keys,
+            IAsyncQueryRunner? within,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for Neo4j data source read.");
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
@@ -357,7 +369,15 @@ namespace ETL_SQL.Connectors.Neo4j
             var driver = GetDriver();
             var database = _options?.GetValueOrDefault("DATABASE", "neo4j") ?? "neo4j";
 
-            var columnNames = (await GetColumnsInternalAsync(_tableName, effectiveCancellationToken, within)).ToList();
+            var columnNames = columns ?? (await GetColumnsInternalAsync(_tableName, effectiveCancellationToken, within)).ToList();
+            var known = columnNames.ToHashSet(StringComparer.Ordinal);
+            void AddKey(IEntity item)
+            {
+                if (keys == null) return;
+                // Added after the columns were read. The statement would not see it.
+                if (!item.Properties.Keys.All(known.Contains)) throw new DestinationChangedException(_tableName);
+                keys.Add(KeyOf(item));
+            }
 
             var currentBatch = new DataTable();
             currentBatch.SetColumns(columnNames);
@@ -389,7 +409,7 @@ namespace ETL_SQL.Connectors.Neo4j
                             if (NodeColumns.Contains(col)) continue;
                             if (node.Properties.TryGetValue(col, out var val))
                             {
-                                row[col] = val;
+                                row[col] = Neo4jValues.FromProperty(val);
                             }
                             else
                             {
@@ -398,6 +418,7 @@ namespace ETL_SQL.Connectors.Neo4j
                         }
 
                         await currentBatch.AddRowAsync(row);
+                        AddKey(node);
 
                         if (currentBatch.Rows.Count >= batchSize)
                         {
@@ -439,7 +460,7 @@ namespace ETL_SQL.Connectors.Neo4j
                             if (EdgeColumns.Contains(col)) continue;
                             if (rel.Properties.TryGetValue(col, out var val))
                             {
-                                row[col] = val;
+                                row[col] = Neo4jValues.FromProperty(val);
                             }
                             else
                             {
@@ -448,6 +469,7 @@ namespace ETL_SQL.Connectors.Neo4j
                         }
 
                         await currentBatch.AddRowAsync(row);
+                        AddKey(rel);
 
                         if (currentBatch.Rows.Count >= batchSize)
                         {
@@ -485,24 +507,28 @@ namespace ETL_SQL.Connectors.Neo4j
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
             WriteAsync(batches, append, null, cancellationToken);
 
-        public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
+        public Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, null, cancellationToken);
+
+        public Task<WriteResult> ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
             WriteAsync(batches, append: false, check, cancellationToken);
 
         /// <summary>
         /// #260: removes the current nodes or relationships. With a check, a write to each one locks it first. New ones
         /// cannot be locked out, so the number removed must match the number checked.
         /// </summary>
-        private async Task RemoveCurrentAsync(IAsyncQueryRunner tx, string match, string variable, string delete, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        private async Task RemoveCurrentAsync(IAsyncQueryRunner tx, GraphTable table, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var delete = $"{table.Match} {(table.IsNode ? "DETACH DELETE" : "DELETE")} n";
             if (check == null)
             {
-                await RunToEndAsync(tx, $"{match} {delete} {variable}");
+                await RunToEndAsync(tx, delete);
                 return;
             }
 
-            await RunToEndAsync(tx, $"{match} SET {variable}.__etlsql_lock = true REMOVE {variable}.__etlsql_lock");
-            await EnsureRewriteKeepsEverythingAsync(tx, match, variable, cancellationToken);
+            await RunToEndAsync(tx, $"{table.Match} {Lock}");
+            await EnsureRewriteKeepsEverythingAsync(tx, table, cancellationToken);
             long rows = 0;
             async IAsyncEnumerable<DataTable> Counted()
             {
@@ -513,8 +539,8 @@ namespace ETL_SQL.Connectors.Neo4j
                 }
             }
             await check(Counted(), cancellationToken);
-            var removed = (await RunToEndAsync(tx, $"{match} {delete} {variable}")).Counters;
-            if ((variable == "n" ? removed.NodesDeleted : removed.RelationshipsDeleted) != rows) throw new DestinationChangedException(_tableName!);
+            var removed = (await RunToEndAsync(tx, delete)).Counters;
+            if ((table.IsNode ? removed.NodesDeleted : removed.RelationshipsDeleted) != rows) throw new DestinationChangedException(_tableName!);
         }
 
         // Columns that ETL-SQL adds to a row. They are never written as properties, so a property with such a name is not visible.
@@ -523,13 +549,11 @@ namespace ETL_SQL.Connectors.Neo4j
         private static readonly string[] EdgeKeyColumns = ["_from_key", "_to_key"];
 
         /// <summary>#341: nodes and relationships are deleted and created again from their rows, so everything on them must survive that unchanged.</summary>
-        private async Task EnsureRewriteKeepsEverythingAsync(IAsyncQueryRunner tx, string match, string variable, CancellationToken cancellationToken)
+        private async Task EnsureRewriteKeepsEverythingAsync(IAsyncQueryRunner tx, GraphTable table, CancellationToken cancellationToken)
         {
             var columns = (await GetColumnsInternalAsync(_tableName!, cancellationToken, tx)).ToHashSet(StringComparer.Ordinal);
-            var reserved = variable == "n" ? NodeColumns : [.. EdgeColumns, .. EdgeKeyColumns];
-            var found = await tx.RunAsync(variable == "n"
-                ? $"{match} RETURN n AS item, size([(n)--() | 1]) AS links"
-                : $"{match} RETURN r AS item, 0 AS links");
+            var reserved = AddedColumns(table);
+            var found = await tx.RunAsync($"{table.Match} RETURN n AS item, {Links(table)} AS links");
             while (await found.FetchAsync())
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -556,7 +580,7 @@ namespace ETL_SQL.Connectors.Neo4j
         {
             try
             {
-                return SameValue(value, NormalizePropertyValue(value, name));
+                return SameValue(value, Neo4jValues.ToProperty(Neo4jValues.FromProperty(value), name, row: 1));
             }
             catch (ExecutionException)
             {
@@ -569,178 +593,196 @@ namespace ETL_SQL.Connectors.Neo4j
                 ? list.Count == others.Count && list.Cast<object?>().Zip(others.Cast<object?>()).All(pair => SameValue(pair.First, pair.Second))
                 : one is null ? other is null : one.GetType() == other?.GetType() && one.Equals(other);
 
-        private async Task WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        /// <summary>A virtual table: the nodes with one label, or the relationships of one type.</summary>
+        private sealed record GraphTable(bool IsNode, string Identifier)
         {
-            var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context != null && _context.IsWhatIf) return;
+            /// <summary>Finds everything in the table, as <c>n</c>.</summary>
+            public string Match => IsNode ? $"MATCH (n:{Identifier})" : $"MATCH ()-[n:{Identifier}]->()";
+        }
 
+        private async Task<GraphTable> ResolveTableAsync(CancellationToken cancellationToken)
+        {
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for Neo4j data source write.");
+            var isNode = _tableName.StartsWith("NODE_", StringComparison.OrdinalIgnoreCase);
+            if (!isNode && !_tableName.StartsWith("EDGE_", StringComparison.OrdinalIgnoreCase))
+                throw new ExecutionException("Neo4j writes require a virtual table named NODE_<LABEL> or EDGE_<TYPE>.");
+            return new GraphTable(isNode, QuoteCypherIdentifier(await ResolveActualLabelOrTypeAsync(_tableName[5..], isNode, cancellationToken)));
+        }
 
-            var driver = GetDriver();
-            var database = _options?.GetValueOrDefault("DATABASE", "neo4j") ?? "neo4j";
+        private string DatabaseName => _options?.GetValueOrDefault("DATABASE", "neo4j") ?? "neo4j";
 
+        private async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        {
+            var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
+            if (_context != null && _context.IsWhatIf) return WriteResult.NotStated;
+
+            var table = await ResolveTableAsync(effectiveCancellationToken);
+            var result = WriteResult.NotStated;
             try
             {
-                if (_tableName.StartsWith("NODE_", StringComparison.OrdinalIgnoreCase))
+                await WriteInOneTransactionAsync(GetDriver(), DatabaseName, async tx =>
                 {
-                    var label = _tableName.Substring(5);
-                    var actualLabel = await ResolveActualLabelOrTypeAsync(label, isNode: true, effectiveCancellationToken);
-                    var labelIdentifier = QuoteCypherIdentifier(actualLabel);
-                    var keyColumns = GetOptionList("KEY_COLUMNS");
-                    var mergeKey = keyColumns.Count > 0
-                        ? "{ " + string.Join(", ", keyColumns.Select(c => $"{QuoteCypherIdentifier(c)}: row.{QuoteCypherIdentifier(c)}")) + " }"
-                        : "";
-                    // A rewrite creates every row again, so that rows with the same key are not merged into one.
-                    var writeCypher = keyColumns.Count > 0 && check == null
-                        ? $"UNWIND $rows AS row MERGE (n:{labelIdentifier} {mergeKey}) SET n += row"
-                        : $"UNWIND $rows AS row CREATE (n:{labelIdentifier}) SET n += row";
-
-                    async Task WriteNodesAsync(IAsyncQueryRunner tx)
-                    {
-                        if (!append)
-                            await RemoveCurrentAsync(tx, $"MATCH (n:{labelIdentifier})", "n", "DETACH DELETE", check, effectiveCancellationToken);
-
-                        await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
-                        {
-                            effectiveCancellationToken.ThrowIfCancellationRequested();
-                            if (batch.Rows.Count == 0) continue;
-
-                            var rowsList = new List<Dictionary<string, object?>>();
-                            foreach (var row in batch.Rows)
-                            {
-                                var propDict = new Dictionary<string, object?>();
-                                foreach (var col in batch.ColumnNames)
-                                {
-                                    if (NodeColumns.Contains(col)) continue;
-                                    propDict[col] = NormalizePropertyValue(row[col], col);
-                                }
-                                foreach (var keyColumn in keyColumns)
-                                {
-                                    if (!propDict.ContainsKey(keyColumn) || propDict[keyColumn] == null)
-                                    {
-                                        throw new ExecutionException($"Neo4j NODE write requires non-null KEY_COLUMNS value '{keyColumn}'.");
-                                    }
-                                }
-                                rowsList.Add(propDict);
-                            }
-
-                            effectiveCancellationToken.ThrowIfCancellationRequested();
-                            await RunToEndAsync(tx, writeCypher, new { rows = rowsList });
-                        }
-                    }
-
-                    await WriteInOneTransactionAsync(driver, database, WriteNodesAsync, replacing: !append, effectiveCancellationToken);
-                }
-                else if (_tableName.StartsWith("EDGE_", StringComparison.OrdinalIgnoreCase))
-                {
-                    var relType = _tableName.Substring(5);
-                    var actualType = await ResolveActualLabelOrTypeAsync(relType, isNode: false, effectiveCancellationToken);
-                    var typeIdentifier = QuoteCypherIdentifier(actualType);
-                    var edgeKeyColumns = GetOptionList("KEY_COLUMNS");
-                    var fromLabel = GetOption("FROM_LABEL");
-                    var toLabel = GetOption("TO_LABEL");
-                    var fromKeyColumn = GetOption("FROM_KEY_COLUMN") ?? "id";
-                    var toKeyColumn = GetOption("TO_KEY_COLUMN") ?? "id";
-                    var canResolveByKey = !string.IsNullOrEmpty(fromLabel) && !string.IsNullOrEmpty(toLabel);
-                    // A rewrite must not leave out a relationship that was there.
-                    var skipMissingEndpoints = check == null && GetBooleanOption("SKIP_MISSING_ENDPOINTS", defaultValue: false);
-                    var edgeMergeCypher = edgeKeyColumns.Count > 0 && check == null
-                        ? "MERGE (from)-[r:" + typeIdentifier + " { " + string.Join(", ", edgeKeyColumns.Select(c => $"{QuoteCypherIdentifier(c)}: row.properties.{QuoteCypherIdentifier(c)}")) + " }]->(to)"
-                        : $"CREATE (from)-[r:{typeIdentifier}]->(to)";
-
-                    async Task WriteEdgesAsync(IAsyncQueryRunner tx)
-                    {
-                        if (!append)
-                            await RemoveCurrentAsync(tx, $"MATCH ()-[r:{typeIdentifier}]->()", "r", "DELETE", check, effectiveCancellationToken);
-
-                        await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
-                        {
-                            effectiveCancellationToken.ThrowIfCancellationRequested();
-                            if (batch.Rows.Count == 0) continue;
-
-                            var rowsList = new List<object>();
-                            foreach (var row in batch.Rows)
-                            {
-                                var fromId = row["_from_id"]?.ToString();
-                                var toId = row["_to_id"]?.ToString();
-                                var fromKey = row["_from_key"]?.ToString();
-                                var toKey = row["_to_key"]?.ToString();
-                                if (!canResolveByKey && (string.IsNullOrEmpty(fromId) || string.IsNullOrEmpty(toId)))
-                                {
-                                    if (skipMissingEndpoints) continue;
-                                    throw new ExecutionException("Neo4j EDGE write requires non-null _from_id and _to_id values when FROM_LABEL and TO_LABEL are not set.");
-                                }
-                                if (canResolveByKey && (string.IsNullOrEmpty(fromKey) || string.IsNullOrEmpty(toKey)))
-                                {
-                                    if (skipMissingEndpoints) continue;
-                                    throw new ExecutionException("Neo4j EDGE write requires non-null _from_key and _to_key values when FROM_LABEL and TO_LABEL are set.");
-                                }
-
-                                var propDict = new Dictionary<string, object?>();
-                                foreach (var col in batch.ColumnNames)
-                                {
-                                    if (EdgeColumns.Contains(col) || EdgeKeyColumns.Contains(col)) continue;
-                                    propDict[col] = NormalizePropertyValue(row[col], col);
-                                }
-                                foreach (var keyColumn in edgeKeyColumns)
-                                {
-                                    if (!propDict.ContainsKey(keyColumn) || propDict[keyColumn] == null)
-                                    {
-                                        throw new ExecutionException($"Neo4j EDGE write requires non-null KEY_COLUMNS value '{keyColumn}'.");
-                                    }
-                                }
-
-                                rowsList.Add(new
-                                {
-                                    fromId = fromId,
-                                    toId = toId,
-                                    fromKey = fromKey,
-                                    toKey = toKey,
-                                    properties = propDict
-                                });
-                            }
-
-                            if (rowsList.Count == 0) continue;
-
-                            if (canResolveByKey)
-                            {
-                                effectiveCancellationToken.ThrowIfCancellationRequested();
-                                var cursor = await tx.RunAsync($@"
-                                UNWIND $rows AS row
-                                MATCH (from:{QuoteCypherIdentifier(fromLabel!)}) WHERE from.{QuoteCypherIdentifier(fromKeyColumn)} = row.fromKey
-                                MATCH (to:{QuoteCypherIdentifier(toLabel!)}) WHERE to.{QuoteCypherIdentifier(toKeyColumn)} = row.toKey
-                                {edgeMergeCypher}
-                                SET r += row.properties
-                                RETURN count(r) AS written", new { rows = rowsList });
-                                await ValidateEdgeWriteCountAsync(cursor, rowsList.Count, skipMissingEndpoints, effectiveCancellationToken);
-                            }
-                            else
-                            {
-                                effectiveCancellationToken.ThrowIfCancellationRequested();
-                                var cursor = await tx.RunAsync($@"
-                                UNWIND $rows AS row
-                                MATCH (from) WHERE elementId(from) = row.fromId
-                                MATCH (to) WHERE elementId(to) = row.toId
-                                {edgeMergeCypher}
-                                SET r += row.properties
-                                RETURN count(r) AS written", new { rows = rowsList });
-                                await ValidateEdgeWriteCountAsync(cursor, rowsList.Count, skipMissingEndpoints, effectiveCancellationToken);
-                            }
-                        }
-                    }
-
-                    await WriteInOneTransactionAsync(driver, database, WriteEdgesAsync, replacing: !append, effectiveCancellationToken);
-                }
-                else
-                {
-                    throw new ExecutionException("Neo4j writes require a virtual table named NODE_<LABEL> or EDGE_<TYPE>.");
-                }
+                    if (!append) await RemoveCurrentAsync(tx, table, check, effectiveCancellationToken);
+                    result = await AddRowsAsync(tx, table, batches, exact: check != null, effectiveCancellationToken);
+                }, replacing: !append, effectiveCancellationToken);
+                return result;
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
                 throw ConnectorExceptionWrapper.Wrap("Neo4j", ex);
             }
+        }
+
+        /// <param name="exact">
+        /// Each row becomes a node or relationship of its own. The options for loading, KEY_COLUMNS and
+        /// SKIP_MISSING_ENDPOINTS, would merge or leave out rows of a MERGE or a rewrite.
+        /// </param>
+        private Task<WriteResult> AddRowsAsync(
+            IAsyncQueryRunner tx, GraphTable table, IAsyncEnumerable<DataTable> batches, bool exact, CancellationToken cancellationToken, long before = 0) =>
+            table.IsNode ? AddNodesAsync(tx, table.Identifier, batches, exact, before, cancellationToken) : AddRelationshipsAsync(tx, table.Identifier, batches, exact, before, cancellationToken);
+
+        private async Task<WriteResult> AddNodesAsync(
+            IAsyncQueryRunner tx, string labelIdentifier, IAsyncEnumerable<DataTable> batches, bool exact, long before, CancellationToken cancellationToken)
+        {
+            long sent = 0, confirmed = 0, number = before;
+            var keyColumns = GetOptionList("KEY_COLUMNS");
+            var merges = keyColumns.Count > 0 && !exact;
+            var writeCypher = merges
+                ? $"UNWIND $rows AS row MERGE (n:{labelIdentifier} {{ {string.Join(", ", keyColumns.Select(c => $"{QuoteCypherIdentifier(c)}: row.{QuoteCypherIdentifier(c)}"))} }}) SET n += row"
+                : $"UNWIND $rows AS row CREATE (n:{labelIdentifier}) SET n += row";
+
+            await foreach (var batch in batches.WithCancellation(cancellationToken))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (batch.Rows.Count == 0) continue;
+
+                var rowsList = new List<Dictionary<string, object?>>();
+                foreach (var row in batch.Rows)
+                {
+                    number++;
+                    var propDict = new Dictionary<string, object?>();
+                    foreach (var col in batch.ColumnNames)
+                    {
+                        if (NodeColumns.Contains(col)) continue;
+                        propDict[col] = Neo4jValues.ToProperty(row[col], col, number);
+                    }
+                    foreach (var keyColumn in keyColumns)
+                    {
+                        if (!propDict.ContainsKey(keyColumn) || propDict[keyColumn] == null)
+                        {
+                            throw new ExecutionException($"Neo4j NODE write requires non-null KEY_COLUMNS value '{keyColumn}'.");
+                        }
+                    }
+                    rowsList.Add(propDict);
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                var created = (await RunToEndAsync(tx, writeCypher, new { rows = rowsList })).Counters.NodesCreated;
+                // MERGE finds a node or creates one, and does not say how often it did which.
+                confirmed += merges ? rowsList.Count : created;
+                sent += rowsList.Count;
+            }
+
+            var result = new WriteResult(confirmed);
+            result.RequireAll(ConnectorType, sent);
+            return result;
+        }
+
+        private async Task<WriteResult> AddRelationshipsAsync(
+            IAsyncQueryRunner tx, string typeIdentifier, IAsyncEnumerable<DataTable> batches, bool exact, long before, CancellationToken cancellationToken)
+        {
+            long sent = 0, confirmed = 0, number = before;
+            var edgeKeyColumns = GetOptionList("KEY_COLUMNS");
+            var fromLabel = GetOption("FROM_LABEL");
+            var toLabel = GetOption("TO_LABEL");
+            var fromKeyColumn = GetOption("FROM_KEY_COLUMN") ?? "id";
+            var toKeyColumn = GetOption("TO_KEY_COLUMN") ?? "id";
+            var canResolveByKey = !string.IsNullOrEmpty(fromLabel) && !string.IsNullOrEmpty(toLabel);
+            var skipMissingEndpoints = !exact && GetBooleanOption("SKIP_MISSING_ENDPOINTS", defaultValue: false);
+            var edgeMergeCypher = edgeKeyColumns.Count > 0 && !exact
+                ? "MERGE (from)-[r:" + typeIdentifier + " { " + string.Join(", ", edgeKeyColumns.Select(c => $"{QuoteCypherIdentifier(c)}: row.properties.{QuoteCypherIdentifier(c)}")) + " }]->(to)"
+                : $"CREATE (from)-[r:{typeIdentifier}]->(to)";
+
+            await foreach (var batch in batches.WithCancellation(cancellationToken))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (batch.Rows.Count == 0) continue;
+                sent += batch.Rows.Count;
+
+                var rowsList = new List<object>();
+                foreach (var row in batch.Rows)
+                {
+                    var fromId = row["_from_id"]?.ToString();
+                    var toId = row["_to_id"]?.ToString();
+                    var fromKey = row["_from_key"]?.ToString();
+                    var toKey = row["_to_key"]?.ToString();
+                    if (!canResolveByKey && (string.IsNullOrEmpty(fromId) || string.IsNullOrEmpty(toId)))
+                    {
+                        if (skipMissingEndpoints) continue;
+                        throw new ExecutionException("Neo4j EDGE write requires non-null _from_id and _to_id values when FROM_LABEL and TO_LABEL are not set.");
+                    }
+                    if (canResolveByKey && (string.IsNullOrEmpty(fromKey) || string.IsNullOrEmpty(toKey)))
+                    {
+                        if (skipMissingEndpoints) continue;
+                        throw new ExecutionException("Neo4j EDGE write requires non-null _from_key and _to_key values when FROM_LABEL and TO_LABEL are set.");
+                    }
+
+                    number++;
+                    var propDict = new Dictionary<string, object?>();
+                    foreach (var col in batch.ColumnNames)
+                    {
+                        if (EdgeColumns.Contains(col) || EdgeKeyColumns.Contains(col)) continue;
+                        propDict[col] = Neo4jValues.ToProperty(row[col], col, number);
+                    }
+                    foreach (var keyColumn in edgeKeyColumns)
+                    {
+                        if (!propDict.ContainsKey(keyColumn) || propDict[keyColumn] == null)
+                        {
+                            throw new ExecutionException($"Neo4j EDGE write requires non-null KEY_COLUMNS value '{keyColumn}'.");
+                        }
+                    }
+
+                    rowsList.Add(new
+                    {
+                        fromId = fromId,
+                        toId = toId,
+                        fromKey = fromKey,
+                        toKey = toKey,
+                        properties = propDict
+                    });
+                }
+
+                if (rowsList.Count == 0) continue;
+
+                if (canResolveByKey)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var cursor = await tx.RunAsync($@"
+                    UNWIND $rows AS row
+                    MATCH (from:{QuoteCypherIdentifier(fromLabel!)}) WHERE from.{QuoteCypherIdentifier(fromKeyColumn)} = row.fromKey
+                    MATCH (to:{QuoteCypherIdentifier(toLabel!)}) WHERE to.{QuoteCypherIdentifier(toKeyColumn)} = row.toKey
+                    {edgeMergeCypher}
+                    SET r += row.properties
+                    RETURN count(r) AS written", new { rows = rowsList });
+                    confirmed += await ConfirmedEdgesAsync(cursor, rowsList.Count, skipMissingEndpoints, cancellationToken);
+                }
+                else
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var cursor = await tx.RunAsync($@"
+                    UNWIND $rows AS row
+                    MATCH (from) WHERE elementId(from) = row.fromId
+                    MATCH (to) WHERE elementId(to) = row.toId
+                    {edgeMergeCypher}
+                    SET r += row.properties
+                    RETURN count(r) AS written", new { rows = rowsList });
+                    confirmed += await ConfirmedEdgesAsync(cursor, rowsList.Count, skipMissingEndpoints, cancellationToken);
+                }
+            }
+
+            // Only SKIP_MISSING_ENDPOINTS leaves rows out. Without it the write has failed by now.
+            return new WriteResult(confirmed, sent - confirmed);
         }
 
         public async Task TruncateAsync()
@@ -820,6 +862,7 @@ namespace ETL_SQL.Connectors.Neo4j
 
             var paramDict = new Dictionary<string, object?>();
             string cypherQuery = RewritePositionalParameters(sql, parameters?.ToList(), paramDict);
+            foreach (var name in paramDict.Keys.ToList()) paramDict[name] = Neo4jValues.ToParameter(paramDict[name], $"${name}");
 
             if (_activeTransaction != null)
             {
@@ -884,39 +927,29 @@ namespace ETL_SQL.Connectors.Neo4j
             if (val == null) return null;
             if (val is INode node)
             {
-                var dict = new Dictionary<string, object?>(node.Properties);
-                dict["_id"] = node.ElementId;
-                dict["_labels"] = node.Labels;
-                return System.Text.Json.JsonSerializer.Serialize(dict);
+                return Neo4jValues.ToJson(new Dictionary<string, object?>(node.Properties) { ["_id"] = node.ElementId, ["_labels"] = node.Labels }, "_labels");
             }
             if (val is IRelationship rel)
             {
-                var dict = new Dictionary<string, object?>(rel.Properties);
-                dict["_id"] = rel.ElementId;
-                dict["_from_id"] = rel.StartNodeElementId;
-                dict["_to_id"] = rel.EndNodeElementId;
-                dict["_type"] = rel.Type;
-                return System.Text.Json.JsonSerializer.Serialize(dict);
+                return Neo4jValues.ToJson(new Dictionary<string, object?>(rel.Properties)
+                {
+                    ["_id"] = rel.ElementId,
+                    ["_from_id"] = rel.StartNodeElementId,
+                    ["_to_id"] = rel.EndNodeElementId,
+                    ["_type"] = rel.Type
+                }, "_type");
             }
-            if (val is IDictionary<string, object> dictVal)
-            {
-                return System.Text.Json.JsonSerializer.Serialize(dictVal);
-            }
-            if (val is IEnumerable<object> listVal)
-            {
-                return System.Text.Json.JsonSerializer.Serialize(listVal);
-            }
-            return val;
+            return val is IDictionary<string, object> or IEnumerable<object> ? Neo4jValues.ToJson(val, "") : Neo4jValues.FromProperty(val);
         }
 
-        private static async Task ValidateEdgeWriteCountAsync(
+        private static async Task<long> ConfirmedEdgesAsync(
             IResultCursor cursor,
             int expectedRows,
             bool skipMissingEndpoints,
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!await cursor.FetchAsync()) return;
+            if (!await cursor.FetchAsync()) return 0;
             cancellationToken.ThrowIfCancellationRequested();
 
             var written = Convert.ToInt64(cursor.Current["written"]);
@@ -924,6 +957,7 @@ namespace ETL_SQL.Connectors.Neo4j
             {
                 throw new ExecutionException($"Neo4j EDGE write matched {written} relationship endpoint pair(s) for {expectedRows} input row(s). Verify endpoint IDs or endpoint key labels/columns.");
             }
+            return written;
         }
 
         /// <summary>
@@ -940,74 +974,6 @@ namespace ETL_SQL.Connectors.Neo4j
             // COMPAT_BREAK: 0.24.0 — a marker without a value was null (#497).
             return ParameterUtility.ProcessParameters(
                 cypher, index => $"$p{index + 1}", SqlParameterDialect.Cypher, parameters.Count);
-        }
-
-        internal static object? NormalizePropertyValue(object? value, string columnName)
-        {
-            if (value == null || value == DBNull.Value) return null;
-            if (value is string or bool or int or long or float or double) return value;
-            if (value is short or byte or sbyte or uint or ushort) return Convert.ToInt64(value);
-            if (value is ulong ulongValue)
-            {
-                if (ulongValue > long.MaxValue)
-                {
-                    throw new ExecutionException($"Neo4j property '{columnName}' contains an unsigned integer larger than Neo4j signed integer storage supports.");
-                }
-                return Convert.ToInt64(ulongValue);
-            }
-            // Engine integers are decimal at runtime. Store a whole value as a Neo4j INTEGER so ids keep
-            // their type and do not lose precision above 2^53; only a fractional value becomes FLOAT.
-            if (value is decimal decimalValue)
-            {
-                return decimalValue == decimal.Truncate(decimalValue)
-                       && decimalValue >= long.MinValue && decimalValue <= long.MaxValue
-                    ? (object)decimal.ToInt64(decimalValue)
-                    : (object)Convert.ToDouble(decimalValue);
-            }
-            if (value is char charValue) return charValue.ToString();
-            if (value is Guid guidValue) return guidValue.ToString();
-            if (value is DateOnly dateOnlyValue) return dateOnlyValue.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-            if (value is DateTime dateTimeValue) return dateTimeValue.ToString("O");
-            if (value is DateTimeOffset dateTimeOffsetValue) return dateTimeOffsetValue.ToString("O");
-            if (value is TimeSpan timeSpanValue) return timeSpanValue.ToString("c");
-            if (value is Row rowValue) return SerializePropertyValue(rowValue.Columns, columnName);
-            if (value is JsonElement jsonValue) return jsonValue.GetRawText();
-            if (value is IDictionary dictionaryValue) return SerializePropertyValue(DictionaryToObject(dictionaryValue), columnName);
-            if (value is IEnumerable enumerableValue && value is not byte[])
-            {
-                var list = new List<object?>();
-                foreach (var item in enumerableValue)
-                {
-                    list.Add(NormalizePropertyValue(item, columnName));
-                }
-                return new ETL_SQL.Core.Data.ListValue(list);
-            }
-            if (value.GetType().IsEnum) return value.ToString();
-
-            return SerializePropertyValue(value, columnName);
-        }
-
-        private static Dictionary<string, object?> DictionaryToObject(IDictionary dictionary)
-        {
-            var result = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-            foreach (DictionaryEntry entry in dictionary)
-            {
-                var key = entry.Key?.ToString() ?? "";
-                result[key] = NormalizePropertyValue(entry.Value, key);
-            }
-            return result;
-        }
-
-        private static string SerializePropertyValue(object value, string columnName)
-        {
-            try
-            {
-                return JsonSerializer.Serialize(value);
-            }
-            catch (Exception ex) when (ex is NotSupportedException or JsonException or ArgumentException) // ArgumentException: NaN, as in a 2D point
-            {
-                throw new ExecutionException($"Neo4j property '{columnName}' contains a value type that cannot be serialized for graph storage.");
-            }
         }
 
         private static string StripUserInfo(string connectionString, out string? user, out string? password)

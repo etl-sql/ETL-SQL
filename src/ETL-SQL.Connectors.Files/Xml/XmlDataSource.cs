@@ -281,7 +281,10 @@ namespace ETL_SQL.Connectors.Xml
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeWrite(_context, _filePath);
@@ -290,6 +293,7 @@ namespace ETL_SQL.Connectors.Xml
             await using var enumerator = batches.GetAsyncEnumerator(effectiveCancellationToken);
             bool hasBatch = await enumerator.MoveNextAsync();
             string? singleXml = null;
+            long written = 0;
             if (hasBatch && enumerator.Current.ColumnNames.Count == 1 && enumerator.Current.ColumnNames[0] == "XML_F52E2B61")
             {
                 singleXml = enumerator.Current.Rows.FirstOrDefault()?[0]?.ToString();
@@ -303,6 +307,7 @@ namespace ETL_SQL.Connectors.Xml
                 if (singleXml != null)
                 {
                     await System.IO.File.WriteAllTextAsync(tempFile, singleXml, WriteEncoding, effectiveCancellationToken);
+                    written = enumerator.Current.Rows.Count; // one ready-made document
                 }
                 else
                 {
@@ -364,6 +369,7 @@ namespace ETL_SQL.Connectors.Xml
                                     current.Add(new XElement(parts.Last(), ETL_SQL.Core.Data.ListValue.Of(val)?.ToString() ?? val));
                                 }
                                 rowElem.WriteTo(writer);
+                                written++;
                             }
                             await writer.FlushAsync();
                             hasBatch = await enumerator.MoveNextAsync();
@@ -396,6 +402,7 @@ namespace ETL_SQL.Connectors.Xml
                 {
                     TempFileHelper.SafeDelete(zippedTemp, _logger);
                 }
+                return new WriteResult(written);
             }
             finally
             {

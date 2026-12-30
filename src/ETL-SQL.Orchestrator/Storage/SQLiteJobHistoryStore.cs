@@ -1232,7 +1232,7 @@ namespace ETL_SQL.Orchestrator.Storage
                     job = ReadJob(reader);
                 }
                 if (reader["linked_cron"] is string cron)
-                    labels.Add($"{cron} {reader["linked_zone"]}");
+                    labels.Add(LinkedScheduleLabel(cron, reader["linked_zone"] as string));
             }
             if (job is not null) AddJob();
             return jobs;

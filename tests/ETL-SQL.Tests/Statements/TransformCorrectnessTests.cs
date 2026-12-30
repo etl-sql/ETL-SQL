@@ -31,7 +31,8 @@ public class TransformCorrectnessTests
         bool wrote = false;
         target.Setup(t => t.Writes).Returns(new WriteContract(ReplaceMethod.EmptyThenFill, ChangeMethod.Rewrite));
         var appendFlags = new List<bool>();
-        target.Setup(t => t.WriteBatches(It.IsAny<IAsyncEnumerable<DataTable>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+        target.Setup(t => t.CheckAsync(It.IsAny<WritePlan>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        target.Setup(t => t.WriteAsync(It.IsAny<IAsyncEnumerable<DataTable>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .Returns(async (IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
             {
                 appendFlags.Add(append);
@@ -40,6 +41,7 @@ public class TransformCorrectnessTests
                 Assert.Equal([1m, 2m], rows.Select(row => Convert.ToDecimal(row["Id"])));
                 wrote = true;
                 if (failWrite) throw new ExecutionException("Output failed.");
+                return new WriteResult(rows.Count);
             });
         evaluator.Connections["#out"] = target.Object;
         const string sql = "TRANSFORM #out FROM #src USING DEDUPLICATE (KEY_COLS = 'Id');";

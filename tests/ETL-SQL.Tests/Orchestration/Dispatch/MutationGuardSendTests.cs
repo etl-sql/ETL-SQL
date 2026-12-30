@@ -301,7 +301,7 @@ namespace ETL_SQL.Tests.Orchestration.Dispatch
             EffectKind? duringWrite = null, duringStatement = null, insideSend = EffectKind.Http;
             var source = new Mock<IDataSource>();
             source.As<IRecordsOwnSends>();
-            source.Setup(s => s.WriteBatches(It.IsAny<IAsyncEnumerable<DataTable>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            source.Setup(s => s.WriteAsync(It.IsAny<IAsyncEnumerable<DataTable>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(async () =>
                 {
                     duringWrite = MutationGuard.CallEffect;
@@ -310,6 +310,7 @@ namespace ETL_SQL.Tests.Orchestration.Dispatch
                         insideSend = MutationGuard.CallEffect;
                         return Task.CompletedTask;
                     });
+                    return WriteResult.NotStated;
                 });
 
             async IAsyncEnumerable<DataTable> Results()

@@ -70,8 +70,8 @@
       "ddc": "Instrument per produce; unsupported unless idempotence is confirmed"
     },
     "MONGODB": {
-      "what": "MongoDB InsertManyAsync / BulkWriteAsync per batch (MongodbDataSource.cs:510)",
-      "retry": "Driver retryable writes can resend one batch; ordered bulk can apply a prefix before failing; InsertMany without keys duplicates on resend",
+      "what": "MongoDB InsertManyAsync / BulkWriteAsync per batch (MongodbDataSource.cs:510); BulkWriteAsync in a transaction for row changes (MongodbDataSource.Changes.cs)",
+      "retry": "Driver retryable writes can resend one batch; ordered bulk can apply a prefix before failing; InsertMany without keys duplicates on resend. In a transaction only the commit is resent, and it takes effect once",
       "ddc": "Instrument per batch; partial batch -> uncertain; keyed ReplaceOne upsert is idempotent per document"
     },
     "BIGQUERY": {
@@ -201,6 +201,12 @@
         "object-store": 2
       }
     },
+    "ETL-SQL.Connectors.Databases/Mongodb/MongodbDataSource.Changes.cs": {
+      "route": "MONGODB",
+      "sites": {
+        "document": 1
+      }
+    },
     "ETL-SQL.Connectors.Databases/Mongodb/MongodbDataSource.cs": {
       "route": "MONGODB",
       "sites": {
@@ -217,6 +223,12 @@
       "route": "SQL-NATIVE",
       "sites": {
         "sql": 1
+      }
+    },
+    "ETL-SQL.Connectors.Databases/MySql/MySqlDataSource.Changes.cs": {
+      "route": "SQL-NATIVE",
+      "sites": {
+        "sql": 2
       }
     },
     "ETL-SQL.Connectors.Databases/MySql/MySqlDataSource.Writes.cs": {
@@ -237,6 +249,12 @@
         "sql": 1
       }
     },
+    "ETL-SQL.Connectors.Databases/Odbc/OdbcDataSource.Changes.cs": {
+      "route": "SQL-NATIVE",
+      "sites": {
+        "sql": 1
+      }
+    },
     "ETL-SQL.Connectors.Databases/Odbc/OdbcDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {
@@ -247,6 +265,12 @@
       "route": "SQL-NATIVE",
       "sites": {
         "sql": 2
+      }
+    },
+    "ETL-SQL.Connectors.Databases/Oracle/OracleDataSource.Changes.cs": {
+      "route": "SQL-NATIVE",
+      "sites": {
+        "sql": 1
       }
     },
     "ETL-SQL.Connectors.Databases/Oracle/OracleDataSource.Replace.cs": {
@@ -279,10 +303,22 @@
         "sql": 1
       }
     },
+    "ETL-SQL.Connectors.Databases/Postgres/PostgresDataSource.Confirmation.cs": {
+      "route": "SQL-METADATA",
+      "sites": {
+        "sql": 2
+      }
+    },
     "ETL-SQL.Connectors.Databases/Postgres/PostgresDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {
         "sql": 9
+      }
+    },
+    "ETL-SQL.Connectors.Databases/RowChangeSql.cs": {
+      "route": "SQL-NATIVE",
+      "sites": {
+        "sql": 6
       }
     },
     "ETL-SQL.Connectors.Databases/Snowflake/SnowflakeDataSource.cs": {
@@ -306,7 +342,7 @@
     "ETL-SQL.Connectors.Databases/SqlServer/SqlServerDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {
-        "sql": 9
+        "sql": 10
       }
     },
     "ETL-SQL.Connectors.Databases/Sqlite/SqliteCatalogProvider.cs": {
@@ -318,7 +354,7 @@
     "ETL-SQL.Connectors.Databases/Sqlite/SqliteDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {
-        "sql": 12
+        "sql": 13
       }
     },
     "ETL-SQL.Connectors.Databases/StoredProcedureCall.cs": {

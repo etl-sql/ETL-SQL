@@ -130,6 +130,7 @@ namespace ETL_SQL.SqlLogicTests
 
             var spillCoverage = ReportSpillCoverage(observation);
             Console.WriteLine($"SLT column storage: {SltRunner.ColumnStoredTables} tables.");
+            Console.WriteLine($"SLT declared types: {SltRuntimeTypes.DeclaredColumns} result columns checked.");
             if (Environment.GetEnvironmentVariable("ETL_SQL_SLT_COLUMN_STORAGE") == "1")
                 Assert.True(SltRunner.ColumnStoredTables > 0, "Column storage was requested, but no table was stored by column.");
             if (Environment.GetEnvironmentVariable("ETL_SQL_SLT_SAVED_SESSION") == "1")

@@ -362,9 +362,9 @@ public sealed class DatabaseConnectorReviewFixTests
     [Fact]
     public void Neo4j_EngineIntegerDecimal_IsStoredAsAnInteger()
     {
-        Assert.Equal(42L, Neo4jDataSource.NormalizePropertyValue(42m, "id"));
-        Assert.Equal(9007199254740993L, Neo4jDataSource.NormalizePropertyValue(9007199254740993m, "id"));
-        Assert.Equal(1.5d, Neo4jDataSource.NormalizePropertyValue(1.5m, "ratio"));
+        Assert.Equal(42L, Neo4jValues.ToProperty(42m, "id", 1));
+        Assert.Equal(9007199254740993L, Neo4jValues.ToProperty(9007199254740993m, "id", 1));
+        Assert.Equal(1.5d, Neo4jValues.ToProperty(1.5m, "ratio", 1));
     }
 
     [Fact]

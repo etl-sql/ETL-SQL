@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using ETL_SQL.Core.Data;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -54,6 +55,31 @@ public sealed class ScheduledJobActivityProxyTests(OrchestratorGrantAdministrati
         {
             await store.ReleaseJobLeaseAsync(job.Id, "proxy-fixture");
         }
+    }
+
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task BothJobListingsPassOnTheLinkedSchedule()
+    {
+        const string name = "scheduled_label_proxy";
+        await fixture.CreateJobAsync(name, fixture.AdminToken);
+        var store = fixture.Orchestrator.Services.GetRequiredService<IJobHistoryStore>();
+        var catalog = fixture.Orchestrator.Services.GetRequiredService<IJobCatalogStore>();
+        var job = (await store.GetAllJobsAsync()).Single(j => j.Name == name);
+        await catalog.SaveScheduleAsync(new ScheduleDefinition("label_nightly", "0 2 * * *", "UTC", TenantId: job.TenantId));
+        var schedule = (await catalog.GetScheduleAsync(job.TenantId, "label_nightly"))!;
+        await catalog.AddJobScheduleAsync(job.Id, schedule.Id, DateTime.UtcNow);
+
+        using var activity = await GetAsync(fixture.AdminToken, $"search={name}");
+        var page = (await activity.Content.ReadFromJsonAsync<ScheduledJobActivityPage>())!;
+        Assert.Equal("0 2 * * * UTC", Assert.Single(page.Items).Job.ScheduleLabel);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/orchestrator/jobs");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", fixture.AdminToken);
+        using var response = await fixture.Client.SendAsync(request);
+        using var jobs = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var listed = jobs.RootElement.EnumerateArray().Single(item => item.GetProperty("name").GetString() == name);
+        Assert.Equal("0 2 * * * UTC", listed.GetProperty("scheduleLabel").GetString());
     }
 
     private async Task<HttpResponseMessage> GetAsync(string token, string query)

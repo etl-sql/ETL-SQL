@@ -19,7 +19,7 @@ namespace ETL_SQL.Connectors.Mongodb
     /// Records its own sends (route MONGODB): one entry per batch write, per collection drop,
     /// and per aggregate the engine runs as an effect; a failed batch, which may have applied a prefix, is uncertain.
     /// </remarks>
-    public class MongodbDataSource : IDatabaseSource, IRecordsOwnSends, ICheckedReplacement
+    public partial class MongodbDataSource : IDatabaseSource, IRecordsOwnSends, ICheckedReplacement, IRowChanges
     {
         private string _connectionString;
         private readonly string _databaseName;
@@ -410,7 +410,9 @@ namespace ETL_SQL.Connectors.Mongodb
         private async IAsyncEnumerable<DataTable> ReadBatchesCore(
             int batchSize,
             [EnumeratorCancellation] CancellationToken cancellationToken = default,
-            bool fromPrimary = false)
+            bool fromPrimary = false,
+            IReadOnlyList<string>? columns = null,
+            List<RowKey>? keys = null)
         {
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No collection specified for MongoDB data source read.");
@@ -421,7 +423,8 @@ namespace ETL_SQL.Connectors.Mongodb
             var coll = db.GetCollection<BsonDocument>(_tableName);
             if (fromPrimary) coll = coll.WithReadPreference(ReadPreference.Primary);
 
-            var columnNames = (await GetColumnsInternalAsync(effectiveCancellationToken, fromPrimary)).ToList();
+            var columnNames = columns ?? (await GetColumnsInternalAsync(effectiveCancellationToken, fromPrimary)).ToList();
+            var known = columnNames.ToHashSet(StringComparer.Ordinal);
 
             IAsyncCursor<BsonDocument> cursor;
             try
@@ -458,6 +461,12 @@ namespace ETL_SQL.Connectors.Mongodb
                             }
                         }
                         await currentBatch.AddRowAsync(row);
+                        if (keys != null)
+                        {
+                            // Added after the columns were read. The statement would not see it.
+                            if (!doc.Names.All(known.Contains)) throw new DestinationChangedException(_tableName);
+                            keys.Add(KeyOf(doc));
+                        }
 
                         if (currentBatch.Rows.Count >= batchSize)
                         {
@@ -481,13 +490,16 @@ namespace ETL_SQL.Connectors.Mongodb
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
             WriteAsync(batches, append, null, cancellationToken);
 
-        public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
+        public Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, null, cancellationToken);
+
+        public Task<WriteResult> ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
             WriteAsync(batches, append: false, check, cancellationToken);
 
-        private async Task WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        private async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context != null && _context.IsWhatIf) return;
+            if (_context != null && _context.IsWhatIf) return WriteResult.NotStated;
 
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No collection specified for MongoDB data source write.");
@@ -498,8 +510,9 @@ namespace ETL_SQL.Connectors.Mongodb
                 // so the client is created inside the wrapped region.
                 var client = GetClient();
                 var db = client.GetDatabase(_databaseName);
-                if (append) await InsertAsync(db.GetCollection<BsonDocument>(_tableName), batches, upsert: _keyColumns.Count > 0, effectiveCancellationToken);
-                else await ReplaceAsync(db, batches, check, effectiveCancellationToken);
+                return append
+                    ? await InsertAsync(db.GetCollection<BsonDocument>(_tableName), batches, upsert: _keyColumns.Count > 0, effectiveCancellationToken)
+                    : await ReplaceAsync(db, batches, check, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -512,11 +525,12 @@ namespace ETL_SQL.Connectors.Mongodb
         /// as one operation. If the server refuses the rename, as it does for a view, the destination stays
         /// as it was.
         /// </summary>
-        private async Task ReplaceAsync(IMongoDatabase db, IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        private async Task<WriteResult> ReplaceAsync(IMongoDatabase db, IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
             // With w=0 the server never reports a rejected document, and an incomplete collection would replace the old one.
             if (db.Settings?.WriteConcern is { IsAcknowledged: false }) db = db.WithWriteConcern(WriteConcern.Acknowledged);
             var stage = $"etlsql_stage_{Guid.NewGuid():N}";
+            WriteResult result;
             try
             {
                 // Created here, so that an empty result leaves an empty collection.
@@ -524,7 +538,7 @@ namespace ETL_SQL.Connectors.Mongodb
                     await MutationGuard.SendAsync(MutationGuard.CallEffect, this, () => db.CreateCollectionAsync(stage, null, cancellationToken));
                 else
                     await CreateLikeCurrentAsync(db, stage, cancellationToken);
-                await InsertAsync(db.GetCollection<BsonDocument>(stage), batches, upsert: check == null && _keyColumns.Count > 0, cancellationToken);
+                result = await InsertAsync(db.GetCollection<BsonDocument>(stage), batches, upsert: check == null && _keyColumns.Count > 0, cancellationToken);
                 // MongoDB cannot lock a collection, so this is as late as possible: a change after it, during the rename, is lost.
                 if (check != null)
                 {
@@ -545,6 +559,7 @@ namespace ETL_SQL.Connectors.Mongodb
             {
                 await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
                     () => db.RenameCollectionAsync(stage, _tableName, new RenameCollectionOptions { DropTarget = true }, CancellationToken.None));
+                return result;
             }
             catch (Exception ex) when (ex is MongoException or TimeoutException or System.IO.IOException)
             {
@@ -646,9 +661,11 @@ namespace ETL_SQL.Connectors.Mongodb
             }
         }
 
-        private async Task InsertAsync(IMongoCollection<BsonDocument> coll, IAsyncEnumerable<DataTable> batches, bool upsert, CancellationToken effectiveCancellationToken)
+        private async Task<WriteResult> InsertAsync(IMongoCollection<BsonDocument> coll, IAsyncEnumerable<DataTable> batches, bool upsert, CancellationToken effectiveCancellationToken)
         {
-            long rowOrdinal = 0;
+            long rowOrdinal = 0, sent = 0;
+            // With w=0 the server does not answer, so nothing is known.
+            long? confirmed = coll.Settings?.WriteConcern is { IsAcknowledged: false } ? null : 0;
             await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
             {
                 if (batch.Rows.Count == 0) continue;
@@ -662,8 +679,10 @@ namespace ETL_SQL.Connectors.Mongodb
                         docs.Add(doc);
                     }
 
+                    // The driver throws if the server refuses any document.
                     await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
                         () => coll.InsertManyAsync(docs, options: null, cancellationToken: effectiveCancellationToken));
+                    confirmed += docs.Count;
                 }
                 else
                 {
@@ -688,10 +707,15 @@ namespace ETL_SQL.Connectors.Mongodb
                         writes.Add(new ReplaceOneModel<BsonDocument>(filter, doc) { IsUpsert = true });
                     }
 
-                    await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
+                    var result = await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
                         () => coll.BulkWriteAsync(writes, options: null, cancellationToken: effectiveCancellationToken));
+                    confirmed = result is { IsAcknowledged: true } ? confirmed + result.MatchedCount + result.Upserts.Count : null;
                 }
+                sent += batch.Rows.Count;
             }
+            var written = new WriteResult(confirmed);
+            written.RequireAll(ConnectorType, sent);
+            return written;
         }
 
         public Task<IEnumerable<string>> GetColumnsAsync() => GetColumnsAsync(CancellationToken.None);

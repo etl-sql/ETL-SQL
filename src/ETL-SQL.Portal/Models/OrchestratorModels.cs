@@ -32,7 +32,9 @@ public record JobDefinitionDto(
     string? Options = null,
     JobTargetKind JobType = JobTargetKind.Script,
     string? TargetPath = null,
-    JobId Id = default
+    JobId Id = default,
+    /// <summary>The linked cron schedules, or the interval when the job has none.</summary>
+    string? ScheduleLabel = null
 );
 
 public record JobHistoryEntryDto(

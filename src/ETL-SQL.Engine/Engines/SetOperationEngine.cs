@@ -29,8 +29,8 @@ public class SetOperationEngine
         {
             // UNION [ALL] BY NAME: align inputs by column name. Target columns = left's columns then
             // any right-only columns; missing values are NULL. Buffer both sides to discover columns.
-            var lRows = await BufferAllRows(setOp.Left);
-            var rRows = await BufferAllRows(setOp.Right);
+            var (lRows, lSchema) = await BufferAllRows(setOp.Left);
+            var (rRows, rSchema) = await BufferAllRows(setOp.Right);
 
             List<string> ColsOf(List<Row> rows) => rows.Count > 0
                 ? (rows[0].Schema?.ColumnNames.ToList() ?? rows[0].Columns.Keys.ToList())
@@ -42,6 +42,11 @@ public class SetOperationEngine
 
             var byNameBatch = new DataTable();
             byNameBatch.SetColumns(targetCols);
+            // A column that one side does not have is NULL there, which fits the type of the other side.
+            byNameBatch.Schema.SetTypes(targetCols.Select(c =>
+                lSchema?.Contains(c) != true ? rSchema?.TypeOf(c)
+                : rSchema?.Contains(c) != true ? lSchema.TypeOf(c)
+                : DeclaredType.Common(lSchema.TypeOf(c), rSchema.TypeOf(c))).ToList());
             bool distinct = setOp.Operation == SetOpType.UNION; // UNION = distinct; UNION ALL = keep all
             var seenRows = distinct ? new HashSet<CompoundKey>() : null;
             foreach (var r in lRows.Concat(rRows))
@@ -58,9 +63,16 @@ public class SetOperationEngine
         {
             _logger.Debug("[SET_OP] Executing streaming UNION ALL (no buffering)");
             List<string>? leftColumns = null;
+            IReadOnlyList<DeclaredType?>? types = null;
             await foreach (var batch in _context.ExecuteQuery(setOp.Left))
             {
-                if (leftColumns == null) leftColumns = batch.ColumnNames.ToList();
+                if (leftColumns == null)
+                {
+                    leftColumns = batch.ColumnNames.ToList();
+                    // The right side has not run yet. If its types can't be known, the result has none.
+                    types = ResultTypes.OfSetOperation(setOp.Operation, batch.Schema.CopyColumns(), ResultTypes.BeforeRun(setOp.Right, _context));
+                }
+                if (types?.Count == batch.Schema.ColumnCount) batch.Schema.SetTypes(types);
                 _logger.Debug($"[UNION ALL] Yielding Left batch: {batch.Rows.Count} rows");
                 yield return batch;
             }
@@ -72,14 +84,15 @@ public class SetOperationEngine
             }
             await foreach (var batch in rightBatches)
             {
+                if (types?.Count == batch.Schema.ColumnCount) batch.Schema.SetTypes(types);
                 _logger.Debug($"[UNION ALL] Yielding Right batch: {batch.Rows.Count} rows");
                 yield return batch;
             }
             yield break;
         }
 
-        var leftRows = await BufferAllRows(setOp.Left);
-        var rightRows = await BufferAllRows(setOp.Right);
+        var (leftRows, leftSchema) = await BufferAllRows(setOp.Left);
+        var (rightRows, rightSchema) = await BufferAllRows(setOp.Right);
 
         if (leftRows.Count == 0 && rightRows.Count == 0) yield break;
 
@@ -88,6 +101,8 @@ public class SetOperationEngine
             ? leftRows[0].Schema?.ColumnNames.ToList() ?? leftRows[0].Columns.Keys.ToList()
             : rightRows[0].Schema?.ColumnNames.ToList() ?? rightRows[0].Columns.Keys.ToList();
         resultBatch.SetColumns(targetColumns);
+        var resultTypes = ResultTypes.OfSetOperation(setOp.Operation, leftSchema, rightSchema);
+        if (resultTypes.Count == targetColumns.Count) resultBatch.Schema.SetTypes(resultTypes);
         if (leftRows.Count > 0 && rightRows.Count > 0)
             QueryMetadataHelper.RequireSameCount(
                 rightRows[0].Schema?.ColumnCount ?? rightRows[0].Columns.Count, targetColumns.Count, setOp.Operation.ToString().Replace('_', ' '), setOp.Right);
@@ -180,14 +195,16 @@ public class SetOperationEngine
         return newRow;
     }
 
-    private async Task<List<Row>> BufferAllRows(Statement query)
+    private async Task<(List<Row> Rows, TableSchema? Schema)> BufferAllRows(Statement query)
     {
         var rows = new List<Row>();
+        TableSchema? schema = null;
         await foreach (var batch in _context.ExecuteQuery(query))
         {
+            if (batch.Schema.ColumnCount > 0) schema ??= batch.Schema.CopyColumns();
             rows.AddRange(batch.Rows);
         }
-        return rows;
+        return (rows, schema);
     }
 
     private HashSet<CompoundKey> BuildKeySet(List<Row> rows, List<string> columns)

@@ -678,16 +678,7 @@ export function renderContainer(container: HTMLElement, containerDef: LayoutCont
         if (ctAlign) title.style.textAlign = (ctAlign as string).toLowerCase();
         header.appendChild(title);
 
-        const showActiveCount = isOn(getOption(opts, 'SHOW_ACTIVE_COUNT'));
-        if (showActiveCount) {
-            const count = calculateContainerActiveCount(containerDef, manifest);
-            if (count > 0) {
-                const countBadge = document.createElement('span');
-                countBadge.className = 'container-active-count-badge';
-                countBadge.textContent = `${count} active`;
-                header.appendChild(countBadge);
-            }
-        }
+        appendActiveCount(header, containerDef, manifest);
 
         const chevron = document.createElement('span');
         chevron.className = 'container-chevron';
@@ -764,6 +755,7 @@ function renderCollapsibleContainer(gridContainer: HTMLElement, containerDef: La
         }
     }
     trigger.innerHTML = iconHtml;
+    appendActiveCount(trigger, containerDef, manifest, true);
     rail.appendChild(trigger);
 
     // 3. Create Drawer
@@ -799,6 +791,7 @@ function renderCollapsibleContainer(gridContainer: HTMLElement, containerDef: La
     if (dtFont) title.style.fontFamily = dtFont as string;
     if (dtAlign) title.style.textAlign = (dtAlign as string).toLowerCase();
     header.appendChild(title);
+    appendActiveCount(header, containerDef, manifest);
 
     const actions = document.createElement('div');
     actions.className = 'drawer-actions';
@@ -935,6 +928,17 @@ export function renderLayout(container: HTMLElement, layoutDef: Pick<LayoutPage,
             }
         });
     }
+}
+
+/** SHOW_ACTIVE_COUNT: how many filters in the container differ from the report's defaults. */
+function appendActiveCount(host: HTMLElement, containerDef: LayoutContainer, manifest: LayoutManifest, compact = false): void {
+    if (!isOn(getOption(containerDef.options, 'SHOW_ACTIVE_COUNT'))) return;
+    const count = calculateContainerActiveCount(containerDef, manifest);
+    if (count === 0) return;
+    const badge = document.createElement('span');
+    badge.className = compact ? 'drawer-trigger-active-count' : 'container-active-count-badge';
+    badge.textContent = compact ? String(count) : `${count} active`;
+    host.appendChild(badge);
 }
 
 function calculateContainerActiveCount(containerDef: LayoutContainer, manifest: LayoutManifest): number {

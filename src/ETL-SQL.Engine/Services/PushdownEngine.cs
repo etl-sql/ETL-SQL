@@ -257,7 +257,7 @@ public class PushdownEngine(ILogger logger)
         await foreach (var databaseBatch in pushdownBatches.WithCancellation(context.CancellationToken))
         {
             var batch = databaseBatch.WithUniqueColumnNames();
-            if (result.ColumnNames.Count == 0) result.SetColumns(batch.ColumnNames);
+            if (result.ColumnNames.Count == 0) result.SetColumnsOf(batch);
 
             DataTable? displayBatch = null;
             if (!context.RedirectOutput)

@@ -273,10 +273,13 @@ namespace ETL_SQL.Connectors.Sqlite
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context != null && _context.IsWhatIf) return;
+            if (_context != null && _context.IsWhatIf) return WriteResult.NotStated;
 
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for SQLite data source write.");
@@ -286,6 +289,7 @@ namespace ETL_SQL.Connectors.Sqlite
             SqliteCommand? insertCmd = null;
             Dictionary<string, SqliteAffinity>? affinities = null;
             SqliteAffinity[]? columnAffinity = null;
+            var written = new RowByRowCount(ConnectorType);
 
             try
             {
@@ -296,6 +300,9 @@ namespace ETL_SQL.Connectors.Sqlite
                 affinities = (await ReadTableInfoAsync(conn, trans ?? _transactionState.Transaction, _tableName, effectiveCancellationToken))
                     .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(g => g.Key, g => AffinityOf(g.First().DeclaredType), StringComparer.OrdinalIgnoreCase);
+
+                // SQLite does not count what the triggers of a view do.
+                if (await IsViewAsync(conn, trans ?? _transactionState.Transaction, _tableName, effectiveCancellationToken)) written.NotStated = true;
 
                 if (!append)
                 {
@@ -337,22 +344,20 @@ namespace ETL_SQL.Connectors.Sqlite
                                 ? dateOnly.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
                                 : BindForAffinity(val, columnAffinity![idx], batch.ColumnNames[idx]);
                         }
-                        await insertCmd.ExecuteNonQueryAsync(effectiveCancellationToken);
+                        written.Add(await insertCmd.ExecuteNonQueryAsync(effectiveCancellationToken));
                     }
                 }
 
+                var result = written.Result();
                 if (trans != null)
                 {
                     await trans.CommitAsync();
                 }
+                return result;
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                if (trans != null)
-                {
-                    try { await trans.RollbackAsync(); } catch { }
-                }
-                throw ConnectorExceptionWrapper.Wrap("SQLite", ex);
+                throw ConnectorExceptionWrapper.Wrap("SQLite", ex); // disposing the transaction below rolls it back
             }
             finally
             {
@@ -360,6 +365,15 @@ namespace ETL_SQL.Connectors.Sqlite
                 if (trans != null) await trans.DisposeAsync();
                 if (!isShared) await conn.DisposeAsync();
             }
+        }
+
+        private async Task<bool> IsViewAsync(SqliteConnection conn, SqliteTransaction? transaction, string name, CancellationToken cancellationToken)
+        {
+            using var command = CreateCommand(
+                "SELECT EXISTS (SELECT 1 FROM (SELECT type, name FROM sqlite_master UNION ALL SELECT type, name FROM sqlite_temp_master) WHERE type = 'view' AND name = $name COLLATE NOCASE)", conn);
+            command.Transaction = transaction;
+            command.Parameters.Add(new SqliteParameter("$name", name));
+            return (long)(await command.ExecuteScalarAsync(cancellationToken))! == 1;
         }
 
         public async Task TruncateAsync()

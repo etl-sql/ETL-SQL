@@ -80,5 +80,6 @@ public class TempTableInfo
     /// <summary>Null in a session that an older version saved.</summary>
     public long? RowCount { get; set; }
     public long? LastIdentity { get; set; }
+    public Dictionary<string, string>? CarriedTypes { get; set; }
     public List<ETL_SQL.Core.Execution.SavedIndex> Indexes { get; set; } = new();
 }

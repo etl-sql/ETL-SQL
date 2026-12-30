@@ -61,6 +61,40 @@ public sealed class DashboardServiceReviewTests : IDisposable
     }
 
     [Fact]
+    public async Task ManifestKeepsTheReportDefaultsAfterTheReaderChangesAParameter()
+    {
+        var path = Write("defaults.rptsql", RegionReport);
+        await using var svc = new DashboardService(path, DashboardTestHelper.CreateMockScopeFactory());
+        Assert.Equal("All", (await svc.GetManifestAsync()).DefaultParameters!["@Region"]);
+
+        var changed = await svc.SetParameterAsync("@Region", "West");
+        Assert.Equal("West", changed.Parameters["@Region"]);
+        Assert.Equal("All", changed.DefaultParameters!["@Region"]);
+
+        // A page reload reads the live manifest, and a refresh runs the script with the reader's value.
+        Assert.Equal("All", (await svc.GetManifestAsync()).DefaultParameters!["@Region"]);
+        Assert.Equal("All", (await svc.ApplyBookmarkAsync("EastOnly")).DefaultParameters!["@Region"]);
+        var rebuilt = await svc.RebuildAsync();
+        Assert.Equal("East", rebuilt.Parameters["@Region"]);
+        Assert.Equal("All", rebuilt.DefaultParameters!["@Region"]);
+    }
+
+    [Fact]
+    public async Task DefaultParametersNeverCarryAProtectedValue()
+    {
+        var path = Write("protected.rptsql", RegionReport
+            + "\nDECLARE @Token SECRET INPUT;\nDECLARE @Copy VARCHAR = @Token;");
+        await using var svc = new DashboardService(path, DashboardTestHelper.CreateMockScopeFactory());
+        await svc.SetParameterAsync("@Region", "West");
+        await svc.SetParameterAsync("@Token", "hidden-value-1");
+        var manifest = await svc.RebuildAsync();
+        Assert.Null(manifest.Error);
+        Assert.Equal(manifest.Parameters.Keys, manifest.DefaultParameters!.Keys);
+        Assert.DoesNotContain("@Token", manifest.DefaultParameters.Keys);
+        Assert.DoesNotContain("hidden-value-1", string.Join("|", manifest.DefaultParameters.Values.Concat(manifest.Parameters.Values)));
+    }
+
+    [Fact]
     public async Task RunScriptBeforeTheReportIsViewedUsesTheReportSession()
     {
         var path = Write("report.rptsql", """

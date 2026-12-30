@@ -59,7 +59,7 @@ internal sealed class ScriptedSource(int rows, bool fail, string? lastValue = nu
 }
 
 /// <summary>A table that another session changes once, right after a statement has read it and before it writes.</summary>
-internal sealed class ChangedAfterRead(IDataSource table, Func<Task> change) : ICheckedReplacement
+internal sealed class ChangedAfterRead(IDataSource table, Func<Task> change) : ICheckedReplacement, IRowChanges
 {
     private bool _changed;
     public string Path => table.Path;
@@ -77,9 +77,24 @@ internal sealed class ChangedAfterRead(IDataSource table, Func<Task> change) : I
         await change();
     }
 
-    public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
+    public Task<bool> CanChangeByRowAsync(CancellationToken cancellationToken) => ((IRowChanges)table).CanChangeByRowAsync(cancellationToken);
+    public Task<IReadOnlyList<string>> GetColumnsForChangeAsync(CancellationToken cancellationToken) => ((IRowChanges)table).GetColumnsForChangeAsync(cancellationToken);
+    public async IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(IReadOnlyList<string> columns, int batchSize, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var batch in ((IRowChanges)table).ReadForChangeAsync(columns, batchSize, cancellationToken)) yield return batch;
+        if (_changed) yield break;
+        _changed = true;
+        await change();
+    }
+
+    public Task<WriteResult> ApplyAsync(IAsyncEnumerable<RowChange> changes, CancellationToken cancellationToken) =>
+        ((IRowChanges)table).ApplyAsync(changes, cancellationToken);
+    public Task<WriteResult> ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
         ((ICheckedReplacement)table).ReplaceAsync(batches, check, cancellationToken);
     public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) => table.WriteBatches(batches, append);
+    public Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+        table.WriteAsync(batches, append, cancellationToken);
+    public Task<IReadOnlyList<WriteNotice>> CheckAsync(WritePlan plan, CancellationToken cancellationToken) => table.CheckAsync(plan, cancellationToken);
     public Task<IEnumerable<string>> GetColumnsAsync() => table.GetColumnsAsync();
     public object? Snapshot() => null;
     public void Restore(object? snapshot) { }
@@ -115,6 +130,64 @@ internal static class RewriteTest
                 Assert.True(expected == await rows(), $"{statement} / {change}: expected {expected}, found {await rows()}");
             }
         }
+    }
+}
+
+/// <summary>UPDATE, DELETE and MERGE change only the matching rows (#342), so only a change to one of those stops them.</summary>
+internal static class RowChangeTest
+{
+    public static async Task StopsOnlyForItsOwnRowsAsync(
+        string target, Func<IDataSource> database, Func<Task> seed, Func<Task<string>> rows, Func<string, Task> other)
+    {
+        foreach (var (statement, key, own) in new[]
+        {
+            ("UPDATE {0} SET b = 'new' WHERE a = '{1}';", "7", "7:new"),
+            ("DELETE FROM {0} WHERE a = '{1}';", "7", ""),
+            ("MERGE INTO {0} AS t USING scripted AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';", "7", "7:new"),
+            ("UPDATE {0} SET b = 'new' WHERE a = '{1}';", "8", ""),
+            ("DELETE FROM {0} WHERE a = '{1}';", "8", ""),
+            ("MERGE INTO {0} AS t USING scripted AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';", "8", "")
+        })
+        {
+            foreach (var (change, others) in new[] { ("insert", "8:keep,9:other"), ("update", "8:other"), ("delete", "") })
+            {
+                await seed();
+                var ev = ReplaceTestRun.Evaluator(new ScriptedSource(0, fail: false, lastValue: "x", lastKey: key));
+                ev.Connections["db"] = new ChangedAfterRead(database(), () => other(change));
+                var error = await ReplaceTestRun.RunAsync(ev, string.Format(statement, target, key));
+
+                var conflict = key == "8" && change != "insert"; // the other session changes row 8
+                if (conflict) Assert.Contains("DESTINATION_CHANGED", $"{error}");
+                else Assert.Null(error);
+                var expected = (key, change) switch
+                {
+                    ("7", _) => string.Join(",", new[] { own, others }.Where(part => part.Length > 0)),
+                    (_, "insert") => statement.StartsWith("DELETE") ? "7:keep,9:other" : "7:keep,8:new,9:other",
+                    _ => string.Join(",", new[] { "7:keep", others }.Where(part => part.Length > 0))
+                };
+                Assert.True(expected == await rows(), $"{statement} {key} / {change}: expected {expected}, found {await rows()}");
+            }
+        }
+    }
+}
+
+/// <summary>
+/// Updates the row that has <c>value</c> in a column, and deletes the one with b = 'delete', through the connector itself
+/// (#635), so that no database can run the statement instead.
+/// </summary>
+internal static class RowKeyTest
+{
+    public static async Task ChangesItsRowsAsync(IDataSource table, string value)
+    {
+        var rows = (IRowChanges)table;
+        var columns = await rows.GetColumnsForChangeAsync(CancellationToken.None);
+        var read = new List<(RowKey Key, List<object?> Values)>();
+        await foreach (var batch in rows.ReadForChangeAsync(columns, 1, CancellationToken.None))
+            for (var i = 0; i < batch.Rows.Rows.Count; i++) read.Add((batch.Keys[i], [.. columns.Select(column => batch.Rows.Rows[i][column])]));
+        var name = columns.Single(column => column.Equals("b", StringComparison.OrdinalIgnoreCase));
+        var changes = read.Where(row => row.Values.Contains("delete")).Select(row => new RowChange(RowChangeKind.Delete, row.Key, new Dictionary<string, object?>()))
+            .Append(new RowChange(RowChangeKind.Update, read.Single(row => row.Values.Contains(value)).Key, new Dictionary<string, object?> { [name] = "new" })).ToList();
+        Assert.Equal(new WriteResult(changes.Count), await rows.ApplyAsync(changes.ToAsyncEnumerable(), CancellationToken.None));
     }
 }
 
@@ -187,7 +260,7 @@ internal sealed class CommitCuttingProxy : IAsyncDisposable
 
 internal static class ReplaceTestRun
 {
-    public static Evaluator Evaluator(ScriptedSource? source)
+    public static Evaluator Evaluator(IDataSource? source)
     {
         var provider = DependencyInjectionSetup.BuildServiceProvider();
         provider.GetRequiredService<ILogger>().SuppressConsole = true;

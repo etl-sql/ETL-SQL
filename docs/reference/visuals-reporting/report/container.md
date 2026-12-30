@@ -49,7 +49,7 @@ CREATE CONTAINER <name> AS BOX | SCROLL | DRAWER | SIDEBAR | TABS | ACCORDION | 
 - **DEFAULT_OPEN = 'slot'** — Identifies the slot or accordion item initially expanded on report load.
 - **DEFAULT = OPEN|CLOSED** — Initial open or collapsed state for `DRAWER` and collapsible `BOX` containers (default `CLOSED`).
 - **COLLAPSIBLE = ON|OFF** — Enables expand/collapse toggle button on card headers for `BOX` containers.
-- **SHOW_ACTIVE_COUNT = ON|OFF** — Displays badge indicator showing count of active non-default filter values in container.
+- **SHOW_ACTIVE_COUNT = ON|OFF** — Shows how many filters in the container differ from the report defaults. A drawer shows the count on its header and on its button.
 - **REFRESH = seconds** — Periodic refresh interval in seconds for re-evaluating visuals enclosed in the container.
 - **POSITION = LEFT|RIGHT** — Slide direction anchor for `DRAWER` containers (default `RIGHT`).
 

@@ -493,7 +493,7 @@ Currently 39 rules:
 | `VisualMappingCompletenessRule` | Layout configurations missing required dimensional or coordinate properties |
 | `VisualSourceExistsRule` | Visual components referencing source datasets that do not exist |
 | `VisualSourceRequiredRule` | Visual components declared without a mapped source dataset or query reference |
-| `WriteBehaviorRule` | `UPDATE`, `DELETE`, `MERGE`, `SELECT INTO` and `TRANSFORM` that the destination cannot do, that rewrite all its rows, or that can lose data if the run fails. It reads what the connector declares with `DescribeWrites` |
+| `WriteBehaviorRule` | `UPDATE`, `DELETE`, `MERGE`, `SELECT INTO` and `TRANSFORM` that the destination cannot do, that rewrite all its rows, or that can lose data if the run fails. It reads what the connector declares with `DescribeWrites`. A statement that can never work there is an error |
 
 ### Analysis flow
 

@@ -58,7 +58,7 @@ public class DataSourceManager(
                 await mem.FlushToSpillAsync();
                 var chunks = mem.GetSpillChunks().ToList();
                 result.Add(new ETL_SQL.Core.Execution.SavedTempTable(kvp.Key, SavedColumns(mem), chunks, SavedRules(kvp.Key, mem), mem.EstimatedRowCount, mem.LastIdentity,
-                    _evaluator.SchemaManager.IndexesOf(kvp.Key, mem)));
+                    _evaluator.SchemaManager.IndexesOf(kvp.Key, mem), mem.CarriedTypes));
             }
         }
         return result;
@@ -106,6 +106,13 @@ public class DataSourceManager(
     // Keyed by reference: a TableReference is a record, but each one in a script is its own entry.
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<TableReference, string[]> _returnedColumns = new();
 
+    public TableSchema? ReturnedSchema(TableReference table) => _returnedSchemas.TryGetValue(table, out var schema) ? schema : null;
+
+    public void ForgetReturnedSchema(TableReference table) => _returnedSchemas.Remove(table);
+
+    // Kept for every table that is read, but only until the query that read it has its types.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<TableReference, TableSchema> _returnedSchemas = new();
+
     private static bool KeepsReturnedColumns(TableReference table) =>
         table.FunctionCall != null || table.TableOperators.Count > 0;
 
@@ -124,8 +131,14 @@ public class DataSourceManager(
     private async IAsyncEnumerable<DataTable> RecordingColumns(TableReference table, IAsyncEnumerable<DataTable> batches, IDataSource? source = null)
     {
         var recorded = !KeepsReturnedColumns(table);
+        var hasSchema = false;
         await foreach (var batch in batches)
         {
+            if (!hasSchema && batch.Schema.ColumnCount > 0)
+            {
+                _returnedSchemas.AddOrUpdate(table, batch.Schema.CopyColumns());
+                hasSchema = true;
+            }
             if (!recorded && batch.Schema.ColumnCount > 0)
             {
                 RecordReturnedColumns(table, batch.Schema.ColumnNames);
@@ -683,6 +696,7 @@ public class DataSourceManager(
 
         if (info.SpillChunkNames.Count > 0)
         {
+            ds.RestoreCarriedTypes(info.CarriedTypes);
             await ds.RehydrateAsync(info.SpillChunkNames, info.RowCount, ((IExecutionContext)_evaluator).EffectiveBatchSize, _evaluator.CancellationToken);
             _logger.Debug("[SESSION] Rehydrated temp table {TableName} from {ChunkCount} spill chunks.", info.Name, info.SpillChunkNames.Count);
         }
@@ -696,6 +710,7 @@ public class DataSourceManager(
     {
         // A name kept from an earlier read (a loop) must not stand in for this one.
         _returnedColumns.Remove(table);
+        _returnedSchemas.Remove(table);
         var source = await ResolveDataSourceAsync(table, connections, transactionManager, forRead: true);
         var batches = source.ReadBatches(batchSize, _evaluator.CancellationToken);
 

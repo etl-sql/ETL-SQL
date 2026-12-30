@@ -109,7 +109,10 @@ namespace ETL_SQL.Connectors.MockDb
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             effectiveCancellationToken.ThrowIfCancellationRequested();
@@ -117,8 +120,9 @@ namespace ETL_SQL.Connectors.MockDb
             // Only a table the script created keeps written rows. The seeded fixture stays fixed, so
             // every test that reads Users or Sales still sees the same rows.
             if (!TryGetTable(_createdTables, _activeTable, out var target))
-                return;
+                return WriteResult.NotStated;
 
+            long written = 0;
             if (!append) target.Rows.Clear();
             await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
             {
@@ -127,8 +131,10 @@ namespace ETL_SQL.Connectors.MockDb
                     var copy = new Row();
                     foreach (var column in target.ColumnNames) copy[column] = row[column];
                     await target.AddRowAsync(copy);
+                    written++;
                 }
             }
+            return new WriteResult(written);
         }
 
         // Tables created through CREATE TABLE. MOCKDB passed that statement to ExecuteRawSql, which

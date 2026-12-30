@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using Google.Apis.Auth.OAuth2;
@@ -129,8 +130,10 @@ namespace ETL_SQL.Connectors.BigQuery
             }
 
             var fieldNames = results.Schema?.Fields?.Select(f => f.Name).ToList() ?? new List<string>();
+            var types = DeclaredTypes(results);
             var batch = new DataTable();
             batch.SetColumns(fieldNames);
+            batch.Schema.SetTypes(types);
 
             foreach (BigQueryRow row in results)
             {
@@ -145,6 +148,7 @@ namespace ETL_SQL.Connectors.BigQuery
                     yield return batch;
                     batch = new DataTable();
                     batch.SetColumns(fieldNames);
+                    batch.Schema.SetTypes(types);
                 }
             }
             if (batch.Rows.Count > 0) yield return batch;
@@ -153,10 +157,13 @@ namespace ETL_SQL.Connectors.BigQuery
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context.IsWhatIf) return;
+            if (_context.IsWhatIf) return WriteResult.NotStated;
 
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for BigQuery data source write.");
@@ -168,6 +175,7 @@ namespace ETL_SQL.Connectors.BigQuery
                 ?? throw new ExecutionException("BigQuery: DATASET is required for write operations.");
 
             var client = await CreateClientAsync();
+            long confirmed = 0;
             try
             {
                 await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
@@ -199,9 +207,12 @@ namespace ETL_SQL.Connectors.BigQuery
                     // retries as well as connector retries for the non-idempotent insert.
                     // COMPAT_BREAK: 0.21.0 — ambiguous inserts fail without automatic replay.
                     client.Service.HttpClient.MessageHandler.NumTries = 1;
+                    // The client throws if BigQuery refuses any row of the request.
                     await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
                         () => client.InsertRowsAsync(datasetId, table, rows, null, effectiveCancellationToken));
+                    confirmed += rows.Count;
                 }
+                return new WriteResult(confirmed);
             }
             catch (Exception ex) when (ex is Google.GoogleApiException or HttpRequestException)
             {
@@ -249,8 +260,10 @@ namespace ETL_SQL.Connectors.BigQuery
             }
 
             var fieldNames = results.Schema?.Fields?.Select(f => f.Name).ToList() ?? new List<string>();
+            var types = DeclaredTypes(results);
             var batch = new DataTable { ResultSetIndex = 0 };
             batch.SetColumns(fieldNames);
+            batch.Schema.SetTypes(types);
 
             foreach (BigQueryRow row in results)
             {
@@ -265,6 +278,7 @@ namespace ETL_SQL.Connectors.BigQuery
                     yield return batch;
                     batch = new DataTable { ResultSetIndex = 0 };
                     batch.SetColumns(fieldNames);
+                    batch.Schema.SetTypes(types);
                 }
             }
 
@@ -536,6 +550,21 @@ namespace ETL_SQL.Connectors.BigQuery
                 return new BigQueryParameter($"p{i}", type, value);
             }).ToList());
         }
+
+        /// <summary>NUMERIC has no type here, because the client returns its own number class for it.</summary>
+        private static DeclaredType?[] DeclaredTypes(BigQueryResults results) =>
+            results.Schema?.Fields?.Select(field => DeclaredType.Of(field.Mode == "REPEATED" ? null : field.Type switch
+            {
+                "INTEGER" or "INT64" => "BIGINT",
+                "FLOAT" or "FLOAT64" => "FLOAT",
+                "BOOLEAN" or "BOOL" => "BIT",
+                "STRING" => field.MaxLength is { } length ? $"VARCHAR({length})" : "VARCHAR",
+                "BYTES" => field.MaxLength is { } size ? $"VARBINARY({size})" : "VARBINARY",
+                "DATE" => "DATE",
+                "DATETIME" or "TIMESTAMP" => "DATETIME",
+                "TIME" => "TIME",
+                _ => null
+            })).ToArray() ?? [];
 
         private static bool IsProviderException(Exception ex) =>
             ex is Google.GoogleApiException or HttpRequestException or InvalidOperationException;

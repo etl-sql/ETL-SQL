@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
@@ -40,8 +42,71 @@ internal static class DestinationReplacement
     private static async Task<IDataSource> ResolveAllowedAsync(IExecutionContext context, TableReference table)
     {
         var destination = await context.ResolveDataSourceAsync(table);
-        if (destination != null) EnsureAllowed(destination, WriteAction.Replace);
+        if (destination != null) await CheckAsync(context, destination, WriteAction.Replace, table);
         return destination!;
+    }
+
+    /// <summary>
+    /// Asks the connector whether it can do this to the real table, before the statement reads or changes anything (#633).
+    /// A refusal stops the statement. A notice is shown once for each <paramref name="statement"/>, however often it runs.
+    /// </summary>
+    /// <param name="statement">The statement, or the part of it that names the destination.</param>
+    public static async Task CheckAsync(IExecutionContext context, IDataSource destination, WriteAction action, AstNode statement)
+    {
+        if (action != WriteAction.Add) EnsureAllowed(destination, action);
+        if (destination is IEngineLocalDataSource) return;
+
+        var (shown, asked) = ShownFor(context, statement);
+        // An INSERT in a loop asks once. It never empties a table, and the connector still checks each write.
+        if (asked && action == WriteAction.Add) return;
+
+        var notices = await destination.CheckAsync(new WritePlan(action), context.CancellationToken);
+        foreach (var notice in destination.Writes.Notices.Concat(notices).Where(notice => notice.Action.HasFlag(action)))
+        {
+            if (notice.Level == NoticeLevel.Refused) throw new ExecutionException(notice.ErrorFor(destination.ConnectorType));
+            if (shown.Add(notice.Code))
+                context.Logger.Warning($"{destination.ConnectorType} [{notice.Code}]: {notice.Text} {notice.Instead}".TrimEnd());
+        }
+    }
+
+    /// <summary>
+    /// Compares the declared types of the rows with what the connector says it can hold (#636), before the first row is
+    /// written. A type that it refuses stops the statement. A type of which it holds only some values gives a notice once.
+    /// </summary>
+    public static IAsyncEnumerable<DataTable> CheckTypesAsync(
+        IExecutionContext context, IDataSource destination, IAsyncEnumerable<DataTable> batches, AstNode statement) =>
+        destination is IEngineLocalDataSource || destination.Writes.Types is not { Count: > 0 } answers
+            ? batches : CheckTypesAsync(context, destination, answers, batches, statement);
+
+    private static async IAsyncEnumerable<DataTable> CheckTypesAsync(
+        IExecutionContext context, IDataSource destination, IReadOnlyDictionary<string, TypeAnswer> answers, IAsyncEnumerable<DataTable> batches,
+        AstNode statement, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var first = true;
+        await foreach (var batch in batches.WithCancellation(cancellationToken))
+        {
+            for (var i = 0; first && i < batch.Schema.ColumnCount; i++)
+            {
+                if (batch.Schema.TypeAt(i) is not { } type || !answers.TryGetValue(type.Type.Name, out var answer)) continue;
+                var column = batch.ColumnNames[i];
+                var instead = answer.Instead is { } other ? $" Use CAST({column} AS {other}) to choose another form." : "";
+                if (answer.Fit == TypeFit.Refused)
+                    throw new ExecutionException($"{destination.ConnectorType} [TYPE_NOT_STORABLE]: the column '{column}' has the type {type}, which can't be stored there without changing values. Nothing was changed.{instead}");
+                if (answer.Fit == TypeFit.Checked && ShownFor(context, statement).Shown.Add("VALUES_CHECKED " + column))
+                    context.Logger.Warning($"{destination.ConnectorType} [VALUES_CHECKED]: the column '{column}' has the type {type} and is stored as {answer.StoredAs}. A value that would change stops the statement.{instead}");
+            }
+            first = false;
+            yield return batch;
+        }
+    }
+
+    /// <summary>The notices that were already shown for a statement, and whether it ran before.</summary>
+    private static (HashSet<string> Shown, bool Before) ShownFor(IExecutionContext context, AstNode statement)
+    {
+        if (context is not Evaluator evaluator) return ([], false);
+        return evaluator.ShownWriteNotices.TryGetValue(statement, out var shown)
+            ? (shown, true)
+            : (evaluator.ShownWriteNotices[statement] = [], false);
     }
 
     /// <summary>
@@ -53,10 +118,10 @@ internal static class DestinationReplacement
     }
 
     /// <summary>The same for a target of <c>INTO</c> that is loaded only after other work, such as a remote statement, has run.</summary>
-    public static void EnsureIntoAllowed(TableReference? into, IExecutionContext context)
+    public static async Task CheckIntoAsync(TableReference? into, IExecutionContext context)
     {
-        if (into != null && context.Connections.TryGetValue(into.ConnectionName ?? into.TableName, out var destination))
-            EnsureAllowed(destination, WriteAction.Replace);
+        if (into == null || !context.Connections.TryGetValue(into.ConnectionName ?? into.TableName, out var destination)) return;
+        await CheckAsync(context, into.ConnectionName == null ? destination : destination.WithTable(into.TableName), WriteAction.Replace, into);
     }
 
     private static readonly WriteContract EngineStore = new(ReplaceMethod.EmptyThenFill, ChangeMethod.Rewrite);
@@ -74,8 +139,18 @@ internal static class DestinationReplacement
     public static bool RequiresSingleWrite(IDataSource destination) =>
         ContractOf(destination).Replace is ReplaceMethod.Transaction or ReplaceMethod.Staged;
 
-    /// <summary>Whether a rewrite is checked against the rows that the statement read, so that it must remember them.</summary>
-    public static bool ChecksRewrites(IDataSource destination) => ContractOf(destination).Change == ChangeMethod.CheckedRewrite;
+    /// <summary>
+    /// Whether a rewrite is checked against the rows that the statement read, so that it must remember them. A TRANSFORM of
+    /// its own target rewrites the table even if the connector can change single rows.
+    /// </summary>
+    public static bool ChecksRewrites(IDataSource destination) =>
+        ContractOf(destination).Change is var change && (change == ChangeMethod.CheckedRewrite || change == ChangeMethod.ByRow && destination is ICheckedReplacement);
+
+    /// <summary>A list for the changes, if UPDATE, DELETE and MERGE change only the matching rows there (#342). Null if they rewrite the table.</summary>
+    public static async Task<RowChangeList?> ByRowAsync(IExecutionContext context, IDataSource destination) =>
+        ContractOf(destination).Change == ChangeMethod.ByRow && destination is IRowChanges table && await table.CanChangeByRowAsync(context.CancellationToken)
+            ? new RowChangeList(context, table, await table.GetColumnsForChangeAsync(context.CancellationToken))
+            : null;
 
     /// <summary>
     /// Writes the whole new result in one <c>append: false</c> call, for a destination that
@@ -268,6 +343,7 @@ internal static class DestinationReplacement
         if (createdHere) context.Connections[destinationName] = new InMemoryDataSource();
         var targetRef = new TableReference(destinationName);
         var destination = await context.ResolveDataSourceAsync(targetRef);
+        await CheckAsync(context, destination, WriteAction.Replace, statement ?? targetRef);
         using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, targetRef, destination, statement);
         try
         {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { activityQuery, createActivityLoader, loadScheduledJobCatalog, readScheduledJobActivity } from '../../src/ETL-SQL.Portal/wwwroot/js/orchestrator-activity.js';
-import { parsePipelineJobId, renderScheduledJobsTable, studioDocumentHref } from '../../src/ETL-SQL.Portal/wwwroot/js/orchestrator-job-table.js';
+import { jobSchedule, parsePipelineJobId, renderScheduledJobsTable, studioDocumentHref } from '../../src/ETL-SQL.Portal/wwwroot/js/orchestrator-job-table.js';
 
 const request = { filter: 'all', status: 'all', search: '', limit: 25, offset: 0 };
 function job(index = 0) {
@@ -86,4 +86,15 @@ assert.match(pipelineHtml, /📁 \/Finance\/Daily/);
 assert.match(pipelineHtml, /href="\/studio\.html\?reportId=42"/);
 assert.match(pipelineHtml, /Open in Studio ↗/);
 assert.match(renderScheduledJobsTable([]), /No jobs match/);
+
+// A linked cron schedule decides when the job runs, so it is what the row says; the interval stored
+// beside it is not used. Without a linked schedule the interval is shown in words.
+const interval = { interval: 1, unit: 'HOUR' };
+assert.equal(jobSchedule({ ...interval, scheduleLabel: '0 2 * * * UTC' }), '0 2 * * * UTC');
+assert.equal(jobSchedule({ ...interval, scheduleLabel: 'EVERY 1 HOUR' }), 'Every 1 hour');
+assert.equal(jobSchedule({ interval: 2, unit: 'DAY', atTime: '06:00', scheduleLabel: 'EVERY 2 DAY AT 06:00' }), 'Every 2 days at 06:00');
+assert.equal(jobSchedule({ ...interval, scheduleLabel: 'MANUAL' }), 'Manual');
+assert.equal(jobSchedule({ ...interval }), 'Every 1 hour', 'an older Orchestrator sends no label');
+assert.equal(jobSchedule({ interval: 0, unit: 'HOUR' }), 'Manual');
+assert.match(renderScheduledJobsTable([{ ...job(), ...interval, scheduleLabel: '0 2 * * * <b>' }]), /<td>0 2 \* \* \* &lt;b&gt;<\/td>/);
 console.log('Scheduled-job activity validation, request lifetime, catalog pagination, and table rendering checks passed.');

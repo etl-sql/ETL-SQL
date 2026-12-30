@@ -17,7 +17,7 @@ namespace ETL_SQL.Connectors.Odbc
     /// Universal data source implementation for ODBC providers.
     /// Provides standard SQL pushdown and transactional support across legacy drivers.
     /// </summary>
-    public class OdbcDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement
+    public partial class OdbcDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement, IRowChanges
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -134,8 +134,10 @@ namespace ETL_SQL.Connectors.Odbc
                 columns.Add(reader.GetName(i));
             }
 
+            var types = DeclaredColumns.Of(reader, OdbcTypeName);
             var currentBatch = new DataTable();
             currentBatch.SetColumns(columns);
+            currentBatch.Schema.SetTypes(types);
 
             var noRows = true;
             while (await reader.ReadAsync(effectiveCancellationToken))
@@ -153,6 +155,7 @@ namespace ETL_SQL.Connectors.Odbc
                     yield return currentBatch;
                     currentBatch = new DataTable();
                     currentBatch.SetColumns(columns);
+                    currentBatch.Schema.SetTypes(types);
                 }
             }
 
@@ -169,13 +172,16 @@ namespace ETL_SQL.Connectors.Odbc
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
             WriteAsync(batches, append, null, cancellationToken);
 
-        public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
+        public Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, null, cancellationToken);
+
+        public Task<WriteResult> ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
             WriteAsync(batches, append: false, check, cancellationToken);
 
-        private async Task WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        private async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context != null && _context.IsWhatIf) return;
+            if (_context != null && _context.IsWhatIf) return WriteResult.NotStated;
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for ODBC data source write.");
 
@@ -183,7 +189,8 @@ namespace ETL_SQL.Connectors.Odbc
             OdbcTransaction? localTx = null;
             try
             {
-                if (!append) await EnsureReplacementCanBeUndoneAsync(conn, effectiveCancellationToken);
+                if (!append && await WhyNotUndoableAsync(conn, effectiveCancellationToken) is { } refusal)
+                    throw new ExecutionException(refusal.ErrorFor("ODBC"));
                 if (_transactionState.Transaction == null) localTx = conn.BeginTransaction();
             }
             catch (Exception ex)
@@ -194,7 +201,6 @@ namespace ETL_SQL.Connectors.Odbc
                 throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
             }
 
-            OdbcCommand? insertCmd = null;
             var committing = false;
             var deleting = false;
             try
@@ -210,39 +216,11 @@ namespace ETL_SQL.Connectors.Odbc
                     // Row locks do not keep new rows out, and the DELETE would take those too.
                     if (checkedRows is { } expected && deleted != expected) throw new DestinationChangedException(_tableName);
                 }
-                var isFirstBatch = true;
-
-                await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
-                {
-                    if (batch.Rows.Count == 0) continue;
-
-                    if (isFirstBatch)
-                    {
-                        var cols = string.Join(", ", batch.ColumnNames.Select(OdbcSyntax.QuoteIdentifier));
-                        var params_arr = string.Join(", ", batch.ColumnNames.Select(_ => "?"));
-                        insertCmd = CreateCommand($"INSERT INTO {OdbcSyntax.QuoteIdentifier(_tableName)} ({cols}) VALUES ({params_arr})", conn);
-                        insertCmd.Transaction ??= localTx;
-
-                        foreach (var col in batch.ColumnNames)
-                        {
-                            insertCmd.Parameters.Add(new OdbcParameter(col, null));
-                        }
-                        isFirstBatch = false;
-                    }
-
-                    foreach (var row in batch.Rows)
-                    {
-                        for (int i = 0; i < batch.ColumnNames.Count; i++)
-                        {
-                            var colName = batch.ColumnNames[i];
-                            insertCmd!.Parameters[i].Value = row[colName] ?? DBNull.Value;
-                        }
-                        await insertCmd!.ExecuteNonQueryAsync(effectiveCancellationToken);
-                    }
-                }
+                var result = await InsertRowsAsync(batches, conn, localTx, effectiveCancellationToken);
                 effectiveCancellationToken.ThrowIfCancellationRequested();
                 committing = true;
                 localTx?.Commit();
+                return result;
             }
             catch (Exception ex) when (committing && localTx != null && !append && ShouldWrapProviderException(ex) && !IsServerRefusal(ex))
             {
@@ -262,9 +240,42 @@ namespace ETL_SQL.Connectors.Odbc
             }
             finally
             {
-                insertCmd?.Dispose();
                 localTx?.Dispose();
                 if (!isShared) conn.Dispose();
+            }
+        }
+
+        private async Task<WriteResult> InsertRowsAsync(
+            IAsyncEnumerable<DataTable> batches, OdbcConnection conn, OdbcTransaction? transaction, CancellationToken cancellationToken)
+        {
+            OdbcCommand? insert = null;
+            var written = new RowByRowCount(ConnectorType);
+            try
+            {
+                await foreach (var batch in batches.WithCancellation(cancellationToken))
+                {
+                    if (batch.Rows.Count == 0) continue;
+
+                    if (insert == null)
+                    {
+                        var cols = string.Join(", ", batch.ColumnNames.Select(OdbcSyntax.QuoteIdentifier));
+                        var markers = string.Join(", ", batch.ColumnNames.Select(_ => "?"));
+                        insert = CreateCommand($"INSERT INTO {OdbcSyntax.QuoteIdentifier(_tableName!)} ({cols}) VALUES ({markers})", conn);
+                        insert.Transaction ??= transaction;
+                        foreach (var col in batch.ColumnNames) insert.Parameters.Add(new OdbcParameter(col, null));
+                    }
+
+                    foreach (var row in batch.Rows)
+                    {
+                        for (int i = 0; i < batch.ColumnNames.Count; i++) insert.Parameters[i].Value = row[batch.ColumnNames[i]] ?? DBNull.Value;
+                        written.Add(await insert.ExecuteNonQueryAsync(cancellationToken));
+                    }
+                }
+                return written.Result();
+            }
+            finally
+            {
+                insert?.Dispose();
             }
         }
 
@@ -321,8 +332,10 @@ namespace ETL_SQL.Connectors.Odbc
                         columns.Add(reader.GetName(i));
                     }
 
+                    var types = DeclaredColumns.Of(reader, OdbcTypeName);
                     var currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                     currentBatch.SetColumns(columns);
+                    currentBatch.Schema.SetTypes(types);
                     bool emitted = false;
 
                     while (await reader.ReadAsync(effectiveCancellationToken))
@@ -340,6 +353,7 @@ namespace ETL_SQL.Connectors.Odbc
                             yield return currentBatch;
                             currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                             currentBatch.SetColumns(columns);
+                            currentBatch.Schema.SetTypes(types);
                         }
                     }
 
@@ -569,7 +583,7 @@ namespace ETL_SQL.Connectors.Odbc
         /// MyISAM. The DELETE would then stay when an insert fails. So the replacement is refused, before any change,
         /// unless this database and this table are known to undo it.
         /// </summary>
-        private async Task EnsureReplacementCanBeUndoneAsync(OdbcConnection conn, CancellationToken cancellationToken)
+        private async Task<WriteNotice?> WhyNotUndoableAsync(OdbcConnection conn, CancellationToken cancellationToken)
         {
             var product = ProductName(conn);
             var reason = GetTransactionSupport(product) switch
@@ -581,10 +595,29 @@ namespace ETL_SQL.Connectors.Odbc
                     ? null : "it is not an ordinary table, or has partitions that may not be",
                 _ => $"ETL-SQL does not know whether every table of '{product}' takes part in transactions"
             };
-            if (reason != null)
-                throw new ExecutionException(
-                    $"ODBC [ODBC_REPLACE_UNSAFE]: the table cannot be replaced all or nothing, because {reason}. No changes were made. "
-                    + "If a failure may leave the table empty, use TRUNCATE TABLE and then INSERT INTO.");
+            return reason == null ? null : new WriteNotice(WriteAction.Replace | WriteAction.Change, NoticeLevel.Refused, "ODBC_REPLACE_UNSAFE",
+                $"the table cannot be replaced all or nothing, because {reason}.",
+                "If a failure may leave the table empty, use TRUNCATE TABLE and then INSERT INTO.");
+        }
+
+        public async Task<IReadOnlyList<WriteNotice>> CheckAsync(WritePlan plan, CancellationToken cancellationToken)
+        {
+            if (plan.Action == WriteAction.Add || string.IsNullOrEmpty(_tableName)) return [];
+            var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
+            var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
+            try
+            {
+                return await WhyNotUndoableAsync(conn, effectiveCancellationToken) is { } refusal ? [refusal] : [];
+            }
+            catch (Exception ex) when (ShouldWrapProviderException(ex))
+            {
+                if (isShared) _transactionState.MustRollBack = true; // the server may have ended it
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
+            }
+            finally
+            {
+                if (!isShared) conn.Dispose();
+            }
         }
 
         /// <summary>#260: locks the table, hands its rows to the check, and returns how many there are.</summary>
@@ -672,7 +705,7 @@ namespace ETL_SQL.Connectors.Odbc
                 try
                 {
                     return TimeOnly.ParseExact(reader.GetString(ordinal), ["HH:mm:ss", "HH:mm:ss.FFFFFFF"],
-                        System.Globalization.CultureInfo.InvariantCulture);
+                        System.Globalization.CultureInfo.InvariantCulture).ToTimeSpan();
                 }
                 catch (InvalidCastException) when (reader.IsDBNull(ordinal))
                 {
@@ -685,8 +718,22 @@ namespace ETL_SQL.Connectors.Odbc
             }
         }
 
+        /// <summary>DATE has a time of day in Oracle and none elsewhere, so the type that the driver reports decides.</summary>
+        private static string? OdbcTypeName(string name, System.Data.DataRow? column) => name.ToUpperInvariant() switch
+        {
+            // Driver 17 for SQL Server can't say which .NET type it returns. ReadValue makes it a TimeSpan.
+            "TIME" => "TIME",
+            "DATE" => column?["ProviderType"] switch
+            {
+                (int)OdbcType.Date => "DATE",
+                null => DeclaredColumns.None,
+                _ => "DATETIME"
+            },
+            _ => null
+        };
+
         private static ExecutionException MustRollBackError() => new(
-            "ODBC: a table replacement failed inside this transaction, and nothing in the transaction can be saved. Use ROLLBACK before you continue.");
+            "ODBC: a write failed inside this transaction, and nothing in the transaction can be saved. Use ROLLBACK before you continue.");
 
         /// <summary>A failed undo means the connection is gone, and the server undoes the work itself. The first failure stays the reported one.</summary>
         private void Undo(OdbcTransaction transaction)

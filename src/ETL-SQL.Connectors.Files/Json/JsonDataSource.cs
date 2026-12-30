@@ -106,7 +106,10 @@ namespace ETL_SQL.Connectors.Json
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             // The writer only writes a top-level array, so rows written through ROOT_PATH could not be
@@ -122,6 +125,7 @@ namespace ETL_SQL.Connectors.Json
                 // Rows go to the staging file a batch at a time, so the file's size is not held in memory.
                 string? singleJson = null;
                 bool alreadyJson = false;
+                long written = 0;
                 var options = new JsonSerializerOptions { WriteIndented = true };
 
                 // INSERT INTO a JSON file arrives with append: true. The existing top-level array's
@@ -158,6 +162,7 @@ namespace ETL_SQL.Connectors.Json
                         if (b.ColumnNames.Count == 1 && b.ColumnNames[0] == "JSON_F52E2B61")
                         {
                             alreadyJson = true;
+                            written = b.Rows.Count; // one ready-made document
                             singleJson = b.Rows.FirstOrDefault()?.Columns.Values.FirstOrDefault()?.ToString();
                             break;
                         }
@@ -167,6 +172,7 @@ namespace ETL_SQL.Connectors.Json
                             dict.Clear();
                             foreach (var col in b.ColumnNames) dict[col] = r[col];
                             JsonSerializer.Serialize(writer, dict, options);
+                            written++;
                         }
                         await writer.FlushAsync(effectiveCancellationToken);
                     }
@@ -202,6 +208,7 @@ namespace ETL_SQL.Connectors.Json
                 {
                     TempFileHelper.SafeDelete(zippedTemp, _logger);
                 }
+                return new WriteResult(written);
             }
             finally
             {

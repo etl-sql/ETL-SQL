@@ -42,22 +42,23 @@ public sealed class ReportScriptSaveService(
     internal static void FillDescription(Report report, string scriptText)
     {
         if (report.Kind != CatalogDocumentKind.Report || !string.IsNullOrWhiteSpace(report.Description)) return;
+        ETL_SQL.Core.Script script;
         try
         {
-            var tokens = new ETL_SQL.Core.Parser.Lexer(scriptText).Tokenize();
-            var metadata = new ETL_SQL.Core.Parser.Parser(tokens, scriptText).Parse().Metadata;
-            foreach (var key in new[] { "description", "d" })
-            {
-                if (!metadata.TryGetValue(key, out var value) || string.IsNullOrWhiteSpace(value)) continue;
-                report.Description = value.Trim();
-                return;
-            }
+            script = new ETL_SQL.Core.Parser.Parser(new ETL_SQL.Core.Parser.Lexer(scriptText).Tokenize(), scriptText).Parse();
         }
         catch (ETL_SQL.Core.Common.Exceptions.SyntaxException)
         {
-            // An unfinished script can still be saved in Studio.
+            return; // An unfinished script can still be saved in Studio.
+        }
+        foreach (var key in new[] { "description", "d" })
+        {
+            if (!script.Metadata.TryGetValue(key, out var value) || string.IsNullOrWhiteSpace(value)) continue;
+            report.Description = value.Trim();
+            return;
         }
     }
+
     public async Task<ReportScriptSaveResult> SaveAsync(
         int id,
         string scriptText,

@@ -96,6 +96,19 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
         }
     }
 
+    public TableSchema? DeclaredSchema
+    {
+        get
+        {
+            var schema = new TableSchema(_columnNames);
+            schema.SetTypes(DeclaredTypes());
+            return schema;
+        }
+    }
+
+    private DeclaredType?[] DeclaredTypes() =>
+        Array.ConvertAll(_columnNames, name => DeclaredType.Of(_logicalSchema[name].DataType));
+
     public string Path => string.Empty;
     public Dictionary<string, string>? Options => null;
     public string ConnectorType => "COLUMNAR_MEMORY";
@@ -322,7 +335,11 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
         await foreach (var batch in ReadColumnBatches(batchSize))
         {
             using (batch)
-                yield return ColumnBatchAdapter.ToDataTable(batch);
+            {
+                var table = ColumnBatchAdapter.ToDataTable(batch);
+                table.Schema.SetTypes(DeclaredTypes());
+                yield return table;
+            }
         }
     }
 

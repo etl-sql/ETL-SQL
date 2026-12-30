@@ -1400,6 +1400,7 @@ interface JobDefinitionDto {
     jobType: 0 | 1;
     targetPath?: string | null;
     id: string | null;
+    scheduleLabel?: string | null;
 }
 
 interface JobDependencyChainDto {

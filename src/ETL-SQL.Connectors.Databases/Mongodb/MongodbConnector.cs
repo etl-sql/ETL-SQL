@@ -15,15 +15,15 @@ namespace ETL_SQL.Connectors.Mongodb
             options != null && options.TryGetValue("PARSE_JSON_STRINGS", out var value)
             && (value.Equals("ON", StringComparison.OrdinalIgnoreCase) || value.Equals("TRUE", StringComparison.OrdinalIgnoreCase) || value == "1");
 
-        internal static WriteContract Describe(bool parsesJsonStrings) => new(ReplaceMethod.Staged, ChangeMethod.CheckedRewrite)
+        internal static WriteContract Describe(bool parsesJsonStrings) => new(ReplaceMethod.Staged, ChangeMethod.ByRow)
         {
             KeepsQueryColumns = true,
             Notices =
             [
                 new(WriteAction.Change, NoticeLevel.Notice, "REWRITE_LOSES_DATA",
-                    "The run stops, with nothing changed, if a document has a field that the first document lacks"
+                    "A single server has no transactions, so all documents are written back there. The run stops, with nothing changed, if a document has a field that the first document lacks"
                     + (parsesJsonStrings ? ", or a value that could not be written back unchanged." : ", or any nested document or array."),
-                    parsesJsonStrings ? "Use MongoDB's own commands in another tool there." : "PARSE_JSON_STRINGS = ON allows most nested values.")
+                    parsesJsonStrings ? "Use a replica set, or MongoDB's own commands in another tool." : "Use a replica set. PARSE_JSON_STRINGS = ON allows most nested values.")
             ]
         };
 

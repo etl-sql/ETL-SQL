@@ -1,4 +1,5 @@
 import { escHtml, fmtDt, renderCalendarTimeline } from './orchestrator-admin-ui.js';
+import { jobSchedule } from './orchestrator-job-table.js';
 
 /**
  * Today's schedule as a 24-hour strip, or the next seven days as a calendar, over the loaded job
@@ -6,7 +7,8 @@ import { escHtml, fmtDt, renderCalendarTimeline } from './orchestrator-admin-ui.
  * at its next run. It is keyboard reachable, and it does not depend on the chart renderer, which
  * draws value bars and node graphs but has no time axis.
  */
-type TimelineJob = Pick<JobDefinition, 'name' | 'interval' | 'unit' | 'atTime' | 'nextRun' | 'isEnabled'>;
+type TimelineJob = Pick<JobDefinition, 'name' | 'interval' | 'unit' | 'atTime' | 'nextRun' | 'isEnabled'>
+    & { scheduleLabel?: string | null };
 
 interface TimelineOptions<T extends TimelineJob> {
     root: Document;
@@ -14,13 +16,6 @@ interface TimelineOptions<T extends TimelineJob> {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-function scheduleText(job: TimelineJob): string {
-    if (!job.interval) return 'Manual';
-    const unit = (job.unit || 'HOUR').toLowerCase();
-    const plural = job.interval === 1 ? unit.replace(/s$/, '') : unit.endsWith('s') ? unit : unit + 's';
-    return `Every ${job.interval} ${plural}${job.atTime ? ` at ${job.atTime}` : ''}`;
-}
 
 /** The rows of today's strip: each job whose next run falls on the local calendar day of `now`. */
 export function todaysRuns<T extends TimelineJob>(jobs: T[], now: Date): Array<{ job: T; start: number; offset: number }> {
@@ -41,7 +36,7 @@ export function renderDayStrip(jobs: TimelineJob[], now: Date): string {
             <span class="orch-day-name">${escHtml(run.job.name)}</span>
             <div class="orch-day-track"><button type="button" class="orch-day-run${run.job.isEnabled ? '' : ' disabled-job'}"
               style="left:${(Math.min(run.offset, 0.94) * 100).toFixed(2)}%" data-job="${escHtml(run.job.name)}"
-              title="${escHtml(`${run.job.name} — ${scheduleText(run.job)} — Next: ${fmtDt(run.job.nextRun)}${run.job.isEnabled ? '' : ' (disabled)'}`)}">${escHtml(time(run.start))}</button></div>
+              title="${escHtml(`${run.job.name} — ${jobSchedule(run.job)} — Next: ${fmtDt(run.job.nextRun)}${run.job.isEnabled ? '' : ' (disabled)'}`)}">${escHtml(time(run.start))}</button></div>
           </div>`).join('')}
       </div>`;
 }

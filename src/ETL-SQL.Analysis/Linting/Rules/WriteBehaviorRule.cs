@@ -18,7 +18,7 @@ public class WriteBehaviorRule : ILintRule
     public const string PartialReplace = "PARTIAL_REPLACE";
 
     public string Name => "WriteBehavior";
-    public string Description => "Warns when a destination cannot do what a statement asks, or when doing it can be costly or lose data.";
+    public string Description => "Reports an error for a statement that its destination never runs, and warns when a write can be costly or lose data.";
 
     public Task<IEnumerable<LintResult>> AnalyzeAsync(Script script, ILintContext context)
     {
@@ -29,6 +29,11 @@ public class WriteBehaviorRule : ILintRule
             statements.OfType<ExecuteRemoteBlockStatement>().SelectMany(block => ScriptTextEditing.Flatten([block.Body])),
             ReferenceEqualityComparer.Instance);
         var connections = new Dictionary<string, CreateConnectionStatement>(StringComparer.OrdinalIgnoreCase);
+        // Which of several definitions applies is known only when the script runs.
+        var definedTwice = statements.Where(statement => !remote.Contains(statement))
+            .Select(statement => (statement as CreateConnectionStatement)?.ConnectionName ?? (statement as AlterConnectionStatement)?.ConnectionName)
+            .OfType<string>().GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         foreach (var statement in statements)
         {
@@ -70,14 +75,15 @@ public class WriteBehaviorRule : ILintRule
             if (runsThere && contract!.Change == ChangeMethod.NotSupported) return;
             if (contract?.Change == ChangeMethod.NotSupported && contract.RefusalOf("", action) == null)
             {
-                Add(statement, NotSupported, $"{verb} on '{target}' will fail: this type of connection cannot change data that it holds.");
+                Add(statement, NotSupported, $"{verb} on '{target}' will fail: this type of connection cannot change data that it holds.", NeverWorks(target));
                 return;
             }
             var notices = contract?.Notices.Where(notice => notice.Action.HasFlag(action)).ToList() ?? [];
             AddNotices(statement, verb, target, notices);
             if (notices.Any(notice => notice.Level == NoticeLevel.Refused)) return;
 
-            if (runsThere) return;
+            // MERGE still holds both sides in memory to match them.
+            if (runsThere || contract?.Change == ChangeMethod.ByRow && action != WriteAction.Merge) return;
             Add(statement, FullRewrite,
                 $"{verb} on '{target}' currently fully materializes the match set and is not certified as a bounded large-data operation. "
                 + "Use selective predicates, batch the mutation, or stage candidate rows before running at large scale."
@@ -93,7 +99,7 @@ public class WriteBehaviorRule : ILintRule
         {
             if (ContractOf(target.ConnectionName ?? target.TableName) is not { } contract) return;
             if (contract.Replace == ReplaceMethod.NotSupported && contract.RefusalOf("", WriteAction.Replace) == null)
-                Add(statement, NotSupported, $"{verb} '{target}' will fail: ETL-SQL cannot replace what this type of connection holds. INSERT adds rows, where the connection accepts them.");
+                Add(statement, NotSupported, $"{verb} '{target}' will fail: ETL-SQL cannot replace what this type of connection holds. INSERT adds rows, where the connection accepts them.", NeverWorks(target));
             else if (contract.Replace == ReplaceMethod.EmptyThenFill)
                 Add(statement, PartialReplace, $"{verb} empties '{target}' before it writes the new rows. If the run fails part way, the old rows are gone. Write to a new table first if you need to keep them.");
             AddNotices(statement, verb, target, contract.Notices.Where(notice => notice.Action.HasFlag(WriteAction.Replace)));
@@ -112,14 +118,19 @@ public class WriteBehaviorRule : ILintRule
         void AddNotices(Statement statement, string verb, TableReference target, IEnumerable<WriteNotice> notices)
         {
             foreach (var notice in notices)
-                Add(statement, notice.Code, $"{verb} on '{target}': {notice.Text}{(notice.Instead == null ? "" : " " + notice.Instead)}");
+                Add(statement, notice.Code, $"{verb} on '{target}': {notice.Text}{(notice.Instead == null ? "" : " " + notice.Instead)}",
+                    notice.Level == NoticeLevel.Refused ? NeverWorks(target) : LintSeverity.Warning);
         }
 
-        void Add(Statement statement, string code, string message) => results.Add(new LintResult
+        // COMPAT_BREAK: 0.25 — such a statement was a warning, so the run started and failed there (#633).
+        LintSeverity NeverWorks(TableReference target) =>
+            definedTwice.Contains(target.ConnectionName ?? target.TableName) ? LintSeverity.Warning : LintSeverity.Error;
+
+        void Add(Statement statement, string code, string message, LintSeverity severity = LintSeverity.Warning) => results.Add(new LintResult
         {
             RuleName = Name,
             Code = code,
-            Severity = LintSeverity.Warning,
+            Severity = severity,
             Message = message,
             LineNumber = statement.Line,
             ColumnNumber = statement.Column

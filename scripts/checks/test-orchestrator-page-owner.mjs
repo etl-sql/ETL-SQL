@@ -33,6 +33,7 @@ assert.match(strip, /orch-day-run disabled-job"\s+style="left:0\.00%" data-job="
 assert.doesNotMatch(strip, /tomorrow|yesterday|manual|unparseable/);
 // A run in the last minutes of the day stays inside the track instead of hanging off its edge.
 assert.match(renderDayStrip([{ ...jobs[0], nextRun: at(10, 23, 59) }], now), /style="left:94\.00%"/);
+assert.match(renderDayStrip([{ ...jobs[0], scheduleLabel: '0 18 * * * UTC' }], now), /evening — 0 18 \* \* \* UTC — Next/);
 assert.match(renderDayStrip([], now), /No runs are scheduled for the rest of today/);
 assert.match(renderDayStrip([{ ...jobs[0], name: '<img src=x onerror=1>' }], now), /&lt;img src=x onerror=1&gt;/);
 assert.doesNotMatch(renderDayStrip([{ ...jobs[0], name: '"><script>' }], now), /<script>/);

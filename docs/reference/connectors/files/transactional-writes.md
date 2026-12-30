@@ -86,12 +86,31 @@ empties the table, writes the rows and commits in one transaction.
 - **If the connection is lost during the commit**, the error says the outcome is unknown. The table holds either
   the previous rows or the whole new result. Check it before you run the statement again.
 
+### `MERGE`, `UPDATE` and `DELETE` that change single rows
+
+The database runs a statement itself if it can. Otherwise ETL-SQL works out the changes and sends only those. That is
+every `MERGE`, except between two tables of the same SQL Server database, and an `UPDATE` or `DELETE` that needs, for
+example, a `#temp` table.
+
+- **Only the matching rows change**, and only the columns that the statement sets. This works for tables with a primary key
+  in SQL Server, PostgreSQL, MySQL and Oracle, also through ODBC, for Neo4j, and for a MongoDB replica set.
+- **All of the changes are saved, or none.**
+- **If another session changed or removed one of these rows** since the statement read it, the statement fails with
+  `DESTINATION_CHANGED` and changes nothing. Run it again. Changes to other rows don't matter.
+- **Generated columns, foreign keys and triggers** work as they do for a statement that you run in the database.
+- **A new key must be free.** Rows change one after another, so a statement can't swap two keys or move each key to the
+  next one. It fails and changes nothing.
+- **Permissions:** the login needs `SELECT`, and `INSERT`, `UPDATE` or `DELETE` for what the statement does.
+
+The key must consist of whole or decimal numbers, text, GUIDs, dates or bytes. Through ODBC, dates and bytes don't work
+either. A table without such a key is rewritten as a whole.
+
 ### `MERGE`, `UPDATE`, `DELETE` and `TRANSFORM` that rewrite the whole table
 
-`MERGE`, except between two tables of the same SQL Server database, reads the whole table and writes it back. So does an
-`UPDATE` or `DELETE` that the engine computes itself, as it does for Neo4j and MongoDB, and a `TRANSFORM` that reads its
-own target: every `SCD2` load, and any algorithm without `FROM` or with the target after `FROM`. The database first
-compares its rows with the ones the statement read.
+`MERGE`, `UPDATE` and `DELETE` do this if they can't change single rows: a table without a usable primary key, or a
+single MongoDB server. A `TRANSFORM` that reads its own target always does it:
+every `SCD2` load, and any algorithm without `FROM` or with the target after `FROM`. The database first compares its rows
+with the ones the statement read.
 
 - **If another session changed them**, the statement fails with `DESTINATION_CHANGED` and changes nothing. Run it again.
 - **The table is locked** from that comparison to the commit. MongoDB has no such lock, so a change in the moment between
@@ -107,7 +126,7 @@ compares its rows with the ones the statement read.
 They work like the databases above: the result is saved first, then the old rows are deleted and the new ones written in
 one transaction.
 
-- **Inside `BEGIN TRANSACTION`**, a failed replacement ends the whole transaction, because these connectors have no
+- **Inside `BEGIN TRANSACTION`**, a failed replacement or row change ends the whole transaction, because these connectors have no
   savepoints. Later statements and `COMMIT` fail until you use `ROLLBACK`, and nothing in that transaction is saved.
 - **ODBC** replaces only a table that is known to support rollback: SQL Server, Oracle, an ordinary PostgreSQL table, or a
   MySQL or MariaDB table that uses InnoDB. Any other is refused before a change, with `ODBC_REPLACE_UNSAFE`. If a failure
@@ -137,7 +156,7 @@ lose the old ones. Every statement that needs this is refused before a change, i
 - An `UPDATE` or `DELETE` that the engine computes itself. One that the database runs still works.
 
 The error is `REPLACE_UNSAFE`, or `MYSQL_REPLACE_UNSAFE` for a MySQL table whose storage engine has no transactions, such as
-MyISAM. The linter reports the first one before you run the script.
+MyISAM. The linter reports the first one as an error, so the run does not start.
 
 If the table may be empty after a failure, say so in the script:
 
@@ -151,6 +170,30 @@ To keep the old rows until the new ones are complete, load a staging table with 
 the table itself, inside `EXECUTE … BEGIN … END`. The connector pages show how to do the same for `MERGE`.
 
 `SET WHAT_IF ON` never changes the destination of these statements.
+
+## Did every row arrive?
+
+After a write, the connector says how many rows the other system took. If ETL-SQL sent more or fewer, the statement fails
+with `ROWS_NOT_CONFIRMED`. That happens when something in the destination, such as a trigger, leaves rows out without an
+error.
+
+| Destination | What happens to the rows that did arrive |
+| :--- | :--- |
+| PostgreSQL, SQLite, ODBC, Neo4j, and every statement that replaces a table | Nothing is saved |
+| `INSERT INTO` SQL Server, MySQL, Oracle, Snowflake or MongoDB | Batches that were already sent stay. Use `BEGIN TRANSACTION` where the connection supports it |
+| `BULK INSERT` | Each batch is a write of its own, so earlier batches stay |
+
+- **Rows that you asked to leave out are not lost.** Examples are `ERROR_MODE = CONTINUE` for REST,
+  `SKIP_MISSING_ENDPOINTS` for Neo4j, and a SQL Server index with `IGNORE_DUP_KEY = ON`. For the index, the run's output
+  shows the notice `DUPLICATES_LEFT_OUT`.
+- **Some systems do not say how many rows they took**, for example MongoDB with `w=0` and a view with triggers in PostgreSQL
+  or SQLite. ETL-SQL can't check those.
+- **Not covered:** a statement that the database runs itself, such as `INSERT INTO … VALUES`.
+
+## Notices before a write
+
+ETL-SQL asks the connector about the table before the statement reads or changes anything. A refusal stops the statement. A
+notice appears once for each statement in the run's output and the job history. Both also appear with `SET WHAT_IF ON`.
 
 ## Example
 

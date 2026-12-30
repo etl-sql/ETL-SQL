@@ -134,6 +134,14 @@ namespace ETL_SQL.Reporting
         [JsonPropertyName("parameters")]
         public Dictionary<string, string> Parameters { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// The report's own values for <see cref="Parameters"/>, before a reader changed any. A viewer
+        /// resets to these; only a host that keeps a session sends them.
+        /// </summary>
+        [JsonPropertyName("defaultParameters")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, string>? DefaultParameters { get; set; }
+
         /// <summary>Author-time validated cascade graph in stable topological order.</summary>
         [JsonPropertyName("cascadeGraph")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

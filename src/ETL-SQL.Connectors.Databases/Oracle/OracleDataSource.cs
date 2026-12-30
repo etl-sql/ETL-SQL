@@ -17,7 +17,7 @@ namespace ETL_SQL.Connectors.Oracle
     /// Data source implementation for Oracle Database.
     /// Supports batch reading, bulk insertion, and raw SQL execution.
     /// </summary>
-    public partial class OracleDataSource : IDatabaseSource, ICheckedReplacement, IStoredProcedureSource
+    public partial class OracleDataSource : IDatabaseSource, ICheckedReplacement, IRowChanges, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -125,8 +125,10 @@ namespace ETL_SQL.Connectors.Oracle
                 columns.Add(reader.GetName(i));
             }
 
+            var types = DeclaredColumns.Of(reader, OracleTypeName);
             var currentBatch = new DataTable();
             currentBatch.SetColumns(columns);
+            currentBatch.Schema.SetTypes(types);
 
             var noRows = true;
             while (await reader.ReadAsync(effectiveCancellationToken))
@@ -144,6 +146,7 @@ namespace ETL_SQL.Connectors.Oracle
                     yield return currentBatch;
                     currentBatch = new DataTable();
                     currentBatch.SetColumns(columns);
+                    currentBatch.Schema.SetTypes(types);
                 }
             }
 
@@ -157,25 +160,24 @@ namespace ETL_SQL.Connectors.Oracle
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context != null && _context.IsWhatIf) return;
+            if (_context != null && _context.IsWhatIf) return WriteResult.NotStated;
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for Oracle data source write.");
 
-            if (!append)
-            {
-                await ReplaceRowsAsync(batches, null, effectiveCancellationToken);
-                return;
-            }
+            if (!append) return await ReplaceRowsAsync(batches, null, effectiveCancellationToken);
 
             try
             {
                 using var conn = await OpenConnectionAsync(effectiveCancellationToken);
 
                 // Without a transaction each batch commits as it is written.
-                await InsertRowsAsync(conn, QuoteIdentifier(_tableName), batches, effectiveCancellationToken);
+                return await InsertRowsAsync(conn, QuoteIdentifier(_tableName), batches, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -263,8 +265,10 @@ namespace ETL_SQL.Connectors.Oracle
                 for (int i = 0; i < reader.FieldCount; i++)
                     columns.Add(reader.GetName(i));
 
+                var types = DeclaredColumns.Of(reader, OracleTypeName);
                 var resultBatch = new DataTable { ResultSetIndex = resultSetIndex++ };
                 resultBatch.SetColumns(columns);
+                resultBatch.Schema.SetTypes(types);
                 while (await reader.ReadAsync(effectiveCancellationToken))
                 {
                     var row = new Row();
@@ -535,6 +539,10 @@ namespace ETL_SQL.Connectors.Oracle
             if (value is OracleIntervalDS intervalDs) return intervalDs.Value;
             return value;
         }
+
+        // Oracle's DATE has a time of day.
+        private static string? OracleTypeName(string name, System.Data.DataRow? column) =>
+            name.Equals("Date", StringComparison.OrdinalIgnoreCase) ? "DATETIME" : null;
 
         private static bool ShouldWrapProviderException(Exception ex) =>
             ex is OracleException or InvalidOperationException;

@@ -99,18 +99,12 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
         else
         {
             _logger.Debug("Strategy: Engine-side Batch UPDATE (Streaming)");
-            DestinationReplacement.EnsureAllowed(connection, WriteAction.UpdateAndDelete);
+            await DestinationReplacement.CheckAsync(context, connection, WriteAction.UpdateAndDelete, stmt);
 
             // A row accepts any column name, so SET on a misspelt column added that column to the
             // updated rows and the statement succeeded.
-            var knownColumns = new HashSet<string>(await connection.GetColumnsAsync(context.CancellationToken), StringComparer.OrdinalIgnoreCase);
-            if (knownColumns.Count > 0)
-            {
-                var unknown = stmt.Assignments.FirstOrDefault(a =>
-                    !knownColumns.Contains(a.ColumnName) && !DataQualityColumns.IsDataQualityColumn(a.ColumnName));
-                if (unknown != null)
-                    throw new ExecutionException($"Unknown column '{unknown.ColumnName}' in UPDATE of {connName}. Known columns: {string.Join(", ", knownColumns)}.");
-            }
+            await using var changes = await DestinationReplacement.ByRowAsync(context, connection);
+            EnsureKnownColumns("UPDATE", connName, stmt.Assignments, changes?.Columns ?? await connection.GetColumnsAsync(context.CancellationToken));
 
             if (context.IsWhatIf)
             {
@@ -144,57 +138,64 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
 
             connection = await TempTableStorageRouter.EnsureMutableAsync(context, connName, connection, "UPDATE");
 
-            // 1. Prepare temp storage to avoid reading/writing to the same file simultaneously
-            var tempStore = new InMemoryDataSource();
-
-            // 2. Read batches from source, transform, and stream to temp
             int updatedCount = 0;
-            var baseline = new RewriteBaseline();
-            var batches = connection.ReadBatches(context.EffectiveBatchSize);
-            if (DestinationReplacement.ChecksRewrites(connection)) batches = baseline.Observe(batches, context.CancellationToken);
             var rowInfos = new List<(Row? Before, Row? After, string? Action)>();
 
-            async IAsyncEnumerable<DataTable> ProcessBatches()
+            // Changes the row in place, if it matches.
+            async Task<bool> UpdateRowAsync(Row row)
             {
+                if (stmt.WhereClause != null && !await context.EvaluateCondition(stmt.WhereClause, row)) return false;
+                var before = stmt.Output != null ? row.Clone() : null;
+                if (dataQualityStatusAssignment != null)
+                {
+                    var nextStatus = await context.EvaluateOperand(dataQualityStatusAssignment.Value, row);
+                    ValidateDataQualityStatusTransition(row[DataQualityColumns.Status], nextStatus);
+                }
+
+                Assign(row, stmt.Assignments, await ValuesOf(stmt.Assignments, row, context));
+                if (stmt.Output != null) rowInfos.Add((before, row.Clone(), "UPDATE"));
+                updatedCount++;
+                return true;
+            }
+
+            // A new value need not have the type that the old one was read with.
+            void ForgetTypes(DataTable batch)
+            {
+                foreach (var name in stmt.Assignments.Select(assignment => assignment.ColumnName))
+                    if (batch.Schema.GetIndex(name) is >= 0 and var index) batch.Schema.SetType(index, null);
+            }
+
+            async Task RewriteAsync()
+            {
+                var baseline = new RewriteBaseline();
+                var batches = connection.ReadBatches(context.EffectiveBatchSize);
+                if (DestinationReplacement.ChecksRewrites(connection)) batches = baseline.Observe(batches, context.CancellationToken);
+                var materialized = new List<DataTable>();
                 await foreach (var batch in batches)
                 {
                     // The rows of a temp table are read in place. A subquery on it must see them unchanged.
                     var result = connection is InMemoryDataSource ? batch.Clone() : batch;
-                    foreach (var row in result.Rows)
-                    {
-                        if (stmt.WhereClause == null || await context.EvaluateCondition(stmt.WhereClause, row))
-                        {
-                            var before = stmt.Output != null ? row.Clone() : null;
-                            if (dataQualityStatusAssignment != null)
-                            {
-                                var nextStatus = await context.EvaluateOperand(dataQualityStatusAssignment.Value, row);
-                                ValidateDataQualityStatusTransition(row[DataQualityColumns.Status], nextStatus);
-                            }
-
-                            Assign(row, stmt.Assignments, await ValuesOf(stmt.Assignments, row, context));
-
-                            if (stmt.Output != null)
-                            {
-                                rowInfos.Add((before, row.Clone(), "UPDATE"));
-                            }
-
-                            updatedCount++;
-                        }
-                    }
-                    yield return result;
+                    if (connection is not InMemoryDataSource) ForgetTypes(result); // a temp table checks that itself
+                    foreach (var row in result.Rows) await UpdateRowAsync(row);
+                    materialized.Add(result);
                 }
+
+                await DestinationReplacement.RewriteAsync(
+                    context, connName, connection, stmt.TargetTable, baseline, materialized.ToAsyncEnumerable());
             }
 
-            // For large files, writing to memory first then back to source is safer to avoid access violations.
-            // If it's too large for memory, we should have used a temp file, but IDataSource.WriteBatches on file sources
-            // usually overwrites anyway.
-
-            var processed = ProcessBatches();
-            var materialized = new List<DataTable>();
-            await foreach (var b in processed) materialized.Add(b);
-
-            await DestinationReplacement.RewriteAsync(
-                context, connName, connection, stmt.TargetTable, baseline, materialized.ToAsyncEnumerable());
+            if (changes != null)
+            {
+                await foreach (var batch in changes.ReadAsync())
+                {
+                    ForgetTypes(batch.Rows);
+                    for (var i = 0; i < batch.Keys.Count; i++)
+                        if (await UpdateRowAsync(batch.Rows.Rows[i]))
+                            await changes.UpdateAsync(batch.Keys[i], stmt.Assignments.Select(a => a.ColumnName), batch.Rows.Rows[i]);
+                }
+                await changes.ApplyAsync();
+            }
+            else await RewriteAsync();
 
             if (stmt.Output != null)
             {
@@ -241,6 +242,15 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
             FunctionCallExpression call => !context.TryGetFunction(call.FunctionName, out _) && call.Arguments.All(Own),
             _ => false
         };
+    }
+
+    internal static void EnsureKnownColumns(string statement, string table, IEnumerable<Assignment> assignments, IEnumerable<string> columns)
+    {
+        var known = new HashSet<string>(columns, StringComparer.OrdinalIgnoreCase);
+        if (known.Count == 0) return;
+        var unknown = assignments.FirstOrDefault(a => !known.Contains(a.ColumnName) && !DataQualityColumns.IsDataQualityColumn(a.ColumnName));
+        if (unknown != null)
+            throw new ExecutionException($"Unknown column '{unknown.ColumnName}' in {statement} of {table}. Known columns: {string.Join(", ", known)}.");
     }
 
     private static void Assign(Row row, List<Assignment> assignments, object?[] values)

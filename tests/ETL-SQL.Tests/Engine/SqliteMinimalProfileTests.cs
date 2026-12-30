@@ -220,11 +220,13 @@ public sealed class SqliteMinimalProfileTests
         });
 
     [Fact]
-    public async Task RaiseIgnoreTrigger_SkipsTheRow_AsSqliteDeclares() => await WithDb(async (ev, path) =>
+    [Trait("CompatBreak", "0.25")]
+    public async Task RaiseIgnoreTrigger_FailsTheStatement_AndSavesNothing() => await WithDb(async (ev, path) =>
     {
-        // Not a failure: the table's own trigger drops row 2 and the statement succeeds.
-        await ev.Evaluate(Parse("INSERT INTO db.ign SELECT id FROM db.src WHERE id < 5;"));
-        Assert.Equal(new[] { "1", "3", "4" }, Rows(path, "SELECT id FROM ign ORDER BY id"));
+        // The table's own trigger drops row 2. SQLite reports no error, so the statement used to succeed (#633).
+        var error = await Record.ExceptionAsync(() => ev.Evaluate(Parse("INSERT INTO db.ign SELECT id FROM db.src WHERE id < 5;")));
+        Assert.Contains("ROWS_NOT_CONFIRMED", $"{error}");
+        Assert.Empty(Rows(path, "SELECT id FROM ign ORDER BY id"));
     });
 
     [Fact]

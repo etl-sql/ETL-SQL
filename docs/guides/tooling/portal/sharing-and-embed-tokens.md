@@ -8,7 +8,7 @@ Use a configured Portal connection. If you omit `EXPIRES`, the Portal sets an ex
 
 ```sql
 EXECUTE portal BEGIN
-    CREATE SHARE LINK 'Monthly review' FOR REPORT 'Sales/MonthlyOverview';
+    CREATE SHARE LINK 'Monthly review' FOR REPORT '/Sales/MonthlyOverview';
 END;
 ```
 
@@ -16,7 +16,7 @@ Revoke the link by name and report when the review ends.
 
 ```sql
 EXECUTE portal BEGIN
-    REVOKE SHARE LINK 'Monthly review' FOR REPORT 'Sales/MonthlyOverview';
+    REVOKE SHARE LINK 'Monthly review' FOR REPORT '/Sales/MonthlyOverview';
 END;
 ```
 
@@ -24,7 +24,7 @@ END;
 
 ```sql
 EXECUTE portal BEGIN
-    CREATE EMBED TOKEN 'Operations display' FOR REPORT 'Operations/LiveStatus';
+    CREATE EMBED TOKEN 'Operations display' FOR REPORT '/Operations/LiveStatus';
 END;
 ```
 
@@ -32,7 +32,7 @@ The creation response includes the URL once. A GET request to the returned `/api
 
 ```sql
 EXECUTE portal BEGIN
-    REVOKE EMBED TOKEN 'Operations display' FOR REPORT 'Operations/LiveStatus';
+    REVOKE EMBED TOKEN 'Operations display' FOR REPORT '/Operations/LiveStatus';
 END;
 ```
 

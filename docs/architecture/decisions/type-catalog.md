@@ -153,6 +153,12 @@ It replaces the hand-written tables in [type mapping](../../reference/connectors
 | 3 | The negotiation and the matrix, one connector at a time, Neo4j first | Some loads are refused, or show a notice | v0.25.0 |
 | 4 | Conversion, file formats and reports use the catalog. Their own type lists are removed | None expected | v0.25.0 or later |
 
+**Part 2, as built (#634):** each batch has the declared type of its columns in `TableSchema`, next to the names. It says
+what a column holds and never converts a value. It comes from the statement or the source, never from looking at values.
+A column has none when nobody declared it (arithmetic, a literal, a CSV or SQLite column), when the two sides of a `UNION`
+differ, or when `TRANSFORM` computes it. A table drops a type as soon as it stores a value that does not fit it, so a
+connector can rely on a type that it receives. The SLT runner checks this for every result.
+
 **Why not everything now:** about 40 files change. Doing that days before the freeze on 29 December could cause the same
 silent errors that this removes. Until part 4, a test lists the files that still decide for themselves, and fails if one
 is added.

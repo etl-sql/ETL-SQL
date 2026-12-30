@@ -136,18 +136,56 @@ public static partial class MutationGuard
 
     private static Task Write(IDataSource destination, IAsyncEnumerable<DataTable> batches, bool append,
         CancellationToken cancellationToken) =>
-        s_register.Value is null
-            ? destination.WriteBatches(batches, append, cancellationToken)
-            : RunAsync(WriteKind(destination), destination, () => destination.WriteBatches(batches, append, cancellationToken));
+        destination is IEngineLocalDataSource
+            ? RunRecorded(destination, () => destination.WriteBatches(batches, append, cancellationToken))
+            : RunRecorded(destination, () => Confirmed(destination, batches, sent => destination.WriteAsync(sent, append, cancellationToken)));
+
+    private static Task RunRecorded(IDataSource destination, Func<Task> send) =>
+        s_register.Value is null ? send() : RunAsync(WriteKind(destination), destination, send);
+
+    /// <summary>Counts the rows that a connector takes, and compares them with the rows that it says arrived (#633).</summary>
+    private static async Task Confirmed(IDataSource destination, IAsyncEnumerable<DataTable> batches,
+        Func<IAsyncEnumerable<DataTable>, Task<WriteResult>> write)
+    {
+        long sent = 0;
+        (await write(Counted())).RequireAll(destination.ConnectorType, sent);
+
+        async IAsyncEnumerable<DataTable> Counted([EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await foreach (var batch in batches.WithCancellation(cancellationToken))
+            {
+                sent += batch.Rows.Count;
+                yield return batch;
+            }
+        }
+    }
+
+    /// <summary>Changes single rows of a table (#342). A protected value is refused, and each change must be confirmed.</summary>
+    public static Task ApplyChanges(IRowChanges destination, IAsyncEnumerable<RowChange> changes, CancellationToken cancellationToken)
+    {
+        return RunRecorded(destination, async () =>
+        {
+            long sent = 0;
+            (await destination.ApplyAsync(Checked(), cancellationToken)).RequireAll(destination.ConnectorType, sent);
+
+            async IAsyncEnumerable<RowChange> Checked([EnumeratorCancellation] CancellationToken token = default)
+            {
+                await foreach (var change in changes.WithCancellation(token))
+                {
+                    foreach (var value in change.Values.Values) ProtectionBoundary.ForDestination(value);
+                    sent++;
+                    yield return change;
+                }
+            }
+        });
+    }
 
     /// <summary>Replaces a table with a result computed from its own rows, once <paramref name="check"/> has accepted the current ones.</summary>
     public static Task ReplaceChecked(ICheckedReplacement destination, IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check,
         CancellationToken cancellationToken)
     {
         var allowed = ProtectionBoundary.Checked(batches, cancellationToken);
-        return s_register.Value is null
-            ? destination.ReplaceAsync(allowed, check, cancellationToken)
-            : RunAsync(WriteKind(destination), destination, () => destination.ReplaceAsync(allowed, check, cancellationToken));
+        return RunRecorded(destination, () => Confirmed(destination, allowed, sent => destination.ReplaceAsync(sent, check, cancellationToken)));
     }
 
     public static Task TruncateAsync(IDataSource destination) =>

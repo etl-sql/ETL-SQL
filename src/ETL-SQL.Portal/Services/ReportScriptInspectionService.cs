@@ -198,11 +198,15 @@ public class ReportScriptInspectionService(
                 return await ReadScriptLineageAsync(path);
             if (uri?.Version is not int version) return [];
 
-            var file = portalConfig.SharedTenancy.Enabled
-                ? await (tenantBundles ?? throw new InvalidOperationException()).GetFileAsync(
-                    _datasetScope.Context, uri.BundleName, version, uri.Path)
-                : await (bundles ?? throw new InvalidOperationException()).GetFileAsync(
-                    uri.BundleName, version, uri.Path);
+            // An Orchestrator paired with this Portal saves bundles under the host's tenant; one
+            // published without a Portal has none. Shared hosting never looks outside the tenant.
+            if (tenantBundles is null && (bundles is null || portalConfig.SharedTenancy.Enabled))
+                throw new InvalidOperationException("No bundle store is registered.");
+            var file = tenantBundles is null
+                ? null
+                : await tenantBundles.GetFileAsync(_datasetScope.Context, uri.BundleName, version, uri.Path);
+            if (file is null && bundles is not null && !portalConfig.SharedTenancy.Enabled)
+                file = await bundles.GetFileAsync(uri.BundleName, version, uri.Path);
             return file is null ? [] : AnalyzeLineage(file.Content);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

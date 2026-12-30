@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.SqlServer
     /// Data source implementation for Microsoft SQL Server.
     /// Supports high-performance bulk operations via <see cref="SqlBulkCopy"/> and transaction management.
     /// </summary>
-    public class SqlServerDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement, IStoredProcedureSource
+    public partial class SqlServerDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement, IRowChanges, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -157,8 +157,10 @@ namespace ETL_SQL.Connectors.SqlServer
                     columns.Add(reader.GetName(i));
                 }
 
+                var types = DeclaredColumns.Of(reader, SqlServerTypeName);
                 var currentBatch = new DataTable();
                 currentBatch.SetColumns(columns);
+                currentBatch.Schema.SetTypes(types);
                 long targetBytes = _context?.EffectiveBatchTargetBytes ?? ETL_SQL.Core.Spill.SpillFanOut.DefaultTargetBatchBytes;
                 long currentBatchBytes = 0;
 
@@ -179,6 +181,7 @@ namespace ETL_SQL.Connectors.SqlServer
                         yield return currentBatch;
                         currentBatch = new DataTable();
                         currentBatch.SetColumns(columns);
+                        currentBatch.Schema.SetTypes(types);
                         currentBatchBytes = 0;
                     }
                 }
@@ -198,20 +201,24 @@ namespace ETL_SQL.Connectors.SqlServer
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context != null && _context.IsWhatIf) return;
+            if (_context != null && _context.IsWhatIf) return WriteResult.NotStated;
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for SQL Server data source write.");
 
-            if (append) await AppendRowsAsync(batches, effectiveCancellationToken);
-            else await ReplaceRowsAsync(batches, null, effectiveCancellationToken);
+            return append
+                ? await AppendRowsAsync(batches, effectiveCancellationToken)
+                : await ReplaceRowsAsync(batches, null, effectiveCancellationToken);
         }
 
-        public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken)
+        public Task<WriteResult> ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken)
         {
-            if (_context != null && _context.IsWhatIf) return Task.CompletedTask;
+            if (_context != null && _context.IsWhatIf) return Task.FromResult(WriteResult.NotStated);
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for SQL Server data source write.");
             return ReplaceRowsAsync(batches, check, EffectiveCancellationToken(cancellationToken));
@@ -227,7 +234,10 @@ namespace ETL_SQL.Connectors.SqlServer
         /// connection and transaction; inside the script's transaction a savepoint brings the previous rows back, so a
         /// caught failure followed by COMMIT keeps them.
         /// </summary>
-        private async Task ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        private Task<WriteResult> ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken) =>
+            AllOrNothingAsync(source => source.EmptyAndFillAsync(batches, check, cancellationToken), rowChanges: false, cancellationToken);
+
+        private async Task<WriteResult> AllOrNothingAsync(Func<SqlServerDataSource, Task<WriteResult>> write, bool rowChanges, CancellationToken cancellationToken)
         {
             if (_activeTransaction is { } open)
             {
@@ -239,23 +249,25 @@ namespace ETL_SQL.Connectors.SqlServer
                 {
                     throw ConnectorExceptionWrapper.WrapOrCancel("SQL Server", ex, cancellationToken);
                 }
+                WriteResult written;
                 try
                 {
-                    await EmptyAndFillAsync(batches, check, cancellationToken);
+                    written = await write(this);
                 }
                 catch
                 {
                     await UndoReplacementAsync(() => open.RollbackAsync(ReplaceSavepoint, CancellationToken.None));
                     throw;
                 }
-                return;
+                return written;
             }
 
             await using var own = (SqlServerDataSource)WithTable(_tableName!);
+            WriteResult result;
             try
             {
                 await own.BeginTransactionAsync();
-                await own.EmptyAndFillAsync(batches, check, cancellationToken);
+                result = await write(own);
                 cancellationToken.ThrowIfCancellationRequested();
             }
             catch
@@ -263,7 +275,8 @@ namespace ETL_SQL.Connectors.SqlServer
                 await UndoReplacementAsync(own.RollbackAsync);
                 throw;
             }
-            await own.CommitReplacementAsync();
+            await own.CommitReplacementAsync(rowChanges);
+            return result;
         }
 
         /// <summary>Locks the table against every other session until the transaction ends. The next read then sees its latest rows.</summary>
@@ -289,7 +302,7 @@ namespace ETL_SQL.Connectors.SqlServer
             }
         }
 
-        private async Task EmptyAndFillAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        private async Task<WriteResult> EmptyAndFillAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
             if (check != null)
             {
@@ -297,7 +310,8 @@ namespace ETL_SQL.Connectors.SqlServer
                 await check(ReadBatches(10000, cancellationToken), cancellationToken);
             }
             await TruncateAsync(cancellationToken);
-            await AppendRowsAsync(batches, cancellationToken);
+            // A rewrite must not leave out a row that was there.
+            return await AppendRowsAsync(batches, cancellationToken, mayLeaveOutDuplicates: check == null);
         }
 
         /// <summary>A failed undo means the connection is gone, and the server undoes the work itself. The first failure stays the reported one.</summary>
@@ -309,11 +323,11 @@ namespace ETL_SQL.Connectors.SqlServer
             }
             catch (Exception ex) when (ex is ExecutionException || ShouldWrapProviderException(ex))
             {
-                _logger.Warning("SQL Server could not undo a failed table replacement; the server discards it when the connection closes: {Message}", ex.Message);
+                _logger.Warning("SQL Server could not undo a failed write; the server discards it when the connection closes: {Message}", ex.Message);
             }
         }
 
-        private async Task CommitReplacementAsync()
+        private async Task CommitReplacementAsync(bool rowChanges)
         {
             try
             {
@@ -322,6 +336,7 @@ namespace ETL_SQL.Connectors.SqlServer
             catch (Exception ex) when (ShouldWrapProviderException(ex) || ex is System.IO.IOException)
             {
                 if (IsServerRefusal(ex)) throw ConnectorExceptionWrapper.Wrap("SQL Server", ex);
+                if (rowChanges) throw RowChangeSql.UnknownOutcome("SQL Server");
                 // No transient kind: a retry could replace the table a second time.
                 throw new ExecutionException(
                     "SQL Server connector error: the connection was lost while the table replacement was being committed, so its outcome is unknown. "
@@ -344,10 +359,37 @@ namespace ETL_SQL.Connectors.SqlServer
         /// <summary>The server answered and said no, so nothing was committed. Severity 20 and up closes the connection; a client timeout has a negative number.</summary>
         private static bool IsServerRefusal(Exception ex) => ex is SqlException { Class: < 20, Number: > 0 };
 
-        private async Task AppendRowsAsync(IAsyncEnumerable<DataTable> batches, CancellationToken effectiveCancellationToken)
+        /// <summary>#633: an index with IGNORE_DUP_KEY = ON leaves rows out without an error, because its owner asked for that.</summary>
+        public async Task<IReadOnlyList<WriteNotice>> CheckAsync(WritePlan plan, CancellationToken cancellationToken)
+        {
+            if (plan.Action is not (WriteAction.Add or WriteAction.Replace) || string.IsNullOrEmpty(_tableName)) return [];
+            var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
+            var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
+            try
+            {
+                return (await ReadDestinationColumnsAsync(conn, effectiveCancellationToken)).Values.Any(column => column.LeavesOutDuplicates)
+                    ? [new(WriteAction.Add | WriteAction.Replace, NoticeLevel.Notice, "DUPLICATES_LEFT_OUT",
+                        "the table has an index with IGNORE_DUP_KEY = ON, so SQL Server leaves out a row whose key is already there.",
+                        "Set IGNORE_DUP_KEY = OFF on the index if such a row should stop the statement.")]
+                    : [];
+            }
+            catch (Exception ex) when (ShouldWrapProviderException(ex))
+            {
+                throw ConnectorExceptionWrapper.WrapOrCancel("SQL Server", ex, effectiveCancellationToken);
+            }
+            finally
+            {
+                if (!isShared) await conn.DisposeAsync();
+            }
+        }
+
+        private async Task<WriteResult> AppendRowsAsync(
+            IAsyncEnumerable<DataTable> batches, CancellationToken effectiveCancellationToken, bool mayLeaveOutDuplicates = true)
         {
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             SqlBulkCopy? bulkCopy = null;
+            long sent = 0, confirmed = 0;
+            var leavesOutDuplicates = false;
             try
             {
                 System.Data.DataTable? dt = null;
@@ -362,10 +404,11 @@ namespace ETL_SQL.Connectors.SqlServer
                     {
                         // Typed values pass only where they match the destination column's kind; text-kind and
                         // unresolved columns keep string staging (see SqlServerBulkValueStaging).
-                        var (destination, identityColumn) = await ReadDestinationKindsAsync(conn, effectiveCancellationToken);
+                        var destination = await ReadDestinationColumnsAsync(conn, effectiveCancellationToken);
+                        leavesOutDuplicates = destination.Values.Any(column => column.LeavesOutDuplicates);
                         // COMPAT_BREAK: 0.24.0 — SQL Server replaced the given numbers of an IDENTITY column (#382).
                         // Only then, because KeepIdentity needs ALTER permission on the table.
-                        var keepsIdentity = identityColumn != null && columns.Contains(identityColumn, StringComparer.OrdinalIgnoreCase);
+                        var keepsIdentity = columns.Any(name => destination.TryGetValue(name, out var column) && column.IsIdentity);
                         bulkCopy = new SqlBulkCopy(conn, keepsIdentity ? SqlBulkCopyOptions.KeepIdentity : SqlBulkCopyOptions.Default, _activeTransaction)
                         {
                             DestinationTableName = _tableName,
@@ -374,8 +417,8 @@ namespace ETL_SQL.Connectors.SqlServer
                         kinds = new SqlServerBulkValueStaging.DestinationKind[columns.Count];
                         for (var i = 0; i < columns.Count; i++)
                         {
-                            kinds[i] = destination.TryGetValue(columns[i], out var kind)
-                                ? kind
+                            kinds[i] = destination.TryGetValue(columns[i], out var column)
+                                ? column.Kind
                                 : SqlServerBulkValueStaging.DestinationKind.Text;
                             dt.Columns.Add(columns[i], kinds[i] == SqlServerBulkValueStaging.DestinationKind.Text ? typeof(string) : typeof(object));
                             bulkCopy.ColumnMappings.Add(columns[i], columns[i]);
@@ -397,7 +440,15 @@ namespace ETL_SQL.Connectors.SqlServer
                     }
 
                     await bulkCopy!.WriteToServerAsync(dt, effectiveCancellationToken);
+                    // RowsCopied counts what the driver sent. Only the server knows what it kept.
+                    await using var count = CreateCommand("SELECT ROWCOUNT_BIG()", conn);
+                    count.Transaction = _activeTransaction;
+                    confirmed += (long)(await count.ExecuteScalarAsync(effectiveCancellationToken))!;
+                    sent += batch.Rows.Count;
                 }
+                var result = new WriteResult(confirmed, leavesOutDuplicates && mayLeaveOutDuplicates ? sent - confirmed : 0);
+                result.RequireAll(ConnectorType, sent);
+                return result;
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
@@ -433,14 +484,24 @@ namespace ETL_SQL.Connectors.SqlServer
                     SELECT @catalog = COALESCE(@database, DB_NAME()), @lookup = @name;
                 IF DB_ID(@catalog) IS NOT NULL
                 BEGIN
-                    DECLARE @sql nvarchar(max) = N'SELECT c.name, TYPE_NAME(c.system_type_id), c.is_identity FROM ' + QUOTENAME(@catalog)
+                    DECLARE @sql nvarchar(max) = N'SELECT c.name, TYPE_NAME(c.system_type_id), c.is_identity, CAST(CASE WHEN EXISTS (SELECT 1 FROM ' + QUOTENAME(@catalog)
+                        + N'.sys.indexes AS i WHERE i.object_id = c.object_id AND i.ignore_dup_key = 1) THEN 1 ELSE 0 END AS bit), COALESCE((SELECT CAST(k.key_ordinal AS int) FROM '
+                        + QUOTENAME(@catalog) + N'.sys.indexes AS p JOIN ' + QUOTENAME(@catalog) + N'.sys.index_columns AS k ON k.object_id = p.object_id AND k.index_id = p.index_id '
+                        + N'WHERE p.is_primary_key = 1 AND p.object_id = c.object_id AND k.column_id = c.column_id), 0), c.collation_name FROM ' + QUOTENAME(@catalog)
                         + N'.sys.columns AS c WHERE c.object_id = OBJECT_ID(@lookup);';
                     EXEC sys.sp_executesql @sql, N'@lookup nvarchar(776)', @lookup = @lookup;
                 END
             END
             """;
 
-        private async Task<(Dictionary<string, SqlServerBulkValueStaging.DestinationKind> Kinds, string? IdentityColumn)> ReadDestinationKindsAsync(
+        /// <param name="KeyPlace">The column's place in the primary key, from 1, or 0.</param>
+        /// <param name="LeavesOutDuplicates">The table has an index with IGNORE_DUP_KEY = ON.</param>
+        private sealed record DestinationColumn(string Name, string? TypeName, bool IsIdentity, bool LeavesOutDuplicates, int KeyPlace, string? Collation)
+        {
+            public SqlServerBulkValueStaging.DestinationKind Kind { get; } = SqlServerBulkValueStaging.KindOf(TypeName);
+        }
+
+        private async Task<Dictionary<string, DestinationColumn>> ReadDestinationColumnsAsync(
             SqlConnection conn,
             CancellationToken cancellationToken)
         {
@@ -451,15 +512,15 @@ namespace ETL_SQL.Connectors.SqlServer
                 Value = _tableName!,
             });
 
-            string? identityColumn = null;
-            var kinds = new Dictionary<string, SqlServerBulkValueStaging.DestinationKind>(StringComparer.OrdinalIgnoreCase);
+            var columns = new Dictionary<string, DestinationColumn>(StringComparer.OrdinalIgnoreCase);
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                kinds.TryAdd(reader.GetString(0), SqlServerBulkValueStaging.KindOf(reader.IsDBNull(1) ? null : reader.GetString(1)));
-                if (reader.GetBoolean(2)) identityColumn = reader.GetString(0);
+                var name = reader.GetString(0);
+                columns.TryAdd(name, new DestinationColumn(name, reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetBoolean(2),
+                    reader.GetBoolean(3), reader.GetInt32(4), reader.IsDBNull(5) ? null : reader.GetString(5)));
             }
-            return (kinds, identityColumn);
+            return columns;
         }
 
         public IAsyncEnumerable<DataTable> ExecuteRawSql(string sql, IEnumerable<object?>? parameters = null) =>
@@ -562,8 +623,10 @@ namespace ETL_SQL.Connectors.SqlServer
                         columns.Add(reader.GetName(i));
                     }
 
+                    var types = DeclaredColumns.Of(reader, SqlServerTypeName);
                     var currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                     currentBatch.SetColumns(columns);
+                    currentBatch.Schema.SetTypes(types);
                     bool emitted = false;
 
                     while (await reader.ReadAsync(effectiveCancellationToken))
@@ -581,6 +644,7 @@ namespace ETL_SQL.Connectors.SqlServer
                             yield return currentBatch;
                             currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                             currentBatch.SetColumns(columns);
+                            currentBatch.Schema.SetTypes(types);
                         }
                     }
 
@@ -1090,6 +1154,10 @@ namespace ETL_SQL.Connectors.SqlServer
 
         private CancellationToken EffectiveCancellationToken(CancellationToken cancellationToken) =>
             cancellationToken.CanBeCanceled ? cancellationToken : (_context?.CancellationToken ?? CancellationToken.None);
+
+        // SQL Server's TIMESTAMP is a row version, not a time.
+        private static string? SqlServerTypeName(string name, System.Data.DataRow? column) =>
+            name.Equals("timestamp", StringComparison.OrdinalIgnoreCase) ? "BINARY(8)" : null;
 
         private static bool ShouldWrapProviderException(Exception ex) =>
             ex is SqlException or InvalidOperationException;

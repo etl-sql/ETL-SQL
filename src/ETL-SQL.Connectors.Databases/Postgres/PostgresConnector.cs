@@ -14,7 +14,7 @@ namespace ETL_SQL.Connectors.Postgres
     /// </summary>
     public class PostgresConnector : IConnector, IConnectionDiagnosticAuthProbe
     {
-        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.CheckedRewrite) { Native = NativeChanges.UpdateAndDelete };
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.ByRow) { Native = NativeChanges.UpdateAndDelete, ExactColumnNames = true };
         public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
 
         public string Name => "POSTGRES";

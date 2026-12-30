@@ -248,10 +248,11 @@ public sealed class TransformScd2HistoryTests
             await rows.WriteBatches(new[] { added }.ToAsyncEnumerable(), append: true);
         }
 
-        public async Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken)
+        public async Task<WriteResult> ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken)
         {
             await check(rows.ReadBatches(), cancellationToken);
             await rows.WriteBatches(batches, append: false);
+            return WriteResult.NotStated;
         }
 
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) => rows.WriteBatches(batches, append);

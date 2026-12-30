@@ -28,7 +28,7 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
         var stmt = (ExecuteRemoteBlockStatement)statement;
         // PD-9 (#188): INTO a persistent SQLite table is refused before the native statement is sent.
         ETL_SQL.Engine.Services.SqliteExecutionProfile.EnsureIntoAllowed("Remote block", stmt.IntoTable, context);
-        ETL_SQL.Engine.Services.DestinationReplacement.EnsureIntoAllowed(stmt.IntoTable, context);
+        await ETL_SQL.Engine.Services.DestinationReplacement.CheckIntoAsync(stmt.IntoTable, context);
 
 
         var connNameObj = await context.EvaluateOperand(stmt.ConnectionName, new Row());
@@ -91,7 +91,7 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
                         currentKey = batch.ResultSetIndex;
                     }
 
-                    if (currentSet!.ColumnNames.Count == 0) currentSet.SetColumns(batch.ColumnNames);
+                    if (currentSet!.ColumnNames.Count == 0) currentSet.SetColumnsOf(batch);
                     foreach (var row in batch.Rows) await currentSet.AddRowAsync(row);
                 }
                 if (currentSet != null) context.LastResultSets.Add(currentSet);

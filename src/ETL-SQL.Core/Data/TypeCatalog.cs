@@ -66,7 +66,10 @@ public static class TypeCatalog
 
     /// <summary>The type of a value the engine holds. Null for NULL and for values outside the catalog, such as a list.</summary>
     public static CatalogType? OfValue(object? value) =>
-        value is null ? null : s_byValueType.GetValueOrDefault(value.GetType());
+        value is null ? null : OfClass(value.GetType());
+
+    /// <summary>The type whose values are of this .NET class. Null for a class outside the catalog.</summary>
+    public static CatalogType? OfClass(Type valueType) => s_byValueType.GetValueOrDefault(valueType);
 
     /// <summary>
     /// The engine's value for one read from a column buffer: a BIT held as a byte is a bool again, and a REAL held as a

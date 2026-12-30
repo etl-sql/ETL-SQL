@@ -38,6 +38,48 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.25.0 — Connector: Neo4j stores dates, times and bytes as its own types (#636)
+- **What changed**: Dates and times were stored as text, and bytes as quoted Base64 text. They are now Neo4j's `DATE`, `LOCAL TIME`, `LOCAL DATETIME`, `ZONED DATETIME` and `BYTES`. When they are read, they are ETL-SQL dates and times, not the driver's own objects. In the JSON that `EXECUTE` returns for a node, a map or a list, a date is ISO text and a point has `srid`, `x` and `y`. A decimal that a Neo4j `FLOAT` would round, and a time outside one day, stop the statement.
+- **Who is affected**: Scripts that load dates, times, bytes or decimals with more than about 15 digits into Neo4j, and Cypher that treats such a property as text. With a date in `KEY_COLUMNS`, a load no longer finds nodes that hold the date as text, and creates new ones.
+- **Migration**: Convert the properties that earlier versions wrote, before the next load: `MATCH (n:SALE) SET n.day = date(n.day)`, or `localdatetime(n.at)` for a `DATETIME`. To keep text, use `CAST(day AS VARCHAR)` in the query. For decimals, use `CAST(amount AS VARCHAR)`, or `CAST(amount AS FLOAT)` to accept the nearest number.
+- **Diagnostic**: `VALUE_NOT_STORABLE`, and the notice `VALUES_CHECKED` for a decimal column
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: UPDATE, DELETE and MERGE on SQL databases change only the matching rows (#635)
+- **What changed**: If ETL-SQL computes the changes itself, as for `MERGE` from a `#temp` table, it used to empty the table and write every row back. For a table with a primary key it now changes the matching rows in place, and only the columns that the statement sets. Tables with generated columns, or with foreign keys that point to them, now work. The database's `UPDATE` and `DELETE` triggers run for the changed rows. A change that another session makes to other rows no longer stops the statement.
+- **Who is affected**: Scripts that run such a statement on SQL Server, PostgreSQL, MySQL, Oracle or ODBC tables with a primary key. A statement that swaps keys or moves each key to the next one now fails and changes nothing. A misspelt column in `UPDATE SET` is an error. The login needs the `UPDATE` and `DELETE` privileges for what the statement does.
+- **Migration**: To move keys, do it inside `EXECUTE … BEGIN … END`, or in two steps through free values. Check triggers that should not run for loads.
+- **Diagnostic**: `DESTINATION_CHANGED`, `AMBIGUOUS_COLUMN`
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: UPDATE, DELETE and MERGE on Neo4j and MongoDB change only the matching rows (#342)
+- **What changed**: These statements used to write all nodes with the label, or the whole collection, back. They now change the matching nodes, relationships or documents in place. Most statements that failed with `REWRITE_LOSES_DATA` work, and changes that other sessions make to other rows no longer stop them. New refusals: deleting a node that has relationships, setting a column that ETL-SQL adds, such as `_labels` or `_to_id` (it was ignored, or moved the relationship), changing a MongoDB `_id`, a misspelt column in the `UPDATE SET` of `MERGE` (it was ignored), and names that differ only in upper and lower case.
+- **Who is affected**: Scripts that run `UPDATE`, `DELETE` or `MERGE` on a `NEO4J` connection, or on a `MONGODB` connection to a replica set or sharded cluster. A single MongoDB server works as before.
+- **Migration**: Delete the relationships before their nodes, or use `DETACH DELETE` in `EXECUTE`. To move a relationship or change an `_id`, delete the old one and insert a new one. Correct misspelt columns.
+- **Diagnostic**: `NODE_HAS_RELATIONSHIPS`, `COLUMN_NOT_STORED`, `AMBIGUOUS_COLUMN`
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: A write that loses rows stops the run (#633)
+- **What changed**: Each connector now says how many rows the other system took. If that is not the number of rows that ETL-SQL sent, the statement fails. It used to succeed. A database that writes all rows in one transaction saves nothing then.
+- **Who is affected**: Loads into a table that leaves rows out without an error: a PostgreSQL `BEFORE INSERT` trigger that returns `NULL`, or a SQLite trigger with `RAISE(IGNORE)` or a key with `ON CONFLICT IGNORE`. The PostgreSQL trigger is fine if it puts the row into a child table. In SQL Server, an index with `IGNORE_DUP_KEY = ON` still leaves out duplicates, with the notice `DUPLICATES_LEFT_OUT`, but a `MERGE`, `UPDATE` or `TRANSFORM` that rewrites the table fails if it would lose a row that way.
+- **Migration**: Filter those rows in the query, or load a table without such a trigger and move the rows inside `EXECUTE … BEGIN … END`.
+- **Diagnostic**: `ROWS_NOT_CONFIRMED`
+- **Earliest removal**: N/A
+
+### v0.25.0 — Runtime: The linter stops a run whose write can never work (#633)
+- **What changed**: A statement that its connection never runs, such as `SELECT … INTO` on Snowflake or `UPDATE` on SQLite, is a linter error instead of a warning. The run does not start. It used to start and fail at that statement.
+- **Who is affected**: Scripts with such a statement, also in a branch that never runs or inside `TRY … CATCH`. A connection that the script defines more than once still gives a warning.
+- **Migration**: Remove the statement, or write it in the way that the message suggests.
+- **Diagnostic**: `REPLACE_UNSAFE`, `WRITE_NOT_SUPPORTED`, `ETLSQL-SQLITE-PROFILE-Mutation`
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: Joining text with || in MySQL and ODBC (#749)
+- **What changed**: When MySQL ran the whole query, `a || b` returned `0` or `1`, because MySQL reads `||` as OR. It returns the joined text now. Through ODBC the engine joins the text, because the database behind the driver is not known.
+- **Who is affected**: Queries on MySQL or ODBC tables that use `||`.
+- **Migration**: None. Check data that such a query has loaded before.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Semantic: Column lineage function coverage (#530)
 - **What changed**: Column lineage includes functions nested in predicates and other expression children within the same query.
 - **Who is affected**: Consumers of functions_applied.

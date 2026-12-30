@@ -66,6 +66,20 @@ public sealed class SavedTableRuleTests : IDisposable
         Assert.Equal("3", await RunAsync("SELECT COUNT(*) FROM #t;", withoutCount));
     }
 
+    /// <summary>GitHub #634: the columns of SELECT INTO have no type in the table itself.</summary>
+    [Fact]
+    public async Task A_copied_table_keeps_the_types_that_its_rows_came_with()
+    {
+        await RunAsync("CREATE TABLE #t (id INT, amount DECIMAL(10,2)); INSERT INTO #t VALUES (1, 1.5); SELECT id, amount INTO #copy FROM #t;");
+        for (var i = 0; i < 2; i++)
+        {
+            await RunAsync("SELECT * FROM #copy;");
+            Assert.Equal("INT|DECIMAL(10,2)", _lastTypes);
+        }
+        await RunAsync("INSERT INTO #copy VALUES (CAST(2 AS INT), 1.2345); SELECT * FROM #copy;");
+        Assert.Equal("INT|-", _lastTypes);
+    }
+
     [Fact]
     public async Task A_quarantine_table_keeps_its_rows()
     {
@@ -110,6 +124,8 @@ public sealed class SavedTableRuleTests : IDisposable
         Assert.Equal("10,20", await RunAsync("SELECT w FROM #t;"));
     }
 
+    private string _lastTypes = "";
+
     private async Task<string> RunAsync(string sql, bool withoutCount = false)
     {
         const string session = "rules";
@@ -124,6 +140,7 @@ public sealed class SavedTableRuleTests : IDisposable
         }
         await evaluator.Evaluate(new Parser(new Lexer(sql).Tokenize(), sql).Parse());
         await sessions.SaveSession(session, evaluator, sql);
+        _lastTypes = evaluator.LastResult is { } result ? string.Join('|', result.ColumnNames.Select(column => result.Schema.TypeOf(column)?.Text ?? "-")) : "";
         return evaluator.LastResult is { } table
             ? string.Join(",", table.Rows.Select(row => Convert.ToString(row[0])).Order(StringComparer.Ordinal)) : "";
     }

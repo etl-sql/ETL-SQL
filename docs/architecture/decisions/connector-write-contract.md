@@ -58,6 +58,7 @@ public sealed record WriteContract(ReplaceMethod Replace, ChangeMethod Change)
 {
     public bool KeepsQueryColumns { get; init; }
     public bool AppendsInOneCall { get; init; }
+    public bool ExactColumnNames { get; init; }
     public NativeChanges Native { get; init; }
     public IReadOnlyList<WriteNotice> Notices { get; init; }
 }
@@ -84,6 +85,8 @@ The default is `Undeclared`, which the engine refuses. A test fails for any regi
 - `Native` names the statements that the database runs itself. It replaced a check for SQL Server in `MERGE`, and keeps the
   linter quiet when nothing is rewritten.
 - `AppendsInOneCall` keeps a rule for MySQL that `BULK INSERT` used to find with a marker interface.
+- `ExactColumnNames` is for a database that stores names in a case of its own, such as PostgreSQL. The engine then writes
+  the stored name, and stops if there is none or more than one.
 - `Rewrite` writes the whole table back without noticing another session's changes. Files use it.
 - The declaration says what a connector can do. It may still refuse one table, as ODBC does for MyISAM.
 
@@ -102,22 +105,39 @@ One service in the engine picks the action. Statement handlers never look at the
 ```csharp
 public interface IRowChanges : IDataSource
 {
-    IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(CancellationToken cancellationToken);
-    Task ApplyAsync(IAsyncEnumerable<RowChange> changes, CancellationToken cancellationToken);
+    Task<bool> CanChangeByRowAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<string>> GetColumnsForChangeAsync(CancellationToken cancellationToken);
+    IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(IReadOnlyList<string> columns, int batchSize, CancellationToken cancellationToken);
+    Task<WriteResult> ApplyAsync(IAsyncEnumerable<RowChange> changes, CancellationToken cancellationToken);
 }
 
-public sealed record KeyedBatch(DataTable Rows, IReadOnlyList<object> Keys);   // one key for each row
-public sealed record RowChange(RowChangeKind Kind, object? Key, Row? Read, IReadOnlyDictionary<string, object?>? Values);
+public sealed record KeyedBatch(DataTable Rows, IReadOnlyList<RowKey> Keys);   // one key for each row
+public sealed record RowKey(object Id, string Version);
+public sealed record RowChange(RowChangeKind Kind, RowKey? Key, IReadOnlyDictionary<string, object?> Values);
 ```
 
-- **The key belongs to the connector.** It might be a primary key, a MongoDB `_id` or a Neo4j element id. The engine never
-  reads it, only hands it back.
+- **The key belongs to the connector.** `Id` might be a primary key, a MongoDB `_id` or a Neo4j element id. The engine
+  never reads the key, only hands it back.
 - **`Values` holds only what the statement sets.** Relationships, labels, nested documents and unknown fields are never
   touched, because they are never written.
-- **`Read` holds the row as it was read.** The connector locks the row, compares it, and fails with `DESTINATION_CHANGED`
-  if it differs or is gone.
+- **`Version` is a fingerprint of everything in the row**, also of what no column shows. The connector locks the row,
+  compares it, and fails with `DESTINATION_CHANGED` if it differs or is gone. (The approved sketch handed back the whole
+  row as it was read. That misses a property outside the schema sample, takes more space, and some values, such as a
+  Neo4j date, can't be saved to disk.)
+- **The columns are complete.** A statement chooses rows by what it reads, so a sample is not enough: `DELETE … WHERE x IS
+  NULL` would take rows that do have an `x`. If a row has something that is not among the columns, the read fails.
+- **`CanChangeByRowAsync` answers for one table.** It says no for a MongoDB server without transactions, and for a table
+  without a usable key. Such a table keeps the checked rewrite.
+- **SQL databases share one implementation**, `RowChangeSql` (#635). `Id` holds the values of the primary key, and `Version`
+  is computed from `SELECT *`. A key counts as usable only if its value can be read and sent back without a change, so
+  a table with a floating-point key keeps the checked rewrite. The connector supplies the lock syntax and the parameters,
+  which convert a value as its `INSERT` does.
+- **Deletes come first, then updates, then inserts**, so `MERGE` can replace a row by another with the same key.
+- **`TRANSFORM` of its own target keeps the checked rewrite.** It computes the whole table, not single changes.
 - **The engine saves the list of changes first**, in the encrypted store when it is large. Locks are held only for the
   write.
+- **Rows change one after another**, so a statement that swaps two keys fails. The rewrite could do that. Refusing it is the
+  safe side, and PostgreSQL and MySQL refuse it in a statement of their own, too.
 - **Without a usable key**, a table keeps the checked rewrite from #260. If that would lose data, it is refused.
 
 ### 4. Values
@@ -170,6 +190,9 @@ public enum NoticeLevel { Refused, Notice }
   that doesn't match the rows the engine sent, the statement fails. This catches a quiet failure that nobody foresaw.
 - **`WHAT_IF`** runs the second check and shows its notices.
 - **A notice is shown once per statement**, in the run's output and the job history. It never contains a value.
+- **Built in part 2a (#633):** `WritePlan` holds only the action so far. The columns and their types come with the rule for
+  values, which is the first to need them. An index with `IGNORE_DUP_KEY = ON` counts as an option that asks for rows to be
+  skipped, except when a statement rewrites the table. A statement that the database runs itself has no `WriteResult`.
 - **The same code** is used at all three moments and on the connector's page, so a message can be looked up.
 
 Examples:
@@ -231,7 +254,7 @@ Each part can be released by itself.
 | 1a | The linter rule that reads the declaration, as warnings only. It replaces the general warning | Better warnings | v0.24.0 |
 | 2 | The shared test suite, built from the #260 tests, for the databases and files it covers now | None | v0.24.0 |
 | 2a | The check before a change, and confirmed row counts | Some quiet failures become errors | v0.25.0 |
-| 3 | Row changes in the engine, with Neo4j first (#342) | `REWRITE_LOSES_DATA` goes away | v0.25.0 |
+| 3 | Row changes in the engine, with Neo4j first (#342) | `REWRITE_LOSES_DATA` goes away, except for `TRANSFORM` | v0.25.0 |
 | 4 | Row changes for MongoDB (#342) | The same, on a replica set | v0.25.0 |
 | 5 | Row changes by primary key for PostgreSQL, SQL Server, MySQL, Oracle and ODBC | Fewer `DESTINATION_CHANGED` errors | v0.25.0 |
 | 6 | The rule for values, one connector at a time, Neo4j dates first | Some loads are refused | v0.25.0 |
@@ -244,6 +267,83 @@ stop a run, come with v0.25.0.
 **Why the rest waits:** part 3 onwards changes how data is written, and needs more testing than the time before the
 freeze on 29 December allows. #338 (Oracle cuts long text) breaks the rule for values too. It is already planned for
 v0.24.0 and doesn't depend on this design.
+
+## Addition: queries that a database runs (#535)
+
+**Status:** approved by the Product Owner on 30 December 2026, including the three decisions below. Nothing of it is built yet.
+
+### Why
+
+When all tables of a query are in one database, ETL-SQL translates the query and the database runs it. The database then
+answers the query that it was sent. Twice that was not the query in the script: clauses such as `QUALIFY` were left out
+(#359), and `COUNT(DISTINCT id)` was sent as `COUNT(id)` (#533).
+
+Two more cases turned up while this was written, both on a real MySQL server and without an error. `a || b` returned `0`
+or `1`, because MySQL reads `||` as OR (fixed in #749). `id / 2` returns `0.5` for the integer 1, and `0` in the engine.
+
+One class translates for all databases. It knows some parts of a query. **Whatever it does not know, it copies in ETL-SQL
+syntax**, and the database may refuse that or read it differently. Two lists elsewhere in the engine name the functions
+that a database lacks. Nothing fails when a new part of the language is added and nobody thinks of the translation.
+
+### Rule
+
+**The query that is sent means the same as the query in the script. Otherwise it is not sent, and the engine runs it.**
+
+### Approaches
+
+| Approach | Trade-off |
+| :--- | :--- |
+| A. Keep one translator and add the missing cases | Least work. The next new part is forgotten again |
+| **B. One strict translator, and each connector gives the forms of its database (recommended)** | Every part of the language is listed once. Some queries move to the engine until their form is added |
+| C. Each connector translates the whole query | Most freedom. Seven translators to keep right, and the same mistake can be made in each |
+
+### How it works
+
+1. **The translator refuses what it does not know.** The line that copies a part as it is goes away. A refusal names the
+   part, such as "`AT TIME ZONE` in PostgreSQL".
+2. **The connector owns the form.** The dialect moves from the shared list in the core to the connector, next to
+   `WriteContract`. It says how its database writes each operator, function and clause, and which it lacks. The lists of
+   functions by database name in the engine go away. A connector without a form for a part refuses it.
+3. **A query that is not sent is run by the engine**, as today. Where the engine can't, such as `EXEC (SELECT ...) AT db`,
+   the statement stops with an error that names the part.
+4. **The author can see it.** `EXPLAIN` and the run's debug log say which part kept a query in the engine. It is no
+   warning, because the result is the same.
+5. **A function that ETL-SQL does not know is sent as it is**, as today. It can only be one of the database's own.
+
+### How it is checked
+
+- **Completeness, without a database.** Every query of the SQL logic tests goes through the translation of each database.
+  It is refused, or the text is read again and must have the same structure as the original. The report shows how many
+  queries are sent, how many are refused, and why.
+- **New parts.** A test goes through all expression and clause types of the language. It fails for one that the translator
+  neither writes nor refuses by name.
+- **Meaning, with a database.** One small test for each form runs in the real database and in the engine, and compares the
+  answers. SQL Server, PostgreSQL, MySQL and Oracle run it in Docker. Snowflake and BigQuery have only the first check.
+- The checks must fail on the code before #359 and #533.
+
+### Decisions of the Product Owner
+
+1. **Approach B**, and the rule above.
+2. **Some queries will run in the engine that a database runs today.** The rows are then read first, which can be slower.
+   Common parts (`LIKE`, `CASE`, `BETWEEN`, `IS NULL`, `IN`, arithmetic, the usual functions) get their forms first, so
+   they are still sent.
+3. **Where the same text means something else:**
+   - *Calculations and the order of NULL* follow the script. If the database differs, the translator writes a form that
+     gives the same answer, or does not send the query. A division of two columns in MySQL is an example: the
+     translator doesn't know whether both are integers, so the engine runs it unless a `CAST` says so.
+   - *Comparing and sorting text* follows the database. ETL-SQL ignores case by default, and PostgreSQL and Oracle do
+     not. Changing that would stop the database from using its indexes, and authors expect the rules of their database.
+     The connector's page says so.
+
+### Delivery
+
+| Part | Content | Scripts affected |
+| :--- | :--- | :--- |
+| R1 | The three checks, as a report. Nothing is refused yet | None |
+| R2 | The common parts get their form in every database. Closes #534 | Fewer errors from databases |
+| R3 | The translator refuses the rest, and the dialects move to the connectors | Some queries run in the engine |
+
+All parts are for v0.25.0, after part 6 of the write contract or beside it. They don't touch how rows are written.
 
 ## Left to the builder
 

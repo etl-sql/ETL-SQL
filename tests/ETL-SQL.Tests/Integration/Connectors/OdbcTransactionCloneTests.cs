@@ -12,6 +12,11 @@ internal sealed class SqlServerOdbcFactAttribute() : OdbcDriverFactAttribute(Dri
         Environment.GetEnvironmentVariable("ETLSQL_ODBC_SQLSERVER_DRIVER") ?? "ODBC Driver 18 for SQL Server";
 }
 
+internal sealed class SqlServerOdbcTheoryAttribute : TheoryAttribute
+{
+    public SqlServerOdbcTheoryAttribute() => Skip = new SqlServerOdbcFactAttribute().Skip;
+}
+
 /// <summary>Skips the test when the named ODBC driver is not installed.</summary>
 internal class OdbcDriverFactAttribute : FactAttribute
 {
