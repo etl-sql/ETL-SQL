@@ -18,7 +18,7 @@ namespace ETL_SQL.Tests.Analysis
         {
             var services = DependencyInjectionSetup.BuildServiceProvider();
             var ev = services.GetRequiredService<Evaluator>();
-            var tracker = services.GetRequiredService<ILineageTracker>();
+            var tracker = ev.LineageTracker;
 
             await ev.Evaluate(Parse("CREATE TABLE #Src (A INT);"));
             var script = "SELECT A FROM #Src AS s /* @owner: chuck; @d: source table; */;";
@@ -36,7 +36,7 @@ namespace ETL_SQL.Tests.Analysis
         {
             var services = DependencyInjectionSetup.BuildServiceProvider();
             var ev = services.GetRequiredService<Evaluator>();
-            var tracker = services.GetRequiredService<ILineageTracker>();
+            var tracker = ev.LineageTracker;
 
             await ev.Evaluate(Parse("CREATE TABLE #A (ColA INT);"));
             await ev.Evaluate(Parse("CREATE TABLE #B (ColB INT);"));
@@ -288,8 +288,8 @@ SELECT HAS_TAG('#t', 'name', 'pii') AS result;
         public async Task ForeachLoop_RecordsLoopVariableLineage()
         {
             var services = DependencyInjectionSetup.BuildServiceProvider();
-            var tracker = services.GetRequiredService<ILineageTracker>();
             var ev = services.GetRequiredService<Evaluator>();
+            var tracker = ev.LineageTracker;
 
             var script = @"
 CREATE TABLE #src (id INT, val VARCHAR);
@@ -317,8 +317,8 @@ END;
         public async Task ForLoop_RecordsCounterVariableLineage()
         {
             var services = DependencyInjectionSetup.BuildServiceProvider();
-            var tracker = services.GetRequiredService<ILineageTracker>();
             var ev = services.GetRequiredService<Evaluator>();
+            var tracker = ev.LineageTracker;
 
             var script = @"
 DECLARE @i INT = 0;

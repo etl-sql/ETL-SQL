@@ -19,4 +19,9 @@
 <text class='plot-axis-label' data-axis-index='0' x='54' y='84.667' text-anchor='end' font-size='9' fill='#666'>North</text>
 <text class='plot-axis-label' data-axis-index='1' x='54' y='168' text-anchor='end' font-size='9' fill='#666'>South</text>
 <text class='plot-axis-label' data-axis-index='2' x='54' y='251.333' text-anchor='end' font-size='9' fill='#666'>West</text>
+<text class='plot-axis-label' data-axis-index='0' x='60' y='306' text-anchor='middle' font-size='9' fill='#666'>0</text>
+<text class='plot-axis-label' data-axis-index='1' x='190' y='306' text-anchor='middle' font-size='9' fill='#666'>37.5</text>
+<text class='plot-axis-label' data-axis-index='2' x='320' y='306' text-anchor='middle' font-size='9' fill='#666'>75</text>
+<text class='plot-axis-label' data-axis-index='3' x='450' y='306' text-anchor='middle' font-size='9' fill='#666'>112.5</text>
+<text class='plot-axis-label' data-axis-index='4' x='580' y='306' text-anchor='middle' font-size='9' fill='#666'>150</text>
 </svg>

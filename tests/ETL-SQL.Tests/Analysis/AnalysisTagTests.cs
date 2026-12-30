@@ -142,7 +142,7 @@ namespace ETL_SQL.Tests.Analysis
         {
             var services = DependencyInjectionSetup.BuildServiceProvider();
             var ev = services.GetRequiredService<Evaluator>();
-            var tracker = services.GetRequiredService<ILineageTracker>();
+            var tracker = ev.LineageTracker;
 
             await ev.Evaluate(Parse("CREATE TABLE #S (A INT);"));
             await ev.Evaluate(Parse("CREATE TABLE #D (B INT);"));
