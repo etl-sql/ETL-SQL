@@ -34,6 +34,7 @@ itself.
   there. A `DECIMAL(10,2)` column rounds to two digits, and a `DATETIME2(0)` column to whole seconds. The tables below show
   the type that keeps the most.
 - **In a file**, a new file gets the types of the query, and added rows get the types that the file has.
+- `HELP CONNECTION <name>` and the editor show the same text as the tables below.
 - To choose another form yourself, use `CAST` in the query, for example `CAST(amount AS VARCHAR)`.
 
 These connectors declare what they do with each type, and their tests check it with the largest and smallest values.
@@ -46,47 +47,47 @@ libraries send, because there is no real service to test with.
 
 | ETL-SQL type | Stored as | Comes back as |
 | :--- | :--- | :--- |
-| `BIT` | `boolean` | The same value and type |
+| `BIT` | `boolean` | The same value and type. |
 | `TINYINT` | `long` | The same value. Read it with `CAST(... AS TINYINT)`. |
 | `SMALLINT` | `long` | The same value. Read it with `CAST(... AS SMALLINT)`. |
 | `INT` | `long` | The same value. Read it with `CAST(... AS INT)`. |
-| `BIGINT` | `long` | The same value and type |
+| `BIGINT` | `long` | The same value and type. |
 | `DECIMAL` | `decimal(38, 18 or more)` | The same value. A value that would change stops the statement. To avoid that, use `CAST(... AS DECIMAL(38,18))`. |
 | `REAL` | `double` | The same value. Read it with `CAST(... AS REAL)`. |
-| `FLOAT` | `double` | The same value and type |
-| `DATE` | `date` | The same value and type |
+| `FLOAT` | `double` | The same value and type. |
+| `DATE` | `date` | The same value and type. |
 | `TIME` | `string` | The same value. Read it with `CAST(... AS TIME)`. |
 | `DATETIME` | `string` | The same value. Read it with `CAST(... AS DATETIME)`. |
 | `DATETIMEOFFSET` | `string` | The same value. Read it with `CAST(... AS DATETIMEOFFSET)`. |
 | `UNIQUEIDENTIFIER` | `string` | The same value. Read it with `CAST(... AS UNIQUEIDENTIFIER)`. |
-| `VARCHAR` | `string` | The same value and type |
-| `VARBINARY` | `bytes` | The same value and type |
+| `VARCHAR` | `string` | The same value and type. |
+| `VARBINARY` | `bytes` | The same value and type. |
 
 ### `BIGQUERY`
 
 | ETL-SQL type | Stored as | Comes back as |
 | :--- | :--- | :--- |
-| `BIT` | `BOOL` | The same value and type |
+| `BIT` | `BOOL` | The same value and type. |
 | `TINYINT` | `INT64` | The same value. Read it with `CAST(... AS TINYINT)`. |
 | `SMALLINT` | `INT64` | The same value. Read it with `CAST(... AS SMALLINT)`. |
 | `INT` | `INT64` | The same value. Read it with `CAST(... AS INT)`. |
-| `BIGINT` | `INT64` | The same value and type |
-| `DECIMAL` | `NUMERIC or BIGNUMERIC` | The same value and type |
+| `BIGINT` | `INT64` | The same value and type. |
+| `DECIMAL` | `NUMERIC or BIGNUMERIC` | The same value and type. |
 | `REAL` | `FLOAT64` | The same value. Read it with `CAST(... AS REAL)`. |
-| `FLOAT` | `FLOAT64` | The same value and type |
+| `FLOAT` | `FLOAT64` | The same value and type. |
 | `DATE` | `DATE` | The same value. Read it with `CAST(... AS DATE)`. |
-| `TIME` | `TIME` | The same value and type, to the microsecond |
-| `DATETIME` | `DATETIME` | The same value and type, to the microsecond |
+| `TIME` | `TIME` | The same value and type, to the microsecond. |
+| `DATETIME` | `DATETIME` | The same value and type, to the microsecond. |
 | `DATETIMEOFFSET` | `TIMESTAMP` | The value, as the moment in UTC, to the microsecond. Read it with `... AT TIME ZONE 'UTC'`. |
 | `UNIQUEIDENTIFIER` | `STRING` | The same value. Read it with `CAST(... AS UNIQUEIDENTIFIER)`. |
-| `VARCHAR` | `STRING` | The same value and type |
-| `VARBINARY` | `BYTES` | The same value and type |
+| `VARCHAR` | `STRING` | The same value and type. |
+| `VARBINARY` | `BYTES` | The same value and type. |
 
 ### `EXCEL`
 
 | ETL-SQL type | Stored as | Comes back as |
 | :--- | :--- | :--- |
-| `BIT` | `boolean` | The same value and type |
+| `BIT` | `boolean` | The same value and type. |
 | `TINYINT` | `number` | The same value. Read it with `CAST(... AS TINYINT)`. |
 | `SMALLINT` | `number` | The same value. Read it with `CAST(... AS SMALLINT)`. |
 | `INT` | `number` | The same value. Read it with `CAST(... AS INT)`. |
@@ -99,7 +100,7 @@ libraries send, because there is no real service to test with.
 | `DATETIME` | `date` | The value, to the millisecond. A value that would change stops the statement. To avoid that, use `CAST(... AS VARCHAR)`. |
 | `DATETIMEOFFSET` | `text` | The same value. Read it with `CAST(... AS DATETIMEOFFSET)`. |
 | `UNIQUEIDENTIFIER` | `text` | The same value. Read it with `CAST(... AS UNIQUEIDENTIFIER)`. |
-| `VARCHAR` | `text` | The same value and type, with a line feed for each line break. An empty text is read as NULL. A text that starts like a formula gets a ' in front |
+| `VARCHAR` | `text` | The same value and type, with a line feed for each line break. An empty text is read as NULL. A text that starts like a formula gets a ' in front. |
 | `VARBINARY` | `hexadecimal text` | The same value. Read it with `CAST(... AS VARBINARY)`. |
 
 ### `FLATFILE`
@@ -119,19 +120,19 @@ libraries send, because there is no real service to test with.
 | `DATETIME` | `text` | The same value. Read it with `CAST(... AS DATETIME)`. |
 | `DATETIMEOFFSET` | `text` | The same value. Read it with `CAST(... AS DATETIMEOFFSET)`. |
 | `UNIQUEIDENTIFIER` | `text` | The same value. Read it with `CAST(... AS UNIQUEIDENTIFIER)`. |
-| `VARCHAR` | `text` | The same value and type, with `TRIM = OFF`. Without it, spaces at both ends are left out. A blank text is read as NULL |
+| `VARCHAR` | `text` | The same value and type, with `TRIM = OFF`. Without it, spaces at both ends are left out. A blank text is read as NULL. |
 | `VARBINARY` | `hexadecimal text` | The same value. Read it with `CAST(... AS VARBINARY)`. |
 
 ### `JSON`
 
 | ETL-SQL type | Stored as | Comes back as |
 | :--- | :--- | :--- |
-| `BIT` | `true or false` | The same value and type |
+| `BIT` | `true or false` | The same value and type. |
 | `TINYINT` | `number` | The same value. Read it with `CAST(... AS TINYINT)`. |
 | `SMALLINT` | `number` | The same value. Read it with `CAST(... AS SMALLINT)`. |
 | `INT` | `number` | The same value. Read it with `CAST(... AS INT)`. |
 | `BIGINT` | `number` | The same value. Read it with `CAST(... AS BIGINT)`. |
-| `DECIMAL` | `number` | The same value and type |
+| `DECIMAL` | `number` | The same value and type. |
 | `REAL` | `number` | The same value. Read it with `CAST(... AS REAL)`. |
 | `FLOAT` | `number` | The same value. Read it with `CAST(... AS FLOAT)`. |
 | `DATE` | `string` | The same value. Read it with `CAST(... AS DATE)`. |
@@ -139,108 +140,108 @@ libraries send, because there is no real service to test with.
 | `DATETIME` | `string` | The same value. Read it with `CAST(... AS DATETIME)`. |
 | `DATETIMEOFFSET` | `string` | The same value. Read it with `CAST(... AS DATETIMEOFFSET)`. |
 | `UNIQUEIDENTIFIER` | `string` | The same value. Read it with `CAST(... AS UNIQUEIDENTIFIER)`. |
-| `VARCHAR` | `string` | The same value and type, with `TRIM = OFF`. Without it, spaces at both ends are left out |
+| `VARCHAR` | `string` | The same value and type, with `TRIM = OFF`. Without it, spaces at both ends are left out. |
 | `VARBINARY` | `base64 string` | The same value. Read it with `CAST(... AS VARBINARY)`. |
 
 ### `MONGODB`
 
 | ETL-SQL type | Stored as | Comes back as |
 | :--- | :--- | :--- |
-| `BIT` | `bool` | The same value and type |
+| `BIT` | `bool` | The same value and type. |
 | `TINYINT` | `int` | The same value. Read it with `CAST(... AS TINYINT)`. |
 | `SMALLINT` | `int` | The same value. Read it with `CAST(... AS SMALLINT)`. |
-| `INT` | `int` | The same value and type |
-| `BIGINT` | `long` | The same value and type |
-| `DECIMAL` | `decimal` | The same value and type |
+| `INT` | `int` | The same value and type. |
+| `BIGINT` | `long` | The same value and type. |
+| `DECIMAL` | `decimal` | The same value and type. |
 | `REAL` | `double` | The same value. Read it with `CAST(... AS REAL)`. |
-| `FLOAT` | `double` | The same value and type |
+| `FLOAT` | `double` | The same value and type. |
 | `DATE` | `date` | The same value. Read it with `CAST(... AS DATE)`. |
 | `TIME` | `string` | The same value. Read it with `CAST(... AS TIME)`. |
 | `DATETIME` | `date` | The same value. Read it with `CAST(... AS DATETIME)`. A value that would change stops the statement. To avoid that, use `CAST(... AS DATETIME2(3))`. |
 | `DATETIMEOFFSET` | `date` | The same value. Read it with `CAST(... AS DATETIMEOFFSET)`. A value that would change stops the statement. To avoid that, use `CAST(... AS VARCHAR)`. |
-| `UNIQUEIDENTIFIER` | `binData (UUID)` | The same value and type |
-| `VARCHAR` | `string` | The same value and type |
-| `VARBINARY` | `binData` | The same value and type |
+| `UNIQUEIDENTIFIER` | `binData (UUID)` | The same value and type. |
+| `VARCHAR` | `string` | The same value and type. |
+| `VARBINARY` | `binData` | The same value and type. |
 
 ### `MSSQL`
 
 | ETL-SQL type | Stored as | Comes back as |
 | :--- | :--- | :--- |
-| `BIT` | `bit` | The same value and type |
-| `TINYINT` | `tinyint` | The same value and type |
-| `SMALLINT` | `smallint` | The same value and type |
-| `INT` | `int` | The same value and type |
-| `BIGINT` | `bigint` | The same value and type |
-| `DECIMAL` | `decimal(p, s)` | The same value and type |
-| `REAL` | `real` | The same value and type |
-| `FLOAT` | `float` | The same value and type |
+| `BIT` | `bit` | The same value and type. |
+| `TINYINT` | `tinyint` | The same value and type. |
+| `SMALLINT` | `smallint` | The same value and type. |
+| `INT` | `int` | The same value and type. |
+| `BIGINT` | `bigint` | The same value and type. |
+| `DECIMAL` | `decimal(p, s)` | The same value and type. |
+| `REAL` | `real` | The same value and type. |
+| `FLOAT` | `float` | The same value and type. |
 | `DATE` | `date` | The same value. Read it with `CAST(... AS DATE)`. |
-| `TIME` | `time` | The same value and type |
-| `DATETIME` | `datetime2` | The same value and type |
-| `DATETIMEOFFSET` | `datetimeoffset` | The same value and type |
-| `UNIQUEIDENTIFIER` | `uniqueidentifier` | The same value and type |
-| `VARCHAR` | `nvarchar(max)` | The same value and type |
-| `VARBINARY` | `varbinary(max)` | The same value and type |
+| `TIME` | `time` | The same value and type. |
+| `DATETIME` | `datetime2` | The same value and type. |
+| `DATETIMEOFFSET` | `datetimeoffset` | The same value and type. |
+| `UNIQUEIDENTIFIER` | `uniqueidentifier` | The same value and type. |
+| `VARCHAR` | `nvarchar(max)` | The same value and type. |
+| `VARBINARY` | `varbinary(max)` | The same value and type. |
 
 ### `MYSQL`
 
 | ETL-SQL type | Stored as | Comes back as |
 | :--- | :--- | :--- |
-| `BIT` | `tinyint(1)` | The same value and type |
-| `TINYINT` | `tinyint unsigned` | The same value and type |
-| `SMALLINT` | `smallint` | The same value and type |
-| `INT` | `int` | The same value and type |
-| `BIGINT` | `bigint` | The same value and type |
-| `DECIMAL` | `decimal(p, s)` | The same value and type |
-| `REAL` | `float` | The same value and type |
-| `FLOAT` | `double` | The same value and type |
+| `BIT` | `tinyint(1)` | The same value and type. |
+| `TINYINT` | `tinyint unsigned` | The same value and type. |
+| `SMALLINT` | `smallint` | The same value and type. |
+| `INT` | `int` | The same value and type. |
+| `BIGINT` | `bigint` | The same value and type. |
+| `DECIMAL` | `decimal(p, s)` | The same value and type. |
+| `REAL` | `float` | The same value and type. |
+| `FLOAT` | `double` | The same value and type. |
 | `DATE` | `date` | The same value. Read it with `CAST(... AS DATE)`. |
-| `TIME` | `time(6)` | The same value and type, to the microsecond |
-| `DATETIME` | `datetime(6)` | The same value and type, to the microsecond |
+| `TIME` | `time(6)` | The same value and type, to the microsecond. |
+| `DATETIME` | `datetime(6)` | The same value and type, to the microsecond. |
 | `DATETIMEOFFSET` | `datetime(6)` | The value, as the moment in UTC, to the microsecond. Read it with `... AT TIME ZONE 'UTC'`. |
-| `UNIQUEIDENTIFIER` | `char(36)` | The same value and type |
-| `VARCHAR` | `longtext` | The same value and type |
-| `VARBINARY` | `longblob` | The same value and type |
+| `UNIQUEIDENTIFIER` | `char(36)` | The same value and type. |
+| `VARCHAR` | `longtext` | The same value and type. |
+| `VARBINARY` | `longblob` | The same value and type. |
 
 ### `NEO4J`
 
 | ETL-SQL type | Stored as | Comes back as |
 | :--- | :--- | :--- |
-| `BIT` | `BOOLEAN` | The same value and type |
+| `BIT` | `BOOLEAN` | The same value and type. |
 | `TINYINT` | `INTEGER` | The same value. Read it with `CAST(... AS TINYINT)`. |
 | `SMALLINT` | `INTEGER` | The same value. Read it with `CAST(... AS SMALLINT)`. |
 | `INT` | `INTEGER` | The same value. Read it with `CAST(... AS INT)`. |
-| `BIGINT` | `INTEGER` | The same value and type |
+| `BIGINT` | `INTEGER` | The same value and type. |
 | `DECIMAL` | `INTEGER or FLOAT` | The same value. Read it with `CAST(... AS DECIMAL)`. A value that would change stops the statement. To avoid that, use `CAST(... AS VARCHAR)`. |
 | `REAL` | `FLOAT` | The same value. Read it with `CAST(... AS REAL)`. |
-| `FLOAT` | `FLOAT` | The same value and type |
-| `DATE` | `DATE` | The same value and type |
-| `TIME` | `LOCAL TIME` | The same value and type |
-| `DATETIME` | `LOCAL DATETIME` | The same value and type |
-| `DATETIMEOFFSET` | `ZONED DATETIME` | The same value and type |
+| `FLOAT` | `FLOAT` | The same value and type. |
+| `DATE` | `DATE` | The same value and type. |
+| `TIME` | `LOCAL TIME` | The same value and type. |
+| `DATETIME` | `LOCAL DATETIME` | The same value and type. |
+| `DATETIMEOFFSET` | `ZONED DATETIME` | The same value and type. |
 | `UNIQUEIDENTIFIER` | `STRING` | The same value. Read it with `CAST(... AS UNIQUEIDENTIFIER)`. |
-| `VARCHAR` | `STRING` | The same value and type |
-| `VARBINARY` | `BYTES` | The same value and type |
+| `VARCHAR` | `STRING` | The same value and type. |
+| `VARBINARY` | `BYTES` | The same value and type. |
 
 ### `ODBC`
 
 | ETL-SQL type | Stored as | Comes back as |
 | :--- | :--- | :--- |
-| `BIT` | `bit` | The same value and type |
-| `TINYINT` | `tinyint` | The same value and type |
-| `SMALLINT` | `smallint` | The same value and type |
-| `INT` | `int` | The same value and type |
-| `BIGINT` | `bigint` | The same value and type |
-| `DECIMAL` | `decimal(p, s)` | The same value and type |
-| `REAL` | `real` | The same value and type |
-| `FLOAT` | `float` | The same value and type |
+| `BIT` | `bit` | The same value and type. |
+| `TINYINT` | `tinyint` | The same value and type. |
+| `SMALLINT` | `smallint` | The same value and type. |
+| `INT` | `int` | The same value and type. |
+| `BIGINT` | `bigint` | The same value and type. |
+| `DECIMAL` | `decimal(p, s)` | The same value and type. |
+| `REAL` | `real` | The same value and type. |
+| `FLOAT` | `float` | The same value and type. |
 | `DATE` | `date` | The same value. Read it with `CAST(... AS DATE)`. |
-| `TIME` | `time` | The same value and type |
-| `DATETIME` | `datetime2` | The same value and type |
-| `DATETIMEOFFSET` | `datetimeoffset` | The same value and type |
-| `UNIQUEIDENTIFIER` | `uniqueidentifier` | The same value and type |
-| `VARCHAR` | `nvarchar(max)` | The same value and type |
-| `VARBINARY` | `varbinary(max)` | The same value and type |
+| `TIME` | `time` | The same value and type. |
+| `DATETIME` | `datetime2` | The same value and type. |
+| `DATETIMEOFFSET` | `datetimeoffset` | The same value and type. |
+| `UNIQUEIDENTIFIER` | `uniqueidentifier` | The same value and type. |
+| `VARCHAR` | `nvarchar(max)` | The same value and type. |
+| `VARBINARY` | `varbinary(max)` | The same value and type. |
 
 ### `ORACLE`
 
@@ -251,76 +252,76 @@ libraries send, because there is no real service to test with.
 | `SMALLINT` | `NUMBER(5)` | The same value. Read it with `CAST(... AS SMALLINT)`. |
 | `INT` | `NUMBER(10)` | The same value. Read it with `CAST(... AS INT)`. |
 | `BIGINT` | `NUMBER(19)` | The same value. Read it with `CAST(... AS BIGINT)`. |
-| `DECIMAL` | `NUMBER` | The same value and type |
-| `REAL` | `BINARY_FLOAT` | The same value and type |
-| `FLOAT` | `BINARY_DOUBLE` | The same value and type |
+| `DECIMAL` | `NUMBER` | The same value and type. |
+| `REAL` | `BINARY_FLOAT` | The same value and type. |
+| `FLOAT` | `BINARY_DOUBLE` | The same value and type. |
 | `DATE` | `DATE` | The same value. Read it with `CAST(... AS DATE)`. |
-| `TIME` | `INTERVAL DAY TO SECOND(7)` | The same value and type |
-| `DATETIME` | `TIMESTAMP(7)` | The same value and type |
-| `DATETIMEOFFSET` | `TIMESTAMP(7) WITH TIME ZONE` | The same value and type |
+| `TIME` | `INTERVAL DAY TO SECOND(7)` | The same value and type. |
+| `DATETIME` | `TIMESTAMP(7)` | The same value and type. |
+| `DATETIMEOFFSET` | `TIMESTAMP(7) WITH TIME ZONE` | The same value and type. |
 | `UNIQUEIDENTIFIER` | `VARCHAR2(36)` | The same value. Read it with `CAST(... AS UNIQUEIDENTIFIER)`. |
-| `VARCHAR` | `CLOB` | The same value and type, but Oracle has no empty text: it becomes NULL |
-| `VARBINARY` | `BLOB` | The same value and type |
+| `VARCHAR` | `CLOB` | The same value and type, but Oracle has no empty text: it becomes NULL. |
+| `VARBINARY` | `BLOB` | The same value and type. |
 
 ### `PARQUET`
 
 | ETL-SQL type | Stored as | Comes back as |
 | :--- | :--- | :--- |
-| `BIT` | `BOOLEAN` | The same value and type |
-| `TINYINT` | `UINT_8` | The same value and type |
-| `SMALLINT` | `INT_16` | The same value and type |
-| `INT` | `INT32` | The same value and type |
-| `BIGINT` | `INT64` | The same value and type |
+| `BIT` | `BOOLEAN` | The same value and type. |
+| `TINYINT` | `UINT_8` | The same value and type. |
+| `SMALLINT` | `INT_16` | The same value and type. |
+| `INT` | `INT32` | The same value and type. |
+| `BIGINT` | `INT64` | The same value and type. |
 | `DECIMAL` | `DECIMAL(38, 18 or more)` | The same value. A value that would change stops the statement. To avoid that, use `CAST(... AS DECIMAL(38,18))`. |
 | `REAL` | `DOUBLE` | The same value. Read it with `CAST(... AS REAL)`. |
-| `FLOAT` | `DOUBLE` | The same value and type |
-| `DATE` | `DATE` | The same value and type |
+| `FLOAT` | `DOUBLE` | The same value and type. |
+| `DATE` | `DATE` | The same value and type. |
 | `TIME` | `STRING` | The same value. Read it with `CAST(... AS TIME)`. |
-| `DATETIME` | `INT96` | The same value and type |
+| `DATETIME` | `INT96` | The same value and type. |
 | `DATETIMEOFFSET` | `STRING` | The same value. Read it with `CAST(... AS DATETIMEOFFSET)`. |
 | `UNIQUEIDENTIFIER` | `STRING` | The same value. Read it with `CAST(... AS UNIQUEIDENTIFIER)`. |
-| `VARCHAR` | `STRING` | The same value and type |
-| `VARBINARY` | `BYTE_ARRAY` | The same value and type |
+| `VARCHAR` | `STRING` | The same value and type. |
+| `VARBINARY` | `BYTE_ARRAY` | The same value and type. |
 
 ### `POSTGRES`
 
 | ETL-SQL type | Stored as | Comes back as |
 | :--- | :--- | :--- |
-| `BIT` | `boolean` | The same value and type |
+| `BIT` | `boolean` | The same value and type. |
 | `TINYINT` | `smallint` | The same value. Read it with `CAST(... AS TINYINT)`. |
-| `SMALLINT` | `smallint` | The same value and type |
-| `INT` | `integer` | The same value and type |
-| `BIGINT` | `bigint` | The same value and type |
-| `DECIMAL` | `numeric` | The same value and type |
-| `REAL` | `real` | The same value and type |
-| `FLOAT` | `double precision` | The same value and type |
-| `DATE` | `date` | The same value and type |
-| `TIME` | `time` | The same value and type, to the microsecond |
-| `DATETIME` | `timestamp` | The same value and type, to the microsecond |
+| `SMALLINT` | `smallint` | The same value and type. |
+| `INT` | `integer` | The same value and type. |
+| `BIGINT` | `bigint` | The same value and type. |
+| `DECIMAL` | `numeric` | The same value and type. |
+| `REAL` | `real` | The same value and type. |
+| `FLOAT` | `double precision` | The same value and type. |
+| `DATE` | `date` | The same value and type. |
+| `TIME` | `time` | The same value and type, to the microsecond. |
+| `DATETIME` | `timestamp` | The same value and type, to the microsecond. |
 | `DATETIMEOFFSET` | `timestamptz` | The value, as the moment in UTC, to the microsecond. Read it with `CAST(... AS DATETIMEOFFSET)`. |
-| `UNIQUEIDENTIFIER` | `uuid` | The same value and type |
-| `VARCHAR` | `text` | The same value and type |
-| `VARBINARY` | `bytea` | The same value and type |
+| `UNIQUEIDENTIFIER` | `uuid` | The same value and type. |
+| `VARCHAR` | `text` | The same value and type. |
+| `VARBINARY` | `bytea` | The same value and type. |
 
 ### `SNOWFLAKE`
 
 | ETL-SQL type | Stored as | Comes back as |
 | :--- | :--- | :--- |
-| `BIT` | `BOOLEAN` | The same value and type |
+| `BIT` | `BOOLEAN` | The same value and type. |
 | `TINYINT` | `NUMBER` | The same value. Read it with `CAST(... AS TINYINT)`. |
 | `SMALLINT` | `NUMBER` | The same value. Read it with `CAST(... AS SMALLINT)`. |
 | `INT` | `NUMBER` | The same value. Read it with `CAST(... AS INT)`. |
-| `BIGINT` | `NUMBER` | The same value and type |
-| `DECIMAL` | `NUMBER(p, s)` | The same value and type |
+| `BIGINT` | `NUMBER` | The same value and type. |
+| `DECIMAL` | `NUMBER(p, s)` | The same value and type. |
 | `REAL` | `FLOAT` | The same value. Read it with `CAST(... AS REAL)`. |
-| `FLOAT` | `FLOAT` | The same value and type |
+| `FLOAT` | `FLOAT` | The same value and type. |
 | `DATE` | `DATE` | The same value. Read it with `CAST(... AS DATE)`. |
 | `TIME` | `TIME` | The same value. Read it with `CAST(... AS TIME)`. |
-| `DATETIME` | `TIMESTAMP_NTZ` | The same value and type |
-| `DATETIMEOFFSET` | `TIMESTAMP_TZ` | The same value and type |
+| `DATETIME` | `TIMESTAMP_NTZ` | The same value and type. |
+| `DATETIMEOFFSET` | `TIMESTAMP_TZ` | The same value and type. |
 | `UNIQUEIDENTIFIER` | `VARCHAR` | The same value. Read it with `CAST(... AS UNIQUEIDENTIFIER)`. |
-| `VARCHAR` | `VARCHAR` | The same value and type |
-| `VARBINARY` | `BINARY` | The same value and type |
+| `VARCHAR` | `VARCHAR` | The same value and type. |
+| `VARBINARY` | `BINARY` | The same value and type. |
 
 ### `SQLITE`
 
@@ -330,17 +331,17 @@ libraries send, because there is no real service to test with.
 | `TINYINT` | `INTEGER` | The same value. Read it with `CAST(... AS TINYINT)`. |
 | `SMALLINT` | `INTEGER` | The same value. Read it with `CAST(... AS SMALLINT)`. |
 | `INT` | `INTEGER` | The same value. Read it with `CAST(... AS INT)`. |
-| `BIGINT` | `INTEGER` | The same value and type |
+| `BIGINT` | `INTEGER` | The same value and type. |
 | `DECIMAL` | `TEXT` | The same value. Read it with `CAST(... AS DECIMAL)`. |
 | `REAL` | `REAL` | The same value. Read it with `CAST(... AS REAL)`. |
-| `FLOAT` | `REAL` | The same value and type |
+| `FLOAT` | `REAL` | The same value and type. |
 | `DATE` | `TEXT` | The same value. Read it with `CAST(... AS DATE)`. |
 | `TIME` | `TEXT` | The same value. Read it with `CAST(... AS TIME)`. |
 | `DATETIME` | `TEXT` | The same value. Read it with `CAST(... AS DATETIME)`. |
 | `DATETIMEOFFSET` | `TEXT` | The same value. Read it with `CAST(... AS DATETIMEOFFSET)`. |
 | `UNIQUEIDENTIFIER` | `TEXT` | The same value. Read it with `CAST(... AS UNIQUEIDENTIFIER)`. |
-| `VARCHAR` | `TEXT` | The same value and type |
-| `VARBINARY` | `BLOB` | The same value and type |
+| `VARCHAR` | `TEXT` | The same value and type. |
+| `VARBINARY` | `BLOB` | The same value and type. |
 
 ### `XML`
 
@@ -359,7 +360,7 @@ libraries send, because there is no real service to test with.
 | `DATETIME` | `text` | The same value. Read it with `CAST(... AS DATETIME)`. |
 | `DATETIMEOFFSET` | `text` | The same value. Read it with `CAST(... AS DATETIMEOFFSET)`. |
 | `UNIQUEIDENTIFIER` | `text` | The same value. Read it with `CAST(... AS UNIQUEIDENTIFIER)`. |
-| `VARCHAR` | `text` | The same value and type, with `TRIM = OFF`. Without it, spaces at both ends are left out |
+| `VARCHAR` | `text` | The same value and type, with `TRIM = OFF`. Without it, spaces at both ends are left out. |
 | `VARBINARY` | `base64 text` | The same value. Read it with `CAST(... AS VARBINARY)`. |
 
 <!-- END GENERATED: stored types -->

@@ -43,6 +43,21 @@ public static class TypeAnswers
 
     public static readonly IReadOnlyDictionary<string, TypeAnswer> None = FrozenDictionary<string, TypeAnswer>.Empty;
 
+    /// <summary>What becomes of a value, for the author of a script. HELP, the editor and the type mapping page show it.</summary>
+    public static string Describe(string type, TypeAnswer answer)
+    {
+        var instead = answer.Instead is { } other ? $" To avoid that, use `CAST(... AS {other})`." : "";
+        var keeps = answer.Keeps is { } kept ? ", " + kept : "";
+        var value = $"The {(keeps == "" ? "same value" : "value")}{keeps}.{(answer.Back == "..." ? "" : $" Read it with `{answer.Back ?? $"CAST(... AS {type})"}`.")}";
+        return answer.Fit switch
+        {
+            TypeFit.Exact => $"The same value and type{keeps}.",
+            TypeFit.Converted => value,
+            TypeFit.Checked => $"{value} A value that would change stops the statement.{instead}",
+            _ => $"The statement stops before it changes anything.{instead}"
+        };
+    }
+
     /// <summary>
     /// The error for a value that the system can't hold without changing it. It never shows the value, which may be
     /// confidential.

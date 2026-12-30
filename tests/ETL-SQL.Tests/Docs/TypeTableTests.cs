@@ -33,6 +33,15 @@ public sealed class TypeTableTests
     public async Task EveryConnectorThatStoresRows_SaysHowItHoldsEachType() =>
         Assert.Equal(NoAnswerYet, (await ConnectorsAsync()).Where(c => c.Contract.Types.Count == 0).Select(c => c.Name));
 
+    /// <summary>HELP and the hover text of the editor come from the same place.</summary>
+    [Fact]
+    public async Task HelpForAConnector_ShowsTheSameText()
+    {
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+        var help = ETL_SQL.Analysis.Services.AuthoritativeHelpResolver.ResolveConnector("EXCEL", languageHelp: null, services.GetRequiredService<IConnectorRegistry>());
+        Assert.Contains("  BIGINT -> number. The same value. Read it with `CAST(... AS BIGINT)`. A value that would change stops the statement. To avoid that, use `CAST(... AS VARCHAR)`.", help!.Content);
+    }
+
     [Fact]
     public async Task ThePage_ShowsWhatTheConnectorsDeclare()
     {
@@ -58,16 +67,7 @@ public sealed class TypeTableTests
             foreach (var type in TypeCatalog.All)
             {
                 var answer = contract.Types[type.Name];
-                var instead = answer.Instead is { } other ? $" To avoid that, use `CAST(... AS {other})`." : "";
-                var keeps = answer.Keeps is { } kept ? ", " + kept : "";
-                var value = $"The {(keeps == "" ? "same value" : "value")}{keeps}.{(answer.Back == "..." ? "" : $" Read it with `{answer.Back ?? $"CAST(... AS {type.Name})"}`.")}";
-                text.Append($"| `{type.Name}` | {(answer.Fit == TypeFit.Refused ? "Not stored" : $"`{answer.StoredAs}`")} | ").Append(answer.Fit switch
-                {
-                    TypeFit.Exact => "The same value and type" + keeps,
-                    TypeFit.Converted => value,
-                    TypeFit.Checked => $"{value} A value that would change stops the statement.{instead}",
-                    _ => $"The statement stops before it changes anything.{instead}"
-                }).Append(" |\n");
+                text.Append($"| `{type.Name}` | {(answer.Fit == TypeFit.Refused ? "Not stored" : $"`{answer.StoredAs}`")} | {TypeAnswers.Describe(type.Name, answer)} |\n");
             }
         }
         return text.Append('\n').ToString();
