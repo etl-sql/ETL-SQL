@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using ETL_SQL.Core.Common;
+using ETL_SQL.Core.Governance.WorkerProtocol;
 
 namespace ETL_SQL.Orchestrator.Execution;
 
@@ -163,6 +164,7 @@ public sealed record DockerSandboxExecutionOptions
 /// </summary>
 public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
 {
+    public bool SupportsJobState => true;
     private const string CapabilityMount = "/var/lib/etl-sql/capabilities";
     internal const string AdmissionLabel = "com.etlsql.sandbox.admission";
     internal const string TenantLabel = "com.etlsql.sandbox.tenant";
@@ -269,6 +271,26 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
             if (identityVersion.Trim() != "1")
                 throw new InvalidOperationException("The sandbox worker image does not support required submitter identity.");
         }
+        SandboxWorkerState? assignment = null;
+        string? resultRoot = null;
+        if (request.State != null)
+        {
+            if (identityPath == null || !request.StateOwner.IsAssigned)
+                throw new InvalidOperationException("Sandbox state requires an identity and job.");
+            var stateVersion = await RequireSuccessAsync(
+                ["image", "inspect", "--format", "{{index .Config.Labels \"etl-sql.sandbox.job-state\"}}", _options.Image],
+                "verify sandbox job state support", cancellationToken);
+            if (stateVersion.Trim() != "1")
+                throw new InvalidOperationException("The sandbox worker image does not support job state. Update the worker image.");
+            assignment = new SandboxWorkerState(request.StateOwner.Require(), Guid.NewGuid(), request.State);
+            var input = Path.Combine(identityPath, SandboxWorkerState.SnapshotFile);
+            await assignment.WriteSnapshotAsync(input, cancellationToken);
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(input, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            resultRoot = Directory.CreateDirectory(Path.Combine(workspace.RootPath, "job-state")).FullName;
+            SandboxFilePermissions.AllowUnprivilegedSandboxWrites(resultRoot, _options.SharedGroupId);
+            RequireDockerMountSource(resultRoot);
+        }
         var version = await RequireSuccessAsync(
             ["version", "--format", "{{.Client.Version}}"], "inspect Docker version", cancellationToken);
         await VerifyRuntimeRegisteredAsync(cancellationToken);
@@ -280,7 +302,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
             var create = await _commands.RunAsync(
                 _options.DockerExecutable,
                 BuildCreateArguments(
-                    containerName, request, workspace, sessionPath, machineKeyPath, capabilityPath, identityPath),
+                    containerName, request, workspace, sessionPath, machineKeyPath, capabilityPath, identityPath, resultRoot),
                 cancellationToken);
             RequireSuccess(create, "create hardened sandbox");
 
@@ -298,7 +320,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
             var evidence = new SandboxProviderEvidence(
                 "docker-oci", version.Trim(), _options.Runtime, tier, image, _options.HostPolicyVersion);
             return new DockerSandboxAttempt(
-                _options, _commands, containerName, request.Limits, evidence);
+                _options, _commands, containerName, request.Limits, evidence, assignment, resultRoot);
         }
         catch (Exception preparationFailure)
         {
@@ -390,7 +412,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
         string sessionPath,
         string machineKeyPath,
         string? capabilityPath,
-        string? identityPath)
+        string? identityPath, string? resultRoot)
     {
         var args = new List<string>
         {
@@ -451,6 +473,14 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                 "--mount", $"type=bind,source={capabilityPath},target={CapabilityMount},readonly",
                 "--env", $"ETLSQL_CAPABILITY_ROOT={CapabilityMount}",
                 "--env", $"Security__ApprovedSafeZones__2={CapabilityMount}"
+            ]);
+        }
+        if (resultRoot != null)
+        {
+            args.InsertRange(args.IndexOf("--workdir"),
+            [
+                "--mount", $"type=bind,source={resultRoot},target={SandboxWorkerState.ResultDirectory}",
+                "--env", $"{SandboxWorkerState.RequiredVariable}=1"
             ]);
         }
         if (identityPath is not null)
@@ -679,7 +709,9 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
         ISandboxCommandRunner commands,
         string containerName,
         SandboxResourceLimits limits,
-        SandboxProviderEvidence evidence) : ISandboxAttempt
+        SandboxProviderEvidence evidence,
+        SandboxWorkerState? assignment,
+        string? resultRoot) : ISandboxAttempt
     {
         public SandboxProviderEvidence Evidence { get; } = evidence;
 
@@ -717,6 +749,19 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                 // the envelope keeps only engine-internal counters (rows, spill bytes).
                 parsed = WithHostCounters(parsed, counters);
 
+                WorkerJobStateDelta? delta = null;
+                if (assignment != null && parsed.Success && result.ExitCode == 0 && envelopeRead)
+                {
+                    try
+                    {
+                        delta = await assignment.ReadResultAsync(Path.Combine(resultRoot!, SandboxWorkerState.ResultFile), timeout.Token);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        parsed = parsed with { Success = false, RetryAllowed = false, ErrorMessage = "Missing or invalid sandbox job state result." };
+                    }
+                }
+
                 // Success is the container's exit code, not only the envelope's claim (ParseResult
                 // already discards an envelope that contradicts the exit code).
                 return new SandboxExecutionOutcome(
@@ -726,6 +771,7 @@ public sealed class DockerSandboxExecutionProvider : ISandboxExecutionProvider
                     parsed)
                 {
                     EnvelopeRead = envelopeRead,
+                    StateDelta = delta,
                 };
             }
             catch (OperationCanceledException)

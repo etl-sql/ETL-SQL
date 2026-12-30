@@ -154,6 +154,7 @@ These connectors do not implement `IDatabaseSource`. All SQL is evaluated by the
 
 ### Active Directory / LDAP Notes
 - `LdapConnection` synchronous request send-action behaves under a partial Rule 2 rating (`~`). Re-wraps LDAP exception codes to standardized engine `ExecutionException`.
+- The Active Directory test fixture retries LDAP and directory operation errors during startup. If the server remains unavailable, the timeout names the admin bind that failed.
 - Verified via mock unit tests and real `ActiveDirectoryIntegrationTests` / `PortalLdapIntegrationTests` using a Docker-backed OpenLDAP container to verify active directory metadata retrieval, filter context translation, user auto-provisioning, and role-mapping sync.
 
 ### SQLite Notes

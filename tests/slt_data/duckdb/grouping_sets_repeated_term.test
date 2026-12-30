@@ -391,8 +391,6 @@ NULL	0	NULL	2
 NULL	1	NULL	1
 NULL	2	NULL	2
 
-# not run: #521
-skipif etlsql
 query III
 SELECT a % 2 AS x, 42 AS k, count(*) AS c FROM t GROUP BY GROUPING SETS ((1), (k), (x), (2)) ORDER BY ALL
 ----
@@ -505,12 +503,10 @@ SELECT a % 2 AS x, x + 100 AS y, count(*) AS c FROM t GROUP BY x, 1, a % 2 ORDER
 0	100	2
 1	101	3
 
-# not run: #522
-skipif etlsql
 statement error
 SELECT a % 2 AS x, count(*) AS c FROM t GROUP BY 1, x, 2
 ----
-Binder Error: GROUP BY clause cannot contain aggregates!
+GROUP BY cannot contain an aggregate function.
 
 statement error GROUP BY position 3 is out of range (1..2)
 SELECT a % 2 AS x, count(*) AS c FROM t GROUP BY 1, x, 3

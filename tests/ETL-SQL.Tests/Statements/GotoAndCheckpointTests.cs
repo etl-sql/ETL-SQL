@@ -17,6 +17,7 @@ using Xunit;
 
 namespace ETL_SQL.Tests.Statements
 {
+    [Trait("CompatBreak", "0.25")]
     public class GotoAndCheckpointTests : IDisposable
     {
         private readonly string _sessionDir;
@@ -176,6 +177,45 @@ namespace ETL_SQL.Tests.Statements
             var parsed = TestHelpers.Parse(script);
             Assert.NotEmpty(parsed.Diagnostics);
             Assert.Contains(parsed.Diagnostics, d => d.Message.Contains("Label 'non_existent' is not defined in this script"));
+        }
+
+        [Fact]
+        public async Task ResumeCommitsPendingJobStateOnlyAfterSuccess()
+        {
+            var path = Path.Combine(_sessionDir, "load.etlsql");
+            var parsed = TestHelpers.Parse("""
+                SET CASE_SENSITIVE ON;
+                CREATE TABLE #s (id INT, ts INT);
+                INSERT INTO #s VALUES (1,10),(2,20);
+                SELECT id, ts INTO #o FROM #s WITH (WATERMARK='ts', KEY='k');
+                SELECT SET_JOB_STATE('batch', 'first');
+                after_load:
+                IF @stop = 1 THROW 50001, 'stop here', 1;
+                """);
+            var (_, first, _) = MakeEvalWithSession(_sessionId, _sessionDir);
+            first.CurrentScriptPath = path;
+            first.Variables["@stop"] = 1m;
+            await Assert.ThrowsAsync<ExecutionException>(() => first.Evaluate(parsed));
+            Assert.Empty(Directory.GetFiles(_sessionDir, "*.etlstate.json"));
+
+            var (_, resumed, manager) = MakeEvalWithSession(_sessionId, _sessionDir);
+            resumed.CurrentScriptPath = path;
+            resumed.IsResuming = true;
+            await resumed.LoadSessionState((await manager.LoadSession(_sessionId))!);
+            var (_, fresh, _) = MakeEvalWithSession(_sessionId, _sessionDir);
+            fresh.CurrentScriptPath = path;
+            await fresh.LoadSessionState((await manager.LoadSession(_sessionId))!);
+            await fresh.Evaluate(TestHelpers.Parse("SELECT 1;"));
+            Assert.Empty(Directory.GetFiles(_sessionDir, "*.etlstate.json"));
+
+            resumed.Variables["@stop"] = 0m;
+            await resumed.Evaluate(parsed);
+            Assert.True(resumed.CaseSensitiveComparison);
+            Assert.Contains("k", resumed.WatermarkKeys);
+            var file = Assert.Single(Directory.GetFiles(_sessionDir, "*.etlstate.json"));
+            var saved = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(file))!;
+            Assert.Equal("20", saved["k"]);
+            Assert.Equal("first", saved["batch"]);
         }
 
         [Fact]

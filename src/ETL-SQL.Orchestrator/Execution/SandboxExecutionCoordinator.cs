@@ -1,4 +1,6 @@
 using System.Runtime.ExceptionServices;
+using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Governance.WorkerProtocol;
 using ETL_SQL.Core.Multitenancy;
 
 namespace ETL_SQL.Orchestrator.Execution;
@@ -82,6 +84,8 @@ public sealed record SandboxResourceLimits
 /// </summary>
 public sealed record SandboxWorkloadRequest
 {
+    internal WorkerJobState? State { get; init; }
+    internal JobId StateOwner { get; init; }
     public required SandboxAssignmentIdentity Assignment { get; init; }
     public required string ArtifactId { get; init; }
     public required string ArtifactHash { get; init; }
@@ -153,6 +157,7 @@ public sealed record SandboxExecutionOutcome(
 {
     /// <summary>The result came from the workload's own envelope, not from its exit code alone.</summary>
     public bool EnvelopeRead { get; init; }
+    internal WorkerJobStateDelta? StateDelta { get; init; }
 }
 
 /// <summary>
@@ -173,6 +178,7 @@ public interface ISandboxAttempt
 /// </summary>
 public interface ISandboxExecutionProvider
 {
+    bool SupportsJobState => false;
     Task<ISandboxAttempt> PrepareAsync(
         SandboxWorkloadRequest request,
         SandboxWorkspaceAssignment workspace,

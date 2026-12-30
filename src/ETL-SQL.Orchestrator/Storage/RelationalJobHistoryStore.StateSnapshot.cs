@@ -21,7 +21,10 @@ public partial class RelationalJobHistoryStore
     /// job does not exist. Throws <see cref="JobStateSnapshotTooLargeException"/> beyond an assignment's bounds
     /// (<see cref="WorkerJobState"/>): a dispatch never carries a partial snapshot.
     /// </summary>
-    public async Task<WorkerJobState?> ReadJobStateSnapshotAsync(JobId jobIdRef, CancellationToken cancellationToken = default)
+    public Task<WorkerJobState?> ReadJobStateSnapshotAsync(JobId jobIdRef, CancellationToken cancellationToken = default) =>
+        ReadJobStateSnapshotAsync(jobIdRef, null, cancellationToken);
+
+    internal async Task<WorkerJobState?> ReadJobStateSnapshotAsync(JobId jobIdRef, string? tenant, CancellationToken cancellationToken)
     {
         var jobId = jobIdRef.Require();
         await EnsureInitializedAsync();
@@ -35,7 +38,12 @@ public partial class RelationalJobHistoryStore
         using (var command = connection.CreateCommand())
         {
             command.Transaction = transaction;
-            command.CommandText = "SELECT state_revision FROM jobs WHERE id = @jobId;";
+            command.CommandText = "SELECT state_revision FROM jobs WHERE id = @jobId";
+            if (tenant != null)
+            {
+                command.CommandText += " AND tenant_id = @tenant";
+                command.AddParam("@tenant", tenant);
+            }
             command.AddParam("@jobId", jobId);
             var value = await command.ExecuteScalarAsync(cancellationToken);
             if (value is null or DBNull) return null;
@@ -66,5 +74,43 @@ public partial class RelationalJobHistoryStore
         await transaction.CommitAsync(cancellationToken);
         // The store's collation orders the rows; an assignment's order is ordinal, which Create applies.
         return WorkerJobState.Create(revision, entries);
+    }
+
+    internal async Task<bool> CommitSandboxStateAsync(JobId owner, string tenant, WorkerJobStateDelta delta, CancellationToken ct)
+    {
+        using var connection = _dialect.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            UPDATE jobs SET state_revision = state_revision + @increment
+            WHERE id = @jobId AND tenant_id = @tenant AND state_revision = @revision;
+            """;
+        command.AddParam("@increment", delta.IsEmpty ? 0 : 1);
+        command.AddParam("@jobId", owner.Require());
+        command.AddParam("@tenant", tenant);
+        command.AddParam("@revision", delta.BaseRevision);
+        if (await command.ExecuteNonQueryAsync(ct) != 1) return false;
+
+        var now = DateTime.UtcNow.ToString("o");
+        foreach (var entry in delta.Set.Concat(delta.Remove.Select(key => new WorkerJobStateEntry(key, null))))
+        {
+            using var write = connection.CreateCommand();
+            write.Transaction = transaction;
+            write.CommandText = """
+                INSERT INTO job_state (job_id, state_key, state_value, updated_at)
+                VALUES (@jobId, @key, @value, @at)
+                ON CONFLICT (job_id, state_key) DO UPDATE
+                SET state_value = EXCLUDED.state_value, updated_at = EXCLUDED.updated_at;
+                """;
+            write.AddParam("@jobId", owner.Require());
+            write.AddParam("@key", entry.Key);
+            write.AddParam("@value", (object?)entry.Value ?? DBNull.Value);
+            write.AddParam("@at", now);
+            await write.ExecuteNonQueryAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
+        return true;
     }
 }

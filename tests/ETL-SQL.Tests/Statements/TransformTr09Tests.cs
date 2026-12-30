@@ -10,8 +10,27 @@ using Xunit;
 
 namespace ETL_SQL.Tests.Statements;
 
+[Trait("CompatBreak", "0.25")]
 public sealed class TransformTr09Tests
 {
+    [Theory]
+    [InlineData("TRANSFORM #out FROM #s USING DEDUPLICATE (KEY_COLS='id', REJECT_INTO=#r);", 2)]
+    [InlineData("TRANSFORM #dim FROM #first USING SCD2 (KEY_COLS='id', TRACK_COLS='v');", 0)]
+    [InlineData("TRANSFORM #dim FROM #next USING SCD2 (KEY_COLS='id', TRACK_COLS='v');", 2)]
+    public async Task RowCountMeasuresPrimaryChanges(string operation, int expected)
+    {
+        var eval = await RunAsync("""
+            CREATE TABLE #s (id INT, v INT);
+            INSERT INTO #s VALUES (1,1),(1,2),(2,3);
+            CREATE TABLE #first (id INT, v INT);
+            INSERT INTO #first VALUES (1,1),(2,3);
+            CREATE TABLE #next (id INT, v INT);
+            INSERT INTO #next VALUES (1,2),(2,3);
+            TRANSFORM #dim FROM #first USING SCD2 (KEY_COLS='id', TRACK_COLS='v', EFFECTIVE_DATE='2025-01-01');
+            """ + operation + " DECLARE @affected INT = @@ROWCOUNT;");
+        Assert.Equal((decimal)expected, Convert.ToDecimal(eval.Variables["@affected"]));
+    }
+
     private static async Task<Evaluator> RunAsync(string sql)
     {
         var eval = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();

@@ -50,6 +50,7 @@ Statements are the top-level actions in an ETL-SQL script.
 | `DROP TABLE` | DDL | [Statement Reference](reference/statements/README.md) | [DROP.md](reference/statements/ddl/drop.md) |
 | `DECLARE` | Variables | [Statement Reference](reference/statements/README.md) | [DECLARE.md](reference/variables-parameters/declare.md) |
 | `SET @var` | Variables | [Statement Reference](reference/statements/README.md) | [SET.md](reference/set-commands/set.md) |
+| `GOTO` | Flow Control | [Statement Reference](reference/statements/README.md) | [GOTO.md](reference/control-flow/goto.md) |
 | `IF / ELSE` | Flow Control | [Statement Reference](reference/statements/README.md) | [IF.md](reference/control-flow/if.md) |
 | `WHILE` | Flow Control | [Statement Reference](reference/statements/README.md) | [WHILE.md](reference/control-flow/while.md) |
 | `FOR` | Flow Control | [Statement Reference](reference/statements/README.md) | [FOR.md](reference/control-flow/for.md) |

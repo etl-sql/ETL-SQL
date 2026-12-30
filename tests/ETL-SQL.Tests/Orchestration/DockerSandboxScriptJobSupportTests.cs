@@ -50,6 +50,56 @@ public sealed class DockerSandboxScriptJobSupportTests(ITestOutputHelper output)
     private string HostTarget => Path.Combine(_root, "scripts", "target.etlsql");
 
     [DockerStandardSandboxFact]
+    public async Task SuccessfulJobStateSurvivesAFreshSandbox()
+    {
+        var store = new ETL_SQL.Orchestrator.Storage.SQLiteJobHistoryStore(Path.Combine(_root, "state.db"));
+        await store.InitializeAsync();
+        var executor = SandboxExecutor(store);
+        var job = new JobDefinition(
+            $"sbstate-{Guid.NewGuid():N}", """
+                CREATE TABLE #source (id INT);
+                INSERT INTO #source VALUES (1), (2);
+                SELECT id INTO #loaded FROM #source WITH (WATERMARK = 'id', KEY = 'last_id');
+                SELECT SET_JOB_STATE('cursor', '42');
+                """,
+            1, "HOUR", null, null, SchedulerService.ManualOnlyNextRun,
+            Options: "{\"SandboxProfile\":\"standard\"}", TenantId: Tenant,
+            Id: JobId.None);
+        await store.SaveJobAsync(job);
+        job = (await store.GetJobAsync(Tenant, job.Name))!;
+
+        Task<ScriptExecutionResult> Run(JobDefinition definition) => executor.ExecuteAsync(
+            definition, Guid.NewGuid().ToString("N"), 1, Guid.NewGuid().ToString("N"),
+            false, 0, null, CancellationToken.None,
+            new ETL_SQL.Core.Governance.ExecutionIdentity
+            {
+                EffectiveUser = "learner",
+                RealUser = "user:learner",
+                TenantId = Tenant,
+                IsAdmin = false
+            });
+
+        var first = await Run(job);
+        Assert.True(first.Success, first.ErrorMessage);
+        var second = await Run(job with
+        {
+            Script = """
+                CREATE TABLE #source (id INT);
+                INSERT INTO #source VALUES (1), (2), (3);
+                SELECT id INTO #loaded FROM #source WITH (WATERMARK = 'id', KEY = 'last_id');
+                ASSERT (SELECT COUNT(*) FROM #loaded) = 1, 'Expected only the new row';
+                DECLARE @cursor VARCHAR = COALESCE(GET_JOB_STATE('cursor'), 'missing');
+                IF @cursor <> '42'
+                BEGIN
+                    THROW 'Previous job state was not restored';
+                END;
+                """
+        });
+        Assert.True(second.Success, second.ErrorMessage);
+        Assert.Equal("3", await store.GetJobStateAsync(job.Id, "last_id"));
+    }
+
+    [DockerStandardSandboxFact]
     public async Task AnInlineBodyRuns()
     {
         var result = await RunAsync(TargetBody);
@@ -98,7 +148,7 @@ public sealed class DockerSandboxScriptJobSupportTests(ITestOutputHelper output)
             job, Guid.NewGuid().ToString("N"), 1, Guid.NewGuid().ToString("N"), false, 0, null, CancellationToken.None);
     }
 
-    private SandboxScheduledJobExecutor SandboxExecutor()
+    private SandboxScheduledJobExecutor SandboxExecutor(ETL_SQL.Orchestrator.Storage.RelationalJobHistoryStore? store = null)
     {
         var keys = Path.Combine(_root, "keys");
         Directory.CreateDirectory(keys);
@@ -162,7 +212,7 @@ public sealed class DockerSandboxScriptJobSupportTests(ITestOutputHelper output)
                 {
                     PoolCapacities = new Dictionary<string, int>(StringComparer.Ordinal) { [PoolId] = 4 }
                 })),
-            provider);
+            provider, store);
     }
 
     public Task DisposeAsync()

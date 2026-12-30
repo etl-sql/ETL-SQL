@@ -21,7 +21,8 @@ public class CatalogController(
     PortalTenantLineageCatalog lineageCatalog,
     DatasetTenantScope tenantScope,
     PortalTenantCatalogScope catalogScope,
-    PortalConfig portalConfig) : ControllerBase
+    PortalConfig portalConfig,
+    IHostEnvironment? host = null) : ControllerBase
 {
     private int CurrentUserId =>
         int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
@@ -406,8 +407,9 @@ public class CatalogController(
             .LatestPerAsset(await lineageCatalog.GetRecentLineageAsync(scanLimit))
             .ToList();
 
+        var policy = StewardshipProjection.LoadPolicy(host);
         var allItems = latestTargets
-            .Select(e => ETL_SQL.Portal.Services.StewardshipProjection.ToAsset(e, staleAfterDays))
+            .Select(e => ETL_SQL.Portal.Services.StewardshipProjection.ToAsset(e, staleAfterDays, policy))
             .ToList();
 
         var normalizedQuery = q?.Trim();
@@ -747,7 +749,7 @@ public class CatalogController(
                         candidate = 1.25;
                     else if (word.Equals(token, StringComparison.OrdinalIgnoreCase))
                         candidate = 1.0;
-                    else if (word.Contains(token, StringComparison.OrdinalIgnoreCase) || token.Contains(word, StringComparison.OrdinalIgnoreCase))
+                    else if (word.Contains(token, StringComparison.OrdinalIgnoreCase))
                         candidate = 0.85;
                     else if (token.Length >= 3 && word.Length >= 3)
                     {
@@ -767,7 +769,9 @@ public class CatalogController(
                     }
                 }
             }
-            if (bestTokenScore > 0 && tokenReason is not null)
+            // COMPAT_BREAK: 0.25 — every query word needs a match.
+            if (bestTokenScore == 0) return new CatalogMatch(0, "no match");
+            if (tokenReason is not null)
                 bestReason = tokenReason;
             totalScore += bestTokenScore;
         }

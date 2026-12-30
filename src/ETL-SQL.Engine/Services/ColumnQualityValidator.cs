@@ -1018,7 +1018,10 @@ public sealed class ColumnQualityValidator
         }
 
         var provider = _context.JobMetrics;
-        if (provider == null || string.IsNullOrWhiteSpace(_context.JobName)) return;
+        // One-shot workers carry a display name separately from the policy execution mode.
+        var jobName = _context.JobId.IsAssigned && !_context.JobStateRefused
+            ? _context.AssignedJobName : _context.JobName;
+        if (provider == null || string.IsNullOrWhiteSpace(jobName)) return;
 
         var sourceTables = _statement.GetSourceTables()
             .Where(s => !string.IsNullOrWhiteSpace(s))
@@ -1080,7 +1083,7 @@ public sealed class ColumnQualityValidator
         }
 
         var manifest = new QuarantineReplayManifest(
-            JobName: _context.JobName!,
+            JobName: jobName,
             ScriptPath: _context.CurrentScriptPath,
             SectionLabel: _context.CurrentSectionLabel,
             SourceTable: probeSourceTable ?? (sourceTables.Count == 1 ? sourceTables[0] : string.Join(",", sourceTables)),

@@ -2582,6 +2582,7 @@ namespace ETL_SQL.App
                 cliContext.AssignedJobId = inputs.JobId.IsAssigned ? inputs.JobId.Value : null;
                 cliContext.JobStateRefused = inputs.JobStateRefused;
                 cliContext.AssignedJobName = inputs.JobName;
+                cliContext.ReportPipe = inputs.ReportPipe;
                 cliContext.IsOrchestratorWorker = true;
                 runInputs = inputs;
             }

@@ -503,6 +503,14 @@ namespace ETL_SQL.App
                             CancellationToken.None, sourceBytes,
                             capability => workerStorage = capability, ctx.Resume);
 
+                    var sandboxState = Program.ServiceProvider.GetService<SandboxStateSession>();
+                    if (sandboxState != null)
+                    {
+                        if (workerStorage == null || evaluator.ExecutionIdentity?.TenantId == null || ctx.VerifiedScriptBytes != null)
+                            throw new ExecutionException("Sandbox state requires a verified sandbox identity.");
+                        evaluator.JobId = ETL_SQL.Core.Data.JobId.From(await sandboxState.StartAsync(CancellationToken.None));
+                    }
+
                     if (evaluator.ExecutionIdentity is { } callerIdentity && !string.IsNullOrWhiteSpace(callerIdentity.TenantId))
                     {
                         var trustedTenant = ETL_SQL.Core.Multitenancy.TenantId.FromTrustedSource(callerIdentity.TenantId).Value;
@@ -894,6 +902,17 @@ namespace ETL_SQL.App
                         }
                     }
 
+                    if (ctx.ReportPipe is { } handle)
+                    {
+                        using var pipe = new System.IO.Pipes.AnonymousPipeClientStream(System.IO.Pipes.PipeDirection.Out, handle);
+                        var report = await new ManifestBuilder(evaluator).BuildAsync("remote_script.rptsql");
+                        var output = new ETL_SQL.Core.Governance.WorkerReport(
+                            System.Text.Json.JsonSerializer.SerializeToElement(report),
+                            evaluator.SharedConnectionDependencies.OrderBy(alias => alias, StringComparer.OrdinalIgnoreCase).ToArray());
+                        await output.WriteAsync(pipe, evaluator.CancellationToken);
+                    }
+
+                    if (sandboxState != null) await sandboxState.FinishAsync(CancellationToken.None);
                     if (ctx.IsJsonMode)
                     {
                         // Metrics ride the completion envelope so an out-of-process runner

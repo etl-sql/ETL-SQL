@@ -19,6 +19,9 @@ for (const invalid of [null, {}, [''], [' '], [3], 'smtp_ops'])
 // Every server-supplied string is text: nothing in a name, recipient, or summary becomes markup or an attribute.
 const hostile = { ...subscription, name: '<img src=x onerror=1>', reportName: '"><script>alert(1)</script>',
   recipients: "o'brien@example.test", parameterSummary: 'Region=<b>North</b>', schedule: '<i>Daily</i>' };
+const refresh = renderSubscriptionRows([{ ...subscription, deliverOnRefresh: true }], new Set());
+assert.match(refresh, /On refresh/);
+assert.doesNotMatch(refresh, /Daily/);
 const rows = renderSubscriptionRows([hostile, { ...subscription, id: 12, isActive: false, failCount: 1, format: 'Link', recipients: '' }], new Set([12]));
 assert.doesNotMatch(rows, /<img|<script|<b>|<i>/);
 assert.match(rows, /&lt;img src=x onerror=1&gt;/);

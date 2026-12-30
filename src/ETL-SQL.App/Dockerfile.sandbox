@@ -36,6 +36,7 @@ RUN if [ -f /app/publish/ETL-SQL ]; then mv /app/publish/ETL-SQL /app/publish/et
 # Final image contains the .NET 10 ASP.NET runtime needed by the CLI
 FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:482bca7e7729e4a3231f67968b91a9ae167943e8d9f1c9b3e8f4ec0216c3afeb AS final
 LABEL etl-sql.sandbox.identity-version="1"
+LABEL etl-sql.sandbox.job-state="1"
 WORKDIR /app
 
 # Same native dependencies as service hosts:

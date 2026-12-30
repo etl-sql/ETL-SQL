@@ -34,7 +34,7 @@ EXECUTE portal BEGIN
 
     -- Folder management & ACL
     CREATE FOLDER '/Finance/Reports';
-    GRANT VIEW ON FOLDER '/Finance/Reports' TO GROUP 'DataTeam';
+    GRANT READ ON FOLDER '/Finance/Reports' TO GROUP 'DataTeam';
     DROP FOLDER '/Finance/Reports' CASCADE;
 
     -- Report lifecycle

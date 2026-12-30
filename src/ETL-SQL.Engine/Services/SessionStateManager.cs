@@ -119,7 +119,16 @@ public class SessionStateManager : ISessionStateManager
             // 1. Save Variables
             var (vars, meta) = evaluator.GetGlobalState();
             await store.SaveVariablesAsync(vars, meta);
-            await store.SavePreflightPinsAsync(evaluator.GetPreflightPins(sessionId));
+            var pins = evaluator.GetPreflightPins(sessionId);
+            if (pins is not null && evaluator.PendingJobStateUpdates.Count > 0)
+            {
+                pins = pins with
+                {
+                    JobState = new(evaluator.JobStateScriptPath, new(evaluator.PendingJobStateUpdates), [.. evaluator.WatermarkKeys],
+                        evaluator.CaseSensitiveComparison, new(evaluator.WatermarkSources))
+                };
+            }
+            await store.SavePreflightPinsAsync(pins);
 
             // 2. Save Lineage
             var lineage = evaluator.LineageTracker.GetFullLineage();
@@ -452,6 +461,11 @@ public class SessionStateManager : ISessionStateManager
     private long MeasureSessionSize(Evaluator evaluator)
     {
         long size = 0;
+
+        foreach (var (key, value) in evaluator.PendingJobStateUpdates)
+            size += 2L * (key.Length + value.Length);
+        foreach (var key in evaluator.WatermarkKeys)
+            size += 2L * key.Length;
 
         // 1. Variables and Metadata
         var (vars, meta) = evaluator.GetGlobalState();

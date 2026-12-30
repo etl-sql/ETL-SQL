@@ -60,3 +60,21 @@ assert.match(lift('renderPhysicalPages'), /sliceTableVisualRows\(pv\.visual, pv\
     'renderPhysicalPages cuts tables with sliceTableVisualRows');
 
 console.log('runtime layout page split: row-indexed table arrays follow their rows across physical pages');
+
+const rendered = [];
+const page = { slotMap: { C: 'Clinic', R: 'Run', K: 'Total' }, physicalPages: [] };
+const report = {
+    visuals: [{ name: 'Clinic', printLayout: { excludeFromPrint: true } }, { name: 'Total' }],
+    buttons: [{ name: 'Run' }]
+};
+const el = () => ({ style: {}, childElementCount: 0, appendChild() { this.childElementCount++; } });
+const render = new Function('document', 'renderVisual', 'renderButton', 'isInteractive',
+    lift('renderPhysicalPages') + '\nreturn renderPhysicalPages;');
+const record = (_, item) => rendered.push(item.name);
+const viewer = el();
+render({ createElement: el }, record, record, true)(viewer, page, report, null);
+assert.equal(viewer.childElementCount, 1);
+assert.deepEqual(rendered, ['Clinic', 'Run']);
+rendered.length = 0;
+render({ createElement: el }, record, record, false)(el(), page, report, null);
+assert.deepEqual(rendered, []);

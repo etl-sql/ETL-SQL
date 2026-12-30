@@ -3,6 +3,8 @@
 Document extraction with JSONPath addressing for nested data. When querying a `JSON` connection via
 `SELECT`, the table name is `FILE`. Use `ROOT_PATH` to navigate to the array node to unpack as rows.
 
+For an array of JSON objects, each batch includes the top-level fields seen so far. A row that omits one of these fields returns `NULL` for it. Nested objects and arrays stay in their own columns.
+
 ## Options
 
 | Option | Description | Mandatory |
@@ -70,6 +72,7 @@ source fails leaves the existing file as it was.
 
 ## Troubleshooting
 
+- **JSON Lines** — Read one object per line without `ROOT_PATH`. Use a `.json` file or enable the exact extension before creating the connection with `SET ALLOW_FILE_TYPE_ACCESS = '.ndjson';` or `SET ALLOW_FILE_TYPE_ACCESS = '.jsonl';`. Both extensions stay disabled by default.
 - **Parse Error**: Ensure file is valid JSON (array of objects) or NDJSON (one JSON object per line).
 - **Nested Schema**: Use `UNNEST` or JSON functions to flatten nested arrays.
 - **Empty files**: JSON declares no schema, so `[]` has no columns and any named column fails (in a `SELECT` or `SELECT … INTO` that reads only files and temporary tables; see [FLATFILE troubleshooting](flatfile.md#troubleshooting)). Reading a missing file is an error.

@@ -83,31 +83,22 @@ public class SyncDirectoryStatementHandler : IStatementHandler
         context.SecurityService.ValidatePath(dest);
         context.SecurityService.ValidateWriteAccess(dest);
 
-        if (context.IsWhatIf)
-        {
-            context.Log($"WHAT IF: Would sync directory '{source}' to '{dest}'", ConsoleColor.Yellow);
-            return;
-        }
-
         if (!Directory.Exists(source))
             throw new ExecutionException($"Source directory not found: {source}", null, stmt.Line, stmt.Column);
-
-        if (!Directory.Exists(dest))
-            MutationGuard.LocalFile(Operation, () => Directory.CreateDirectory(dest));
 
         if (context.IsVerbose)
             context.Log($"[SyncDirectory] Syncing '{source}' -> '{dest}' (Recursive: {recursive}, Overwrite: {overwrite}, DeleteExtra: {deleteExtra})");
 
         var searchOption = recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var destFileMap = EnumerateFiles(context, pathAuthorizer, dest, recursive, searchOption).ToDictionary(
+        var destFileMap = Directory.Exists(dest) ? EnumerateFiles(context, pathAuthorizer, dest, recursive, searchOption).ToDictionary(
             f => f.RelativePath,
             f => f.CanonicalPath,
             pathComparer
-        );
+        ) : new Dictionary<string, string>(pathComparer);
         var sourceSeen = deleteExtra ? new HashSet<string>(pathComparer) : null;
 
-        // 1. Copy new or modified files
+        var copies = new List<(string Relative, string Source, string Target)>();
         foreach (var (relativePath, sourceFile) in EnumerateFiles(context, pathAuthorizer, source, recursive, searchOption))
         {
             context.CancellationToken.ThrowIfCancellationRequested();
@@ -133,38 +124,70 @@ public class SyncDirectoryStatementHandler : IStatementHandler
 
             if (needsCopy)
             {
-                string? targetDir = Path.GetDirectoryName(targetFile);
-                if (targetDir != null && !Directory.Exists(targetDir))
-                    MutationGuard.LocalFile(Operation, () => Directory.CreateDirectory(targetDir));
-
                 context.SecurityService.ValidateWriteAccess(targetFile);
                 context.SecurityService.ValidateFileType(targetFile);
-
-                context.IncrementOperationCount(OperationType.FileSystem, sourceFile, 1);
-                var sourceAuth = pathAuthorizer.Authorize(context, sourceFile,
-                    FileSystemAccessKind.Read);
-                var targetAuth = pathAuthorizer.Authorize(context, targetFile,
-                    FileSystemAccessKind.Write);
-                if (File.Exists(targetAuth.CanonicalPath))
-                {
-                    var deleteTarget = pathAuthorizer.Authorize(context, targetAuth.CanonicalPath,
-                        FileSystemAccessKind.Delete);
-                    context.SecurityService.ValidateWriteAccess(deleteTarget.CanonicalPath);
-                    context.SecurityService.ValidateFileType(deleteTarget.CanonicalPath);
-                    MutationGuard.LocalFile(Operation, () => pathAuthorizer.DeleteValidatedFile(context, deleteTarget));
-                }
-
-                await MutationGuard.LocalFileAsync(Operation, async () =>
-                {
-                    await using var sourceStream = pathAuthorizer.OpenValidatedRead(context, sourceAuth);
-                    await using var targetStream = pathAuthorizer.OpenValidatedWrite(context, targetAuth,
-                        failIfExists: true);
-                    await sourceStream.CopyToAsync(targetStream, context.CancellationToken);
-                });
-
-                if (context.IsVerbose)
-                    context.Log($"[SyncDirectory] Copied: {relativePath}");
+                if (File.Exists(targetFile))
+                    pathAuthorizer.Authorize(context, targetFile, FileSystemAccessKind.Delete);
+                copies.Add((relativePath, sourceFile, targetFile));
             }
+        }
+
+        // COMPAT_BREAK: 0.25
+        if (deleteExtra)
+        {
+            foreach (var (relative, file) in destFileMap)
+            {
+                if (sourceSeen!.Contains(relative)) continue;
+                var target = pathAuthorizer.Authorize(context, file, FileSystemAccessKind.Delete);
+                RequireWithinDestination(dest, target.CanonicalPath);
+                context.SecurityService.ValidateWriteAccess(target.CanonicalPath);
+                context.SecurityService.ValidateFileType(target.CanonicalPath);
+            }
+        }
+
+        if (context.IsWhatIf)
+        {
+            context.Log($"WHAT IF: Would sync directory '{source}' to '{dest}'", ConsoleColor.Yellow);
+            return;
+        }
+
+        if (!Directory.Exists(dest))
+            MutationGuard.LocalFile(Operation, () => Directory.CreateDirectory(dest));
+
+        foreach (var (relativePath, sourceFile, targetFile) in copies)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            string? targetDir = Path.GetDirectoryName(targetFile);
+            if (targetDir != null && !Directory.Exists(targetDir))
+                MutationGuard.LocalFile(Operation, () => Directory.CreateDirectory(targetDir));
+
+            context.SecurityService.ValidateWriteAccess(targetFile);
+            context.SecurityService.ValidateFileType(targetFile);
+
+            context.IncrementOperationCount(OperationType.FileSystem, sourceFile, 1);
+            var sourceAuth = pathAuthorizer.Authorize(context, sourceFile,
+                FileSystemAccessKind.Read);
+            var targetAuth = pathAuthorizer.Authorize(context, targetFile,
+                FileSystemAccessKind.Write);
+            if (File.Exists(targetAuth.CanonicalPath))
+            {
+                var deleteTarget = pathAuthorizer.Authorize(context, targetAuth.CanonicalPath,
+                    FileSystemAccessKind.Delete);
+                context.SecurityService.ValidateWriteAccess(deleteTarget.CanonicalPath);
+                context.SecurityService.ValidateFileType(deleteTarget.CanonicalPath);
+                MutationGuard.LocalFile(Operation, () => pathAuthorizer.DeleteValidatedFile(context, deleteTarget));
+            }
+
+            await MutationGuard.LocalFileAsync(Operation, async () =>
+            {
+                await using var sourceStream = pathAuthorizer.OpenValidatedRead(context, sourceAuth);
+                await using var targetStream = pathAuthorizer.OpenValidatedWrite(context, targetAuth,
+                    failIfExists: true);
+                await sourceStream.CopyToAsync(targetStream, context.CancellationToken);
+            });
+
+            if (context.IsVerbose)
+                context.Log($"[SyncDirectory] Copied: {relativePath}");
         }
 
         // 2. Delete extra files if configured

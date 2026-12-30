@@ -371,10 +371,19 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             if (byBucket.Count == 0 || template == null) continue;
             var minDate = explicitStart ?? byBucket.Keys.Min();
             var maxDate = explicitEnd ?? byBucket.Keys.Max();
-            if (minDate > maxDate) continue;
+
+            // COMPAT_BREAK: 0.25
+            DateTime PeriodStart(DateTime date) => interval switch
+            {
+                "WEEK" => date.Date.AddDays(-(((int)date.DayOfWeek + 6) % 7)),
+                "MONTH" => new DateTime(date.Year, date.Month, 1),
+                "QUARTER" => new DateTime(date.Year, (date.Month - 1) / 3 * 3 + 1, 1),
+                "YEAR" => new DateTime(date.Year, 1, 1),
+                _ => date
+            };
 
             var orderedRows = timedRows
-                .Where(item => item.Bucket >= minDate && item.Bucket <= maxDate)
+
                 .OrderBy(item => item.Bucket)
                 .ToList();
             int rowIndex = 0;
@@ -382,7 +391,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
             // Bound calendar arithmetic before stepping, and stream the grid instead of retaining
             // every generated date. This also keeps wide hourly ranges cancellable.
-            var lastStep = LastFillStep(minDate, maxDate, interval);
+            var lastStep = minDate > maxDate ? -1 : LastFillStep(minDate, maxDate, interval);
             for (int step = 0; step <= lastStep; step++)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -406,7 +415,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                         rowIndex++;
                     }
                 }
-                else
+                else if ((rowIndex == 0 || PeriodStart(orderedRows[rowIndex - 1].Bucket) != PeriodStart(stepDate)) &&
+                         (rowIndex == orderedRows.Count || PeriodStart(orderedRows[rowIndex].Bucket) != PeriodStart(stepDate)))
                 {
                     await sink.WriteRowAsync(
                         CreateGapRow(
@@ -668,7 +678,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             await sink.CompleteAsync();
             if (rejectSink != null)
             {
-                await rejectSink.CompleteAsync();
+                await rejectSink.CompleteAsync(primary: false); // COMPAT_BREAK: 0.25
             }
         }
         finally
@@ -716,6 +726,10 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         var pivotColType = TransformSchemaProjection.InferAggregateType(aggregate, valueSourceType);
         foreach (var entry in pivotEntries)
         {
+            // COMPAT_BREAK: 0.25
+            if (string.IsNullOrWhiteSpace(entry.ColumnName))
+                throw new ExecutionException($"PIVOT_FIELD '{pivotField}' in '{sourceName}' produced a blank output column name.",
+                    null, stmt.Line, stmt.Column);
             // COMPAT_BREAK: 0.23 - do not overwrite a grouping key or another pivot value.
             if (!seenCols.Add(entry.ColumnName))
             {
@@ -873,6 +887,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             ("BY_GROUP", groupColumns));
 
         var targetSchemaDefs = BuildTargetSchemaDefinitions(stmt, columns, sourceSchema, forceNullablePassThrough: true);
+        columns = targetSchemaDefs.Select(column => column.ColumnName).ToList();
         await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "TOP_N_OTHERS", targetSchemaDefs, staged.Baseline, _logger);
 
         foreach (var group in rows.GroupBy(row => BuildGroupKey(row, groupColumns, context.CaseSensitiveComparison)))
@@ -906,6 +921,13 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
             var topEntries = categoryAggs.Take(n).ToList();
             var otherEntries = categoryAggs.Skip(n).ToList();
+            // COMPAT_BREAK: 0.25
+            if (otherEntries.Count > 0 && categoryAggs.Any(entry =>
+                string.Equals(GetValue(entry.RawCategory)?.ToString(), othersLabel,
+                    context.CaseSensitiveComparison ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new ExecutionException("TOP_N_OTHERS found a category matching the rollup label. Set OTHERS_LABEL to an unused name.");
+            }
 
             foreach (var entry in topEntries)
             {
@@ -1006,14 +1028,16 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 .ToList();
 
             var byDate = new Dictionary<DateTime, decimal?>();
-            foreach (var dayGroup in sortedGroup.GroupBy(item => item.Date.Date))
+            foreach (var item in sortedGroup)
             {
-                var nonNullDayValues = dayGroup
-                    .Select(item => GetValue(item.Row[valueCol]))
-                    .Where(v => v != null)
-                    .Select(v => ToDecimal(v!, "PERIOD_COMPARISON", valueCol))
-                    .ToList();
-                byDate[dayGroup.Key] = nonNullDayValues.Count > 0 ? nonNullDayValues.Sum() : null;
+                var value = GetValue(item.Row[valueCol]);
+                // COMPAT_BREAK: 0.25
+                if (!byDate.TryAdd(item.Date.Date, value == null ? null : ToDecimal(value, "PERIOD_COMPARISON", valueCol)))
+                {
+                    var keys = string.Join(", ", groupColumns.Select(c => $"{c}={GetValue(item.Row[c])}"));
+                    var scope = keys.Length == 0 ? "" : $" in group {keys}";
+                    throw new ExecutionException($"PERIOD_COMPARISON found duplicate date {item.Date:yyyy-MM-dd}{scope}. Aggregate to one row per date and group first.");
+                }
             }
 
             foreach (var item in sortedGroup)
@@ -1812,6 +1836,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         var targetColumnDefs = CopySourceSchemaDefinitions(columns, sourceSchema);
 
+        long unknownPhones = 0;
         await using var sink = await TransformOutputSink.CreateAsync(stmt, context, "CLEAN", targetColumnDefs, staged.Baseline, _logger);
         foreach (var row in staged.Rows)
         {
@@ -1823,7 +1848,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 if (val != null && targetCols.Contains(col))
                 {
                     var text = TypeConverter.ToInvariantText(val);
-                    outRow[col] = ETL_SQL.Engine.Functions.TextCleaningEngine.ApplyRules(text, rules);
+                    outRow[col] = ETL_SQL.Engine.Functions.TextCleaningEngine.ApplyRules(text, rules, out var unknownPhone);
+                    if (unknownPhone) unknownPhones++;
                 }
                 else
                 {
@@ -1834,6 +1860,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         }
 
         await sink.CompleteAsync();
+        if (unknownPhones > 0)
+            _logger.Warning("CLEAN could not standardize {Count} PHONE values.", unknownPhones);
     }
 
     private static bool IsTextColumnType(string? dataType)
@@ -2467,7 +2495,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         foreach (var row in staged.Rows)
         {
             var raw = GetValue(row[sourceCol]);
-            if (raw == null)
+            // COMPAT_BREAK: 0.25
+            if (raw == null || (mode == "ROWS" && raw is ""))
             {
                 parsedRows.Add((row, null));
                 continue;
@@ -2565,7 +2594,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         foreach (var row in staged.Rows)
         {
             var raw = GetValue(row[sourceCol]);
-            if (raw == null)
+            // COMPAT_BREAK: 0.25
+            if (raw == null || (mode == "ROWS" && raw is ""))
             {
                 parsedRows.Add((row, null));
                 continue;
@@ -3056,7 +3086,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             return BuildNewScd2Row(incoming, businessCols, fromCol, toCol, curCol, effectiveDate);
         }
 
-        // Existing historical and current rows, closing changed current rows and appending new versions.
+        // COMPAT_BREAK: 0.25 — count the versions this load closes and opens.
+        long closedVersions = 0;
         foreach (var existing in existingRows)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
@@ -3072,6 +3103,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
             row[toCol] = effectiveDate;
             row[curCol] = 0m;
+            closedVersions++;
             output.Add(OpenVersion(key));
         }
 
@@ -3092,7 +3124,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             await sink.WriteRowAsync(outRow);
         }
 
-        await sink.CompleteAsync();
+        await sink.CompleteAsync(closedVersions + output.Count - existingRows.Count);
     }
 
     /// <summary>
@@ -3396,13 +3428,13 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 await FlushAsync();
         }
 
-        public async Task CompleteAsync()
+        public async Task CompleteAsync(long? affected = null, bool primary = true)
         {
             if (_context.IsWhatIf)
             {
-                WriteOutcomeTracker.RecordDryRun(_context, _targetTable, ProducedRows, statement: _targetTable);
+                WriteOutcomeTracker.RecordDryRun(_context, _targetTable, affected ?? ProducedRows, statement: _targetTable);
                 _logger.WriteLine(
-                    $"WHAT IF: Would write {ProducedRows} rows to {_targetTable.TableName} via TRANSFORM {_algorithm}.",
+                    $"WHAT IF: Would affect {affected ?? ProducedRows} rows to {_targetTable.TableName} via TRANSFORM {_algorithm}.",
                     ConsoleColor.Yellow);
                 return;
             }
@@ -3426,7 +3458,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                         _context, _targetTable.TableName, _originalTempTarget, _target);
                     _swapped = true;
                 }
-                WriteOutcomeTracker.Complete(writeScope, ProducedRows, _originalTempTarget ?? _target!, _context);
+                WriteOutcomeTracker.Complete(writeScope, affected ?? ProducedRows, _originalTempTarget ?? _target!, _context);
                 _completed = true;
             }
             catch (Exception ex)
@@ -3435,7 +3467,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 throw;
             }
 
-            _context.Telemetry.RowsProcessed += ProducedRows;
+            if (primary) _context.Telemetry.RowsProcessed += affected ?? ProducedRows;
             _logger.Info("TRANSFORM {Algorithm} complete: {RowCount} rows staged into {Target}",
                 _algorithm, ProducedRows, _targetTable.TableName);
         }

@@ -86,9 +86,12 @@ the same state lock after output preparation and execution-scope disposal. A suc
 report has its manifest ready; preparation failures produce `Failed`. Cancellation remains terminal
 and prevents a later completion from publishing output.
 
-Manifest construction currently requires `ScriptExecutorAdapter.LastEvaluator`. A process-spawned
-executor without that context fails the report job explicitly. It never falls back to in-process
-execution. The status endpoint continues to require its API key and caller authorization.
+In-process runs build the manifest from `ScriptExecutorAdapter.LastEvaluator`. With process spawning,
+report requests use a one-shot worker even when warm runners are enabled. The parent passes an
+inherited pipe handle through the worker input. The worker returns the manifest and shared connection
+aliases in a single length-prefixed JSON frame (64 MiB maximum) on that pipe. A missing, truncated
+or oversized result fails the request. The service never retries it in process. The status endpoint
+continues to require its API key and caller authorization.
 
 ---
 

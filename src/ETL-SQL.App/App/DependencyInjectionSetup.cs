@@ -92,6 +92,13 @@ namespace ETL_SQL.App
             // ── Core Engine via Extension Method ───────────────────────────────
             services.AddEtlSqlEngine(configuration);
 
+            if (Environment.GetEnvironmentVariable(ETL_SQL.Core.Governance.WorkerProtocol.SandboxWorkerState.RequiredVariable) == "1" &&
+                Environment.GetEnvironmentVariable("ETLSQL_SANDBOX_IDENTITY_REQUIRED") == "1")
+            {
+                services.AddSingleton<SandboxStateSession>();
+                services.AddSingleton<ETL_SQL.Core.Data.IAssignedJobState>(sp => sp.GetRequiredService<SandboxStateSession>().View);
+            }
+
             // ── Overrides / Post-Initialization ───────────────────────────────
             // (If we need to force TestMode or other runtime flags on already registered services)
 

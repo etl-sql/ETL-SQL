@@ -518,7 +518,15 @@ public class ExecutionController(
             return Forbid();
 
         var svc = await GetOrRebuildSessionAsync(id, resolvedScriptPath);
-        var manifest = await svc.SetParameterAsync(req.Name, req.Value ?? string.Empty, req.IsInteraction);
+        ReportManifest manifest;
+        try
+        {
+            manifest = await svc.SetParameterAsync(req.Name, req.Value ?? string.Empty, req.IsInteraction);
+        }
+        catch (CascadeSelectionException ex)
+        {
+            return Conflict(new { error = ex.Message });
+        }
         await TryPersistAdHocLineageAsync(id, resolvedScriptPath, svc);
         return this.BrowserManifest(manifest);
     }
@@ -545,7 +553,15 @@ public class ExecutionController(
         var updates = (req.Params ?? Enumerable.Empty<ParameterUpdateRequest>())
             .Where(p => !string.IsNullOrWhiteSpace(p.Name))
             .Select(p => (p.Name, p.Value));
-        var manifest = await svc.SetParametersAsync(updates, req.IsInteraction, req.PageName, req.SourceVisual);
+        ReportManifest manifest;
+        try
+        {
+            manifest = await svc.SetParametersAsync(updates, req.IsInteraction, req.PageName, req.SourceVisual);
+        }
+        catch (CascadeSelectionException ex)
+        {
+            return Conflict(new { error = ex.Message });
+        }
         await TryPersistAdHocLineageAsync(id, resolvedScriptPath, svc);
         return this.BrowserManifest(manifest);
     }

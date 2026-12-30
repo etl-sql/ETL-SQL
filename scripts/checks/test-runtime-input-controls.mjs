@@ -13,7 +13,7 @@ class Element {
 }
 const posts = [];
 const dependencies = {
-    ...util, document: { createElement: () => new Element() },
+    ...util, isOfflineHost: true, document: { createElement: () => new Element() },
     actionsFor: (visual, trigger) => visual.actions.filter(action => action.trigger === trigger),
     evaluateExpressionAgainstParameters: value => value === 'ON',
     executeAction: () => {}, _uiStates: {}, isWebMode: true, parameters: {}, vscode: null,
@@ -77,6 +77,22 @@ const slicerRoot = new Element();
 controls.renderSlicer(slicerRoot, { name: 'Region', visualType: 'SLICER', columns: ['Region'], rows: [['East'], ['West']], options: {}, actions: [{ type: 'SET_PARAMETER', trigger: 'ON_CHANGE', parameterName: 'Value' }] }, { parameters: { Value: 'West' } });
 const select = descendants(slicerRoot).find(e => e.attributes['aria-label'] === 'Region');
 assert.equal(select.value, 'West');
+assert.deepEqual(select.children.map(item => item.value), ['All', 'East', 'West']);
+function dropdown(options, rows = [['East'], ['West']]) {
+    const root = new Element();
+    controls.renderSlicer(root, {
+        name: 'Region', visualType: 'SLICER', columns: ['Region'], rows,
+        defaultValue: 'All', options, actions: []
+    }, { parameters: {} });
+    return descendants(root).find(e => e.attributes['aria-label'] === 'Region');
+}
+const offline = dropdown({ INCLUDE_ALL: 'ON', ALL_LABEL: 'Every region' });
+assert.equal(offline.children[0].value, 'All');
+assert.equal(offline.children[0].textContent, 'Every region');
+assert.equal(offline.value, 'All');
+assert.equal(offline.disabled, true);
+assert.equal(dropdown({ INCLUDE_ALL: 'OFF' }).children.length, 2);
+assert.equal(dropdown({}, [['All'], ['East']]).children.length, 2);
 change(select, 'East');
 assert.deepEqual(posts, [{ Value: 'East' }]);
 

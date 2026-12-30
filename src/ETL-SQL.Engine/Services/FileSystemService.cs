@@ -17,7 +17,15 @@ public class FileSystemService
     /// Runs every access and nesting check of <see cref="CopyDirectory"/> without a change. Call it first, so
     /// a refusal deep in the folder does not leave half a copy.
     /// </summary>
-    public void CheckCopyDirectory(string sourceDir, string destinationDir, IExecutionContext context)
+    public void CheckCopyDirectory(string sourceDir, string destinationDir, IExecutionContext context) =>
+        CheckDirectory(sourceDir, destinationDir, context, name => name);
+
+    internal static string? DecryptedName(string name) =>
+        Handlers.FileOperationStatementHandler.DecryptSuffixes.Any(end => name.EndsWith(end, StringComparison.OrdinalIgnoreCase))
+            ? Path.GetFileNameWithoutExtension(name) : null;
+
+    internal static void CheckDirectory(string sourceDir, string destinationDir, IExecutionContext context,
+        Func<string, string?> outputName)
     {
         var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
         sourceDir = authorizer.Authorize(context, sourceDir, FileSystemAccessKind.Enumerate,
@@ -30,13 +38,14 @@ public class FileSystemService
         foreach (var file in dir.EnumerateFiles())
         {
             context.CancellationToken.ThrowIfCancellationRequested();
+            if (outputName(file.Name) is not { } target) continue;
             authorizer.Authorize(context, file.FullName, FileSystemAccessKind.Read);
-            authorizer.Authorize(context, Path.Combine(destinationDir, file.Name), FileSystemAccessKind.Write);
+            authorizer.Authorize(context, Path.Combine(destinationDir, target), FileSystemAccessKind.Write);
         }
 
         foreach (var subDir in dir.EnumerateDirectories())
             using (context.EnterRecursiveScope())
-                CheckCopyDirectory(subDir.FullName, Path.Combine(destinationDir, subDir.Name), context);
+                CheckDirectory(subDir.FullName, Path.Combine(destinationDir, subDir.Name), context, outputName);
     }
 
     /// <summary>The checks of <see cref="DeleteDirectoryContents"/> without a change, to call first.</summary>
@@ -172,11 +181,11 @@ public class FileSystemService
         if (!Directory.Exists(destDir)) Directory.CreateDirectory(destDir);
         foreach (string file in Directory.GetFiles(sourceDir))
         {
-            if (!Handlers.FileOperationStatementHandler.DecryptSuffixes.Any(end => file.EndsWith(end, StringComparison.OrdinalIgnoreCase))) continue;
+            if (DecryptedName(Path.GetFileName(file)) is not { } target) continue;
             context.IncrementOperationCount(OperationType.FileSystem, file);
             var sourceFile = authorizer.Authorize(context, file, FileSystemAccessKind.Read).CanonicalPath;
             string destFile = authorizer.Authorize(context,
-                Path.Combine(destDir, Path.GetFileNameWithoutExtension(file)),
+                Path.Combine(destDir, target),
                 FileSystemAccessKind.Write).CanonicalPath;
             await Task.Run(() => CryptoUtils.DecryptFileWithPassword(sourceFile, destFile, password, overwrite, requireIntegrity: true, cancellationToken: context.CancellationToken));
         }

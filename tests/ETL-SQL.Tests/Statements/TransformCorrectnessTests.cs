@@ -14,6 +14,7 @@ using Xunit;
 namespace ETL_SQL.Tests.Statements;
 
 [Trait("CompatBreak", "0.23")]
+[Trait("CompatBreak", "0.25")]
 public class TransformCorrectnessTests
 {
     [Theory]
@@ -90,6 +91,73 @@ public class TransformCorrectnessTests
         Assert.Equal(99, Assert.Single(await ReadRowsAsync(evaluator, "#out"))["Sentinel"]);
     }
 
+    [Fact]
+    public async Task PeriodComparison_RejectsDuplicateDatesWithinGroup()
+    {
+        const string script = @"
+CREATE TABLE #t (Grp VARCHAR(10), Dt DATE, Val INT);
+INSERT INTO #t VALUES ('A','2026-01-01',60), ('B','2026-01-01',40);
+TRANSFORM #out FROM #t USING PERIOD_COMPARISON (DATE_COL='Dt', VALUE_COL='Val', PERIOD='DAY', BY_GROUP='Grp');";
+        await RunScriptAsync(script);
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => RunScriptAsync(script.Replace("'B'", "'A'")));
+        Assert.Contains("2026-01-01", error.Message);
+        Assert.Contains("Grp=A", error.Message);
+    }
+
+    [Fact]
+    public async Task FillDates_PreservesOriginalsAndSkipsOccupiedMonths()
+    {
+        var evaluator = await RunScriptAsync(@"
+CREATE TABLE #s(d DATE,q INT);
+INSERT INTO #s VALUES ('2026-01-01',100),('2026-02-20',300),('2026-04-05',500);
+TRANSFORM #x FROM #s USING FILL_DATES(DATE_COL='d',INTERVAL='MONTH',START_DATE='2026-02-01',END_DATE='2026-03-31');");
+        var rows = await ReadRowsAsync(evaluator, "#x");
+        Assert.Equal(900m, rows.Sum(r => Convert.ToDecimal(r["q"])));
+        Assert.Equal(4, rows.Count);
+        Assert.Equal(new DateOnly(2026, 3, 1), rows[2]["d"]);
+    }
+
+    [Fact]
+    public async Task TopNOthers_RejectsAmbiguousLabel()
+    {
+        const string script = @"
+CREATE TABLE #s(c VARCHAR(10),v INT);
+INSERT INTO #s VALUES ('A',10),('OTHERS',8),('B',2);
+TRANSFORM #x FROM #s USING TOP_N_OTHERS(N=2,VALUE_COL='v',CATEGORY_COL='c');";
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => RunScriptAsync(script));
+        Assert.Contains("OTHERS_LABEL", error.Message);
+        var evaluator = await RunScriptAsync(script.Replace("N=2", "N=2,OTHERS_LABEL='Rest'"));
+        Assert.Contains(await ReadRowsAsync(evaluator, "#x"), row => Equals(row["c"], "Rest"));
+    }
+
+    [Fact]
+    public async Task Split_KeepEmptyControlsEmptyParentsOnly()
+    {
+        const string script = @"
+CREATE TABLE #s(id INT,lst VARCHAR(50));
+INSERT INTO #s VALUES (1,'a,,c'),(2,''),(3,NULL);
+TRANSFORM #x FROM #s USING SPLIT(SOURCE_COL='lst',DELIMITER=',',KEEP_EMPTY='OFF');";
+        var rows = await ReadRowsAsync(await RunScriptAsync(script), "#x");
+        Assert.Equal(3, rows.Count);
+        Assert.All(rows, row => Assert.Equal(1m, Convert.ToDecimal(row["id"])));
+        var kept = await ReadRowsAsync(await RunScriptAsync(script.Replace("OFF", "ON")), "#x");
+        Assert.Equal(5, kept.Count);
+        Assert.Null(kept.Single(row => Convert.ToDecimal(row["id"]) == 2m)["lst"]);
+    }
+
+    [Fact]
+    public async Task Phone_PreservesUnrecognizedValues()
+    {
+        var evaluator = await RunScriptAsync(@"
+CREATE TABLE #p (ph VARCHAR(50));
+INSERT INTO #p VALUES ('555-123-4567 x89'),('555-123-4567 ext. 12'),('555-123-4567 / 555-987-6543'),('1/2/2025'),('call me'),('555-123-4567 89');
+TRANSFORM #clean FROM #p USING CLEAN (COLS='ph', RULES='PHONE');
+SELECT STANDARDIZE(ph,'PHONE') AS ph INTO #standard FROM #p;");
+        var original = (await ReadRowsAsync(evaluator, "#p")).Select(r => r["ph"]).ToArray();
+        foreach (var name in new[] { "#clean", "#standard" })
+            Assert.Equal(original, (await ReadRowsAsync(evaluator, name)).Select(r => r["ph"]));
+    }
+
     private static async Task<Evaluator> RunScriptAsync(string script)
     {
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
@@ -161,7 +229,7 @@ USING SHARE_OF_TOTAL (
     }
 
     [Fact]
-    public async Task PeriodComparison_HandlesNullDuplicateDatesAndMonthEnd()
+    public async Task PeriodComparison_HandlesNullDatesAndMonthEnd()
     {
         var evaluator = await RunScriptAsync(@"
 CREATE TABLE #monthly (Dt DATE, Val DECIMAL(18, 2));
@@ -179,20 +247,8 @@ USING PERIOD_COMPARISON (
   PERIOD = 'MONTH'
 );
 
-CREATE TABLE #dupes (Dt DATE, Val DECIMAL(18, 2));
-INSERT INTO #dupes VALUES
-  ('2026-01-01', 60),
-  ('2026-01-01', 40),
-  ('2026-01-02', 125);
-
-TRANSFORM #dupes_dod
-FROM #dupes
-USING PERIOD_COMPARISON (
-  DATE_COL = 'Dt',
-  VALUE_COL = 'Val',
-  PERIOD = 'DAY'
-);
 ");
+
         var momRows = await ReadRowsAsync(evaluator, "#mom");
         Assert.Equal(4, momRows.Count);
         var feb = momRows.Single(r => r["Dt"] is DateOnly d && d == new DateOnly(2026, 2, 28));
@@ -206,12 +262,19 @@ USING PERIOD_COMPARISON (
         var apr = momRows.Single(r => r["Dt"] is DateOnly d && d == new DateOnly(2026, 4, 30));
         Assert.Null(apr["Val_Diff"]);
         Assert.Null(apr["Val_Pct"]);
+    }
 
-        var dupeRows = await ReadRowsAsync(evaluator, "#dupes_dod");
-        Assert.Equal(3, dupeRows.Count);
-        var jan2 = dupeRows.Single(r => r["Dt"] is DateOnly d && d == new DateOnly(2026, 1, 2));
-        Assert.Equal(25m, Convert.ToDecimal(jan2["Val_Diff"]));
-        Assert.Equal(25m, Convert.ToDecimal(jan2["Val_Pct"]));
+    [Fact]
+    public async Task TopNOthers_WidensShortCategoryForLabel()
+    {
+        var evaluator = await RunScriptAsync("""
+            CREATE TABLE #sales (Cat CHAR(2), Val INT);
+            INSERT INTO #sales VALUES ('US', 10), ('CA', 20);
+            TRANSFORM #top FROM #sales USING TOP_N_OTHERS (N=1, VALUE_COL='Val', CATEGORY_COL='Cat');
+            """);
+        var rows = await ReadRowsAsync(evaluator, "#top");
+        Assert.Contains(rows, row => Equals(row["Cat"], "Others"));
+        Assert.Contains(rows, row => Equals(row["Cat"], "CA"));
     }
 
     [Fact]
@@ -239,7 +302,7 @@ USING TOP_N_OTHERS (
         Assert.Equal(3, rows.Count);
         var aRow = rows.Single(r => r["Cat"]?.ToString() == "A");
         Assert.Equal(30m, Convert.ToDecimal(aRow["Val"]));
-        Assert.Null(aRow["Detail"]);
+        Assert.DoesNotContain("Detail", await evaluator.Connections["#top"].GetColumnsAsync());
 
         var cRow = rows.Single(r => r["Cat"]?.ToString() == "C");
         Assert.Equal(2m, Convert.ToDecimal(cRow["Val"]));

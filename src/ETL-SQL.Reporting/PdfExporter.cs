@@ -447,7 +447,8 @@ namespace ETL_SQL.Reporting
         {
             if (v.PrintLayout?.ExcludeFromPrint == true) return;
 
-            var heading = section.AddParagraph(v.Name);
+            var title = v.Options.FirstOrDefault(option => option.Key.Equals("TITLE", StringComparison.OrdinalIgnoreCase)).Value;
+            var heading = section.AddParagraph(string.IsNullOrWhiteSpace(title) ? v.Name : title);
             if (v.PrintLayout?.PageBreakBefore == true)
                 heading.Format.PageBreakBefore = true;
             heading.Format.SpaceBefore = Unit.FromPoint(16);

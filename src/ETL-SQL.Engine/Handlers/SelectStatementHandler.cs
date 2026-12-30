@@ -43,7 +43,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         if (statement is SelectStatement selInitial && await WatermarkManager.ReadConfigAsync(selInitial, context) is { } initialConfig)
         {
             wmConfig = initialConfig;
-            var currentWm = await WatermarkManager.GetCurrentWatermarkAsync(wmConfig, context);
+            var currentWm = await WatermarkManager.GetCurrentWatermarkAsync(wmConfig, context, selInitial.FromTable);
             statement = WatermarkManager.InjectWatermarkFilter(selInitial, wmConfig, currentWm);
         }
 
@@ -399,7 +399,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         var wmConfig = await WatermarkManager.ReadConfigAsync(stmt, context);
         if (wmConfig != null)
         {
-            var currentWm = await WatermarkManager.GetCurrentWatermarkAsync(wmConfig, context);
+            var currentWm = await WatermarkManager.GetCurrentWatermarkAsync(wmConfig, context, stmt.FromTable);
             stmt = WatermarkManager.InjectWatermarkFilter(stmt, wmConfig, currentWm);
         }
 
@@ -419,6 +419,20 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         var streamingEngine = new StreamingQueryEngine(context, _logger);
 
         // A bare name of a shared column is not clear to a database after the change to ON, so the query is not sent.
+        // COMPAT_BREAK: 0.25
+        if (stmt.GroupBy?.Any(key => aggregateEngine.IsAggregate(key)) == true)
+            throw new ExecutionException("GROUP BY cannot contain an aggregate function.");
+        if (stmt.Joins is { Count: > 0 })
+        {
+            var qualifiers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var table in stmt.Joins.Select(join => join.Table).Prepend(stmt.FromTable))
+            {
+                if (table.Alias == null && (table.Subquery != null || table.FunctionCall != null || table.ValuesRows != null)) continue;
+                var qualifier = table.Alias ?? string.Join(".", new[] { table.ConnectionName, table.DatabaseName, table.SchemaName, table.TableName }.Where(part => !string.IsNullOrEmpty(part)));
+                if (!qualifiers.Add(qualifier))
+                    throw new ExecutionException($"Duplicate table name '{qualifier}'. Give each joined table a distinct alias.");
+            }
+        }
         bool hasSharedColumns = UsingJoins.HasAny(stmt);
         if (hasSharedColumns) stmt = await UsingJoins.ResolveAsync(stmt, context);
 
@@ -1028,6 +1042,11 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             if (!needsGroup || WindowEngine.ContainsWindowFunction(expression)
                 || finalColumns.Any(c => c.Expression.ToSql().Equals(expression.ToSql(), StringComparison.OrdinalIgnoreCase)))
                 continue;
+
+            if (expression is IdentifierExpression id && stmt.GroupBy is { Count: > 0 } keys &&
+                keys.All(key => !string.Equals(AggregateEngine.NormalizedToSql(key), AggregateEngine.NormalizedToSql(id), StringComparison.OrdinalIgnoreCase)
+                    && !(key is IdentifierExpression other && string.Equals(other.Name, id.Name, StringComparison.OrdinalIgnoreCase))))
+                throw new ExecutionException($"ORDER BY column '{id.Name}' must be in GROUP BY or an aggregate function.");
 
             var name = HiddenSortColumnPrefix + i;
             orderBy ??= new List<OrderByClause>(stmt.OrderBy);

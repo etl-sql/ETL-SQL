@@ -571,12 +571,37 @@ namespace ETL_SQL.Connectors.Postgres
         [GeneratedRegex("[\"\u00AB\u00BB\u201C\u201D\u201E].*[\"\u00AB\u00BB\u201C\u201D\u201E]|[\"\u00AB\u00BB\u201C\u201D\u201E].*$|(?<=: )0x.*$", RegexOptions.Singleline)]
         private static partial Regex QuotedValue();
 
-        private static object MapPostgresValue(NpgsqlDataReader reader, int ordinal)
+        internal static object MapPostgresValue(System.Data.Common.DbDataReader reader, int ordinal)
         {
-            var value = reader.GetValue(ordinal);
+            var providerType = reader.GetDataTypeName(ordinal);
+            ExecutionException Unsupported() => new(
+                $"PostgreSQL column '{reader.GetName(ordinal)}' contains an unsupported {providerType} value. Convert it in the source query.");
+
+            // COMPAT_BREAK: 0.25
+            if (providerType.EndsWith("[]", StringComparison.Ordinal)) throw Unsupported();
+            object value;
+            try
+            {
+                value = reader.GetValue(ordinal);
+                // Npgsql also uses the CLR endpoints for infinity. Only the wire values distinguish them.
+                if (providerType == "date" && (value is DateOnly d && (d == DateOnly.MinValue || d == DateOnly.MaxValue)
+                    || value is DateTime day && (day == DateTime.MinValue || day == DateTime.MaxValue.Date))
+                    && reader.GetFieldValue<int>(ordinal) is int.MinValue or int.MaxValue)
+                    throw Unsupported();
+                if (providerType is "timestamp with time zone" or "timestamp without time zone" or "timestamp" or "timestamptz"
+                    && value is DateTime stamp && (stamp == DateTime.MinValue || stamp == DateTime.MaxValue)
+                    && reader.GetFieldValue<long>(ordinal) is long.MinValue or long.MaxValue)
+                    throw Unsupported();
+                if (providerType == "interval" && value is TimeSpan span && (span < TimeSpan.Zero || span.Days > 0))
+                    throw Unsupported();
+            }
+            catch (Exception ex) when (ex is OverflowException or InvalidCastException or FormatException or ArgumentOutOfRangeException)
+            {
+                throw Unsupported();
+            }
             // The engine's TIME is a TimeSpan. The default text of a TimeOnly has no seconds (#592).
             if (value is TimeOnly time) return time.ToTimeSpan();
-            var providerType = reader.GetDataTypeName(ordinal);
+
             if (providerType.Equals("timestamp with time zone", StringComparison.OrdinalIgnoreCase)
                 || providerType.Equals("timestamptz", StringComparison.OrdinalIgnoreCase))
             {

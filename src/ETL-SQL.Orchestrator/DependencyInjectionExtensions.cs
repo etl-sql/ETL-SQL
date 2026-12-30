@@ -112,7 +112,7 @@ namespace ETL_SQL.Orchestrator
         {
             // 1. Core Services
             services.AddSingleton<CliContext>(new CliContext());
-            services.AddSingleton<ILineageTracker, LineageTracker>();
+            services.AddTransient<ILineageTracker, LineageTracker>();
             services.AddSingleton<IDockerManager, DockerContainerManager>();
             services.AddSingleton<ISessionMetadataStoreFactory, SqliteSessionMetadataStoreFactory>();
             services.AddSingleton<ISecurityEventOutboxFactory, SqliteSecurityEventOutboxFactory>();

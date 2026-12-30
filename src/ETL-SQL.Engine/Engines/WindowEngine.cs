@@ -37,6 +37,16 @@ public class WindowEngine
         foreach (var call in calls)
         {
             var name = call.FunctionName.ToUpperInvariant();
+            // COMPAT_BREAK: 0.25
+            if (call.Window?.Frame is { } frame)
+            {
+                var end = frame.EndBound ?? WindowFrameBoundType.CURRENT_ROW;
+                if (frame.StartBound == WindowFrameBoundType.UNBOUNDED_FOLLOWING ||
+                    end == WindowFrameBoundType.UNBOUNDED_PRECEDING ||
+                    (frame.StartBound == WindowFrameBoundType.CURRENT_ROW && end == WindowFrameBoundType.PRECEDING) ||
+                    (frame.StartBound == WindowFrameBoundType.FOLLOWING && end is WindowFrameBoundType.PRECEDING or WindowFrameBoundType.CURRENT_ROW))
+                    throw new ExecutionException("Invalid window frame. The start must not follow the end.");
+            }
             if (name is "RANK" or "DENSE_RANK" or "PERCENT_RANK" or "CUME_DIST" && call.Window?.OrderBy is not { Count: > 0 })
                 throw new ExecutionException($"{name}() requires an ORDER BY clause in the OVER window.");
         }
@@ -170,6 +180,7 @@ public class WindowEngine
                             if (f.Arguments.Count < 2) { winVal = null; break; }
                             {
                                 int nth = Convert.ToInt32(await _context.EvaluateValue(f.Arguments[1], partitionRows[i]));
+                                if (nth < 1) throw new ExecutionException("NTH_VALUE position must be positive.");
                                 var nthFrame = partitionRows;
                                 if (window.Frame != null)
                                 {
@@ -383,7 +394,7 @@ public class WindowEngine
         {
             if (f.Arguments.Count < 2) return null;
             nth = Convert.ToInt32(await _context.EvaluateValue(f.Arguments[1], row));
-            if (nth < 1) return null;
+            if (nth < 1) throw new ExecutionException("NTH_VALUE position must be positive.");
         }
 
         var (start, end) = (0, partitionRows.Count - 1);
@@ -510,7 +521,7 @@ public class WindowEngine
         async Task<decimal> Bound(WindowFrameBoundType bound, Expression? value)
         {
             if (!IsOffset(bound)) return current * sign;
-            var offset = Convert.ToDecimal(await _context.EvaluateValue(value, currentRow), System.Globalization.CultureInfo.InvariantCulture);
+            var offset = Convert.ToDecimal(await _context.EvaluateValue(value, currentRow) ?? throw new ExecutionException("Window frame offset cannot be NULL."), System.Globalization.CultureInfo.InvariantCulture);
             return current * sign + (bound == WindowFrameBoundType.PRECEDING ? -offset : offset);
         }
 
@@ -541,10 +552,10 @@ public class WindowEngine
             case WindowFrameBoundType.UNBOUNDED_FOLLOWING: return groupCount - 1;
             case WindowFrameBoundType.CURRENT_ROW: return currentGroup;
             case WindowFrameBoundType.PRECEDING:
-                int offsetP = Convert.ToInt32(await _context.EvaluateValue(value, new Row()));
+                int offsetP = Convert.ToInt32(await _context.EvaluateValue(value, new Row()) ?? throw new ExecutionException("Window frame offset cannot be NULL."));
                 return currentGroup - offsetP;
             case WindowFrameBoundType.FOLLOWING:
-                int offsetF = Convert.ToInt32(await _context.EvaluateValue(value, new Row()));
+                int offsetF = Convert.ToInt32(await _context.EvaluateValue(value, new Row()) ?? throw new ExecutionException("Window frame offset cannot be NULL."));
                 return currentGroup + offsetF;
             default: return startBound ? 0 : currentGroup;
         }
@@ -576,10 +587,10 @@ public class WindowEngine
             case WindowFrameBoundType.UNBOUNDED_FOLLOWING: return rowCount - 1;
             case WindowFrameBoundType.CURRENT_ROW: return currentIndex;
             case WindowFrameBoundType.PRECEDING:
-                int offsetP = Convert.ToInt32(await _context.EvaluateValue(value, new Row()));
+                int offsetP = Convert.ToInt32(await _context.EvaluateValue(value, new Row()) ?? throw new ExecutionException("Window frame offset cannot be NULL."));
                 return currentIndex - offsetP;
             case WindowFrameBoundType.FOLLOWING:
-                int offsetF = Convert.ToInt32(await _context.EvaluateValue(value, new Row()));
+                int offsetF = Convert.ToInt32(await _context.EvaluateValue(value, new Row()) ?? throw new ExecutionException("Window frame offset cannot be NULL."));
                 return currentIndex + offsetF;
             default: return currentIndex;
         }

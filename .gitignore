@@ -250,6 +250,7 @@ samples/output/*.enc
 /portal_manifest.json
 /release-validation-*.log
 *.etlstate
+*.etlstate.json
 .etlsnap/
 # Self-contained snapshot viewers from `etl-sql-report offline`; they carry report data in the
 # clear and are rebuilt from the .etlsnap package on demand.

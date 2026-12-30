@@ -1,9 +1,34 @@
+using System.DirectoryServices.Protocols;
+using ETL_SQL.Tests.Integration.Connectors;
 using ETL_SQL.TestSupport;
 
 namespace ETL_SQL.Tests.Core;
 
 public sealed class LoadAwareWaitTests
 {
+    [Fact]
+    public async Task DirectoryProbeRetriesUntilTheServerIsReady()
+    {
+        int attempts = 0;
+        await LoadAwareWait.UntilAsync("LDAP container accepts an admin bind",
+            _ => Task.FromResult(ActiveDirectoryFixture.CanBind(() =>
+            {
+                if (++attempts == 1) throw new DirectoryOperationException("Server unavailable");
+                if (attempts == 2) throw new LdapException();
+            })), ready => ready, TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(1));
+        Assert.Equal(3, attempts);
+    }
+
+    [Fact]
+    public async Task DirectoryProbeTimesOutWithTheFailedCondition()
+    {
+        var error = await Assert.ThrowsAsync<TimeoutException>(() =>
+            LoadAwareWait.UntilAsync("LDAP container accepts an admin bind",
+                _ => Task.FromResult(ActiveDirectoryFixture.CanBind(() => throw new DirectoryOperationException())),
+                ready => ready, TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(2)));
+        Assert.Contains("LDAP container accepts an admin bind", error.Message);
+    }
+
     [Fact]
     public async Task ReturnsTheFirstSatisfiedObservedState()
     {

@@ -55,6 +55,12 @@ public class HelpStatementHandler : IStatementHandler
         var topic = stmt.Topic?.Trim() ?? string.Empty;
         var subTopic = stmt.SubTopic?.Trim() ?? string.Empty;
 
+        if ($"{topic} {subTopic}".Trim().ToUpperInvariant() is "CREATE JOB" or "CREATE SCHEDULE" or "TRIGGER" or "TRIGGER JOB")
+        {
+            topic = "SCHEDULE";
+            subTopic = string.Empty;
+        }
+
         // 1. Root Help
         if (string.IsNullOrEmpty(topic))
         {

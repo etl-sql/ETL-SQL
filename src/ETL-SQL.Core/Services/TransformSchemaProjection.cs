@@ -49,12 +49,29 @@ public static class TransformSchemaProjection
         }
 
         var result = new List<ColumnMetadata>(sourceColumns.Count + 4);
+        var category = algorithm == "TOP_N_OTHERS" ? TryGetOptionString(statement.Options, "CATEGORY_COL") : null;
+        HashSet<string>? output = null;
+        if (category != null)
+        {
+            output = new(GetOptionColumnList(statement.Options, "BY_GROUP"), StringComparer.OrdinalIgnoreCase) { category };
+            if (TryGetOptionString(statement.Options, "VALUE_COL") is { } value) output.Add(value);
+        }
         var indexByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var col in sourceColumns)
         {
+            if (output != null && !output.Contains(col.Name)) continue;
             if (indexByName.TryAdd(col.Name, result.Count))
-                result.Add(col);
+            {
+                // COMPAT_BREAK: 0.25 — the generated category must also hold the rollup label.
+                if (category != null && category.Equals(col.Name, StringComparison.OrdinalIgnoreCase)
+                    && ETL_SQL.Data.InMemoryDataSource.GetMaxLen(col.DataType) is int width
+                    && col.DataType.Contains("CHAR", StringComparison.OrdinalIgnoreCase)
+                    && (TryGetOptionString(statement.Options, "OTHERS_LABEL") ?? "Others").Length > width)
+                    result.Add(new ColumnMetadata(col.Name, "VARCHAR"));
+                else
+                    result.Add(col);
+            }
         }
 
         foreach (var computed in GetComputedColumns(statement, sourceByName))

@@ -1,6 +1,8 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Pipelines;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -58,8 +60,29 @@ public static class JsonExtractor
         var pathParts = RootPathParts(rootPath);
         if (pathParts.Length == 0)
         {
-            // Root array or object streaming
-            await foreach (var element in JsonSerializer.DeserializeAsyncEnumerable<JsonElement>(stream, DefaultOptions, cancellationToken))
+            // Peek through the pipe so compressed and transcoded streams need no rewind.
+            var reader = PipeReader.Create(stream, new StreamPipeReaderOptions(leaveOpen: true));
+            await using var input = reader.AsStream();
+            var prefix = (await reader.ReadAtLeastAsync(3, cancellationToken)).Buffer;
+            var hasBom = prefix.Length >= 3 && prefix.Slice(0, 3).ToArray().AsSpan().SequenceEqual(Encoding.UTF8.Preamble);
+            reader.AdvanceTo(hasBom ? prefix.GetPosition(3) : prefix.Start);
+            var objects = false;
+            while (true)
+            {
+                var result = await reader.ReadAsync(cancellationToken);
+                var buffer = result.Buffer;
+                var offset = buffer.FirstSpan.IndexOfAnyExcept(" \t\r\n"u8);
+                if (offset >= 0)
+                {
+                    objects = buffer.FirstSpan[offset] == (byte)'{';
+                    reader.AdvanceTo(buffer.GetPosition(offset));
+                    break;
+                }
+                var finished = result.IsCompleted && buffer.IsSingleSegment;
+                reader.AdvanceTo(buffer.GetPosition(buffer.FirstSpan.Length));
+                if (finished) break;
+            }
+            await foreach (var element in JsonSerializer.DeserializeAsyncEnumerable<JsonElement>(input, objects, DefaultOptions, cancellationToken))
             {
                 if (element.ValueKind == JsonValueKind.Array)
                 {
@@ -106,6 +129,13 @@ public static class JsonExtractor
         var currentBatch = new DataTable();
         var allColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        void CompleteBatch()
+        {
+            currentBatch.SetColumns(allColumns);
+            foreach (var item in currentBatch.Rows)
+                item.SetSchema(currentBatch.Schema);
+        }
+
         await foreach (var element in elements.WithCancellation(cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -122,7 +152,7 @@ public static class JsonExtractor
 
             if (currentBatch.Rows.Count >= batchSize)
             {
-                currentBatch.SetColumns(allColumns.ToList());
+                CompleteBatch();
                 yield return currentBatch;
                 currentBatch = new DataTable();
             }
@@ -130,7 +160,7 @@ public static class JsonExtractor
 
         if (currentBatch.Rows.Count > 0)
         {
-            currentBatch.SetColumns(allColumns.ToList());
+            CompleteBatch();
             yield return currentBatch;
         }
     }
@@ -171,11 +201,15 @@ public static class JsonExtractor
             else return Enumerable.Empty<string>();
         }
 
-        var first = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().FirstOrDefault() : root;
-        if (first.ValueKind == JsonValueKind.Object)
-        {
-            return first.EnumerateObject().Select(p => p.Name).ToList();
-        }
+        if (root.ValueKind == JsonValueKind.Array)
+            return root.EnumerateArray()
+                .Where(item => item.ValueKind == JsonValueKind.Object)
+                .SelectMany(item => item.EnumerateObject())
+                .Select(property => property.Name)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        if (root.ValueKind == JsonValueKind.Object)
+            return root.EnumerateObject().Select(p => p.Name).ToList();
 
         return Enumerable.Empty<string>();
     }
@@ -188,8 +222,16 @@ public static class JsonExtractor
         string? rootPath,
         CancellationToken cancellationToken)
     {
-        // For column inference, we only need a representative sample.
-        // We use a small portion of the stream if possible, or parse doc for small files.
+        if (RootPathParts(rootPath).Length == 0)
+        {
+            var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            await foreach (var item in StreamElementsInternal(stream, rootPath, cancellationToken))
+                if (item.ValueKind == JsonValueKind.Object)
+                    foreach (var property in item.EnumerateObject())
+                        columns.Add(property.Name);
+            return columns;
+        }
+
         using (var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken))
         {
             return GetColumns(doc, rootPath);

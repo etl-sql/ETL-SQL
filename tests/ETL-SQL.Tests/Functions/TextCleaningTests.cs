@@ -81,7 +81,7 @@ public sealed class TextCleaningTests
         Assert.Equal("555-123-4567", row["p10"]);
         Assert.Equal("+1-555-123-4567", row["p11"]);
         Assert.Equal("+442079460958", row["pintl"]);
-        Assert.Null(row["pnone"]);
+        Assert.Equal("no-digits", row["pnone"]);
         Assert.Equal("alice.smith@example.com", row["email"]);
         Assert.Equal("12345-6789", row["zip9"]);
         Assert.Equal("K1A 0B1", row["ca"]);

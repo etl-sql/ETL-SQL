@@ -70,8 +70,12 @@ public static partial class TextCleaningEngine
         return parsed;
     }
 
-    public static string? ApplyRules(string? value, IReadOnlyList<string> rules)
+    public static string? ApplyRules(string? value, IReadOnlyList<string> rules) =>
+        ApplyRules(value, rules, out _);
+
+    internal static string? ApplyRules(string? value, IReadOnlyList<string> rules, out bool unknownPhone)
     {
+        unknownPhone = false;
         if (value == null) return null;
 
         string? current = value;
@@ -87,7 +91,7 @@ public static partial class TextCleaningEngine
                 "UPPER" => current.ToUpperInvariant(),
                 "LOWER" => current.ToLowerInvariant(),
                 "TITLE" or "INITCAP" => ToInitCap(current),
-                "PHONE" => StandardizePhone(current),
+                "PHONE" => StandardizePhone(current, out unknownPhone),
                 "EMAIL" => StandardizeEmail(current),
                 "POSTAL_CODE" => StandardizePostalCode(current),
                 _ => throw new ExecutionException($"Unsupported CLEAN_TEXT rule '{rule}'.")
@@ -109,7 +113,7 @@ public static partial class TextCleaningEngine
 
         return normalizedFormat switch
         {
-            "PHONE" => StandardizePhone(value),
+            "PHONE" => StandardizePhone(value, out _),
             "EMAIL" => StandardizeEmail(value),
             "POSTAL_CODE" => StandardizePostalCode(value),
             _ => throw new ExecutionException($"Unsupported STANDARDIZE format '{format}'.")
@@ -145,26 +149,29 @@ public static partial class TextCleaningEngine
         return new string(chars);
     }
 
-    private static string? StandardizePhone(string value)
+    [GeneratedRegex(@"\A(?:\+?1[ .-]?)?(?:\([0-9]{3}\)|[0-9]{3})[ .-]?[0-9]{3}[ .-]?[0-9]{4}\z")]
+    private static partial Regex NorthAmericanPhoneRegex();
+
+    [GeneratedRegex(@"\A\+[2-9][0-9]{0,2}(?:[ .-]?[0-9]){6,14}\z", RegexOptions.NonBacktracking)]
+    private static partial Regex InternationalPhoneRegex();
+
+    private static string StandardizePhone(string value, out bool unknown)
     {
         var trimmed = value.Trim();
-        if (trimmed.Length == 0) return null;
-        bool hasLeadingPlus = trimmed[0] == '+';
-
-        var digits = new StringBuilder(trimmed.Length);
-        foreach (var c in trimmed)
+        unknown = false;
+        if (trimmed.Length <= 30 && NorthAmericanPhoneRegex().IsMatch(trimmed))
         {
-            if (char.IsAsciiDigit(c))
-                digits.Append(c);
+            var d = new string(trimmed.Where(char.IsAsciiDigit).ToArray());
+            return d.Length == 10
+                ? $"{d[..3]}-{d[3..6]}-{d[6..]}"
+                : $"+1-{d[1..4]}-{d[4..7]}-{d[7..]}";
         }
+        if (trimmed.Length <= 30 && InternationalPhoneRegex().IsMatch(trimmed) && trimmed.Count(char.IsAsciiDigit) <= 15)
+            return "+" + new string(trimmed.Where(char.IsAsciiDigit).ToArray());
 
-        if (digits.Length == 0) return null;
-        var d = digits.ToString();
-        if (d.Length == 10)
-            return $"{d[..3]}-{d[3..6]}-{d[6..]}";
-        if (d.Length == 11 && d[0] == '1')
-            return $"+1-{d[1..4]}-{d[4..7]}-{d[7..]}";
-        return hasLeadingPlus ? $"+{d}" : d;
+        // COMPAT_BREAK: 0.25
+        unknown = true;
+        return value;
     }
 
     private static string? StandardizeEmail(string value)

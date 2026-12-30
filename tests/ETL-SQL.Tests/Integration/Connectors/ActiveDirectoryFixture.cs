@@ -31,15 +31,20 @@ namespace ETL_SQL.Tests.Integration.Connectors
             return connection;
         }
 
-        private bool CanBind()
+        private bool CanBind() => CanBind(() =>
+        {
+            using var probe = CreateConnection();
+            probe.Bind();
+        });
+
+        internal static bool CanBind(Action bind)
         {
             try
             {
-                using var probe = CreateConnection();
-                probe.Bind();
+                bind();
                 return true;
             }
-            catch (LdapException)
+            catch (Exception ex) when (ex is LdapException or DirectoryOperationException)
             {
                 return false;
             }

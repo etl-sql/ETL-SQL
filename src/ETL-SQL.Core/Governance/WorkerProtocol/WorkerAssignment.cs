@@ -623,7 +623,7 @@ public static class WorkerAssignmentReader
             throw new WorkerProtocolException(WorkerRejectionCode.Identity);
     }
 
-    private static WorkerJobState? ReadState(JsonElement root)
+    internal static WorkerJobState? ReadState(JsonElement root)
     {
         if (!root.TryGetProperty("state", out var member))
             throw new WorkerProtocolException(WorkerRejectionCode.Syntax);

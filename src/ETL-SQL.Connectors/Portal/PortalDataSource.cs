@@ -27,7 +27,7 @@ namespace ETL_SQL.Connectors.Portal
     /// Live HTTP connection to a remote ETL-SQL Portal.
     /// Acquires a JWT on first use and dispatches portal admin statements to the portal REST API.
     /// </summary>
-    public sealed class PortalDataSource : IPortalAdminConnection
+    public sealed class PortalDataSource : IPortalAdminConnection, ICatalogFunctionSource
     {
         private readonly string _baseUrl;
         private readonly string _username;
@@ -37,6 +37,7 @@ namespace ETL_SQL.Connectors.Portal
         // A WithTable view borrows its parent's client; only the connection that created it disposes it.
         private readonly bool _ownsHttp = true;
         private readonly string? _tableName;
+        private readonly string[]? _catalogArguments;
         private string? _token;
         private DateTime _tokenExpiry = DateTime.MinValue;
         // Set only by WithAccessToken: a caller-supplied bearer token used as is, never a password login.
@@ -78,7 +79,7 @@ namespace ETL_SQL.Connectors.Portal
             };
         }
 
-        private PortalDataSource(PortalDataSource other, string tableName)
+        private PortalDataSource(PortalDataSource other, string tableName, string[]? arguments = null)
         {
             _baseUrl = other._baseUrl;
             _username = other._username;
@@ -90,6 +91,7 @@ namespace ETL_SQL.Connectors.Portal
             _tokenExpiry = other._tokenExpiry;
             _accessToken = other._accessToken;
             _tableName = tableName;
+            _catalogArguments = arguments;
             Options = other.Options;
         }
 
@@ -169,9 +171,9 @@ namespace ETL_SQL.Connectors.Portal
                 cleanName = cleanName.Substring(4);
             }
 
-            string[] funcArgs = functionArg != null
+            string[] funcArgs = _catalogArguments ?? (functionArg != null
                 ? functionArg.Split(',').Select(s => s.Trim().Trim('\'', '"')).ToArray()
-                : Array.Empty<string>();
+                : Array.Empty<string>());
 
             string url;
 
@@ -347,6 +349,9 @@ namespace ETL_SQL.Connectors.Portal
         public Task<IEnumerable<string>> GetColumnsAsync() => Task.FromResult(Enumerable.Empty<string>());
         public object? Snapshot() => null;
         public void Restore(object? snapshot) { }
+        public IDataSource WithCatalogFunction(string tableName, IReadOnlyList<string> arguments) =>
+            new PortalDataSource(this, tableName, arguments.ToArray());
+
         public IDataSource WithTable(string tableName) => new PortalDataSource(this, tableName);
         public ValueTask DisposeAsync()
         {

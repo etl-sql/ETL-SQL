@@ -76,6 +76,34 @@ public sealed class SharedStewardshipTenantIsolationTests : IDisposable
         Assert.Equal(2, await db.StewardshipScans.CountAsync());
     }
 
+    [Fact]
+    public async Task GlossaryScanUsesActiveTermsAndAliasesFromThisTenantOnly()
+    {
+        Directory.CreateDirectory(_root);
+        await using var db = NewDb();
+        var config = new PortalConfig { SharedTenancy = new SharedTenancyConfig { Enabled = true } };
+        var scope = Scope(config, "tenant-alpha");
+        var lineage = new PortalTenantLineageCatalog(new SQLiteJobHistoryStore(Path.Combine(_root, "coverage.db")), scope, config);
+        var column = Entry("alpha");
+        column.TargetColumn = "sales";
+        await lineage.SaveLineageAsync([column], "job", null, DateTime.UtcNow);
+        var service = new GovernanceService(db, lineage, scope);
+        var settings = await service.GetSettingsAsync();
+        settings.EnableGlossaryCheck = true;
+        var local = Term(scope.TenantId, "revenue", "Revenue");
+        var disabled = Term(scope.TenantId, "sales", "Disabled");
+        disabled.Disabled = true;
+        db.StewardshipGlossaryTerms.AddRange(local, disabled, Term("tenant-beta", "sales", "Sales"));
+        await db.SaveChangesAsync();
+        await service.ScanAsync("manual", 1);
+        var finding = await db.StewardshipFindings.SingleAsync(f => f.RuleKey == GovernanceService.Rules.Glossary);
+        Assert.Equal("open", finding.Status);
+        local.Aliases = "income, SALES";
+        await db.SaveChangesAsync();
+        await service.ScanAsync("manual", 1);
+        Assert.Equal("resolved", finding.Status);
+    }
+
     private static LineageEntry Entry(string owner) => new("same.table", "SELECT")
     {
         Metadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)

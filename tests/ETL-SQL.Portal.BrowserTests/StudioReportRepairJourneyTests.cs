@@ -139,6 +139,20 @@ public sealed partial class StudioPaginatedJourneyTests
 
         // ── 1 · A code change typed in the middle of the notes ──────────────
         var parses = new ParseRequests(page);
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await page.RouteAsync("**/api/designer/parse", async route =>
+        {
+            if (release.Task.IsCompleted || route.Request.PostData?.Contains("Revised.") != true)
+            {
+                await route.ContinueAsync();
+                return;
+            }
+            var response = await route.FetchAsync();
+            pending.TrySetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await route.FulfillAsync(new() { Response = response });
+        });
         await editor.ClickAsync();
         await GoToLineAsync(page, $"-- Note 31: {RepairNote}");
         await page.Keyboard.PressAsync("End");
@@ -177,12 +191,15 @@ public sealed partial class StudioPaginatedJourneyTests
         Assert.Equal(place, await PlaceAsync(page));
 
         // ── 3 · A visual edit: rename the table on the canvas ───────────────
-        // The canvas has the typed change first. A parse answer that arrives during the rename still drops it (#614).
-        await parses.AppliedAsync();
+        await pending.Task.WaitAsync(TimeSpan.FromSeconds(20));
         await page.Locator(".etlsql-dsgn-visual-card", new PageLocatorOptions { HasText = "Price list" }).First.ClickAsync();
         var title = page.Locator("#pp-title");
         await title.WaitForAsync(new LocatorWaitForOptions { Timeout = 15_000 });
         await title.FillAsync("Product prices");
+        release.TrySetResult();
+        await parses.AppliedAsync();
+        Assert.Equal("Product prices", await title.InputValueAsync());
+        Assert.True(await title.EvaluateAsync<bool>("field => field === document.activeElement"));
         await title.PressAsync("Tab");
         await WaitForScriptAsync(page, "'Product prices'", "the renamed table");
         var renamed = await ScriptAsync(page);

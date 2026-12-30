@@ -6,6 +6,7 @@ using ETL_SQL.Connectors.Portal;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace ETL_SQL.Tests.Connectors;
@@ -69,6 +70,27 @@ public sealed class PlatformConnectorReviewFixTests
             () => portal.ExecuteAdminStatementAsync(new ShowPortalUsersStatement(), Ctx));
 
         Assert.Null(ex.InnerException);
+    }
+
+    [Theory]
+    [InlineData("SELECT * FROM portal.eng.effective_permissions('USER', 'jsmith');", "jsmith")]
+    [InlineData("DECLARE @target VARCHAR = 'Smith, Jane'; SELECT * FROM portal.eng.effective_permissions('USER', @target);", "Smith, Jane")]
+    public async Task Portal_EffectivePermissionsUsesBothTargetArguments(string sql, string username)
+    {
+        var paths = new List<string>();
+        using var http = Client(r => PortalLoginOr(r, () =>
+        {
+            var path = r.RequestUri!.AbsolutePath;
+            paths.Add(path);
+            return Json(HttpStatusCode.OK, path == "/api/admin/users"
+                ? System.Text.Json.JsonSerializer.Serialize(new[] { new { id = 42, username } }) : "[]");
+        }), "http://portal.test/");
+        await using var eval = ETL_SQL.App.DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<ETL_SQL.Engine.Evaluator>();
+        eval.Connections["portal"] = new PortalDataSource(http, "user", "pass", NullLogger.Instance);
+        var script = ETL_SQL.Tests.Core.TestHelpers.Parse(sql);
+        Assert.Empty(script.Diagnostics);
+        await eval.Evaluate(script);
+        Assert.Contains("/api/admin/permissions/effective/user/42", paths);
     }
 
     [Fact]

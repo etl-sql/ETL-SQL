@@ -71,6 +71,15 @@ public static class SubscriptionOrchestration
 
     public static string ToCron(string? schedule, string? atTime)
     {
+        if (!string.IsNullOrWhiteSpace(schedule) && ParseSchedule(schedule).Interval == 0)
+        {
+            if (!string.IsNullOrWhiteSpace(atTime))
+                throw new ArgumentException("A cron schedule already specifies the delivery time. Clear AtTime.", nameof(atTime));
+
+            CronSchedule.Validate(schedule, CronSchedule.DefaultTimeZone);
+            return schedule;
+        }
+
         var (hour, minute) = ParseAtTime(atTime);
         return schedule?.ToUpperInvariant() switch
         {

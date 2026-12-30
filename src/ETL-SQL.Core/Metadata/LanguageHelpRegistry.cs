@@ -99,6 +99,8 @@ public class LanguageHelpRegistry : ILanguageHelpRegistry
                 else
                 {
                     RegisterHelp(mappedTopic, content, mappedSubTopic);
+                    if (mappedTopic == "VISUAL" && string.Equals(mappedSubTopic, "CHART", StringComparison.OrdinalIgnoreCase))
+                        RegisterHelp(mappedTopic, content, "CUSTOM");
                     // Preserve direct keyword lookup (e.g. HELP BULK) when a compound keyword
                     // (e.g. BULK.INSERT) is embedded under Keywords without a separate parent page.
                     if (category.Equals("KEYWORDS", StringComparison.OrdinalIgnoreCase)

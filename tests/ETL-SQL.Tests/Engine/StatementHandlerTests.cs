@@ -166,6 +166,14 @@ namespace ETL_SQL.Tests.Engine
         }
 
         [Fact]
+        public async Task Help_CustomVisualShowsChartSyntax()
+        {
+            var output = await Output("HELP VISUAL CUSTOM;");
+            Assert.Contains("CHART (", output);
+            Assert.Contains("LAYERS", output);
+        }
+
+        [Fact]
         public async Task Help_Visual_PrintsTopic()
         {
             var output = await Output("HELP VISUAL;");

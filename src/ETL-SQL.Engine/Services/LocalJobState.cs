@@ -11,11 +11,14 @@ using ETL_SQL.Core.Governance;
 namespace ETL_SQL.Engine.Services;
 
 /// <summary>
-/// The state of a run that is not an Orchestrator job: a <c>.etlstate</c> file next to the script that was started
+/// The state of a run that is not an Orchestrator job: a <c>.etlstate.json</c> file next to the script that was started
 /// (<see cref="IExecutionContext.JobStateScriptPath"/>). A script that it calls reads and saves the same state (#605).
 /// </summary>
 internal static class LocalJobState
 {
+    internal static StringComparer KeyComparer(IExecutionContext context) =>
+        context.CaseSensitiveComparison ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
     private static readonly JsonSerializerOptions s_indented = new() { WriteIndented = true };
 
     /// <summary>
@@ -31,12 +34,42 @@ internal static class LocalJobState
         return ReadFile(context, context.JobStateScriptPath, key) ?? ReadFile(context, context.CurrentScriptPath, key);
     }
 
+    // COMPAT_BREAK: 0.25
+    private static bool StateFileExists(string path)
+    {
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.Directory) != 0)
+                throw new IOException("Expected a state file, found a directory.");
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    private static void CheckLegacyState(IExecutionContext context, string scriptPath, string path)
+    {
+        // The legacy name drops the extension, so ownership cannot be inferred.
+        var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
+        bool Exists(string file) => StateFileExists(authorizer.Authorize(context, file,
+            FileSystemAccessKind.Read, validateFileType: false).CanonicalPath);
+
+        var legacy = Path.ChangeExtension(scriptPath, ".etlstate");
+        if (!Exists(path) && Exists(legacy))
+            throw new ExecutionException(
+                $"The legacy state file '{legacy}' may belong to another script. Verify ownership and rename it to " +
+                $"'{path}' for this script, or archive it to start fresh and reload rows.");
+    }
+
     private static string? ReadFile(IExecutionContext context, string? scriptPath, string key)
     {
         if (string.IsNullOrEmpty(scriptPath)) return null;
-        var stateFile = Path.ChangeExtension(scriptPath, ".etlstate");
+        var stateFile = scriptPath + ".etlstate.json"; // COMPAT_BREAK: 0.25
         try
         {
+            CheckLegacyState(context, scriptPath, stateFile);
             return ReadAll(context, stateFile)?.GetValueOrDefault(key);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
@@ -63,18 +96,39 @@ internal static class LocalJobState
             return;
         }
 
-        var stateFile = Path.ChangeExtension(context.CurrentScriptPath, ".etlstate");
+        var stateFile = context.CurrentScriptPath + ".etlstate.json";
         try
         {
             var scriptDir = Path.GetDirectoryName(Path.GetFullPath(context.CurrentScriptPath));
             if (string.IsNullOrEmpty(scriptDir) || !SafePath.IsWithinRoot(scriptDir, stateFile))
                 throw new ExecutionException("Refusing to write local job state outside the current script directory.");
             context.SecurityService.ValidateWriteAccess(stateFile);
+            CheckLegacyState(context, context.CurrentScriptPath, stateFile);
 
-            var state = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var state = new Dictionary<string, string>(KeyComparer(context));
             foreach (var (key, value) in ReadAll(context, stateFile) ?? []) state[key] = value;
             foreach (var (key, value) in changes) state[key] = value;
-            File.WriteAllText(stateFile, JsonSerializer.Serialize(state, s_indented));
+            var policy = new FileSystemPolicyAuthorizer(context.SecurityService);
+            var destination = policy.Authorize(context, stateFile, FileSystemAccessKind.Write, validateFileType: false);
+            var directory = Path.GetDirectoryName(destination.CanonicalPath)!;
+            var temporary = policy.Authorize(context, Path.Combine(directory, $".{Guid.NewGuid():N}.etlstate.json"),
+                FileSystemAccessKind.Write, validateFileType: false);
+            var pending = false;
+            try
+            {
+                using (var stream = policy.OpenValidatedWrite(context, temporary, failIfExists: true))
+                {
+                    pending = true;
+                    JsonSerializer.Serialize(stream, state, s_indented);
+                    stream.Flush(flushToDisk: true);
+                }
+                File.Move(temporary.CanonicalPath, destination.CanonicalPath, overwrite: true);
+                pending = false;
+            }
+            finally
+            {
+                if (pending) policy.DeleteValidatedFile(context, temporary);
+            }
         }
         catch (Exception ex)
         {
@@ -89,8 +143,18 @@ internal static class LocalJobState
     {
         var authorizer = new FileSystemPolicyAuthorizer(context.SecurityService);
         var allowed = authorizer.Authorize(context, stateFile, FileSystemAccessKind.Read, validateFileType: false);
-        if (!File.Exists(allowed.CanonicalPath)) return null;
+        if (!StateFileExists(allowed.CanonicalPath)) return null;
         using var stream = authorizer.OpenValidatedRead(context, allowed);
-        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream);
+        using var document = JsonDocument.Parse(stream);
+        if (document.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException("Expected a state object.");
+        var state = new Dictionary<string, string>(KeyComparer(context));
+        foreach (var entry in document.RootElement.EnumerateObject())
+        {
+            if (entry.Value.ValueKind != JsonValueKind.String) throw new JsonException("Expected a state string.");
+            var value = entry.Value.GetString()!;
+            if (!state.TryAdd(entry.Name, value) && state[entry.Name] != value)
+                throw new JsonException("Conflicting values for the same job state key. Reconcile the saved keys before retrying.");
+        }
+        return state;
     }
 }

@@ -574,6 +574,12 @@
         "process": 2
       }
     },
+    "ETL-SQL.Core/Governance/WorkerProtocol/SandboxWorkerState.cs": {
+      "route": "INFRASTRUCTURE",
+      "sites": {
+        "filesystem": 1
+      }
+    },
     "ETL-SQL.Core/Governance/VerifiedViewerContext.cs": {
       "route": "INFRASTRUCTURE",
       "sites": {

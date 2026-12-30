@@ -17,6 +17,7 @@ namespace ETL_SQL.Tests.Engine;
 /// here are subqueries on purpose: <c>SelectColumnBinder</c> already checks plain temp tables before
 /// the statement runs, and these reach the row evaluator.
 /// </summary>
+[Trait("CompatBreak", "0.25")]
 public sealed class UnknownIdentifierTests
 {
     [Theory]
@@ -259,6 +260,29 @@ public sealed class UnknownIdentifierTests
         await evaluator.Evaluate(new Lexer($"CREATE TABLE #t (n INT, g INT); INSERT INTO #t VALUES {values};").TokenizeToScript());
         await evaluator.Evaluate(new Lexer(query).TokenizeToScript());
         return evaluator.LastResult!.Rows.ToArray();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task SelectIntoRejectsBlankNamesAtTheStatement(string alias)
+    {
+        var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        var query = $"SELECT 1 AS a, 2 AS \"{alias}\" INTO #x; SELECT 1;";
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => evaluator.Evaluate(new Lexer(query).TokenizeToScript()));
+        Assert.Contains("SELECT", error.Message);
+        Assert.False(evaluator.Connections.ContainsKey("#x"));
+    }
+
+    [Fact]
+    public async Task PivotRejectsEmptyOutputNames()
+    {
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => Run("""
+            CREATE TABLE #s (r VARCHAR, y VARCHAR, a INT);
+            INSERT INTO #s VALUES ('W','Q1',1),('W','',8);
+            TRANSFORM #x FROM #s USING PIVOT (ROW_FIELDS='r', PIVOT_FIELD='y', VALUE_FIELD='a'); SELECT 1;
+            """));
+        Assert.Contains("PIVOT_FIELD", error.Message);
     }
 
     private static async Task<Row[]> Run(string sql)

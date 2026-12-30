@@ -1,4 +1,6 @@
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Governance.WorkerProtocol;
+using ETL_SQL.Orchestrator.Storage;
 using ETL_SQL.Core.Multitenancy;
 using ETL_SQL.Orchestrator.Execution;
 using Xunit;
@@ -34,6 +36,59 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
 
     private readonly string _root = Path.Combine(
         Path.GetTempPath(), $"etlsql-scheduled-sandbox-{Guid.NewGuid():N}");
+
+    [Theory]
+    [InlineData("SELECT get_job_state('cursor');")]
+    [InlineData("SELECT SET_JOB_STATE('cursor', '42');")]
+    [InlineData("SELECT * INTO #x FROM source WITH (WATERMARK = 'id');")]
+    [Trait("CompatBreak", "0.25")]
+    public async Task StatefulJobRequiresAnIdentityForItsTenant(string script)
+    {
+        var provider = new CapturingProvider(new ScriptExecutionResult(true, 1));
+        var executor = CreateExecutor(provider, "tenant-a");
+        var job = Job("tenant-a") with { Id = new JobId("job-a"), Script = script };
+        var result = await executor.ExecuteAsync(job, "history-42", 1, "session-a", false, 0, null, default);
+        Assert.False(result.Success);
+        Assert.Contains("identity", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(provider.Request);
+    }
+
+    [Fact]
+    public async Task StatelessJobCanMentionStateInTextAndComments()
+    {
+        var provider = new CapturingProvider(new ScriptExecutionResult(true, 1));
+        var executor = CreateExecutor(provider, "tenant-a");
+        var job = Job("tenant-a") with { Script = "CREATE TABLE #source (watermark INT); SELECT 1 AS id, watermark = 42 FROM #source; PRINT 'GET_JOB_STATE(''cursor'')'; -- SET_JOB_STATE('k', 'v')" };
+        var result = await executor.ExecuteAsync(job, "history-42", 1, "session-a", false, 0, null, default);
+        Assert.True(result.Success);
+        Assert.NotNull(provider.Request);
+    }
+
+    [Fact]
+    public async Task StatefulJobCannotSucceedOnProviderWithoutStateExchange()
+    {
+        var provider = new CapturingProvider(new ScriptExecutionResult(true, 1));
+        var executor = CreateExecutor(provider, hostTenant: "tenant-a");
+        var job = Job("tenant-a") with
+        {
+            Id = new JobId("job-a"),
+            Script = "SELECT SET_JOB_STATE('cursor', '42');"
+        };
+
+        var result = await executor.ExecuteAsync(
+            job, "history-42", 1, "session-a", false, 0, null, default,
+            new ETL_SQL.Core.Governance.ExecutionIdentity
+            {
+                EffectiveUser = "learner",
+                RealUser = "user:learner",
+                TenantId = "tenant-a",
+                IsAdmin = false
+            });
+
+        Assert.False(result.Success);
+        Assert.Contains("state", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(provider.Request);
+    }
 
     [Fact]
     public async Task JobBindingAndServerPolicyReachProviderWithImmutableArtifactAndAdmission()
@@ -102,7 +157,52 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
         Assert.Equal(1024, result.TotalSpilledBytes);
     }
 
-    private SandboxScheduledJobExecutor CreateExecutor(CapturingProvider provider, string hostTenant)
+    [Theory]
+    [InlineData("success")]
+    [InlineData("stale")]
+    [InlineData("failed")]
+    [InlineData("missing")]
+    [InlineData("refused")]
+    public async Task StatefulRunsOnlyCommitSuccessfulCurrentResults(string mode)
+    {
+        Directory.CreateDirectory(_root);
+        var store = new SQLiteJobHistoryStore(Path.Combine(_root, "state.db"));
+        await store.InitializeAsync();
+        var definition = Job("tenant-a") with { Script = "SELECT SET_JOB_STATE('cursor', '42');" };
+        await store.SaveJobAsync(definition);
+        var job = (await store.GetJobAsync("tenant-a", definition.Name))!;
+        await store.SetJobStateAsync(job.Id, "cursor", "41");
+        var provider = new CapturingProvider(new ScriptExecutionResult(mode != "failed", 1),
+            mode == "failed" ? SandboxTerminalStatus.Failed : SandboxTerminalStatus.Succeeded)
+        {
+            Exchange = async snapshot =>
+            {
+                Assert.Equal("41", Assert.Single(snapshot.Entries).Value);
+                if (mode == "stale") await store.SetJobStateAsync(job.Id, "cursor", "99");
+                return mode == "missing" ? null : WorkerJobStateDelta.TryCreate(snapshot.BaseRevision,
+                    [new("cursor", "42"), new("second", "saved")]);
+            }
+        };
+        var executor = CreateExecutor(provider, "tenant-a", store);
+        using var scope = ETL_SQL.Core.Execution.Effects.HostedExecution.Enter(job.Id, jobStateRefused: mode == "refused");
+        var result = await executor.ExecuteAsync(job, "history-42", 1, "session-a", false, 0, null, default,
+            new ETL_SQL.Core.Governance.ExecutionIdentity
+            {
+                EffectiveUser = "learner",
+                RealUser = "user:learner",
+                TenantId = "tenant-a",
+                IsAdmin = false
+            });
+        if (mode == "refused") Assert.Null(provider.Request);
+        else Assert.NotNull(provider.Request?.State);
+        Assert.Equal(mode == "success", result.Success);
+        Assert.Equal(mode switch { "success" => "42", "stale" => "99", _ => "41" }, await store.GetJobStateAsync(job.Id, "cursor"));
+        Assert.Equal(mode == "success" ? "saved" : null, await store.GetJobStateAsync(job.Id, "second"));
+        if (provider.Request != null) Assert.False(Directory.Exists(provider.WorkspaceRoot));
+
+    }
+
+    private SandboxScheduledJobExecutor CreateExecutor(CapturingProvider provider, string hostTenant, RelationalJobHistoryStore? store = null)
     {
         var workspace = new FileSystemSandboxWorkspaceProvider(
             new FileSystemSandboxWorkspaceOptions { RootPath = Path.Combine(_root, "workspaces") });
@@ -153,7 +253,7 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
             new FileSystemImmutableSandboxArtifactStore(
                 new ImmutableSandboxArtifactStoreOptions { RootPath = Path.Combine(_root, "artifacts") }),
             new SandboxExecutionCoordinator(workspace, admissions),
-            provider);
+            provider, store);
     }
 
     private static JobDefinition Job(string tenant) => new(
@@ -162,6 +262,7 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
 
     public void Dispose()
     {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 
@@ -169,6 +270,8 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
         ScriptExecutionResult result,
         SandboxTerminalStatus status = SandboxTerminalStatus.Succeeded) : ISandboxExecutionProvider
     {
+        public Func<WorkerJobState, Task<WorkerJobStateDelta?>>? Exchange { get; init; }
+        public bool SupportsJobState => Exchange != null;
         public SandboxWorkloadRequest? Request { get; private set; }
         public string WorkspaceRoot { get; private set; } = string.Empty;
 
@@ -179,18 +282,21 @@ public sealed class SandboxScheduledJobExecutorTests : IDisposable
         {
             Request = request;
             WorkspaceRoot = workspace.RootPath;
-            return Task.FromResult<ISandboxAttempt>(new Attempt(result, status));
+            return Task.FromResult<ISandboxAttempt>(new Attempt(result, status, request.State, Exchange));
         }
 
-        private sealed class Attempt(ScriptExecutionResult result, SandboxTerminalStatus status) : ISandboxAttempt
+        private sealed class Attempt(ScriptExecutionResult result, SandboxTerminalStatus status, WorkerJobState? state, Func<WorkerJobState, Task<WorkerJobStateDelta?>>? exchange) : ISandboxAttempt
         {
             public SandboxProviderEvidence Evidence { get; } = new(
                 "fake", "1", "runsc", SandboxIsolationTier.Dedicated,
                 "sha256:" + new string('a', 64), "host-policy-v1");
 
-            public Task<SandboxExecutionOutcome> RunAsync(CancellationToken cancellationToken) =>
-                Task.FromResult(new SandboxExecutionOutcome(
-                    status, status == SandboxTerminalStatus.Succeeded ? 0 : 1, result.ErrorMessage, result));
+            public async Task<SandboxExecutionOutcome> RunAsync(CancellationToken cancellationToken) =>
+                new(status, status == SandboxTerminalStatus.Succeeded ? 0 : 1, result.ErrorMessage, result)
+                {
+                    EnvelopeRead = true,
+                    StateDelta = state == null ? null : await exchange!(state)
+                };
 
             public Task DestroyAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         }

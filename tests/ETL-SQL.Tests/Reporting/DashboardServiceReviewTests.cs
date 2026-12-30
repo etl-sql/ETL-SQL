@@ -10,6 +10,7 @@ using Xunit;
 namespace ETL_SQL.Tests.Reporting;
 
 /// <summary>DashboardService defects from the 2026-11-01 review.</summary>
+[Trait("CompatBreak", "0.25")]
 public sealed class DashboardServiceReviewTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "dash-review-" + Guid.NewGuid().ToString("N"));
@@ -103,6 +104,31 @@ public sealed class DashboardServiceReviewTests : IDisposable
         {
             if (File.Exists(cwdCopy)) File.Delete(cwdCopy);
         }
+    }
+
+    [Fact]
+    public async Task RootTotalsMatchTheDrilledRowsBeforeAndAfterNavigation()
+    {
+        var path = Write("totals.rptsql", """
+            SELECT 2025 AS yr, 'Q1' AS quarter_name, 18 AS minutes INTO #periods;
+            INSERT INTO #periods VALUES (2025,'Q1',12),(2025,'Q2',14),(2026,'Q1',24),(2026,'Q2',11);
+            CREATE VISUAL Periods AS BAR (
+                SOURCE = (SELECT * FROM #periods),
+                MAPPINGS (X = yr, Y = minutes),
+                ACTIONS (ON_CLICK = DRILL_IN(HIERARCHY = (yr, quarter_name)))
+            );
+            """);
+        await using var svc = new DashboardService(path, DashboardTestHelper.CreateMockScopeFactory());
+        var first = (await svc.GetManifestAsync()).Visuals.Single(v => v.Name == "Periods");
+        Assert.Equal(2, first.Rows.Count);
+        Assert.Equal("44", first.Rows.Single(r => r[0] == "2025")[2]);
+        Assert.Equal("35", first.Rows.Single(r => r[0] == "2026")[2]);
+        var child = (await svc.DrillInAsync("Periods", "2026"))!.Visuals.Single(v => v.Name == "Periods");
+        Assert.Equal(35m, child.Rows.Sum(r => Convert.ToDecimal(r[2])));
+        var root = (await svc.DrillUpAsync("Periods", 0))!.Visuals.Single(v => v.Name == "Periods");
+        Assert.Equal(2, root.Rows.Count);
+        Assert.Equal("35", root.Rows.Single(r => r[0] == "2026")[2]);
+        Assert.False(root.DrillState?.CanDrillUp ?? false);
     }
 
     [Fact]

@@ -17,6 +17,167 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Runtime: Local state keeps the script extension (#556)
+
+- **Change** Scripts such as `job.sql` and `job.etlsql` now keep separate state, so one no longer skips rows loaded by the other.
+- **Who is affected** Local runs using watermarks or job state.
+- **Migration** Verify which script owns `job.etlstate` before renaming it to `job.sql.etlstate.json` for `job.sql`. Reconcile shared watermarks with the destination first. Starting without state can replay rows.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Watermark keys identify one source (#557)
+
+- **Change** Empty watermark keys and keys reused across tables or columns now stop the run. Local keys ignore case by default, so later runs can skip previously repeated rows.
+- **Who is affected** Scripts using WATERMARK or local job state.
+- **Migration** Give each source a distinct key. Reconcile conflicting saved values or use `SET CASE_SENSITIVE ON` before accessing local state to keep differently cased keys separate.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Invalid watermarks fail before filtering (#558)
+
+- **Change** An invalid saved watermark or INITIAL on a typed in-memory column now stops the query instead of silently returning no rows.
+- **Who is affected** Incremental queries over typed temporary tables.
+- **Migration** Correct the saved value or INITIAL to match the column type before retrying.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Directory plans are checked before writing (#618)
+
+- **Change** SYNC DIRECTORY, ENCRYPT DIRECTORY and DECRYPT DIRECTORY now check the local file plan before creating output. A rejected plan leaves the destination unchanged.
+- **Who is affected** Scripts that process folders.
+- **Migration** Correct the reported file and retry. Later I/O failures can still leave partial output.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: PostgreSQL reads reject unsupported values (#590)
+
+- **Change** PostgreSQL reads now stop and name the column when a date or timestamp is infinite, an array is present, an interval cannot round-trip or a numeric value exceeds the engine range. Rewrites no longer silently substitute finite dates.
+- **Who is affected** PostgreSQL queries and table rewrites.
+- **Migration** Convert these columns explicitly in the source query or keep the operation in native PostgreSQL.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: TRANSFORM counts target changes (#573)
+
+- **Change** `@@ROWCOUNT` after `DEDUPLICATE` excludes rejected rows. `SCD2` counts versions closed plus versions opened, so unchanged loads now return zero.
+- **Who is affected** Scripts checking TRANSFORM row counts.
+- **Migration** Read the reject table for reject counts and query the dimension for its total size.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Drill charts aggregate at the root (#620)
+
+- **Change** DRILL_IN charts now show totals at the first level on load and after drilling up. These totals can differ from the first detail row displayed previously.
+- **Who is affected** Reports using DRILL_IN.
+- **Migration** Include every hierarchy column and the unaggregated measure in SOURCE.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: TOP_N_OTHERS accommodates the rollup label (#584)
+
+- **Change** TOP_N_OTHERS now returns only category, value and BY_GROUP columns. When a text category is too narrow for the rollup label, TOP_N_OTHERS widens the output column to VARCHAR.
+- **Who is affected** Scripts with short category columns.
+- **Migration** Check downstream column widths for the full label.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Blank output names fail at the statement (#581)
+
+- **Change** PIVOT and SELECT INTO reject blank column names before writing the result. Later statements no longer run before the error appears.
+- **Who is affected** Scripts using blank pivot labels or output aliases.
+- **Migration** Replace empty or whitespace-only labels and aliases with nonempty names.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Unique comparison dates (#582)
+
+- **Change** PERIOD_COMPARISON stops when a group contains multiple rows for one calendar date. Earlier versions compared each row with a combined prior total.
+- **Who is affected** Scripts with repeated dates within a group.
+- **Migration** Aggregate to one row per date and group before comparing.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Date bounds only limit generated rows (#575)
+
+- **Change** FILL_DATES keeps source rows outside the requested range and skips occupied calendar periods. Weeks start on Monday.
+- **Who is affected** Scripts using bounded ranges or off-grid dates.
+- **Migration** Filter the source explicitly if you want to exclude rows outside the range.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Distinct rollup labels (#576)
+
+- **Change** TOP_N_OTHERS stops if a generated label matches a category in the same group. Matching follows CASE_SENSITIVE.
+- **Who is affected** Scripts with a category named Others or a matching custom label.
+- **Migration** Set OTHERS_LABEL to an unused name.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Empty delimited inputs (#577)
+
+- **Change** SPLIT in ROWS mode now treats an empty string like NULL. KEEP_EMPTY defaults to ON and returns a NULL value. OFF drops the row.
+- **Who is affected** Scripts splitting empty strings.
+- **Migration** Use consecutive delimiters to represent empty fields inside a list.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Preserve unknown phone formats (#583)
+
+- **Change** PHONE in CLEAN and STANDARDIZE preserves unrecognized text, including extensions and multiple numbers. CLEAN reports how many values it could not format.
+- **Who is affected** Scripts relying on stripped digits or NULL for nonnumeric text.
+- **Migration** Review unchanged values before loading them into phone fields.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Local state file errors (#627)
+
+- **Change** Local scripts stop if the state path is inaccessible or points to a directory. Saving replaces the previous file only after the new state is fully written.
+- **Who is affected** Scripts with an unusable local state path.
+- **Migration** Check the state file and folder permissions before retrying.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Duplicate table options (#565)
+
+- **Change** A repeated option in a table WITH list now stops the script. Previously the last value could silently change the watermark.
+- **Who is affected** Scripts repeating table options even with different capitalization.
+- **Migration** Keep one value per option and check the saved watermark against the destination before restarting.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Omitted literal grouping keys (#521)
+
+- **Change** GROUPING SETS, CUBE and ROLLUP now return NULL for literal keys omitted from a group.
+- **Who is affected** Queries that group by a constant in some sets.
+- **Migration** Use a separate constant outside the grouping keys for a label that applies to every row.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Invalid grouping, joins and windows (#522)
+
+- **Change** Queries now stop on aggregate grouping keys, ungrouped sort columns even on empty input, repeated table names without distinct aliases, reversed window bounds, NULL frame offsets and nonpositive NTH_VALUE positions.
+- **Who is affected** Scripts that previously returned misleading rows or NULL for these cases.
+- **Migration** Group by nonaggregate keys, sort by grouped columns or aggregates, give each table a distinct alias, order the frame bounds, supply non-null offsets and count positions from 1.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Scheduled sandbox jobs retain state (#613)
+
+- **Change** Scheduled inline jobs in the Docker sandbox now keep watermarks and saved values between successful runs. A concurrent change stops the older run from overwriting newer values.
+- **Who is affected** Sandbox jobs using WATERMARK, GET_JOB_STATE or SET_JOB_STATE.
+- **Migration** Update the sandbox worker image, configure a verified tenant identity and check the destination before the first run.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Job listings show attached schedules (#659)
+
+- **Change** Job listings now show linked cron expressions and time zones in schedule name order.
+- **Who is affected** Scripts reading eng.jobs.schedule or the scheduled jobs API.
+- **Migration** Update comparisons that expect an interval label on cron jobs.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Portal governance applies configured checks (#662)
+
+- **Change** Portal scores and findings now reflect enabled glossary coverage and workspace tag requirements.
+- **Who is affected** Portal users with custom required tags or active glossary checks.
+- **Migration** Review the Portal workspace policy and active aliases, then rerun the governance scan.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Catalog search matches all words (#689)
+
+- **Change** Portal report search now requires a match for each word and uses report-specific lineage.
+- **Who is affected** Users who relied on partial matches across multiple search words.
+- **Migration** Use fewer words to broaden the search.
+- **Diagnostic** N/A
+
+### v0.25.0 — Runtime: Resume keeps pending job state (#612)
+
+- **Change** A successful resume now commits watermarks and job state set before the checkpoint. Later runs can read fewer rows.
+- **Who is affected** Scripts using `--resume` with `WATERMARK` or `SET_JOB_STATE`.
+- **Migration** Resume from the original path. Checkpoints created before v0.25.0 lack pending values. Check the destination for duplicates when recovering those runs.
+- **Diagnostic** N/A
+
 ### v0.24.0 — Semantic: `TRANSFORM ... USING SCD2` keeps the history exact (#567, #568, #569)
 - **What changed**: A load took the column types of the snapshot, so narrower ones shortened every stored value. An `EFFECTIVE_DATE` before the current version wrote versions that end before they start or overlap, and a time in it was dropped. A key with several current rows got a new version for each. The target now keeps its types, and such loads fail and change nothing.
 - **Who is affected**: Scripts that use `SCD2` with a snapshot whose column types differ from the target, that load snapshots out of order, that pass a time such as `GETDATE()` as `EFFECTIVE_DATE`, or whose target has several current rows for a key.

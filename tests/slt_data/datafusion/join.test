@@ -1320,9 +1320,7 @@ INSERT INTO t1
 values(100);
 
 ## Query with Ambiguous column reference
-# not run: #522
-skipif etlsql
-query error DataFusion error: Schema error: Schema contains duplicate qualified field name t1\.v1
+query error Duplicate table name
 select count(*)
 from t1
 right outer join t1
@@ -1606,9 +1604,7 @@ drop table t0;
 statement ok
 create table t1(v1 int, v2 int);
 
-# not run: #522
-skipif etlsql
-query error DataFusion error: Error during planning: Column in ORDER BY must be in GROUP BY or an aggregate function
+query error ORDER BY column
 select v1 from t1 as tt1 natural join t1 as tt2 group by v1 order by v2;
 
 statement ok

@@ -158,8 +158,6 @@ public class SubscriptionsController(
         if (!Enum.TryParse<SubscriptionFormat>(req.Format, true, out var format))
             return BadRequest(new { error = "Format must be PDF, CSV, Markdown, or Link" });
 
-        var (interval, _) = SubscriptionOrchestration.ParseSchedule(req.Schedule);
-        if (interval == 0) return BadRequest(new { error = "Invalid schedule. Use Daily, Weekly, Monthly, or Hourly." });
         try
         {
             _ = SubscriptionOrchestration.ToCron(req.Schedule, req.AtTime);
@@ -269,11 +267,6 @@ public class SubscriptionsController(
         var notificationChanged = formatChanged || smtpAliasChanged || recipientsChanged;
 
         if (req.Name is not null) sub.Name = req.Name;
-        if (req.Schedule is not null)
-        {
-            var (interval, _) = SubscriptionOrchestration.ParseSchedule(req.Schedule);
-            if (interval == 0) return BadRequest(new { error = "Invalid schedule. Use Daily, Weekly, Monthly, or Hourly." });
-        }
         if (req.Schedule is not null || req.AtTime is not null)
         {
             try

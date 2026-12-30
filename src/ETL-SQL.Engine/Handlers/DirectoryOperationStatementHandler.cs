@@ -389,6 +389,12 @@ public class DirectoryOperationStatementHandler(
                 null, stmt.Line, stmt.Column);
         }
 
+        // COMPAT_BREAK: 0.25
+        if (dest != null && stmt.Type == DirectoryOpType.Encrypt)
+            FileSystemService.CheckDirectory(path, dest, context, name => name + ".pgp");
+        if (dest != null && stmt.Type == DirectoryOpType.Decrypt)
+            FileSystemService.CheckDirectory(path, dest, context, FileSystemService.DecryptedName);
+
         if (context.IsWhatIf)
         {
             _logger.WriteLine($"WHAT IF: Would perform {stmt.Type}_DIRECTORY on {path}{(dest != null ? $" to {dest}" : "")}", ConsoleColor.Yellow);

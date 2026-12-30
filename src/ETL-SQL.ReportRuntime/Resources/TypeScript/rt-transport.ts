@@ -6,7 +6,7 @@
  */
 import { isOfflineSnapshot, recordParametersOffline, savedViewsBase } from './rt-views.js';
 import { getActivePageName, getDrillInFlight, isActivePagePaginated, setDrillInFlight } from './rt-actions.js';
-import { apiBase, getLastManifest, pendingParameters, vscode } from './rt-state.js';
+import { apiBase, feedback, getLastManifest, pendingParameters, vscode } from './rt-state.js';
 import { renderManifest } from './report-runtime.js';
 import { updateStagedUI } from './rt-chrome.js';
 
@@ -73,6 +73,22 @@ export async function postParameters(params: Record<string, unknown>, isInteract
     return _postParametersInternal(params, isInteraction, getActivePageName(), sourceVisual);
 }
 
+function restoreParameters(conflict: boolean): null {
+    const manifest = getLastManifest();
+    if (manifest) renderManifest(manifest);
+    const message = conflict
+        ? 'This selection conflicts with a dependent filter. Clear that filter and try again.'
+        : 'Could not update the report. Please try again.';
+    if (feedback) feedback.notify(message, { title: 'Selection not applied', tone: 'error' });
+    else if (document.getElementById('root')) {
+        const alert = document.createElement('div');
+        alert.setAttribute('role', 'alert');
+        alert.textContent = message;
+        document.getElementById('root')!.prepend(alert);
+    }
+    return null;
+}
+
 export async function _postParametersInternal(params: Record<string, unknown>, isInteraction: boolean = false, pageName: string | null = null, sourceVisual: string | null = null): Promise<unknown> {
     // Convert dictionary to required List<ParameterUpdateRequest> format
     const paramList = Object.entries(params).map(([name, value]) => ({
@@ -114,15 +130,10 @@ export async function _postParametersInternal(params: Record<string, unknown>, i
                 sourceVisual: sourceVisual
             })
         });
-        if (!res.ok) {
-            console.error('Parameter update failed:', res.status, await res.text());
-            return null;
-        }
-        const manifest = await res.json();
-        return manifest;
-    } catch (e: unknown) {
-        console.error('Parameter update request failed:', e);
-        return null;
+        if (!res.ok) return isInteraction ? null : restoreParameters(res.status === 409);
+        return await res.json();
+    } catch {
+        return isInteraction ? null : restoreParameters(false);
     }
 }
 

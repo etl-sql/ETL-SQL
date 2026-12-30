@@ -12,7 +12,7 @@ STANDARDIZE(value, format)
 
 - **value** — `STRING`. Input value to standardize.
 - **format** — `STRING`. Target format name (case-insensitive):
-  - **PHONE** — Extracts digits and formats 10-digit numbers as `XXX-XXX-XXXX`, 11-digit NANP numbers starting with `1` as `+1-XXX-XXX-XXXX`, and other international numbers with a leading `+` as `+<digits>`. Returns `NULL` when no digits are present.
+  - **PHONE** — Extracts digits and formats 10-digit numbers as `XXX-XXX-XXXX`, 11-digit NANP numbers starting with `1` as `+1-XXX-XXX-XXXX`, and other international numbers with a leading `+` as `+<digits>`. Other inputs, including extensions, multiple numbers and text without digits, pass through unchanged.
   - **EMAIL** — Strips control characters, trims whitespace, and lowercases using invariant culture. Returns `NULL` when empty.
   - **POSTAL_CODE** — Strips control characters, trims and uppercases, formats 9-digit US ZIP+4 as `XXXXX-XXXX`, and formats 6-character Canadian postal codes as `A1A 1A1`. Returns `NULL` when empty.
 

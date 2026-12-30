@@ -13,6 +13,18 @@ namespace ETL_SQL.Tests.Engine;
 /// <summary>#443: WATERMARK never moves past rows that were not loaded, and never stays where it is without an error.</summary>
 public class WatermarkSafetyTests
 {
+    [Theory]
+    [Trait("CompatBreak", "0.25")]
+    [InlineData("WATERMARK='ts', watermark='id'")]
+    [InlineData("WATERMARK='ts', KEY='k', Key='other'")]
+    [InlineData("WATERMARK='ts', INITIAL=0, INITIAL=10")]
+    [InlineData("BATCH_SIZE=10, batch_size=20")]
+    public void DuplicateTableOptionsFailBeforeExecution(string options)
+    {
+        var error = Assert.Single(TestHelpers.Parse($"SELECT * FROM #s WITH ({options});").Diagnostics);
+        Assert.Contains("Duplicate", error.Message);
+    }
+
     private const string Rows = @"
         CREATE TABLE #s (id INT, u DATETIME2, o DATETIMEOFFSET, f FLOAT, k VARCHAR(10));
         INSERT INTO #s VALUES

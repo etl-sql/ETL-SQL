@@ -20,6 +20,23 @@ namespace ETL_SQL.Tests.Orchestration
         private readonly string _dbPath;
         private readonly SQLiteJobHistoryStore _store;
 
+        [Fact]
+        [Trait("CompatBreak", "0.25")]
+        public async Task ListingsShowAllLinkedSchedulesInNameOrder()
+        {
+            await SaveJobAsync("Sales");
+            foreach (var (name, cron) in new[] { ("Nightly", "0 2 * * *"), ("Morning", "0 7 * * *") })
+            {
+                await _store.SaveScheduleAsync(Nightly() with { Name = name, Cron = cron, TimeZone = "UTC" });
+                await _store.AddJobScheduleAsync(await JobIdOf("Sales"), await ScheduleIdOf(name), DateTime.UtcNow);
+            }
+
+            const string expected = "0 7 * * * UTC, 0 2 * * * UTC";
+            Assert.Equal(expected, Assert.Single(await _store.GetAllJobsAsync()).ScheduleLabel);
+            Assert.Equal(expected, Assert.Single(await _store.GetJobsPageAsync(null, 1, 0)).ScheduleLabel);
+            Assert.Equal(expected, Assert.Single(await _store.GetJobsPageAsync(1, 0)).ScheduleLabel);
+        }
+
         public JobCatalogStoreTests()
         {
             _dbPath = Path.Combine(Path.GetTempPath(), $"etlsql-catalog-{Guid.NewGuid():N}.db");

@@ -39,7 +39,7 @@ namespace ETL_SQL.Orchestrator.Execution
     /// The process exit code signals success (0) or failure (non-zero).
     /// With <c>--json</c> the last line of stdout is a JSON result envelope.
     /// </summary>
-    public class ProcessJobExecutor : IScriptExecutor
+    public class ProcessJobExecutor : IScriptExecutor, IReportWorker
     {
         private readonly ProcessJobExecutorOptions _options;
         private readonly ChildProcessTracker _tracker;
@@ -135,6 +135,24 @@ namespace ETL_SQL.Orchestrator.Execution
             ExecuteTextCoreAsync(
                 scriptText, sessionId, cancellationToken, jobName, queueWaitMs,
                 executionIdentity, null, resume: true);
+
+        public async Task<(ScriptExecutionResult, WorkerReport?)> ExecuteReportAsync(
+            string script, string? sessionId, CancellationToken ct, string? jobName, ExecutionIdentity? identity)
+        {
+            var (prepared, refusal) = await PrepareAsync(identity, sessionId, jobName, false, ct);
+            if (prepared is null) return (refusal!, null);
+            using (prepared)
+            {
+                using var staged = await StageAsync(prepared, script, identity, jobName, ct);
+                WorkerReport? report = null;
+                var result = await RunProcessAsync(staged.ScriptFile, sessionId, ct, jobName,
+                    envelopeFile: staged.EnvelopeFile, identityKey: prepared.IdentityKey,
+                    reservedMemoryBytes: prepared.WorkerGrantBytes, backedByBufferManager: prepared.BackedByBufferManager,
+                    tenantPartition: prepared.TenantPartition, jobId: HostedExecution.CurrentJob,
+                    jobStateRefused: HostedExecution.IsJobStateRefused, receiveReport: value => report = value);
+                return (result, report);
+            }
+        }
 
         private async Task<ScriptExecutionResult> ExecuteTextCoreAsync(
             string scriptText,
@@ -590,6 +608,15 @@ namespace ETL_SQL.Orchestrator.Execution
             }
         }
 
+        private static async Task<WorkerReport?> ReadReportAsync(Stream pipe, CancellationToken ct)
+        {
+            try { return await WorkerReport.ReadAsync(pipe, ct); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or ObjectDisposedException)
+            {
+                return null;
+            }
+        }
+
         private async Task<ScriptExecutionResult> RunProcessAsync(
             string scriptFile,
             string? sessionId,
@@ -606,7 +633,8 @@ namespace ETL_SQL.Orchestrator.Execution
             ProcessRunObservation? observation = null,
             IReadOnlyList<BoundArtifact>? includes = null,
             JobId jobId = default,
-            bool jobStateRefused = false)
+            bool jobStateRefused = false,
+            Action<WorkerReport>? receiveReport = null)
         {
             var exePath = ResolveExecutablePath();
             // Variable values and the run's identity key go to the child on stdin, never in argv
@@ -615,6 +643,10 @@ namespace ETL_SQL.Orchestrator.Execution
             // exactly the arguments an operator's ArgumentsTemplate produces.
             var runInputs = BuildRunInputs(variableOverrides, identityKey, queueWaitMs, includes, jobId, jobStateRefused,
                 jobId.IsAssigned ? jobName : null);
+            using var reportPipe = receiveReport is null ? null : new System.IO.Pipes.AnonymousPipeServerStream(
+                System.IO.Pipes.PipeDirection.In, HandleInheritability.Inheritable);
+            if (reportPipe is not null)
+                runInputs = runInputs with { ReportPipe = reportPipe.GetClientHandleAsString() };
             var hasRunInputs = HasRunInputs(runInputs);
             var inputsPayload = hasRunInputs ? runInputs.Serialize() : string.Empty;
             var argList = BuildArguments(
@@ -662,6 +694,7 @@ namespace ETL_SQL.Orchestrator.Execution
             process.ErrorDataReceived += (_, e) => { if (e.Data != null) stderr.AppendLine(e.Data); };
 
             process.Start();
+            reportPipe?.DisposeLocalCopyOfClientHandle();
             if (observation is not null) observation.ChildStarted = true;
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
@@ -674,8 +707,11 @@ namespace ETL_SQL.Orchestrator.Execution
 
             try
             {
+                var reportTask = reportPipe is null ? null : ReadReportAsync(reportPipe, cts.Token);
                 await process.WaitForExitAsync(cts.Token);
                 if (observation is not null) observation.ChildExited = true;
+                if (reportTask is not null && process.ExitCode == 0 && await reportTask is { } report)
+                    receiveReport!(report);
             }
             catch (OperationCanceledException)
             {
@@ -781,7 +817,7 @@ namespace ETL_SQL.Orchestrator.Execution
         }
 
         internal static bool HasRunInputs(WorkerRunInputs inputs) =>
-            inputs.Variables.Count > 0 || inputs.IdentityKey is not null || inputs.QueueWaitMs > 0 || inputs.Includes is not null
+            inputs.ReportPipe is not null || inputs.Variables.Count > 0 || inputs.IdentityKey is not null || inputs.QueueWaitMs > 0 || inputs.Includes is not null
             || inputs.JobId.IsAssigned;
 
         internal static WorkerRunInputs BuildRunInputs(

@@ -101,7 +101,7 @@ public sealed class ProductionCascadingFilterTests
             var before = await service.GetManifestAsync();
             var rows = before.Visuals.Single(v => v.Name == "CityFilter").Rows.Select(r => r.ToList()).ToList();
 
-            await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetParameterAsync("Region", "south"));
+            await Assert.ThrowsAsync<CascadeSelectionException>(() => service.SetParameterAsync("Region", "south"));
 
             var after = await service.GetManifestAsync();
             Assert.Equal("north", after.Parameters["@Region"]);
@@ -242,7 +242,7 @@ CREATE VISUAL B AS SLICER (SOURCE = #b, ACTIONS (ON_CHANGE = SET_PARAMETER(@B, v
 
         Assert.Equal(string.Empty, CascadingFilterState.Reconcile(Cascade("ANY", "CLEAR"), visual, "Chicago"));
         Assert.Equal("Austin", CascadingFilterState.Reconcile(Cascade("ANY", "FIRST"), visual, "Chicago"));
-        Assert.Throws<InvalidOperationException>(() =>
+        Assert.Throws<CascadeSelectionException>(() =>
             CascadingFilterState.Reconcile(Cascade("ANY", "ERROR"), visual, "Chicago"));
     }
 

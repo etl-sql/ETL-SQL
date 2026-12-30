@@ -41,6 +41,8 @@ also present — pairing it with `USER` is what disambiguates the two.
 
 ## Example
 
+Choose one authentication example and run the scheduling block with that connection. The block leaves the job in place. For report refresh with process spawning, deploy the matching v0.25.0 worker and service together. Reports use a one-shot worker. The manifest and connection aliases must fit in 64 MiB.
+
 ```sql
 -- Solo: a shared key, no identity.
 CREATE CONNECTION orch AS ORCHESTRATOR(HOST    = 'http://orchestrator.corp.example:5001',
@@ -57,7 +59,7 @@ EXECUTE orch BEGIN
     CREATE SCHEDULE MonthlySalesNightly ON '0 2 * * *';
     CREATE JOB MonthlySalesRefresh FOR REPORT '/Finance/Monthly Sales';
     ALTER JOB MonthlySalesRefresh ADD SCHEDULE MonthlySalesNightly;
-    DROP JOB IF EXISTS MonthlySalesRefresh;
+    SELECT * FROM eng.jobs;
 END;
 ```
 

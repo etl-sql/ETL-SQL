@@ -43,6 +43,25 @@ public sealed class RemoteSyncDirectoryTests : IDisposable
     }
 
     [Fact]
+    public async Task SyncDirectoryChecksAllDownloadTargetsBeforeStarting()
+    {
+        await using var evaluator = ETL_SQL.App.DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        evaluator.SecurityService.AdditionalBlockedExtensions.Add(".payroll");
+        var source = new Mock<IDataSource>();
+        var fs = source.As<IRemoteFileSystem>();
+        fs.Setup(r => r.DirectoryExistsAsync("/rem")).ReturnsAsync(true);
+        fs.Setup(r => r.ListFilesAsync("/rem")).Returns(() => AsAsync(
+            new FileMetaData { Name = "a.txt", FullPath = "/rem/a.txt" },
+            new FileMetaData { Name = "b.payroll", FullPath = "/rem/b.payroll" }));
+        evaluator.Connections["rem_sync"] = source.Object;
+        var sql = $"SYNC DIRECTORY '/rem' AT rem_sync TO '{_tmpDir.Replace("\\", "/")}';";
+        var script = new Parser(new Lexer(sql).Tokenize(), sql).Parse();
+        var error = await Record.ExceptionAsync(() => evaluator.Evaluate(script));
+        Assert.Contains(".payroll", error?.ToString());
+        fs.Verify(r => r.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task SyncDirectory_WhatIf_PrintsPlanAndTouchesNothing()
     {
         var localSrc = Path.Combine(_tmpDir, "src");

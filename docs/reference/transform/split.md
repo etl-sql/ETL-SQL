@@ -35,6 +35,8 @@ USING SPLIT (
 
 New columns (JSON object properties, `OUTPUT_COL`, `INDEX_COL`, `<PREFIX>n`) may replace only `SOURCE_COL`. If one would overwrite another source column, for example a JSON object's own `Id` beside the parent `Id`, the statement fails; set `PREFIX`, `OUTPUT_COL` or `INDEX_COL` to a new name.
 
+SPLIT in ROWS mode now treats an empty string like NULL. KEEP_EMPTY defaults to ON and returns a NULL value. OFF drops the row. Use consecutive delimiters to represent empty fields inside a list.
+
 ## Examples
 
 ```sql

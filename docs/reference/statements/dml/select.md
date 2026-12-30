@@ -136,6 +136,8 @@ FROM #departments;
 
 ## Repeated Column Names
 
+`SELECT INTO` rejects an empty or whitespace-only alias before creating the target.
+
 If two columns of a result have the same name, each column after the first gets a number:
 
 ```sql
@@ -201,7 +203,11 @@ GROUP BY region;
 
 `GROUP BY` and `HAVING` can also use the alias of a select item. A column of the table comes before an alias with the same name. The example above has one row for each `region`, so `East` and `EAST` can give two rows with `SET CASE_SENSITIVE ON`. To group by a changed value, repeat the expression, as in `GROUP BY UPPER(region)`. `HAVING` can repeat it too: `GROUP BY id % 2 HAVING id % 2 = 1`. `ORDER BY` uses the alias first.
 
-With `ROLLUP`, `CUBE` and `GROUPING SETS`, a column that a row leaves out is `NULL`. `GROUPING(column)` returns 1 for such a row and 0 for the others. You can use it in the select list, `HAVING` and `ORDER BY`: `HAVING GROUPING(region) = 1` keeps only the rows without a region.
+With `ROLLUP`, `CUBE` and `GROUPING SETS`, a column that a row leaves out is `NULL`. This includes a literal used as a grouping key. Other literals keep their values. `GROUPING(column)` returns 1 for such a row and 0 for the others. You can use it in the select list, `HAVING` and `ORDER BY`: `HAVING GROUPING(region) = 1` keeps only the rows without a region.
+
+A `GROUP BY` position must not refer to an aggregate. A source column used directly in `ORDER BY` must be grouped in a grouped query, even on empty input. Give repeated tables distinct aliases in a self-join.
+
+Window frame offsets cannot be `NULL`. A frame cannot start with `UNBOUNDED FOLLOWING` or end with `UNBOUNDED PRECEDING`. A frame that starts at the current row cannot end with a preceding bound.
 
 `ORDER BY` in a grouped query can use an aggregate or a group expression that is not in the select list, as in `SELECT region FROM #sales GROUP BY region ORDER BY MAX(amount) DESC`. With `DISTINCT`, select it too.
 

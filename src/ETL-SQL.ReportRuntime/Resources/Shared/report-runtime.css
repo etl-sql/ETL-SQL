@@ -416,7 +416,10 @@ body.theme-dark, body.vscode-dark, .theme-dark {
     }
   }
 
+  .paginated-prompts { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; width: 100%; }
+  .paginated-prompts > div { flex: 1 1 14rem; min-width: 0; }
   @media print {
+    .paginated-prompts { display: none !important; }
     /* A detail surface is transient screen state anchored to the viewport. Printing with
        one open would stamp a floating panel over the layout at whatever position it
        happened to occupy, and would imply the reader can interact with it. Browser-printed
@@ -1142,6 +1145,7 @@ body.theme-dark, body.vscode-dark, .theme-dark {
   /* Drill-through affordance */
   .has-drill-down { cursor: context-menu; }
   .has-drill-in   { cursor: zoom-in; }
+  .has-drill-in > .visual-header .visual-header-text { padding-left: 18px; }
   .drill-badge {
     position: absolute; top: 7px; left: 8px; font-size: 17px;
     opacity: 0.3; transition: opacity 0.15s, transform 0.15s; pointer-events: none;

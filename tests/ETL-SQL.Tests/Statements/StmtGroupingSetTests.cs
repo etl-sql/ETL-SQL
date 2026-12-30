@@ -24,6 +24,28 @@ namespace ETL_SQL.Tests.Statements
             _output = output;
         }
 
+        [Theory]
+        [Trait("CompatBreak", "0.25")]
+        [InlineData("GROUPING SETS ((k), (a))")]
+        [InlineData("CUBE(k, a)")]
+        [InlineData("ROLLUP(a, k)")]
+        public async Task OmittedLiteralKeyIsNullButOtherLiteralsRemain(string grouping)
+        {
+            var evaluator = NewEvaluator();
+            await evaluator.Evaluate(Parse($@"
+                CREATE TABLE #t (a INT);
+                INSERT INTO #t VALUES (7), (9), (8);
+                SELECT 42 AS k, a, 17 AS fixed_value, COUNT(*) AS c
+                FROM #t GROUP BY {grouping};"));
+            var rows = evaluator.LastResult!.Rows;
+            Assert.Equal(grouping.StartsWith("GROUPING", StringComparison.Ordinal) ? 3 : 4, rows.Count(row => row["k"] == null));
+            Assert.All(rows, row =>
+            {
+                Assert.Equal(17m, Convert.ToDecimal(row["fixed_value"]));
+                if (row["k"] != null) Assert.Equal(42m, Convert.ToDecimal(row["k"]));
+            });
+        }
+
         private static Evaluator NewEvaluator() =>
             DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
 

@@ -8,19 +8,18 @@ Production data pipelines must guard against accidental data loss and recover gr
 
 ## 1. Dry-Run Validation (`SET WHAT_IF ON`)
 
-Before executing destructive operations (`DELETE`, `TRUNCATE`, `MERGE`, or destructive file operations), use `SET WHAT_IF ON` to preview affected rows without mutating target storage.
+Use [SET WHAT_IF](../../reference/set-commands/set-what-if.md) to preview guarded operations. Output varies by statement. A delete can describe its target, a native SQL block can print its SQL, and a file export can describe the proposed write. Exact row and file counts are not guaranteed.
 
 ```sql
--- Phase 1: Dry-run validation
+CREATE TABLE #visits (wait_minutes INT);
+INSERT INTO #visits VALUES (8), (15);
 SET WHAT_IF ON;
-DELETE FROM prod_db.dbo.AuditLogs WHERE LogDate < '2025-01-01';
+DELETE FROM #visits WHERE wait_minutes > 10;
 SET WHAT_IF OFF;
-
--- Phase 2: Live execution
-DELETE FROM prod_db.dbo.AuditLogs WHERE LogDate < '2025-01-01';
+SELECT COUNT(*) AS remaining FROM #visits;
 ```
 
-When `WHAT_IF` is active, the engine executes queries in simulation mode and prints the exact count of rows or files that would be modified.
+The engine previews the delete. The final query returns `2` because both rows remain.
 
 ---
 

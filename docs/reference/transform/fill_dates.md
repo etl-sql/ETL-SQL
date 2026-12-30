@@ -22,6 +22,8 @@ USING FILL_DATES (
 - **GAPS_FILL = default_value | 'FORWARD'** — Value to populate in missing columns for gap-filled rows, or `'FORWARD'` to carry the previous row's non-key values forward (`NULL` for leading gaps). Defaults to `0`.
 - **BY_GROUP = 'group_column[, ...]'** — Optional comma-separated list of group columns. When specified, gap filling is performed independently within each partition/group.
 
+FILL_DATES keeps source rows outside the requested range and skips occupied calendar periods. Weeks start on Monday. Filter the source explicitly if you want to exclude rows outside the range.
+
 ## Examples
 
 Fills missing daily sales records per region, defaulting missing quantities to 0:
