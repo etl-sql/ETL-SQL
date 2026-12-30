@@ -387,7 +387,7 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `DATEDIFF(datepart, start_date, end_date)` | Date | [DATEDIFF.md](reference/functions/datetime/datediff.md) | Difference between dates |
 | `DATENAME(datepart, date)` | Date | [DATENAME.md](reference/functions/datetime/datename.md) | Returns name of date part |
 | `DATEPART(datepart, date)` | Date | [DATEPART.md](reference/functions/datetime/datepart.md) | Returns integer date part |
-| `DATE_PART(datepart, date)` | Date | [DATE_PART.md](reference/functions/datetime/datepart.md) | Postgres-style datepart extractor |
+| `DATE_PART(datepart, date)` | Date | [DATE_PART.md](reference/functions/datetime/date_part.md) | Postgres-style datepart extractor |
 | `EXTRACT(datepart FROM date)` | Date | [EXTRACT.md](reference/functions/datetime/extract.md) | SQL-standard datepart extractor |
 | `EOMONTH(date)` | Date | [EOMONTH.md](reference/functions/datetime/eomonth.md) | Last day of the month |
 | `ISDATE(string)` | Date | [ISDATE.md](reference/functions/datetime/isdate.md) | 1 if parseable as date |
@@ -467,7 +467,7 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `IFNULL(value, default)` | Logic | [IFNULL.md](reference/functions/null-handler/ifnull.md) | Alias for ISNULL |
 | `NVL2(value, not_null_result, null_result)` | Logic | [NVL2.md](reference/functions/null-handler/nvl2.md) | Oracle-style null conditional |
 | `NULLIF(value1, value2)` | Logic | [NULLIF.md](reference/functions/null-handler/nullif.md) | NULL if value1 = value2 |
-| `IS_NULL(value)` | Logic | [IS_NULL.md](reference/functions/null-handler/isnull.md) | 1 if value is null |
+| `IS_NULL(value)` | Logic | [IS_NULL.md](reference/functions/null-handler/is_null.md) | 1 if value is null |
 | `IS_NOT_NULL(value)` | Logic | [IS_NOT_NULL.md](reference/functions/null-handler/is_not_null.md) | 1 if value is not null |
 | `DECODE(value, search1, result1, ..., [default])` | Logic | [DECODE.md](reference/functions/conversion/decode.md) | Oracle-style CASE shorthand |
 | `CAST(value AS type)` | System | [CAST.md](reference/functions/conversion/cast.md) | Converts value to type |
