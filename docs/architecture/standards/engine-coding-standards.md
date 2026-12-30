@@ -98,6 +98,7 @@ ETL-SQL coordinates connections across diverse external databases. To prevent da
 
 - **Rule**: Catch all provider-specific exceptions (`SqlException`, `NpgsqlException`, `OracleException`, etc.) at the connector boundary.
 - **Action**: Wrap the caught exception inside an `ExecutionException` with a sanitized, user-safe error message.
+- **No values**: An error message or a log line never shows a value from the data. Name the column, the row and the type instead (`TypeConverter.KindOf`). `ErrorText.WithoutValues` takes the values out of a server's message, and `ConnectorExceptionWrapper` already uses it. Don't attach the original exception, because it would show the value again. An option or a name that the script's author typed can be shown.
 - **Example**:
   ```csharp
   try

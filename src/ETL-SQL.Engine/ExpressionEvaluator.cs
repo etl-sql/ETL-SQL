@@ -1588,7 +1588,7 @@ public class ExpressionEvaluator
         // A value that is not a date, or a field that does not exist, is an error. Both gave NULL.
         DateTime dt;
         if (!EvaluationUtils.TryToDateTime(val, out dt))
-            throw new ExecutionException($"EXTRACT cannot read '{TypeConverter.ToInvariantText(val)}' as a date.");
+            throw new ExecutionException($"EXTRACT cannot read {TypeConverter.KindOf(val)} value as a date.");
 
         return ext.Field.ToUpperInvariant() switch
         {

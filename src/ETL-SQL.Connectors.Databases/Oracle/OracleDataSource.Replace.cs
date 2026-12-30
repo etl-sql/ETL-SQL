@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
@@ -82,7 +83,7 @@ public partial class OracleDataSource
         }
         catch (Exception ex) when (ShouldWrapProviderException(ex))
         {
-            _logger.Warning("Oracle could not undo a failed write; the server discards it when the connection closes: {Message}", ex.Message);
+            _logger.Warning("Oracle could not undo a failed write; the server discards it when the connection closes: {Message}", ErrorText.WithoutValues(ex.Message));
         }
     }
 

@@ -144,6 +144,39 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
     }
 
+    /// <summary>#619: an error says what was wrong and where. It never shows a value from the data, also not if the server's own message does.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public virtual async Task AnError_NeverShowsAValue()
+    {
+        const string value = "Zq7Secret";
+        var errors = new List<string>();
+        async Task Try(string what, string sql)
+        {
+            if (await Run(sql) is { } error) errors.Add($"{what}: {error}");
+        }
+
+        await fixture.SeedAsync();
+        await Try("two rows with the same key", $"INSERT INTO {Target} (a, b) VALUES ('{value}', 'x'), ('{value}', 'y');");
+        await Try("a row", $"INSERT INTO {Target} (a, b) VALUES ('{value}', 'x');");
+        await Try("a key that exists", $"INSERT INTO {Target} (a, b) VALUES ('{value}', 'y');");
+        await Try("an update to a key that exists", $"UPDATE {Target} SET a = '{value}' WHERE a = '7';");
+        await Try("a long text", $"INSERT INTO {Target} (a, b) VALUES ('1', '{string.Concat(Enumerable.Repeat(value, 1000))}');");
+        if (fixture.Table != null && fixture.Connector is not ("MONGODB" or "NEO4J"))
+        {
+            await Try("a native duplicate", $"EXECUTE db BEGIN INSERT INTO {fixture.Table} SELECT a, b FROM {fixture.Table} END;");
+            await Try("a native conversion", $"EXECUTE db BEGIN SELECT CAST(a AS DECIMAL(5)) AS n FROM {fixture.Table} END;");
+        }
+        foreach (var type in new[] { "INT", "FLOAT", "DATE", "TIME", "DATETIME", "UNIQUEIDENTIFIER", "VARBINARY" })
+        {
+            await fixture.CreateTypeTableAsync(Contract().Types[type].StoredAs.Replace("(p, s)", "(28, 10)"));
+            await Try($"a text for {type}", $"INSERT INTO {Target} (a, v) VALUES ('1', '{value}');");
+        }
+
+        var shown = errors.Where(error => error.Contains("Zq7", StringComparison.OrdinalIgnoreCase)).ToList();
+        Assert.True(shown.Count == 0, string.Join("\n", shown));
+    }
+
     /// <summary>#633: what the connector says before the write is true for an ordinary table: nothing stands in the way.</summary>
     [Fact]
     public virtual async Task TheCheckBeforeAWrite_ChangesNothing_AndAcceptsAnOrdinaryTable()

@@ -265,11 +265,11 @@ namespace ETL_SQL.Engine.Functions
             }
             catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
             {
-                throw new ExecutionException($"Invalid numeric value '{args[0]}' for TO_TIMESTAMP.", ex);
+                throw new ExecutionException($"TO_TIMESTAMP needs a number of seconds, and {TypeConverter.KindOf(args[0])} value is not one.");
             }
-            catch (ArgumentOutOfRangeException ex)
+            catch (ArgumentOutOfRangeException)
             {
-                throw new ExecutionException($"Epoch value '{args[0]}' is out of range for TO_TIMESTAMP.", ex);
+                throw new ExecutionException("The number of seconds is out of range for TO_TIMESTAMP.");
             }
         }
 

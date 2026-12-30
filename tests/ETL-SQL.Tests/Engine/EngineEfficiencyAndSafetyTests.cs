@@ -93,8 +93,8 @@ namespace ETL_SQL.Tests
                 TypeConverter.Cast(invalidValue, "DATETIME")
             );
 
-            Assert.Contains($"Failed to cast value '{invalidValue}' to type 'DATETIME'", ex.Message);
-            Assert.IsType<FormatException>(ex.InnerException);
+            Assert.Contains("Failed to cast a VARCHAR value to type 'DATETIME'", ex.Message);
+            Assert.Null(ex.InnerException); // it would show the value (#619)
         }
 
         [Fact]

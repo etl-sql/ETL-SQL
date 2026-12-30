@@ -26,10 +26,10 @@ public static class BinaryOperatorFactory
     // An operand that is not a number, or a result that does not fit, is an error. Both used to
     // give NULL, so `'abc' - 5` and an overflowing product read as missing data.
     private static ExecutionException NotNumeric(object a, object b, string op) =>
-        new($"Cannot apply '{op}' to '{TypeConverter.ToInvariantText(a)}' and '{TypeConverter.ToInvariantText(b)}': both operands must be numbers.");
+        new($"Cannot apply '{op}' to {TypeConverter.KindOf(a)} and {TypeConverter.KindOf(b)} value: both operands must be numbers.");
 
     private static ExecutionException Overflow(object a, object b, string op) =>
-        new($"Arithmetic overflow in '{TypeConverter.ToInvariantText(a)} {op} {TypeConverter.ToInvariantText(b)}'.");
+        new($"Arithmetic overflow: the result of '{op}' for {TypeConverter.KindOf(a)} and {TypeConverter.KindOf(b)} value is too large.");
 
     private static object? MathOp(object? a, object? b, string op)
     {

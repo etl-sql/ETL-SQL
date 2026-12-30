@@ -151,11 +151,6 @@ public sealed class EngineTextCultureTests
 
     // A German host reported 999,995 for the value 999.995 that the script wrote.
     [Theory]
-    [InlineData("SELECT CAST(999.995 AS DECIMAL(5,2));", "'999.995'")]
-    [InlineData("DECLARE @d DECIMAL(5,2) = 1234.5;", "'1234.5'")]
-    [InlineData("CREATE TABLE #t (v INT(1,+)); INSERT INTO #t VALUES (-1.0);", "'-1")]
-    [InlineData("CREATE TABLE #t (v DECIMAL(5,2) UNIQUE); INSERT INTO #t VALUES (1.25), (1.25);", "(value: 1.25)")]
-    [InlineData("CREATE TABLE #t (v DATETIME UNIQUE); INSERT INTO #t VALUES ('2024-01-08 09:30:05'), ('2024-01-08 09:30:05');", "(value: 2024-01-08 09:30:05)")]
     [InlineData("CREATE TABLE #a (v DECIMAL(5,3)); INSERT INTO #a VALUES (1.001); CREATE TABLE #b (v DECIMAL(5,3)); INSERT INTO #b VALUES (1.002); ASSERT TABLE #a MATCHES #b;", "actual=1.001, expected=1.002")]
     [InlineData("SELECT RANDOM_DECIMAL(2.5, 1.5);", "2.5 is greater than the upper bound 1.5")]
     [InlineData("GENERATE 3 ROWS INTO #g WITH (SEED = 1.5) AS (id = 'SEQUENCE(1,1)');", "not '1.5'")]

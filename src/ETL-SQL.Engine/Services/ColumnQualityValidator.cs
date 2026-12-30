@@ -567,7 +567,7 @@ public sealed class ColumnQualityValidator
                     if (binding.Action == FailAction.Throw && !_context.DataQualityDryRun)
                     {
                         throw new ExecutionException(
-                            $"Data quality rule failed: column '{ruleSet.ColumnName}' {reason}.",
+                            $"Data quality rule failed: column '{ruleSet.ColumnName}' {DescribeRule(rule)}.",
                             null, _statement.Line, _statement.Column);
                     }
 
@@ -616,7 +616,7 @@ public sealed class ColumnQualityValidator
                     if (binding.Action == FailAction.Throw && !_context.DataQualityDryRun)
                     {
                         throw new ExecutionException(
-                            $"Data quality rule failed: column '{ruleSet.ColumnName}' {reason}.",
+                            $"Data quality rule failed: column '{ruleSet.ColumnName}' {DescribeRule(rule)}.",
                             null, _statement.Line, _statement.Column);
                     }
 
@@ -1303,10 +1303,12 @@ public sealed class ColumnQualityValidator
     private static string DescribeFailure(ColumnRule rule, object? value, ColumnRuleSet ruleSet)
     {
         var shown = ruleSet.IsPii ? DataQualityReport.PiiMask : Stringify(value) is { Length: > 0 } s ? s : "NULL";
-        return rule is NotNullRule
-            ? "is NULL but the rule is NOT NULL"
-            : $"value '{shown}' failed rule \"{rule.Text}\"";
+        return rule is NotNullRule ? DescribeRule(rule) : $"value '{shown}' {DescribeRule(rule)}";
     }
+
+    // COMPAT_BREAK: 0.25 — the error showed the value. The quarantine table still has it (#619)
+    private static string DescribeRule(ColumnRule rule) =>
+        rule is NotNullRule ? "is NULL but the rule is NOT NULL" : $"failed rule \"{rule.Text}\"";
 
     internal sealed record ColumnRuleSet(
         int OutputIndex,

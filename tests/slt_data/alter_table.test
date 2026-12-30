@@ -79,7 +79,7 @@ statement ok
 CREATE UNIQUE INDEX idx_id ON #temp_alter(id);
 
 # Try inserting a duplicate id - should fail due to unique index
-statement error Unique index violation on columns (id) for value 1
+statement error Unique index violation on columns (id)
 INSERT INTO #temp_alter VALUES (1, 'Charlie');
 
 # CREATE non-unique index

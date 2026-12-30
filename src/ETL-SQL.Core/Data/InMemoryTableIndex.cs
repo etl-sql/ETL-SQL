@@ -151,7 +151,7 @@ public class InMemoryTableIndex
                 if (value != null)
                 {
                     if (!keys.Add(value))
-                        throw new ExecutionException($"Unique index violation on columns ({string.Join(",", cols)}) for value {value}");
+                        throw new ExecutionException($"Unique index violation on columns ({string.Join(",", cols)})");
                     _uniqueKeyBytes[indexKey] += EstimateKeyBytes(value);
                 }
             }

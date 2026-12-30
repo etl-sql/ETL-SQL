@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Runtime: error messages no longer show values from the data (#619)
+- **What changed**: An error of a conversion, a table rule, a data quality rule or a database named the value. It now names the column, the type and, for a load into a table, the row number.
+- **Who is affected**: Scripts that look for a value or for the old words in `ERROR_MESSAGE()`.
+- **Migration**: Look for the column or the rule instead. Use a quarantine rule to see the rows that a load refuses.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Connector: Avro and Parquet files store decimals, dates and bytes with their own types (#636)
 - **What changed**: A new Avro file stored a `DECIMAL` as a `double`, which has fewer digits, and a `DATE` or `VARBINARY` as text. They are now Avro's `decimal`, `date` and `bytes`. Reading a file with an Avro `decimal` gives a `DECIMAL`. Parquet cut a decimal after 18 digits without a message. A new file now has room for more, and a number that still doesn't fit stops the statement. Parquet stores `VARBINARY` as bytes instead of text. A Parquet `DATE` column is read as a `DATE` instead of a `DATETIME`.
 - **Who is affected**: Programs that read these files and expect a `double` or text. Scripts that add decimals with more than 18 digits after the point to a Parquet file.

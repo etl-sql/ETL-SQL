@@ -50,7 +50,7 @@ namespace ETL_SQL.Tests.Core
         public void TestFailingCasts(object value, string typeName)
         {
             var ex = Assert.Throws<ExecutionException>(() => TypeConverter.Cast(value, typeName));
-            Assert.Contains($"Failed to cast value '{value}' to type '{typeName}'", ex.Message);
+            Assert.Contains($"Failed to cast a VARCHAR value to type '{typeName}'", ex.Message);
         }
 
         [Fact]

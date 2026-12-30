@@ -221,7 +221,7 @@ public class DateOnlyEngineTests
                 "CREATE TABLE #s (d DATE); " +
                 "INSERT INTO #s VALUES ('2024-01-08'); " +
                 "SELECT SUM(d) FROM #s;"));
-        Assert.Contains("Cannot perform numeric aggregation on a date value: '2024-01-08'", sumEx.Message, StringComparison.Ordinal);
+        Assert.Contains("Cannot perform numeric aggregation on a date value.", sumEx.Message, StringComparison.Ordinal);
 
         // WatermarkManager and CompiledSql handle DateOnly in ISO yyyy-MM-dd format.
         Assert.Equal("2024-01-08", ETL_SQL.Engine.Services.WatermarkManager.FormatWatermarkValue(new DateOnly(2024, 1, 8)));

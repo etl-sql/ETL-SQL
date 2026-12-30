@@ -249,10 +249,10 @@ CREATE UNIQUE INDEX ix ON ui (a, b)
 statement ok
 INSERT INTO ui VALUES (1, 1), (1, 2)
 
-statement error Unique index violation on columns (a,b) for value (1, 2)
+statement error Unique index violation on columns (a,b)
 INSERT INTO ui VALUES (3, 3), (1, 2)
 
-statement error Unique index violation on columns (a,b) for value (4, 4)
+statement error Unique index violation on columns (a,b)
 INSERT INTO ui VALUES (4, 4), (4, 4)
 
 query II nosort
@@ -278,7 +278,7 @@ SELECT COUNT(*) FROM ui
 ----
 5
 
-statement error Unique index violation on columns (a,b) for value (1, 1)
+statement error Unique index violation on columns (a,b)
 CREATE UNIQUE INDEX ix ON ui (a, b)
 
 statement ok
@@ -294,7 +294,7 @@ CREATE UNIQUE INDEX ixu ON uu (a)
 statement ok
 DROP INDEX ixu ON uu
 
-statement error Unique constraint violation on column a (value: 1)
+statement error Unique constraint violation on column a
 INSERT INTO uu VALUES (1)
 
 # FOREIGN KEY
@@ -310,10 +310,10 @@ CREATE TABLE ch(id INT, pid INT REFERENCES pa(id))
 statement ok
 INSERT INTO ch VALUES (1, 1), (2, 2), (3, NULL)
 
-statement error Foreign key violation on column pid (value: 9)
+statement error Foreign key violation on column pid
 INSERT INTO ch VALUES (4, 1), (5, 9)
 
-statement error Foreign key violation on column pid (value: 9)
+statement error Foreign key violation on column pid
 UPDATE ch SET pid = 9 WHERE id = 1
 
 statement ok
@@ -336,7 +336,7 @@ CREATE TABLE cb(pid BIGINT, FOREIGN KEY (pid) REFERENCES pa(id))
 statement ok
 INSERT INTO cb VALUES (1)
 
-statement error Foreign key violation: unnamed (values: 9999999999)
+statement error Foreign key violation: unnamed
 INSERT INTO cb VALUES (9999999999)
 
 # a key of two columns: the order counts, and one NULL is enough to pass
@@ -352,7 +352,7 @@ CREATE TABLE ct(x INT, y INT, FOREIGN KEY (x, y) REFERENCES pt(b, a))
 statement ok
 INSERT INTO ct VALUES (1, 2)
 
-statement error Foreign key violation: unnamed (values: 2, 1)
+statement error Foreign key violation: unnamed
 INSERT INTO ct VALUES (2, 1)
 
 statement ok
@@ -370,7 +370,7 @@ CREATE TABLE cv(pid VARCHAR(9) REFERENCES pa(id))
 statement ok
 INSERT INTO cv VALUES ('2')
 
-statement error Foreign key violation on column pid (value: two)
+statement error Foreign key violation on column pid
 INSERT INTO cv VALUES ('two')
 
 # a failed statement leaves the rows of the statements before it
@@ -418,7 +418,7 @@ CREATE TABLE cn(pid INT REFERENCES pn(id))
 statement ok
 INSERT INTO cn VALUES (1)
 
-statement error Foreign key violation on column pid (value: 2)
+statement error Foreign key violation on column pid
 INSERT INTO cn VALUES (2)
 
 # a table that refers to itself. The rows of one statement can be in any order
@@ -431,16 +431,16 @@ INSERT INTO emp VALUES (1, NULL)
 statement ok
 INSERT INTO emp VALUES (3, 2), (2, 1), (4, 4)
 
-statement error Foreign key violation on column boss (value: 9)
+statement error Foreign key violation on column boss
 INSERT INTO emp VALUES (5, 1), (6, 9)
 
-statement error Foreign key violation on column boss (value: 8)
+statement error Foreign key violation on column boss
 UPDATE emp SET boss = 8 WHERE id = 3
 
 statement ok
 UPDATE emp SET boss = 1 WHERE id = 3
 
-statement error Foreign key violation on column boss (value: 1)
+statement error Foreign key violation on column boss
 DELETE FROM emp WHERE id = 1
 
 query II nosort
@@ -599,10 +599,10 @@ SELECT COUNT(*) FROM un WHERE w = 1.5 AND w <> 1.51
 ----
 2
 
-statement error Unique constraint violation on column id (value: 2)
+statement error Unique constraint violation on column id
 INSERT INTO un(id, code) VALUES (2, 'q')
 
-statement error Column 'y' (value 'x') cannot be converted to target type INT
+statement error Column 'y' cannot be converted to target type INT
 ALTER TABLE un ADD y INT DEFAULT 'x'
 
 statement error Unknown column 'y'
@@ -612,7 +612,7 @@ SELECT y FROM un
 statement ok
 CREATE TABLE fk(id INT, un_id INT REFERENCES un(id))
 
-statement error Foreign key violation on column un_id (value: 99)
+statement error Foreign key violation on column un_id
 INSERT INTO fk VALUES (1, 99)
 
 # CREATE again

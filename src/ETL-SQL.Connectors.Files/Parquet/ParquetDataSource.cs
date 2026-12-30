@@ -697,7 +697,7 @@ namespace ETL_SQL.Connectors.Parquet
                 || value is double dbl && dbl != Math.Truncate(dbl)
                 || value is float flt && flt != MathF.Truncate(flt))
                 throw new ExecutionException(
-                    $"Parquet column '{column}' is an integer column; value {value} has a fractional part and would be rounded.");
+                    $"Parquet column '{column}' is an integer column; a value has a fractional part and would be rounded.");
             return Convert.ToInt64(value);
         }
 
@@ -708,7 +708,7 @@ namespace ETL_SQL.Connectors.Parquet
             var number = ToInt64Exact(value, column);
             if (number < min || number > max)
                 throw new ExecutionException(
-                    $"Parquet column '{column}' holds integers from {min} to {max}; value {number} is outside that range.");
+                    $"Parquet column '{column}' holds integers from {min} to {max}, and a value is outside that range.");
             return number;
         }
 

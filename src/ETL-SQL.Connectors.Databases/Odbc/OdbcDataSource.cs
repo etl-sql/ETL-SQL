@@ -808,7 +808,7 @@ namespace ETL_SQL.Connectors.Odbc
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {
-                _logger.Warning("ODBC could not undo a failed write; the server discards it when the connection closes: {Message}", ex.Message);
+                _logger.Warning("ODBC could not undo a failed write; the server discards it when the connection closes: {Message}", ErrorText.WithoutValues(ex.Message));
             }
         }
 

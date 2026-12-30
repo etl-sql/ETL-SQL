@@ -932,7 +932,7 @@ delete
 statement ok
 DELETE FROM l;
 
-statement error Failed to cast value 'abc' to type 'INT'
+statement error value to type 'INT'
 DECLARE @a INT = 'abc';
 
 statement error Variable @never_declared must be declared before it can be assigned

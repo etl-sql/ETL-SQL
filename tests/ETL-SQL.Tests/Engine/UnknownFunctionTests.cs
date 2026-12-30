@@ -48,5 +48,5 @@ public class UnknownFunctionTests
 
     [Fact]
     public async Task Time_without_colon_is_refused() =>
-        Assert.Contains("'11' is not a time", await QueryResultText.ErrorAsync("SELECT CAST('11' AS TIME) AS r;"));
+        Assert.Contains("The value is not a time", await QueryResultText.ErrorAsync("SELECT CAST('11' AS TIME) AS r;"));
 }

@@ -29,6 +29,16 @@ END CATCH
 | `ERROR_LINE()` | `INT` | The script line number where the failure occurred. |
 | `ERROR_STATE()` | `INT` | The state identifier of the error. |
 
+### What an Error Message Contains
+
+A message says what was wrong and where: the rule, the table, the column and the type, and the row number where it is known. It
+never shows a value from your data, because messages end up in logs, the run history and alerts. A message that a database sends
+follows the same rule: `Duplicate entry (value not shown) for key 'd.PRIMARY'`.
+
+- An option or a name that you typed in the script is shown, because it is what you have to correct.
+- `ASSERT TABLE a MATCHES b` shows the values that differ, because that is its purpose.
+- To see the rows that a load refuses, send them to a table with a [quarantine rule](../data-quality/quarantine-and-remediation.md).
+
 ---
 
 ## Example 1: Catch Block with Outbound Email Notification

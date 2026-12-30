@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Data;
@@ -98,7 +99,7 @@ public partial class MySqlDataSource
         {
             NoteTransactionEnd(ex);
             cancellationToken.ThrowIfCancellationRequested();
-            var reason = ex is MySqlException { Number: > 0 } server ? $"MySQL error {server.Number}: {ServerWarnings.WithoutValues(server.Message)}" : ex.GetType().Name;
+            var reason = ex is MySqlException { Number: > 0 } server ? $"MySQL error {server.Number}: {ErrorText.WithoutValues(server.Message)}" : ex.GetType().Name;
             throw new ExecutionException($"MySQL write [MYSQL_CHANGE_FAILED]: the rows could not be changed, so all of them stay as they were. {reason}");
         }
     }
