@@ -85,11 +85,71 @@ public sealed class PostgresAllOrNothingReplaceTests(PostgresAllOrNothingReplace
         var (_, error) = await Run("""
             BEGIN TRANSACTION;
             EXECUTE db BEGIN SET TRANSACTION ISOLATION LEVEL REPEATABLE READ END;
-            MERGE INTO db.d AS t USING scripted AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';
+            TRANSFORM db.d USING DEDUPLICATE (KEY_COLS = 'a');
             COMMIT;
-            """, new ScriptedSource(0, fail: false, lastValue: "x", lastKey: "7"));
+            """);
         Assert.Contains("READ COMMITTED", $"{error}");
         Assert.Equal(Kept, await Rows());
+    }
+
+    /// <summary>#635: here the server itself notices that a row changed after the transaction began.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task WithRepeatableRead_ARowChangeStopsOnlyForAChangedRow()
+    {
+        foreach (var other in new[] { "7", "8" })
+        {
+            await Seed();
+            await using var ev = await Evaluator();
+            var db = (ITransactionalDataSource)ev.Connections["db"];
+            await db.BeginTransactionAsync();
+            await foreach (var _ in ((IDatabaseSource)db).ExecuteRawSql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")) { }
+            await foreach (var _ in db.WithTable("d").ReadBatches()) { }
+            await Execute($"UPDATE d SET b = 'other' WHERE a = '{other}'");
+            var error = await Record.ExceptionAsync(() => RowKeyTest.ChangesItsRowsAsync(db.WithTable("d"), "7"));
+            await db.CommitAsync();
+            if (other == "7") Assert.IsType<DestinationChangedException>(error);
+            else Assert.Null(error);
+            Assert.Equal(other == "7" ? "7:other,8:keep" : "7:new,8:other", await Rows());
+        }
+    }
+
+    [Theory]
+    [InlineData("BIGINT", "9007199254740993", "2", true)]
+    [InlineData("NUMERIC(28,10)", "1.0000000001", "2", true)]
+    [InlineData("TEXT", "'Ünï\\\"''ł'", "'x'", true)]
+    [InlineData("CHAR(10)", "'ab'", "'x'", true)]
+    [InlineData("UUID", "'0E984725-C51C-4BF4-9960-E1C80E27ABA0'", "gen_random_uuid()", true)]
+    [InlineData("DATE", "'2026-01-02'", "'2026-01-03'", true)]
+    [InlineData("TIMESTAMP", "'2026-01-02 03:04:05.123456'", "'2026-01-03'", true)]
+    [InlineData("TIMESTAMPTZ", "'2026-01-02 03:04:05.123456+02'", "'2026-01-03'", true)]
+    [InlineData("BYTEA", "'\\x00ff5c'", "'\\x01'", true)]
+    [InlineData("INET", "'10.0.0.1'", "'10.0.0.2'", false)]
+    [InlineData("DOUBLE PRECISION", "0.1", "2", false)]
+    public Task ARowIsFoundByItsKey_IfTheTypeAllowsThat(string type, string first, string second, bool byRow) => FindsItsRow(type, first, second, byRow);
+
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task AChangeThatATriggerLeavesOut_FailsTheStatement_AndNothingIsSaved()
+    {
+        await Seed();
+        await Execute("CREATE OR REPLACE FUNCTION keep_7() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.a = '7' THEN RETURN NULL; END IF; RETURN COALESCE(NEW, OLD); END $$",
+            "CREATE TRIGGER keeps BEFORE UPDATE OR DELETE ON d FOR EACH ROW EXECUTE FUNCTION keep_7()");
+        foreach (var change in new[] { "UPDATE SET b = 'new'", "DELETE" })
+        {
+            var (_, error) = await Run($"SELECT a INTO #s FROM db.d;\nMERGE INTO db.d AS t USING #s AS s ON t.a = s.a WHEN MATCHED THEN {change};");
+            Assert.Contains("POSTGRES [ROWS_NOT_CONFIRMED]: 2 rows were sent, and the system confirmed 1", $"{error}");
+            Assert.Equal(Kept, await Rows());
+        }
+    }
+
+    /// <summary>The children of an inherited table may repeat a key of the parent.</summary>
+    [Fact]
+    public async Task ATableWithInheritedChildren_IsNotChangedByRow()
+    {
+        await Execute("DROP TABLE IF EXISTS old CASCADE", "CREATE TABLE old (a VARCHAR(20) PRIMARY KEY, b VARCHAR(20))", "CREATE TABLE older () INHERITS (old)");
+        await using var ev = await Evaluator();
+        Assert.False(await ((IRowChanges)ev.Connections["db"].WithTable("old")).CanChangeByRowAsync(CancellationToken.None));
     }
 }
 
@@ -117,8 +177,90 @@ public sealed class SqlServerAllOrNothingReplaceTests(SqlServerAllOrNothingRepla
         Assert.Equal(Kept + ",9:new", await Rows());
 
         var (_, error) = await Run("SELECT '9' AS a, '7' AS k INTO #n;\nMERGE INTO db.d AS t USING #n AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET a = s.k;");
-        Assert.Contains("ROWS_NOT_CONFIRMED", $"{error}");
+        Assert.Contains("PRIMARY KEY", $"{error}");
         Assert.Equal(Kept + ",9:new", await Rows());
+    }
+
+    [Theory]
+    [InlineData("BIGINT", "9007199254740993", "2", true)]
+    [InlineData("DECIMAL(28,10)", "1.0000000001", "2", true)]
+    [InlineData("MONEY", "1.0001", "2", true)]
+    [InlineData("NVARCHAR(20)", "N'Ünï]\"''ł'", "N'x'", true)]
+    [InlineData("VARCHAR(20) COLLATE Polish_CI_AS", "N'ł'", "'x'", true)]
+    [InlineData("CHAR(10)", "'ab'", "'x'", true)]
+    [InlineData("UNIQUEIDENTIFIER", "'0E984725-C51C-4BF4-9960-E1C80E27ABA0'", "NEWID()", true)]
+    [InlineData("DATE", "'2026-01-02'", "'2026-01-03'", true)]
+    [InlineData("DATETIME", "'2026-01-02T03:04:05.007'", "'2026-01-03'", true)]
+    [InlineData("DATETIME2(7)", "'2026-01-02T03:04:05.1234567'", "'2026-01-03'", true)]
+    [InlineData("DATETIMEOFFSET(7)", "'2026-01-02T03:04:05.1234567+02:00'", "'2026-01-03'", true)]
+    [InlineData("VARBINARY(20)", "0x00FF5C", "0x01", true)]
+    [InlineData("FLOAT", "0.1", "2", false)]
+    public Task ARowIsFoundByItsKey_IfTheTypeAllowsThat(string type, string first, string second, bool byRow) => FindsItsRow(type, first, second, byRow);
+
+    /// <summary>The rows that a trigger writes are in the driver's count, and must not hide a row that was left out.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task ATriggersOwnRows_AreNotCountedAsChanges()
+    {
+        await Seed();
+        await Execute("DROP TABLE IF EXISTS log", "CREATE TABLE log (a VARCHAR(20))",
+            "CREATE TRIGGER logs ON d AFTER UPDATE AS INSERT INTO log SELECT a FROM inserted UNION ALL SELECT a FROM inserted");
+        const string merge = "SELECT a INTO #s FROM db.d;\nMERGE INTO db.d AS t USING #s AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';";
+        var (_, error) = await Run(merge);
+        Assert.Null(error);
+        Assert.Equal("7:new,8:new", await Rows());
+        Assert.Equal("4", await Scalar("SELECT COUNT(*) FROM log")); // the trigger runs, as it does for an UPDATE in the database
+    }
+
+    /// <summary>#635: a value goes to a column of any type as an INSERT would send it.</summary>
+    [Fact]
+    public async Task ARowChange_WritesEveryColumnType()
+    {
+        await Execute("DROP TABLE IF EXISTS kinds", """
+            CREATE TABLE kinds (id INT PRIMARY KEY, n DECIMAL(20,6), f FLOAT, c CHAR(3), t DATETIME2(7), z DATETIMEOFFSET(3), s TIME(7), l NVARCHAR(MAX),
+              r VARBINARY(8), v VARCHAR(40), day DATE, x XML, g UNIQUEIDENTIFIER, m MONEY, b BIT, sv SQL_VARIANT)
+            """, "INSERT INTO kinds (id) VALUES (1)", "INSERT INTO kinds (id, n, r, x, b, sv) VALUES (2, 1, 0x01, '<a/>', 1, 'x')");
+        await using var ev = await Evaluator();
+        var table = (IRowChanges)ev.Connections["db"].WithTable("kinds");
+        var columns = await table.GetColumnsForChangeAsync(CancellationToken.None);
+        var keys = (await table.ReadForChangeAsync(columns, 10, CancellationToken.None).ToListAsync()).SelectMany(batch => batch.Keys).ToList();
+        var values = new Dictionary<string, object?>
+        {
+            ["n"] = "12345678901234.123456",
+            ["f"] = 0.1,
+            ["c"] = "abc",
+            ["t"] = new DateTime(2026, 12, 23, 1, 2, 3).AddTicks(1234567),
+            ["z"] = new DateTimeOffset(2026, 12, 23, 1, 2, 3, TimeSpan.FromHours(-6)),
+            ["s"] = new TimeSpan(1, 2, 3),
+            ["l"] = new string('é', 40_000),
+            ["r"] = new byte[] { 0, 9, 255 },
+            ["v"] = 1.5m,
+            ["day"] = new DateOnly(2026, 12, 22),
+            ["x"] = "<a>é</a>",
+            ["g"] = "0e984725-c51c-4bf4-9960-e1c80e27aba0",
+            ["m"] = 1.25m,
+            ["b"] = true,
+            ["sv"] = "text"
+        };
+        await table.ApplyAsync(new[]
+        {
+            new RowChange(RowChangeKind.Update, keys[0], values),
+            new RowChange(RowChangeKind.Update, keys[1], values.ToDictionary(value => value.Key, _ => (object?)null))
+        }.ToAsyncEnumerable(), CancellationToken.None);
+
+        Assert.Equal("1", await Scalar("""
+            SELECT COUNT(*) FROM kinds WHERE id = 1 AND n = 12345678901234.123456 AND f = 0.1 AND c = 'abc' AND t = '2026-12-23T01:02:03.1234567'
+              AND z = '2026-12-23T01:02:03-06:00' AND s = '01:02:03' AND LEN(l) = 40000 AND r = 0x0009FF AND v = '1.5' AND day = '2026-12-22'
+              AND CAST(x AS NVARCHAR(20)) = N'<a>é</a>' AND g = '0e984725-c51c-4bf4-9960-e1c80e27aba0' AND m = 1.25 AND b = 1 AND sv = 'text'
+            """));
+        Assert.Equal("1", await Scalar("SELECT COUNT(*) FROM kinds WHERE id = 2 AND COALESCE(n, f, m, b) IS NULL AND r IS NULL AND x IS NULL AND sv IS NULL AND t IS NULL"));
+
+        // A value that does not fit stops the statement, as it does for an INSERT, and is not rounded.
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => table.ApplyAsync(new[]
+        {
+            new RowChange(RowChangeKind.Update, table.ReadForChangeAsync(columns, 10, CancellationToken.None).ToBlockingEnumerable().First().Keys[0], new Dictionary<string, object?> { ["b"] = "secret-value" })
+        }.ToAsyncEnumerable(), CancellationToken.None));
+        Assert.DoesNotContain("secret-value", $"{error}");
     }
 
     public sealed class Server : IReplaceTestServer, IAsyncLifetime
@@ -199,6 +341,21 @@ public sealed class MySqlAllOrNothingReplaceTests(MySqlAllOrNothingReplaceTests.
         Assert.Null(none);
         Assert.Equal("7:new,8:new", await Rows());
     }
+
+    [Theory]
+    [InlineData("BIGINT UNSIGNED", "18446744073709551615", "2", true)]
+    [InlineData("DECIMAL(28,10)", "1.0000000001", "2", true)]
+    [InlineData("VARCHAR(20) CHARACTER SET utf8mb4", "'Ünï\\\\\"''ł'", "'x'", true)]
+    [InlineData("CHAR(10)", "'ab'", "'x'", true)]
+    [InlineData("CHAR(36)", "'0E984725-C51C-4BF4-9960-E1C80E27ABA0'", "UUID()", true)]
+    [InlineData("CHAR(36) COLLATE utf8mb4_bin", "'0E984725-C51C-4BF4-9960-E1C80E27ABA0'", "UUID()", false)]
+    [InlineData("DATE", "'2026-01-02'", "'2026-01-03'", true)]
+    [InlineData("DATETIME(6)", "'2026-01-02 03:04:05.123456'", "'2026-01-03'", true)]
+    [InlineData("VARBINARY(20)", "x'00FF5C27'", "x'01'", true)]
+    [InlineData("ENUM('p','q')", "'p'", "'q'", true)]
+    [InlineData("TINYINT(1)", "5", "0", false)] // the driver reads both 1 and 5 as true
+    [InlineData("DOUBLE", "0.1", "2", false)]
+    public Task ARowIsFoundByItsKey_IfTheTypeAllowsThat(string type, string first, string second, bool byRow) => FindsItsRow(type, first, second, byRow);
 
     /// <summary>With READ COMMITTED, locking every row would not keep a new one out. The driver does not use that default.</summary>
     [Fact]
@@ -361,6 +518,17 @@ public sealed class OracleAllOrNothingReplaceTests(OracleAllOrNothingReplaceTest
         // TNS data packet (type 6). It ends with the function call 3, 14 (commit), a sequence number and 0.
         public bool IsCommit(byte[] data, int count) => count is > 13 and < 40 && data[4] == 6 && data[count - 4] == 3 && data[count - 3] == 14;
     }
+
+    [Theory]
+    [InlineData("NUMBER(19)", "1234567890123456789", "2", true)]
+    [InlineData("NUMBER", "1.0000000001", "2", true)]
+    [InlineData("VARCHAR2(20)", "'Üni\"''x'", "'x'", true)]
+    [InlineData("CHAR(10)", "'ab'", "'x'", true)]
+    [InlineData("DATE", "DATE '2026-01-02'", "DATE '2026-01-03'", true)]
+    [InlineData("RAW(20)", "HEXTORAW('00FF5C')", "HEXTORAW('01')", true)]
+    [InlineData("TIMESTAMP(9)", "TIMESTAMP '2026-01-02 03:04:05.123456789'", "TIMESTAMP '2026-01-03 00:00:00'", false)]
+    [InlineData("BINARY_DOUBLE", "0.1", "2", false)]
+    public Task ARowIsFoundByItsKey_IfTheTypeAllowsThat(string type, string first, string second, bool byRow) => FindsItsRow(type, first, second, byRow);
 
     [Fact]
     public async Task AReplacement_WritesEveryColumnType()
@@ -695,6 +863,102 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
         }
         Assert.Null(error);
         Assert.Equal("1:ok,3:ok,7:keep,8:keep", await Rows());
+    }
+
+    // ---- UPDATE, DELETE and MERGE that change single rows (#635) --------------------------------------
+
+    /// <summary>
+    /// None of this worked while the whole table was written back: a generated column takes no value, and a table that
+    /// another one refers to cannot be emptied.
+    /// </summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task RowChanges_KeepGeneratedColumnsAndTablesThatReferToTheTable()
+    {
+        var twice = server.Type == "MSSQL" ? "twice AS (k1 * 2)" : $"twice INT GENERATED ALWAYS AS (k1 * 2){(server.Type == "POSTGRES" ? " STORED" : "")}";
+        await Execute("DROP TABLE IF EXISTS m_ref", "DROP TABLE IF EXISTS m",
+            $"CREATE TABLE m (k1 INT NOT NULL, k2 VARCHAR(20) NOT NULL, b VARCHAR(20), {twice}, PRIMARY KEY (k1, k2))",
+            "CREATE TABLE m_ref (k1 INT, k2 VARCHAR(20), FOREIGN KEY (k1, k2) REFERENCES m (k1, k2))");
+        const string script = """
+            GENERATE 1200 ROWS INTO #g AS (id = 'SEQUENCE(1,1)');
+            INSERT INTO db.m (k1, k2, b) SELECT id, CONCAT('k', id), 'keep' FROM #g;
+            INSERT INTO db.m_ref (k1, k2) VALUES (1, 'k1');
+            SELECT id, CONCAT('k', id) AS k INTO #s FROM #g WHERE id <= 1150;
+            INSERT INTO #s VALUES (2001, 'k2001');
+            MERGE INTO db.m AS t USING #s AS s ON t.k1 = s.id AND t.k2 = s.k
+              WHEN MATCHED AND s.id > 1100 THEN DELETE
+              WHEN MATCHED THEN UPDATE SET b = 'new'
+              WHEN NOT MATCHED THEN INSERT (k1, k2, b) VALUES (s.id, s.k, 'added');
+            """;
+        var (_, error) = await Run(script);
+        Assert.Null(error);
+        Assert.Equal("1100", await Scalar("SELECT COUNT(*) FROM m WHERE b = 'new' AND k1 <= 1100 AND twice = k1 * 2"));
+        Assert.Equal("50", await Scalar("SELECT COUNT(*) FROM m WHERE b = 'keep' AND k1 > 1150"));
+        Assert.Equal("1151", await Scalar("SELECT COUNT(*) FROM m"));
+    }
+
+    [Fact]
+    [Trait("CompatBreak", "0.24")]
+    public async Task WithoutAPrimaryKey_TheTableIsStillCheckedAndWrittenBack()
+    {
+        var plain = new[] { "DROP TABLE IF EXISTS d", "CREATE TABLE d (a VARCHAR(20), b VARCHAR(20))", "INSERT INTO d VALUES ('7', 'keep')", "INSERT INTO d VALUES ('8', 'keep')" };
+        await Execute(plain);
+        await using var ev = await Evaluator();
+        Assert.False(await ((IRowChanges)ev.Connections["db"].WithTable("d")).CanChangeByRowAsync(CancellationToken.None));
+        await RewriteTest.KeepsTheOtherSessionsChangeAsync("db.d", () => server.Connect(ev), () => Execute(plain), () => Rows(), "insert", "update", "delete", server.OtherSessionAsync);
+    }
+
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task AStatementCanChangeAKey_ButNotThroughAKeyThatIsStillTaken()
+    {
+        const string merge = "MERGE INTO db.d AS t USING #s AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET a = s.k;";
+        await Seed();
+        var (_, error) = await Run("SELECT '7' AS a, '70' AS k INTO #s;\n" + merge);
+        Assert.Null(error);
+        Assert.Equal("70:keep,8:keep", await Rows());
+
+        await Seed();
+        (_, error) = await Run("SELECT '7' AS a, '8' AS k INTO #s; INSERT INTO #s VALUES ('8', '7');\n" + merge);
+        Assert.NotNull(error);
+        Assert.Equal(Kept, await Rows());
+    }
+
+    [Fact]
+    public async Task ACaughtFailureOfARowChange_KeepsTheTransactionsOtherWork()
+    {
+        if (server.Type == "ORACLE") return; // it takes no part in ETL-SQL transactions
+        await Seed();
+        var (ev, error) = await Run("""
+            DECLARE @caught VARCHAR(10) = 'no';
+            CREATE TABLE #s (a VARCHAR(20)); INSERT INTO #s VALUES ('8'), ('1'), ('2');
+            BEGIN TRANSACTION;
+            INSERT INTO db.d VALUES ('6', 'tx');
+            BEGIN TRY
+              MERGE INTO db.d AS t USING #s AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new' WHEN NOT MATCHED THEN INSERT (a, b) VALUES ('1', 'x');
+            END TRY
+            BEGIN CATCH
+              SET @caught = 'yes';
+            END CATCH;
+            INSERT INTO db.d VALUES ('9', 'tx');
+            COMMIT;
+            """);
+        Assert.Null(error);
+        Assert.Equal("yes", ev.GetVariable("@caught"));
+        Assert.Equal("6:tx,7:keep,8:keep,9:tx", await Rows());
+    }
+
+    protected async Task FindsItsRow(string type, string first, string second, bool byRow)
+    {
+        await Execute("DROP TABLE IF EXISTS k", $"CREATE TABLE k (id {type} NOT NULL PRIMARY KEY, b VARCHAR(20))",
+            $"INSERT INTO k VALUES ({first}, 'keep')", $"INSERT INTO k VALUES ({second}, 'delete')");
+        await using var ev = await Evaluator();
+        var table = ev.Connections["db"].WithTable("k");
+        Assert.Equal(byRow, await ((IRowChanges)table).CanChangeByRowAsync(CancellationToken.None));
+        if (!byRow) return;
+        await RowKeyTest.ChangesItsRowsAsync(table, "keep");
+        Assert.Equal("1", await Scalar("SELECT COUNT(*) FROM k"));
+        Assert.Equal("1", await Scalar($"SELECT COUNT(*) FROM k WHERE id = {first} AND b = 'new'"));
     }
 
     // ---- helpers -------------------------------------------------------------------------------------

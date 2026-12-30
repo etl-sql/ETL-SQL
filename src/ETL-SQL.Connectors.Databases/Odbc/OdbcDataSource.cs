@@ -17,7 +17,7 @@ namespace ETL_SQL.Connectors.Odbc
     /// Universal data source implementation for ODBC providers.
     /// Provides standard SQL pushdown and transactional support across legacy drivers.
     /// </summary>
-    public class OdbcDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement
+    public partial class OdbcDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement, IRowChanges
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -201,10 +201,8 @@ namespace ETL_SQL.Connectors.Odbc
                 throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
             }
 
-            OdbcCommand? insertCmd = null;
             var committing = false;
             var deleting = false;
-            var written = new RowByRowCount(ConnectorType);
             try
             {
                 // #260: in the same transaction as the inserts, so a failure brings the previous rows back.
@@ -218,38 +216,8 @@ namespace ETL_SQL.Connectors.Odbc
                     // Row locks do not keep new rows out, and the DELETE would take those too.
                     if (checkedRows is { } expected && deleted != expected) throw new DestinationChangedException(_tableName);
                 }
-                var isFirstBatch = true;
-
-                await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
-                {
-                    if (batch.Rows.Count == 0) continue;
-
-                    if (isFirstBatch)
-                    {
-                        var cols = string.Join(", ", batch.ColumnNames.Select(OdbcSyntax.QuoteIdentifier));
-                        var params_arr = string.Join(", ", batch.ColumnNames.Select(_ => "?"));
-                        insertCmd = CreateCommand($"INSERT INTO {OdbcSyntax.QuoteIdentifier(_tableName)} ({cols}) VALUES ({params_arr})", conn);
-                        insertCmd.Transaction ??= localTx;
-
-                        foreach (var col in batch.ColumnNames)
-                        {
-                            insertCmd.Parameters.Add(new OdbcParameter(col, null));
-                        }
-                        isFirstBatch = false;
-                    }
-
-                    foreach (var row in batch.Rows)
-                    {
-                        for (int i = 0; i < batch.ColumnNames.Count; i++)
-                        {
-                            var colName = batch.ColumnNames[i];
-                            insertCmd!.Parameters[i].Value = row[colName] ?? DBNull.Value;
-                        }
-                        written.Add(await insertCmd!.ExecuteNonQueryAsync(effectiveCancellationToken));
-                    }
-                }
+                var result = await InsertRowsAsync(batches, conn, localTx, effectiveCancellationToken);
                 effectiveCancellationToken.ThrowIfCancellationRequested();
-                var result = written.Result();
                 committing = true;
                 localTx?.Commit();
                 return result;
@@ -272,9 +240,42 @@ namespace ETL_SQL.Connectors.Odbc
             }
             finally
             {
-                insertCmd?.Dispose();
                 localTx?.Dispose();
                 if (!isShared) conn.Dispose();
+            }
+        }
+
+        private async Task<WriteResult> InsertRowsAsync(
+            IAsyncEnumerable<DataTable> batches, OdbcConnection conn, OdbcTransaction? transaction, CancellationToken cancellationToken)
+        {
+            OdbcCommand? insert = null;
+            var written = new RowByRowCount(ConnectorType);
+            try
+            {
+                await foreach (var batch in batches.WithCancellation(cancellationToken))
+                {
+                    if (batch.Rows.Count == 0) continue;
+
+                    if (insert == null)
+                    {
+                        var cols = string.Join(", ", batch.ColumnNames.Select(OdbcSyntax.QuoteIdentifier));
+                        var markers = string.Join(", ", batch.ColumnNames.Select(_ => "?"));
+                        insert = CreateCommand($"INSERT INTO {OdbcSyntax.QuoteIdentifier(_tableName!)} ({cols}) VALUES ({markers})", conn);
+                        insert.Transaction ??= transaction;
+                        foreach (var col in batch.ColumnNames) insert.Parameters.Add(new OdbcParameter(col, null));
+                    }
+
+                    foreach (var row in batch.Rows)
+                    {
+                        for (int i = 0; i < batch.ColumnNames.Count; i++) insert.Parameters[i].Value = row[batch.ColumnNames[i]] ?? DBNull.Value;
+                        written.Add(await insert.ExecuteNonQueryAsync(cancellationToken));
+                    }
+                }
+                return written.Result();
+            }
+            finally
+            {
+                insert?.Dispose();
             }
         }
 
@@ -732,7 +733,7 @@ namespace ETL_SQL.Connectors.Odbc
         };
 
         private static ExecutionException MustRollBackError() => new(
-            "ODBC: a table replacement failed inside this transaction, and nothing in the transaction can be saved. Use ROLLBACK before you continue.");
+            "ODBC: a write failed inside this transaction, and nothing in the transaction can be saved. Use ROLLBACK before you continue.");
 
         /// <summary>A failed undo means the connection is gone, and the server undoes the work itself. The first failure stays the reported one.</summary>
         private void Undo(OdbcTransaction transaction)

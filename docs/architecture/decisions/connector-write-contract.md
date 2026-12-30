@@ -128,10 +128,16 @@ public sealed record RowChange(RowChangeKind Kind, RowKey? Key, IReadOnlyDiction
   NULL` would take rows that do have an `x`. If a row has something that is not among the columns, the read fails.
 - **`CanChangeByRowAsync` answers for one table.** It says no for a MongoDB server without transactions, and for a table
   without a usable key. Such a table keeps the checked rewrite.
+- **SQL databases share one implementation**, `RowChangeSql` (#635). `Id` holds the values of the primary key, and `Version`
+  is computed from `SELECT *`. A key counts as usable only if its value can be read and sent back without a change, so
+  a table with a floating-point key keeps the checked rewrite. The connector supplies the lock syntax and the parameters,
+  which convert a value as its `INSERT` does.
 - **Deletes come first, then updates, then inserts**, so `MERGE` can replace a row by another with the same key.
 - **`TRANSFORM` of its own target keeps the checked rewrite.** It computes the whole table, not single changes.
 - **The engine saves the list of changes first**, in the encrypted store when it is large. Locks are held only for the
   write.
+- **Rows change one after another**, so a statement that swaps two keys fails. The rewrite could do that. Refusing it is the
+  safe side, and PostgreSQL and MySQL refuse it in a statement of their own, too.
 - **Without a usable key**, a table keeps the checked rewrite from #260. If that would lose data, it is refused.
 
 ### 4. Values

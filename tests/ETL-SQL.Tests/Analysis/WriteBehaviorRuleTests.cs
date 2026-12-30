@@ -31,8 +31,8 @@ public class WriteBehaviorRuleTests
     [InlineData("UPDATE pg.t SET a = 1 WHERE id = 1;", "")]
     [InlineData("DELETE FROM pg.t WHERE id IN (SELECT id FROM pg.u);", "")]
     [InlineData("MERGE INTO ms.t AS T USING ms.s AS S ON T.id = S.id WHEN MATCHED THEN UPDATE SET T.a = S.a;", "")]
-    // These it cannot, because the rows come from somewhere else, or it has no such statement.
-    [InlineData("DELETE FROM pg.t WHERE id IN (SELECT id FROM #u);", "FULL_REWRITE")]
+    // These it cannot, because the rows come from somewhere else, or it has no such statement. MERGE holds both sides in memory.
+    [InlineData("DELETE FROM pg.t WHERE id IN (SELECT id FROM #u);", "")]
     [InlineData("MERGE INTO ms.t AS T USING #s AS S ON T.id = S.id WHEN MATCHED THEN UPDATE SET T.a = S.a;", "FULL_REWRITE")]
     [InlineData("MERGE INTO pg.t AS T USING pg.s AS S ON T.id = S.id WHEN MATCHED THEN UPDATE SET T.a = S.a;", "FULL_REWRITE")]
     [InlineData("DELETE FROM #t WHERE id = 1;", "FULL_REWRITE")]

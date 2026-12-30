@@ -244,7 +244,7 @@ which connector they have. `IDataSource.Writes` returns the same declaration at 
 | Field | Meaning |
 | :--- | :--- |
 | `Replace` | How everything is replaced: `Staged`, `Transaction`, `EmptyThenFill`, `Sends` (each row is sent, so there is nothing to replace) or `NotSupported` |
-| `Change` | How a computed `UPDATE`, `DELETE` or `MERGE` is written: `CheckedRewrite`, `Rewrite` or `NotSupported` |
+| `Change` | How a computed `UPDATE`, `DELETE` or `MERGE` is written: `ByRow`, `CheckedRewrite`, `Rewrite` or `NotSupported` |
 | `Native` | The statements that the database can run itself |
 | `KeepsQueryColumns` | A replacement takes the query's columns, not those of the old rows |
 | `AppendsInOneCall` | Added rows must arrive in one call |

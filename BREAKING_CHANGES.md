@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Connector: UPDATE, DELETE and MERGE on SQL databases change only the matching rows (#635)
+- **What changed**: If ETL-SQL computes the changes itself, as for `MERGE` from a `#temp` table, it used to empty the table and write every row back. For a table with a primary key it now changes the matching rows in place, and only the columns that the statement sets. Tables with generated columns, or with foreign keys that point to them, now work. The database's `UPDATE` and `DELETE` triggers run for the changed rows. A change that another session makes to other rows no longer stops the statement.
+- **Who is affected**: Scripts that run such a statement on SQL Server, PostgreSQL, MySQL, Oracle or ODBC tables with a primary key. A statement that swaps keys or moves each key to the next one now fails and changes nothing. A misspelt column in `UPDATE SET` is an error. The login needs the `UPDATE` and `DELETE` privileges for what the statement does.
+- **Migration**: To move keys, do it inside `EXECUTE … BEGIN … END`, or in two steps through free values. Check triggers that should not run for loads.
+- **Diagnostic**: `DESTINATION_CHANGED`, `AMBIGUOUS_COLUMN`
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Connector: UPDATE, DELETE and MERGE on Neo4j and MongoDB change only the matching rows (#342)
 - **What changed**: These statements used to write all nodes with the label, or the whole collection, back. They now change the matching nodes, relationships or documents in place. Most statements that failed with `REWRITE_LOSES_DATA` work, and changes that other sessions make to other rows no longer stop them. New refusals: deleting a node that has relationships, setting a column that ETL-SQL adds, such as `_labels` or `_to_id` (it was ignored, or moved the relationship), changing a MongoDB `_id`, a misspelt column in the `UPDATE SET` of `MERGE` (it was ignored), and names that differ only in upper and lower case.
 - **Who is affected**: Scripts that run `UPDATE`, `DELETE` or `MERGE` on a `NEO4J` connection, or on a `MONGODB` connection to a replica set or sharded cluster. A single MongoDB server works as before.

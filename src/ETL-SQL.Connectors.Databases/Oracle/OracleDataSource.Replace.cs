@@ -23,18 +23,24 @@ public partial class OracleDataSource
     /// themselves, so this uses DELETE and array-bound inserts. The table lock keeps out rows that another session
     /// would otherwise add between the two; readers go on seeing the previous rows.
     /// </summary>
-    private async Task<WriteResult> ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
+    private Task<WriteResult> ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken) =>
+        AllOrNothingAsync(async connection =>
+        {
+            var table = QuoteIdentifier(_tableName!);
+            await RunAsync(connection, $"LOCK TABLE {table} IN EXCLUSIVE MODE", cancellationToken);
+            if (check != null) await check(ReadRowsAsync(connection, 10000, cancellationToken), cancellationToken);
+            await RunAsync(connection, $"DELETE FROM {table}", cancellationToken);
+            return await InsertRowsAsync(connection, table, batches, cancellationToken);
+        }, rowChanges: false, cancellationToken);
+
+    private async Task<WriteResult> AllOrNothingAsync(Func<OracleConnection, Task<WriteResult>> write, bool rowChanges, CancellationToken cancellationToken)
     {
-        var table = QuoteIdentifier(_tableName!);
         using var connection = await OpenConnectionAsync(cancellationToken);
         using var transaction = connection.BeginTransaction();
         WriteResult result;
         try
         {
-            await RunAsync(connection, $"LOCK TABLE {table} IN EXCLUSIVE MODE", cancellationToken);
-            if (check != null) await check(ReadRowsAsync(connection, 10000, cancellationToken), cancellationToken);
-            await RunAsync(connection, $"DELETE FROM {table}", cancellationToken);
-            result = await InsertRowsAsync(connection, table, batches, cancellationToken);
+            result = await write(connection);
             cancellationToken.ThrowIfCancellationRequested();
         }
         catch (Exception ex)
@@ -52,6 +58,7 @@ public partial class OracleDataSource
         catch (Exception ex) when (ShouldWrapProviderException(ex) || ex is System.IO.IOException)
         {
             if (ex is OracleException { Number: TransactionRolledBack }) throw ConnectorExceptionWrapper.Wrap("Oracle", ex);
+            if (rowChanges) throw RowChangeSql.UnknownOutcome("Oracle");
             // No transient kind: a retry could replace the table a second time.
             throw new ExecutionException(
                 "Oracle connector error: the connection was lost while the table replacement was being committed, so its outcome is unknown. "
@@ -75,7 +82,7 @@ public partial class OracleDataSource
         }
         catch (Exception ex) when (ShouldWrapProviderException(ex))
         {
-            _logger.Warning("Oracle could not undo a failed table replacement; the server discards it when the connection closes: {Message}", ex.Message);
+            _logger.Warning("Oracle could not undo a failed write; the server discards it when the connection closes: {Message}", ex.Message);
         }
     }
 

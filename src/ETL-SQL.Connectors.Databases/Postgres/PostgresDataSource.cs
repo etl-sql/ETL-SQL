@@ -17,7 +17,7 @@ namespace ETL_SQL.Connectors.Postgres
     /// Data source implementation for PostgreSQL.
     /// Supports high-performance batch operations via COPY and transaction management.
     /// </summary>
-    public partial class PostgresDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement
+    public partial class PostgresDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement, IRowChanges
     {
         private readonly string _connectionString;
         private readonly string? _tableName;
@@ -215,7 +215,10 @@ namespace ETL_SQL.Connectors.Postgres
         /// connection and transaction; inside the script's transaction a savepoint brings the previous rows back, so a
         /// caught failure followed by COMMIT keeps them.
         /// </summary>
-        private async Task<WriteResult> ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        private Task<WriteResult> ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken) =>
+            AllOrNothingAsync(source => source.EmptyAndFillAsync(batches, check, cancellationToken), rowChanges: false, cancellationToken);
+
+        private async Task<WriteResult> AllOrNothingAsync(Func<PostgresDataSource, Task<WriteResult>> write, bool rowChanges, CancellationToken cancellationToken)
         {
             if (_activeTransaction is { } open)
             {
@@ -230,7 +233,7 @@ namespace ETL_SQL.Connectors.Postgres
                 WriteResult written;
                 try
                 {
-                    written = await EmptyAndFillAsync(batches, check, cancellationToken);
+                    written = await write(this);
                 }
                 catch
                 {
@@ -246,7 +249,7 @@ namespace ETL_SQL.Connectors.Postgres
             try
             {
                 await own.BeginTransactionAsync();
-                result = await own.EmptyAndFillAsync(batches, check, cancellationToken);
+                result = await write(own);
                 cancellationToken.ThrowIfCancellationRequested();
             }
             catch
@@ -254,7 +257,7 @@ namespace ETL_SQL.Connectors.Postgres
                 await UndoReplacementAsync(own.RollbackAsync);
                 throw;
             }
-            await own.CommitReplacementAsync();
+            await own.CommitReplacementAsync(rowChanges);
             return result;
         }
 
@@ -301,11 +304,11 @@ namespace ETL_SQL.Connectors.Postgres
             }
             catch (Exception ex) when (ex is ExecutionException || ShouldWrapProviderException(ex))
             {
-                _logger.Warning("PostgreSQL could not undo a failed table replacement; the server discards it when the connection closes: {Message}", ex.Message);
+                _logger.Warning("PostgreSQL could not undo a failed write; the server discards it when the connection closes: {Message}", ex.Message);
             }
         }
 
-        private async Task CommitReplacementAsync()
+        private async Task CommitReplacementAsync(bool rowChanges)
         {
             try
             {
@@ -314,6 +317,7 @@ namespace ETL_SQL.Connectors.Postgres
             catch (Exception ex) when (ShouldWrapProviderException(ex) || ex is System.IO.IOException)
             {
                 if (IsServerRefusal(ex)) throw ConnectorExceptionWrapper.Wrap("PostgreSQL", ex);
+                if (rowChanges) throw RowChangeSql.UnknownOutcome("PostgreSQL");
                 // No transient kind: a retry could replace the table a second time.
                 throw new ExecutionException(
                     "PostgreSQL connector error: the connection was lost while the table replacement was being committed, so its outcome is unknown. "

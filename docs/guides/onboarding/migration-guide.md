@@ -217,8 +217,8 @@ compare the results with the ones of the old version. A difference is usually a 
 - **Snowflake and BigQuery tables, and MySQL tables without transactions, can't be replaced.** `SELECT … INTO` and
   `MERGE` fail with `REPLACE_UNSAFE`, because a failure could lose the old rows. Use `TRUNCATE TABLE` and then
   `INSERT INTO` if that is acceptable, or let the database do the work inside `EXECUTE … BEGIN … END`.
-- **`MERGE` can fail when others write to the same table.** If another session changed the table while the statement ran,
-  it fails with `DESTINATION_CHANGED` and changes nothing. It used to undo the other change. Run it again, or schedule
+- **`MERGE` can fail when others write to the same table.** If another session changed the table while the statement ran
+  (from v0.25.0, only if it changed one of the matching rows of a table with a primary key), it fails with `DESTINATION_CHANGED` and changes nothing. It used to undo the other change. Run it again, or schedule
   the two jobs apart. The same applies to an `UPDATE` or `DELETE` that the engine computes itself, and to a `TRANSFORM`
   that reads its own target.
 - **`TRANSFORM ... USING SCD2` refuses loads that would damage the history:** an `EFFECTIVE_DATE` before the latest date

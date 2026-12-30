@@ -66,7 +66,7 @@ internal static class DeclaredColumns
         catch (Exception ex) when (ex is NotSupportedException or NotImplementedException or ArgumentException) { return null; }
     }
 
-    private static Type? FieldTypeOf(DbDataReader reader, int ordinal)
+    internal static Type? FieldTypeOf(DbDataReader reader, int ordinal)
     {
         // The SQL Server drivers throw for a type that .NET has no class for, such as GEOGRAPHY or TIME through ODBC.
         try { return reader.GetFieldType(ordinal); }

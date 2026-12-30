@@ -64,7 +64,7 @@ namespace ETL_SQL.Connectors.Neo4j
                     {
                         confirmed += part[0].Kind switch
                         {
-                            RowChangeKind.Insert => (await AddRowsAsync(tx, table, RowsOf(part), exact: true, token)).Confirmed!.Value,
+                            RowChangeKind.Insert => (await AddRowsAsync(tx, table, RowChange.AsRowsAsync(part), exact: true, token)).Confirmed!.Value,
                             var kind => await ChangeAsync(tx, table, kind, part, token)
                         };
                     }
@@ -119,14 +119,6 @@ namespace ETL_SQL.Connectors.Neo4j
                 })
             });
             return (await changed.SingleAsync())["changed"].As<long>();
-        }
-
-        private static async IAsyncEnumerable<DataTable> RowsOf(List<RowChange> inserts)
-        {
-            var batch = new DataTable();
-            batch.SetColumns(inserts[0].Values.Keys);
-            foreach (var insert in inserts) await batch.AddRowAsync(new Row(batch.Schema, [.. insert.Values.Values]));
-            yield return batch;
         }
     }
 }

@@ -228,7 +228,8 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
         {
             await fixture.SeedAsync();
             await using var proxy = new CommitCuttingProxy(server, forwardCommit: serverGetsIt);
-            var error = await ReplaceTestRun.RunAsync(Evaluator(port: proxy.Port), $"UPDATE {Target} SET b = 'new' WHERE a = '7';");
+            var error = await ReplaceTestRun.RunAsync(Evaluator(port: proxy.Port), // A MERGE, because the database itself may run an UPDATE.
+                $"SELECT '7' AS a INTO #s;\nMERGE INTO {Target} AS t USING #s AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';");
             Assert.NotEqual(0, proxy.Commits);
             if (error != null) Assert.Contains("unknown", error.Message);
             Assert.Equal(error == null || serverGetsIt ? "7:new,8:keep" : Kept, await fixture.RowsAsync());

@@ -171,6 +171,26 @@ internal static class RowChangeTest
     }
 }
 
+/// <summary>
+/// Updates the row that has <c>value</c> in a column, and deletes the one with b = 'delete', through the connector itself
+/// (#635), so that no database can run the statement instead.
+/// </summary>
+internal static class RowKeyTest
+{
+    public static async Task ChangesItsRowsAsync(IDataSource table, string value)
+    {
+        var rows = (IRowChanges)table;
+        var columns = await rows.GetColumnsForChangeAsync(CancellationToken.None);
+        var read = new List<(RowKey Key, List<object?> Values)>();
+        await foreach (var batch in rows.ReadForChangeAsync(columns, 1, CancellationToken.None))
+            for (var i = 0; i < batch.Rows.Rows.Count; i++) read.Add((batch.Keys[i], [.. columns.Select(column => batch.Rows.Rows[i][column])]));
+        var name = columns.Single(column => column.Equals("b", StringComparison.OrdinalIgnoreCase));
+        var changes = read.Where(row => row.Values.Contains("delete")).Select(row => new RowChange(RowChangeKind.Delete, row.Key, new Dictionary<string, object?>()))
+            .Append(new RowChange(RowChangeKind.Update, read.Single(row => row.Values.Contains(value)).Key, new Dictionary<string, object?> { [name] = "new" })).ToList();
+        Assert.Equal(new WriteResult(changes.Count), await rows.ApplyAsync(changes.ToAsyncEnumerable(), CancellationToken.None));
+    }
+}
+
 /// <summary>Forwards a database connection and cuts it at the commit, before or after the server receives it.</summary>
 internal sealed class CommitCuttingProxy : IAsyncDisposable
 {

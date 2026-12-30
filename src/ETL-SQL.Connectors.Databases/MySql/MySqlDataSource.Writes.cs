@@ -64,20 +64,25 @@ public partial class MySqlDataSource
     /// savepoint brings the previous rows back. A storage engine without transactions, such as MyISAM, cannot do
     /// either, so the replacement is refused.
     /// </summary>
-    private async Task<WriteResult> ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken token)
+    private Task<WriteResult> ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken token) =>
+        AllOrNothingAsync(async source =>
+        {
+            if (check != null) await source.CheckCurrentRowsAsync(check, token);
+            return await source.WriteRowsAsync(batches, $"DELETE FROM {WriteTable()}", atomic: true, token);
+        }, rowChanges: false, token);
+
+    private async Task<WriteResult> AllOrNothingAsync(Func<MySqlDataSource, Task<WriteResult>> write, bool rowChanges, CancellationToken token)
     {
-        var table = WriteTable();
+        WriteTable(); // refuses a name that is not valid
         if (!await SupportsTransactionsAsync(token)) throw new ExecutionException(NoTransactions.ErrorFor(ConnectorType));
 
-        var clear = $"DELETE FROM {table}";
         WriteResult result;
         if (_activeTransaction is { } open)
         {
             await SetReplaceSavepointAsync(open, token);
             try
             {
-                if (check != null) await CheckCurrentRowsAsync(check, token);
-                result = await WriteRowsAsync(batches, clear, atomic: true, token);
+                result = await write(this);
             }
             catch
             {
@@ -92,8 +97,7 @@ public partial class MySqlDataSource
         try
         {
             await own.BeginTransactionAsync();
-            if (check != null) await own.CheckCurrentRowsAsync(check, token);
-            result = await own.WriteRowsAsync(batches, clear, atomic: true, token);
+            result = await write(own);
             token.ThrowIfCancellationRequested();
         }
         catch
@@ -101,7 +105,7 @@ public partial class MySqlDataSource
             await UndoReplacementAsync(own.RollbackAsync);
             throw;
         }
-        await own.CommitReplacementAsync();
+        await own.CommitReplacementAsync(rowChanges);
         return result;
     }
 
@@ -119,7 +123,7 @@ public partial class MySqlDataSource
         }
         catch (MySqlException ex) when (ex.Number == SavepointMissing)
         {
-            throw new ExecutionException("MySQL write [MYSQL_REPLACE_TRANSACTION]: an earlier statement, such as CREATE TABLE, already committed this transaction, so the replacement could not be rolled back. No changes were made. Use COMMIT or ROLLBACK, then start a new transaction.");
+            throw new ExecutionException("MySQL write [MYSQL_REPLACE_TRANSACTION]: an earlier statement, such as CREATE TABLE, already committed this transaction, so this statement could not be rolled back. No changes were made. Use COMMIT or ROLLBACK, then start a new transaction.");
         }
         catch (Exception ex) when (ShouldWrapProviderException(ex))
         {
@@ -178,11 +182,11 @@ public partial class MySqlDataSource
         catch (Exception ex) when (ex is ExecutionException || ShouldWrapProviderException(ex))
         {
             if (ex is MySqlException { Number: SavepointMissing }) MarkTransactionEnded();
-            _logger.Warning("MySQL could not undo a failed table replacement; the server discards it itself: {Message}", ex.Message);
+            _logger.Warning("MySQL could not undo a failed write; the server discards it itself: {Message}", ex.Message);
         }
     }
 
-    private async Task CommitReplacementAsync()
+    private async Task CommitReplacementAsync(bool rowChanges)
     {
         var transaction = _activeTransaction!;
         var connection = _transactionalConnection!;
@@ -195,6 +199,7 @@ public partial class MySqlDataSource
         catch (Exception ex) when (ShouldWrapProviderException(ex) || ex is System.IO.IOException)
         {
             if (IsServerRefusal(ex)) throw ConnectorExceptionWrapper.Wrap("MySql", ex);
+            if (rowChanges) throw RowChangeSql.UnknownOutcome("MySQL");
             // No transient kind: a retry could replace the table a second time.
             throw new ExecutionException(
                 "MySQL connector error: the connection was lost while the table replacement was being committed, so its outcome is unknown. "

@@ -66,4 +66,13 @@ public sealed record RowChange(RowChangeKind Kind, RowKey? Key, IReadOnlyDiction
         }
         if (part.Count > 0) yield return part;
     }
+
+    /// <summary>The new rows of one part, for a connector that writes them as it writes an INSERT.</summary>
+    public static async IAsyncEnumerable<DataTable> AsRowsAsync(IReadOnlyList<RowChange> inserts)
+    {
+        var batch = new DataTable();
+        batch.SetColumns(inserts[0].Values.Keys);
+        foreach (var insert in inserts) await batch.AddRowAsync(new Row(batch.Schema, [.. insert.Values.Values]));
+        yield return batch;
+    }
 }

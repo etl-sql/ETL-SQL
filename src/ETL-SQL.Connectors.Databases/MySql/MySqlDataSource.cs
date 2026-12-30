@@ -16,7 +16,7 @@ namespace ETL_SQL.Connectors.MySql
     /// Data source implementation for MySQL & MariaDB.
     /// Supports parameterized inserts, opt-in bulk loading and caller-owned transactions.
     /// </summary>
-    public partial class MySqlDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement, IStoredProcedureSource
+    public partial class MySqlDataSource : IDatabaseSource, ITransactionalDataSource, ICheckedReplacement, IRowChanges, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;

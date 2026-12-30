@@ -225,6 +225,12 @@
         "sql": 1
       }
     },
+    "ETL-SQL.Connectors.Databases/MySql/MySqlDataSource.Changes.cs": {
+      "route": "SQL-NATIVE",
+      "sites": {
+        "sql": 2
+      }
+    },
     "ETL-SQL.Connectors.Databases/MySql/MySqlDataSource.Writes.cs": {
       "route": "SQL-NATIVE",
       "sites": {
@@ -243,6 +249,12 @@
         "sql": 1
       }
     },
+    "ETL-SQL.Connectors.Databases/Odbc/OdbcDataSource.Changes.cs": {
+      "route": "SQL-NATIVE",
+      "sites": {
+        "sql": 1
+      }
+    },
     "ETL-SQL.Connectors.Databases/Odbc/OdbcDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {
@@ -253,6 +265,12 @@
       "route": "SQL-NATIVE",
       "sites": {
         "sql": 2
+      }
+    },
+    "ETL-SQL.Connectors.Databases/Oracle/OracleDataSource.Changes.cs": {
+      "route": "SQL-NATIVE",
+      "sites": {
+        "sql": 1
       }
     },
     "ETL-SQL.Connectors.Databases/Oracle/OracleDataSource.Replace.cs": {
@@ -295,6 +313,12 @@
       "route": "SQL-NATIVE",
       "sites": {
         "sql": 9
+      }
+    },
+    "ETL-SQL.Connectors.Databases/RowChangeSql.cs": {
+      "route": "SQL-NATIVE",
+      "sites": {
+        "sql": 6
       }
     },
     "ETL-SQL.Connectors.Databases/Snowflake/SnowflakeDataSource.cs": {

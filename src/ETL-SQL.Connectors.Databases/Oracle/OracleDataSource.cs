@@ -17,7 +17,7 @@ namespace ETL_SQL.Connectors.Oracle
     /// Data source implementation for Oracle Database.
     /// Supports batch reading, bulk insertion, and raw SQL execution.
     /// </summary>
-    public partial class OracleDataSource : IDatabaseSource, ICheckedReplacement, IStoredProcedureSource
+    public partial class OracleDataSource : IDatabaseSource, ICheckedReplacement, IRowChanges, IStoredProcedureSource
     {
         private readonly string _connectionString;
         private readonly string? _tableName;

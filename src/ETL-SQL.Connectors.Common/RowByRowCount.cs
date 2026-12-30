@@ -19,6 +19,14 @@ public sealed class RowByRowCount(string connector)
         else if (affected > 0) _confirmed++;
     }
 
+    /// <summary>For one statement that changes several rows.</summary>
+    public void Add(long affected, int rows)
+    {
+        _sent += rows;
+        if (affected < 0) NotStated = true;
+        else _confirmed += Math.Min(affected, rows);
+    }
+
     /// <summary>The result, or an error if the system took fewer rows. Call it before the commit.</summary>
     public WriteResult Result()
     {
