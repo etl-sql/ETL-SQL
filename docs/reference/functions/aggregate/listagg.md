@@ -6,6 +6,8 @@ Concatenates grouped values into a single string with a separator. `LISTAGG` is 
 
 ```sql
 LISTAGG(expression, separator)
+LIST_AGG(expression, separator)
+GROUP_CONCAT(expression [, separator])
 ```
 
 ## Parameters
@@ -27,6 +29,13 @@ Returns a `STRING`.
 - Use [`STRING_AGG`](../aggregate/string_agg.md) for the T-SQL/Postgres-style name.
 
 ## Examples
+
+In the engine, GROUP_CONCAT uses a comma when the separator is omitted. Both calls return a string.
+
+```sql
+SELECT LIST_AGG(name, '/') AS names, GROUP_CONCAT(name) AS csv_names
+FROM #employees;
+```
 
 ```sql
 SELECT LISTAGG(name, ', ') AS names

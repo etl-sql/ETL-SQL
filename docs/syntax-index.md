@@ -537,6 +537,7 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `PATH_CHANGE_EXTENSION(path, extension)` | File | [PATH_CHANGE_EXTENSION.md](reference/functions/file-path/path_change_extension.md) | Replaces or removes the file extension in a path |
 | `PATH_ROOT(path)` | File | [PATH_ROOT.md](reference/functions/file-path/path_root.md) | Extracts the root directory portion of a path |
 | `PATH_IS_ABSOLUTE(path)` | File | [PATH_IS_ABSOLUTE.md](reference/functions/file-path/path_is_absolute.md) | Returns 1 if a path is fully qualified (absolute), 0 otherwise |
+| `TOTAL(expression)` | Aggregate | [TOTAL and SUM](reference/functions/aggregate/sum.md) | Numeric sum, zero on empty input |
 | `SUM(expression)` | Aggregate | [SUM.md](reference/functions/aggregate/sum.md) | Sum of values |
 | `COUNT(expression)` | Aggregate | [COUNT.md](reference/functions/aggregate/count.md) | Count of non-null values |
 | `AVG(expression)` | Aggregate | [AVG.md](reference/functions/aggregate/avg.md) | Average of values |
@@ -552,6 +553,7 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `COVAR_SAMP(expr1, expr2)` | Aggregate | [COVAR_SAMP.md](reference/functions/aggregate/covar_samp.md) | Sample covariance |
 | `COVAR_POP(expr1, expr2)` | Aggregate | [COVAR_POP.md](reference/functions/aggregate/covar_pop.md) | Population covariance |
 | `CORR(expr1, expr2)` | Aggregate | [CORR.md](reference/functions/aggregate/corr.md) | Pearson correlation |
+| `LIST_AGG(expression, separator)` / `GROUP_CONCAT(expression [, separator])` | Aggregate | [String collection](reference/functions/aggregate/listagg.md) | Join non-null values into a string |
 | `LISTAGG(expression, separator)` | Aggregate | [LISTAGG.md](reference/functions/aggregate/listagg.md) | Concatenates values with separator |
 | `STRING_AGG(expression, separator)` | Aggregate | [STRING_AGG.md](reference/functions/aggregate/string_agg.md) | Concatenates strings with separator |
 | `ROW_NUMBER()` | Window | [ROW_NUMBER.md](reference/functions/window/row_number.md) | Sequential row number |
@@ -1342,6 +1344,7 @@ Used in the `FROM` clause to combine rows from multiple sources.
 | `JOIN LATERAL` / `, LATERAL` | Type | ANSI alias for `CROSS APPLY` (correlated subquery) |
 | `LEFT JOIN LATERAL` | Type | ANSI alias for `OUTER APPLY` |
 | `ASOF [LEFT] JOIN` | Type | Nearest-match join on one inequality + optional equality keys |
+| `USER_GROUPS()` / `USER_ROLES()` | Table function | Viewer identity helpers. Each returns a table with one `Value` column. |
 | `UNNEST(list)` / `FLATTEN(list)` | Table function | Expands a list/array into rows (use in FROM / CROSS APPLY) |
 | `HASH JOIN` | Hint | Forces hash-based join algorithm |
 | `LOOP JOIN` | Hint | Forces nested-loop join algorithm |
@@ -2650,14 +2653,14 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `RTRIM` | Function | Canonical built-in function |
 | `SAFE_DIVIDE` | Function | Canonical built-in function |
 | `SAME_PERIOD_LAST_YEAR` | Function | Canonical built-in function |
-| `SEQUENCE` | Function | Canonical built-in function |
+| `SEQUENCE` | Function | [GENERATE rule](reference/statements/session-control/generate.md) |
 | `SIGN` | Function | Canonical built-in function |
 | `SIMILARITY` | Function | Canonical built-in function |
 | `SIN` | Function | Canonical built-in function |
 | `SORT_LIST` | Function | Canonical built-in function |
 | `SOUNDEX` | Function | Canonical built-in function |
-| `SOURCE_MAX` | Function | Canonical built-in function |
-| `SOURCE_MIN` | Function | Canonical built-in function |
+| `SOURCE_MAX` | Function | [Date picker maximum](reference/visuals-reporting/visuals/datepicker.md) |
+| `SOURCE_MIN` | Function | [Date picker minimum](reference/visuals-reporting/visuals/datepicker.md) |
 | `SQRT` | Function | Canonical built-in function |
 | `STANDARDIZE` | Function | Canonical built-in function |
 | `START_OF_MONTH` | Function | Canonical built-in function |
@@ -2672,7 +2675,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `STRING_AGG` | Function | Canonical built-in function |
 | `STRING_ESCAPE` | Function | Canonical built-in function |
 | `STRING_SPLIT` | Function | Canonical built-in function |
-| `STRPOS` | Function | Canonical built-in function |
+| `STRPOS` | Function | Connector SQL, for example [PostgreSQL](reference/connectors/databases/postgres.md) |
 | `STUFF` | Function | Canonical built-in function |
 | `SUBSTR` | Function | Canonical built-in function |
 | `SUBSTRING` | Function | Canonical built-in function |
