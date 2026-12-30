@@ -17,6 +17,7 @@ namespace ETL_SQL.Connectors.Directory
         private readonly string _directoryPath;
         private readonly IExecutionContext _context;
         private readonly bool _subfolders;
+        private readonly bool _create = true;
         public string Path => _directoryPath;
         public IDataSource WithTable(string tableName) => this;
         public Dictionary<string, string>? Options { get; }
@@ -42,14 +43,13 @@ namespace ETL_SQL.Connectors.Directory
                 };
             }
 
-            bool create = true;
             if (options != null && options.TryGetValue("CREATE", out var createStr))
             {
-                create = createStr.Equals("ON", StringComparison.OrdinalIgnoreCase) ||
+                _create = createStr.Equals("ON", StringComparison.OrdinalIgnoreCase) ||
                          createStr.Equals("TRUE", StringComparison.OrdinalIgnoreCase);
             }
 
-            if (create && !System.IO.Directory.Exists(_directoryPath) && context != null && !context.IsWhatIf)
+            if (_create && !System.IO.Directory.Exists(_directoryPath) && context != null && !context.IsWhatIf)
             {
                 System.IO.Directory.CreateDirectory(_directoryPath);
             }
@@ -65,7 +65,12 @@ namespace ETL_SQL.Connectors.Directory
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (!System.IO.Directory.Exists(Path)) yield break;
+            if (!System.IO.Directory.Exists(Path))
+            {
+                if (_create && _context is { IsWhatIf: true }) yield break; // a real run would have made it, with no files
+                // COMPAT_BREAK: 0.25 — a missing folder looked like an empty one (#737)
+                throw new ExecutionException($"The folder '{Path}' of the DIRECTORY connection does not exist.");
+            }
 
             int count = 0;
             var currentBatch = DirectoryListing.CreateTable();

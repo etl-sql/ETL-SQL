@@ -17,6 +17,27 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Parser: Report and Portal words as table names (#737)
+- **What changed**: In `db.Summary`, `Summary` is the table. Before, it was an alias, and the statement used the connection without a table. The same was true for about 200 words, such as `Report`, `Page`, `User`, `Folder` and `Usage`.
+- **Who is affected**: Scripts with such a name after a dot in `FROM`, `INTO`, `INSERT`, `UPDATE`, `DELETE` or `MERGE`. In Excel they used the first sheet.
+- **Migration**: None if the name is the table that you want. Otherwise name the sheet or table that was used.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: FLATFILE with CULTURE (#735)
+- **What changed**: A field in the number form of the country is read as the plain number: `12,50` as `12.50`, and `1.234` as `1234` in German. A date in its short form is read as a `DATETIME`. A `TIME` is written as `14:30:05`.
+- **Who is affected**: Scripts that read a `FLATFILE` with `CULTURE` and convert such fields themselves, for example with `REPLACE`.
+- **Migration**: Remove the conversion, or leave out `CULTURE` to get the text as it is in the file.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: ROOT_PATH of XML and missing folders (#736, #737)
+- **What changed**: An XML `ROOT_PATH` that is not in the file, is in it more than once, or names the row itself is an error. So is reading a `DIRECTORY` connection whose folder does not exist. Before, they gave no rows, or only the rows of the first element.
+- **Who is affected**: Scripts that take a missing element or folder as "no rows".
+- **Migration**: Name the element around the rows. Use `CREATE = ON`, the default, or test the folder with `DIRECTORY_EXISTS` first.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Semantic: Queries that a database runs (#535)
 - **What changed**: A query is sent to the database only if it means the same there. Before, unknown parts were copied, and the database could refuse them or read them differently. Such a query now runs in ETL-SQL. Whole-number division gives a whole number, and `NULL` sorts first, in every database.
 - **Who is affected**: Queries on one SQL connection that relied on the database's own meaning of a name, such as `CURRENT_USER` or `USER` (now a column name), `ROUND` or `/` in MySQL and Oracle, or Oracle's order of `NULL`. Some queries read more rows than before.

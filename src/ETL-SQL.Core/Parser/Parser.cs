@@ -1602,7 +1602,8 @@ public class Parser : IParser
             {
                 // After a dot in a table reference (schema.table, conn.table), any word token is valid —
                 // keywords like TABLE, INDEX, etc. are commonly used as table names.
-                if (Current.Type < TokenType.STAR)
+                // COMPAT_BREAK: 0.25 — FROM xl.Summary read the connection with the alias Summary, for each report or Portal word (#737)
+                if (Current.Type < TokenType.STAR || Current.Type >= TokenType.VISUAL && Current.Value is [var first, ..] && (char.IsLetter(first) || first == '_'))
                     parts.Add(Advance().Value);
                 else
                     break;
