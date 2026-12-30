@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Portal: Job Change Log times (#688)
+- **What changed**: The job Change Log reads stored timestamps without offsets as UTC.
+- **Who is affected**: Operators outside UTC.
+- **Migration**: No action required.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Portal: Triage groups by the failure after linter warnings (#671)
 - **What changed**: Different failures with the same warning prefix can now appear as separate incidents.
 - **Who is affected**: Operators reviewing Triage and clients reading incident signatures.

@@ -340,6 +340,8 @@ Navigate to the Orchestrator tab in the portal after logging in with an eligible
 
 ## Operations Triage and Run Evidence
 
+The job **Change Log** shows audit times in your local time zone. It treats stored timestamps without an offset as UTC when calculating elapsed time.
+
 The Orchestrator tab groups recent failed runs by normalized error signature and separately calls out
 running work and enabled jobs whose scheduled occurrence passed without being claimed. Expanding an
 incident shows its individual runs. When linter warnings precede a fatal, execution or syntax error,

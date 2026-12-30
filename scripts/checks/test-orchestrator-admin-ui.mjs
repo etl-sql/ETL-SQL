@@ -123,6 +123,22 @@ assert(watermarksHtml.includes('data-state-action="reset"'), 'renders reset butt
 assert(watermarksHtml.includes('data-state-action="edit"'), 'renders edit button');
 
 // ── 7. Change Log (Audit) Rendering tests ─────────────────────────────────────
+const originalZone = process.env.TZ;
+const originalNow = Date.now;
+try {
+    Date.now = () => Date.parse('2026-01-05T12:00:09Z');
+    for (const zone of ['America/Chicago', 'Asia/Tokyo', 'UTC']) {
+        process.env.TZ = zone;
+        for (const timestamp of ['2026-01-05T12:00:00', '2026-01-05T12:00:00Z', '2026-01-05T13:00:00+01:00']) {
+            const card = renderJobAuditTrail([{ action: 'JobEdit', timestamp }]);
+            assert(card.includes('(9s ago)'), 'reads UTC audit timestamps in ' + zone + ': ' + timestamp);
+        }
+    }
+} finally {
+    Date.now = originalNow;
+    if (originalZone === undefined) delete process.env.TZ;
+    else process.env.TZ = originalZone;
+}
 const emptyAuditHtml = renderJobAuditTrail([]);
 assert(emptyAuditHtml.includes('empty-state'), 'empty audit trail renders empty state');
 
