@@ -267,7 +267,7 @@ public static class SqliteExecutionProfile
 
     /// <summary>
     /// Whether <paramref name="query"/> reads <paramref name="target"/>, also through a view or a function. True as well
-    /// when it runs something that can't be looked into.
+    /// when it runs something that can't be looked into, or writes refused rows to SQLite while the statement writes there.
     /// </summary>
     internal static bool Reads(object query, TableReference target, IExecutionContext context)
     {
@@ -321,6 +321,12 @@ public static class SqliteExecutionProfile
 
             switch (value)
             {
+                // Its table is written, not read (#726).
+                case FailureActionClause { Target: { } captured } clause:
+                    // SQLite has one writer at a time: the refused rows can't be written while the INSERT writes.
+                    ReadsTarget |= target != null && Applies(target.ConnectionName ?? target.TableName, context)
+                        && Applies(clause.TargetTable?.ConnectionName ?? captured, context);
+                    break;
                 case AstNode node:
                     foreach (var property in Properties.GetOrAdd(node.GetType(), Readable))
                         Visit(property.GetValue(node));
