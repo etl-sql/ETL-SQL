@@ -6,13 +6,11 @@
 # They are slow or memory-heavy, so they run once a night instead of on every push.
 # BenchmarkDotNet (tests/ETL-SQL.Benchmarks) is a measurement tool, not a test, and stays opt-in.
 # scripts/dispatch-nightly-release.mjs requests it nightly on each unreleased release branch once it is
-# registered on the default branch; the schedule covers the default branch; a `nightly-tests/**`
-# branch push runs it at any commit before then.
+# registered on the default branch; a `nightly-tests/**` branch push runs it at any commit. It has no
+# schedule of its own: that would test main, which changes only at a release (#645).
 name: Nightly Tests
 
 on:
-  schedule:
-    - cron: '41 3 * * *'
   workflow_dispatch:
   push:
     branches: [ 'nightly-tests/**' ]

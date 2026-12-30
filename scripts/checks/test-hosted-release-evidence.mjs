@@ -67,6 +67,33 @@ for (const mutate of [
   const data = structuredClone(fixture); mutate(data);
   await assert.rejects(collect(data));
 }
+// Release Evidence 52437047142, attempt 2: after `gh run rerun --failed`, GitHub listed passed jobs that
+// were not repeated twice, once as an exact copy or as an entry that never got a runner (#645).
+const relisted = extra => {
+  const data = structuredClone(fixture);
+  const original = { ...job(1, 'Build'), started_at: '2026-10-20T09:05:00Z', runner_id: 77, steps: [{}] };
+  data[jobsEndpoint(1)][0].jobs = [original];
+  const jobs = [{ ...original, id: 901, steps: [] }, { ...original, id: 902, steps: [], ...extra }, job(3, 'Browser')];
+  data[jobsEndpoint(2)] = [{ total_count: 3, jobs }];
+  return data;
+};
+const noRunner = { status: 'pending', conclusion: null, started_at: '2026-10-20T10:30:00Z', completed_at: null, runner_id: null };
+for (const extra of [{}, noRunner]) {
+  for (const reverse of [false, true]) {
+    const data = relisted(extra);
+    if (reverse) data[jobsEndpoint(2)][0].jobs.reverse();
+    const build = (await collect(data)).workflows[0].jobs.find(item => item.name === 'Build');
+    assert.deepEqual([build.attempt, build.conclusion], [1, 'success']);
+  }
+}
+for (const extra of [
+  { conclusion: 'failure' }, { conclusion: 'cancelled' }, { conclusion: 'skipped' }, // a real second result
+  { completed_at: '2026-10-20T10:01:00Z' }, { runner_id: 78 }, // passed, but not the same execution
+  { ...noRunner, runner_id: 78 }, { ...noRunner, steps: [{}] }, { ...noRunner, status: 'in_progress' },
+]) await assert.rejects(collect(relisted(extra)), /Duplicate job names/, JSON.stringify(extra));
+const onlyGhosts = relisted(noRunner);
+Object.assign(onlyGhosts[jobsEndpoint(2)][0].jobs[0], noRunner);
+await assert.rejects(collect(onlyGhosts), /Duplicate job names/);
 const newerFailure = structuredClone(fixture);
 newerFailure[runsEndpoint][0].workflow_runs.push({ ...run, id: 124, conclusion: 'failure' });
 newerFailure[runsEndpoint][0].total_count++;

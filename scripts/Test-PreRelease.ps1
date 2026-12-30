@@ -1030,6 +1030,15 @@ try {
             # Keep the diagnostic lines in the phase log; drop only the returned summary object.
             Invoke-NuGetDependencyAudit -RepoRoot $RepoRoot -Solution "ETL-SQL.slnx" |
                 Where-Object { $_ -is [string] }
+            # NuGet and every npm root, minus the advisories accepted in scripts/accepted-advisories.json.
+            $advisories = Join-Path ([IO.Path]::GetTempPath()) "library-advisories-$([guid]::NewGuid().ToString('N')).json"
+            try {
+                & node "scripts/library-advisories.mjs" "audit" "." $advisories
+                if ($LASTEXITCODE -ne 0) { throw "The library advisory check could not run." }
+                & node "scripts/library-advisories.mjs" "gate" $advisories
+                if ($LASTEXITCODE -ne 0) { throw "Known library advisories block the release. See SECURITY.md section 14.1." }
+            }
+            finally { Remove-Item -LiteralPath $advisories -ErrorAction SilentlyContinue }
         } `
         $previousPhaseMap $fingerprint $results
 
@@ -1050,7 +1059,7 @@ try {
     # Licence-compliance gate. Nothing in the pipeline checked the inventory against the real package
     # graph, so it drifted silently once the connector projects were split — the file still credited
     # the monolith for packages that had moved. Vulnerability scanning is deliberately not repeated
-    # here: the "NuGet dependency audit" phase above already fails on vulnerable *and* deprecated
+    # here: the "NuGet dependency audit" phase above already fails on advisories *and* deprecated
     # packages, with a per-project fallback for the solution-level CPM bug.
     Invoke-LoggedPhase "Third-party inventory drift" `
         "node scripts/generate-third-party-inventory.js --check" `
@@ -1233,10 +1242,6 @@ try {
                     }
                     if ($auditFindings.packages.Count -gt 20) {
                         Write-Output ("  - ... and {0} more" -f ($auditFindings.packages.Count - 20))
-                    }
-
-                    if ($auditFindings.total -gt 0 -or $auditFindings.packages.Count -gt 0) {
-                        throw "npm audit found vulnerabilities in $($root.label). Update dependencies before shipping."
                     }
                 }
 

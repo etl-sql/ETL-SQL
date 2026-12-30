@@ -16,6 +16,9 @@
     <!-- Consumer tests use temporary module siblings; they are never product assets. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);**/*.__test-*.mjs</DefaultItemExcludes>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- A library advisory (NU1901-NU1904) is published without any change in our code, so it stays a
+         warning. scripts/library-advisories.mjs reports it daily and blocks a release (#645). -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
     <AnalysisLevel>latest</AnalysisLevel>
     <SignAssembly>true</SignAssembly>
     <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)build/signing/etl-sql.snk</AssemblyOriginatorKeyFile>

@@ -181,8 +181,6 @@ try {
   const expectedNpm = [
     ['Install browser compiler', 'ci --prefix scripts/typecheck', 'restore-compiler'],
     ['Install dependencies', 'ci', 'restore-extension'], ['Install UI dependencies', 'ci', 'restore-ui'],
-    ['Audit npm packages for known vulnerabilities', 'audit', 'audit-extension'],
-    ['Audit UI npm packages for known vulnerabilities', 'audit', 'audit-ui'],
     ['Compile extension', 'run compile', 'compile-extension'], ['Lint extension', 'run lint', 'lint-extension'],
     ['Lint UI package', 'run lint', 'lint-ui'], ['Build UI package', 'run build', 'build-ui'],
     ['Run UI vitest', 'run test:unit', 'test-ui'], ['Run vitest', 'run test:unit', 'test-extension'],

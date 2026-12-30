@@ -23,7 +23,7 @@ jobs:
   # 1. Candidate identity, final metadata, exact-candidate CI and CodeQL, certified Windows packages.
   verify-candidate:
     name: Verify certified candidate
-    timeout-minutes: 40
+    timeout-minutes: 60
     runs-on: windows-latest
     outputs:
       tag: ${{ steps.candidate.outputs.tag }}
@@ -58,6 +58,26 @@ jobs:
           "tag=v$version" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
           Write-Host "Candidate $env:CANDIDATE_SHA on $env:GITHUB_REF_NAME will be tagged v$version."
+
+      # Builds and tests ignore library advisories (#645), so the release is where an open one stops.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore packages for the library check
+        timeout-minutes: 12
+        shell: pwsh
+        run: ./scripts/Invoke-CertificationProcess.ps1 -Command dotnet -CommandArguments @('restore', 'ETL-SQL.slnx') -EvidenceDirectory release-validation/supervisors/advisory-restore -TimeoutSeconds 600
+
+      - name: List the known library advisories
+        timeout-minutes: 12
+        shell: pwsh
+        run: ./scripts/Invoke-CertificationProcess.ps1 -Command node -CommandArguments @('scripts/library-advisories.mjs', 'audit', '.', 'release-validation/supervisors/library-advisories.json') -EvidenceDirectory release-validation/supervisors/advisory-list -TimeoutSeconds 600
+
+      - name: Require every library advisory to be fixed or accepted
+        timeout-minutes: 3
+        shell: pwsh
+        run: ./scripts/Invoke-CertificationProcess.ps1 -Command node -CommandArguments @('scripts/library-advisories.mjs', 'gate', 'release-validation/supervisors/library-advisories.json') -EvidenceDirectory release-validation/supervisors/advisory-gate -TimeoutSeconds 60
 
       - name: Require final release metadata
         timeout-minutes: 4

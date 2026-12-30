@@ -100,14 +100,14 @@ $outdatedFail = New-FakeRunner {
 $result4 = Invoke-NuGetPackageAudit -Mode "--outdated" -Solution "S.slnx" -ProjectFallback @("A.csproj") -Runner $outdatedFail
 Assert-True ((@($result4.projects)).Count -eq 0) "--outdated solution failure soft-skips"
 
-# 5. Full audit with a vulnerable package present => blocking throw.
+# 5. Full audit with a vulnerable package present => listed; library-advisories.mjs decides (#645).
 $vulnRunner = New-FakeRunner {
     param($target, $mode)
     if ($mode -eq "--vulnerable") { return @{ ExitCode = 0; Output = $vulnJson } }
     return @{ ExitCode = 0; Output = $cleanJson }
 }
-Assert-Throws { Invoke-NuGetDependencyAudit -RepoRoot (Resolve-Path (Join-Path $ScriptRoot "..")) -Solution "S.slnx" -Runner $vulnRunner } `
-    -MatchMessage "vulnerable" -Name "Vulnerable package fails the audit phase"
+$vulnerable = Invoke-NuGetDependencyAudit -RepoRoot (Resolve-Path (Join-Path $ScriptRoot "..")) -Solution "S.slnx" -Runner $vulnRunner
+Assert-True ((@(($vulnerable | Select-Object -Last 1).Vulnerable)).Count -eq 1 -and ($vulnerable -join "`n") -match "Vulnerable packages: 1") "Vulnerable package is listed"
 
 # 6. Full audit with everything clean => completes and returns a summary.
 # The function also writes diagnostic lines to the output stream (so they land in the phase log),

@@ -21,14 +21,18 @@ export function activeBranches(refs, releases) {
     return [{ branch: ref.ref.slice('refs/heads/'.length), sha: ref.object.sha }];
   });
 }
-export function dispatch(repository, gh = args => {
+const github = args => {
   const result = spawnSync('gh', args, { encoding: 'utf8', windowsHide: true, timeout: 60000 });
   if (result.error || result.status !== 0) throw new Error(`gh failed: ${result.error?.message ?? result.stderr}`);
   return result.stdout;
-}) {
+};
+export function candidateBranches(repository, gh = github) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '')) throw new Error('A repository owner/name is required.');
   const pages = endpoint => JSON.parse(gh(['api', '--paginate', '--slurp', `repos/${repository}/${endpoint}`])).flat();
-  const candidates = activeBranches(pages('git/matching-refs/heads/release/'), pages('releases?per_page=100'));
+  return activeBranches(pages('git/matching-refs/heads/release/'), pages('releases?per_page=100'));
+}
+export function dispatch(repository, gh = github) {
+  const candidates = candidateBranches(repository, gh);
   // Nightly Tests runs the lanes no push runs (performance, scale assessment, fuzz smoke). It is
   // dispatched beside the rehearsal so its result never decides whether a night is green, and only
   // once GitHub has registered it from the default branch.
@@ -55,4 +59,8 @@ export function dispatch(repository, gh = args => {
   }
   return candidates;
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) dispatch(process.env.GITHUB_REPOSITORY);
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // --list: main and the unreleased release branches, for the daily library check.
+  if (process.argv[2] === '--list') console.log(JSON.stringify(['main', ...candidateBranches(process.env.GITHUB_REPOSITORY).map(candidate => candidate.branch)]));
+  else dispatch(process.env.GITHUB_REPOSITORY);
+}

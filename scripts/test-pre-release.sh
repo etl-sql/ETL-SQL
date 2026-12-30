@@ -274,7 +274,8 @@ if (names.length > 20) {
   console.log(`  - ... and ${names.length - 20} more`);
 }
 
-if (total > 0 || names.length > 0 || Number(process.env.NPM_AUDIT_STATUS) !== 0) {
+// The advisory check in the NuGet dependency audit phase decides about findings, for npm too.
+if (total === 0 && names.length === 0 && Number(process.env.NPM_AUDIT_STATUS) !== 0) {
   process.exit(1);
 }
 '
@@ -348,7 +349,10 @@ dependency_audit_selftest_phase() {
 
 nuget_dependency_audit_phase() {
     local pwsh; pwsh="$(resolve_pwsh)" || return 1
-    "$pwsh" -NoProfile -Command "\$ErrorActionPreference='Stop'; . ./scripts/lib/DependencyAudit.ps1; Invoke-NuGetDependencyAudit -RepoRoot '$REPO_ROOT' -Solution 'ETL-SQL.slnx' | Where-Object { \$_ -is [string] }"
+    "$pwsh" -NoProfile -Command "\$ErrorActionPreference='Stop'; . ./scripts/lib/DependencyAudit.ps1; Invoke-NuGetDependencyAudit -RepoRoot '$REPO_ROOT' -Solution 'ETL-SQL.slnx' | Where-Object { \$_ -is [string] }" || return 1
+    # NuGet and every npm root, minus the advisories accepted in scripts/accepted-advisories.json.
+    node ./scripts/library-advisories.mjs audit . "$RUN_DIR/library-advisories.json" || return 1
+    node ./scripts/library-advisories.mjs gate "$RUN_DIR/library-advisories.json"
 }
 
 cert_baseline_phase() {
