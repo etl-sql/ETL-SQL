@@ -10,7 +10,7 @@ Sends plain text or formatted HTML emails with optional file attachments via a c
 ```sql
 SEND EMAIL
   TO '<recipient@example.com>'
-  FROM '<sender@example.com>'
+  [FROM '<sender@example.com>']
   SUBJECT '<subject_line>'
   BODY '<message_body>'
   [AT <smtp_connection_name>]
@@ -29,7 +29,7 @@ SEND EMAIL(<smtp_connection>, '<to>', '<from>', '<subject>', '<body>' [, '<cc>',
 ## Parameters & Clauses
 
 - **`TO`** — Primary recipient email address (or comma-separated list of recipients).
-- **`FROM`** — Sender email address.
+- **`FROM`** — Sender email address. Can be left out if the connection has a `DEFAULT_FROM`.
 - **`SUBJECT`** — Subject line string. Supports variable interpolation (`${@date}`).
 - **`BODY`** — Message body text or HTML payload.
 - **`AT`** — Active `SMTP` connection identifier.

@@ -381,7 +381,7 @@ gate has been met.
 - **A kind appears in the palette only once its emitted statement passes a focused parse, lint,
   formatter, and reference check** (`PipelineTaskEmissionTests`), and that suite fails if a kind the
   service can write has no draft in it. The gate is load-bearing and has caught two defects on the
-  way in: `SEND EMAIL` needs a `FROM` clause whatever the connector's `DEFAULT_FROM` says, so the
+  way in: `SEND EMAIL` needed a `FROM` clause whatever the connector's `DEFAULT_FROM` said, so the
   notification task carries a sender field; and `AbsolutePathRule` warned that every correct
   `RENAME` destination was a "relative path", because a rename takes a name and not a path.
   `PipelinePaletteContractTests` checks the palette and the host's vocabulary against each other in

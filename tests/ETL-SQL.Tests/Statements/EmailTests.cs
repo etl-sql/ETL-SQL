@@ -25,6 +25,36 @@ namespace ETL_SQL.Tests.Statements
 
         }
 
+        private sealed class Mailbox(string? defaultFrom) : InMemoryDataSource, IDataSource
+        {
+            Dictionary<string, string>? IDataSource.Options { get; } = defaultFrom == null ? [] : new() { ["DEFAULT_FROM"] = defaultFrom };
+        }
+
+        private async Task<InMemoryDataSource> SendAsync(string sql, string? defaultFrom)
+        {
+            var mailbox = new Mailbox(defaultFrom);
+            _evaluator.Connections["mail"] = mailbox;
+            await _evaluator.Evaluate(new Parser(new Lexer(sql).Tokenize()).Parse());
+            return mailbox;
+        }
+
+        // The page of SMTP promised this, but the parser wanted FROM (#746).
+        [Theory]
+        [InlineData("", "alerts@example.com")]
+        [InlineData("FROM 'me@example.com' ", "me@example.com")]
+        public async Task Without_from_the_mail_has_the_default_sender(string from, string expected)
+        {
+            var mailbox = await SendAsync($"SEND EMAIL TO 'you@example.com' {from}SUBJECT 'Hi' BODY 'Hello' AT 'mail';", "alerts@example.com");
+            Assert.Equal(expected, Assert.Single((await mailbox.ReadBatches().FirstAsync()).Rows)["From"]);
+        }
+
+        [Fact]
+        public async Task Without_any_sender_the_mail_is_not_sent()
+        {
+            var error = await Assert.ThrowsAnyAsync<Exception>(() => SendAsync("SEND EMAIL TO 'you@example.com' SUBJECT 'Hi' BODY 'Hello' AT 'mail';", null));
+            Assert.Contains("SEND EMAIL needs a FROM clause", error.Message);
+        }
+
         [Fact]
         public async Task TestEmailStatementParsing()
         {

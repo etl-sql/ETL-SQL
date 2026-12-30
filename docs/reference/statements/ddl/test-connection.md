@@ -36,6 +36,7 @@ Result: all attempted checks passed.
 - **Credential authentication is connector-specific.** MSSQL, Postgres, MySQL, and SFTP run an auth probe. Unsupported connectors report `AUTH` as skipped and should be verified with a connector-specific operation.
 - **SFTP host keys are validated when pinned.** `HOST_KEY_FINGERPRINT` produces a `HOST_KEY` step before `AUTH`; a mismatch fails closed before credentials are trusted. When no fingerprint is pinned, the observed fingerprint is shown so an administrator can verify and pin it.
 - File-based / local connectors (CSV, Parquet, SQLite) report the network layers as not applicable.
+- A connection that needs a host but names none, such as `REST` without `URL`, fails the `NETWORK` layer.
 - The TCP layer needs a port: it is taken from the connector, then a `PORT` option, then a well-known default. If none is known, the TCP check is skipped with guidance to add `PORT`.
 - The connect timeout is governed by `Engine:Diagnostics:ProbeTimeoutSeconds` (default 5).
 - See: CREATE CONNECTION, `eng.connections`, ALTER CONNECTION

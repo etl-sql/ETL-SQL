@@ -2772,8 +2772,8 @@ public sealed partial class PipelineTaskAuthoringService
         PipelineTaskKind.Validation =>
             $"{draft.Id}:{lineEnding}ASSERT {draft.Condition},{lineEnding}    {Literal(draft.Message)};",
 
-        // FROM is not optional to the parser, whatever the connector's DEFAULT_FROM says, so the
-        // sender is a field the author fills in rather than something this quietly omits.
+        // The connection may have no DEFAULT_FROM, so the sender is a field the author fills in
+        // rather than something this quietly omits.
         PipelineTaskKind.Notification =>
             $"{draft.Id}:{lineEnding}SEND EMAIL{lineEnding}"
             + $"    TO {Literal(draft.Recipient)}{lineEnding}"

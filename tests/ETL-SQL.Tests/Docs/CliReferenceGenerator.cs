@@ -77,7 +77,7 @@ ETL-SQL encrypt ""Server=prod-sql;Database=DW;User Id=sa;Password=S3cr3t!"" --pa
 ```
 
 > [!IMPORTANT]
-> The master password must be the same each time you run scripts referencing `ENC:` strings. For headless or production jobs, pass it at runtime with `ETL_SQL_MASTER_PASSWORD` (`etlsql run` has no `--pass` option), or use a `SECRET:` vault reference. Orchestrator jobs do not inherit `ETL_SQL_MASTER_PASSWORD` from the service: publish the script as a bundle or use a `SECRET:` reference there. Literal `USE PASSWORD = '...';` is for initial authoring only: when `ALLOW_PLAINTEXT_SECRETS` is `OFF` (default), save tools and first-run execution automatically seal secrets and rewrite it to `USE PASSWORD PROMPT;`.",
+> The master password must be the same each time you run scripts referencing `ENC:` strings. For headless or production jobs, pass it at runtime with `ETL_SQL_MASTER_PASSWORD` (`etl-sql run` has no `--pass` option), or use a `SECRET:` vault reference. Orchestrator jobs do not inherit `ETL_SQL_MASTER_PASSWORD` from the service: publish the script as a bundle or use a `SECRET:` reference there. Literal `USE PASSWORD = '...';` is for initial authoring only: when `ALLOW_PLAINTEXT_SECRETS` is `OFF` (default), save tools and first-run execution automatically seal secrets and rewrite it to `USE PASSWORD PROMPT;`.",
 
         ["session-clear"] = @"```bash
 ETL-SQL session clear dev-workspace

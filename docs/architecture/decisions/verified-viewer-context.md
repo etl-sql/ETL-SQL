@@ -135,12 +135,12 @@ Portal and Gateway configure the same Base64-encoded 32-byte-or-longer secret as
 
 ```powershell
 $env:ETLSQL_VIEWER_CONTEXT_HMAC_KEY = '<base64 secret from the deployment secret store>'
-etlsql gateway resource propose --resource-id corp-pg-reports --connector POSTGRES `
+etl-sql gateway resource propose --resource-id corp-pg-reports --connector POSTGRES `
   --target 'Host=db.corp.internal;Database=Reports;Password=${CREDENTIAL}' `
   --credential-ref ENV:ETLSQL_GATEWAY_REPORTS `
   --executing-credential-id svc_reporting --viewer-claims viewer_groups,viewer_roles `
   --viewer-context-ttl-seconds 60 --operations READ
-etlsql gateway resource approve --resource-id corp-pg-reports
+etl-sql gateway resource approve --resource-id corp-pg-reports
 ```
 
 For PostgreSQL, the credential ID is the expected `session_user`. For SQL Server, it is the expected

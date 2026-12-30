@@ -27,9 +27,9 @@ CREATE CONNECTION portal AS PORTAL(HOST     = 'http://portal.corp.example:5000',
 
 EXECUTE portal BEGIN
     -- User & group management
-    CREATE USER 'jsmith' WITH EMAIL='j@corp.com', ROLE='Viewer';
+    CREATE USER 'jsmith' WITH (EMAIL='j@corp.com', PASSWORD='Str0ng!Pass', ROLE='Viewer');
     ALTER USER 'jsmith' SET ROLE = 'Editor';
-    CREATE GROUP 'DataTeam' WITH DESCRIPTION='Data Engineering';
+    CREATE GROUP 'DataTeam' WITH (DESCRIPTION='Data Engineering');
     ADD USER 'alice' TO GROUP 'DataTeam';
 
     -- Folder management & ACL

@@ -18,7 +18,7 @@ internal static class GatewayRuntimeService
     {
         if (!File.Exists(GatewaySetupService.ConfigPath))
         {
-            logger.Error("Gateway is not enrolled. Run 'etlsql gateway setup' first.");
+            logger.Error("Gateway is not enrolled. Run 'etl-sql gateway setup' first.");
             return 1;
         }
 

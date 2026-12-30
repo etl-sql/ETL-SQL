@@ -215,6 +215,30 @@ namespace ETL_SQL.Tests.Statements
             Assert.Equal("SKIPPED", network["status"]);
         }
 
+        // REST without a URL passed as "a local/file connector" (#746).
+        [Theory]
+        [InlineData("REST", "", "BASE_URL=http://169.254.169.254/", DiagnosticStatus.Failed, "Set the URL option")]
+        [InlineData("REST", "", "URL=items", DiagnosticStatus.Failed, "Set the URL option")]
+        [InlineData("WEBHOOK", "", "", DiagnosticStatus.Failed, "Set the URL option")]
+        [InlineData("SMTP", "", "", DiagnosticStatus.Failed, "Set the HOST option")]
+        [InlineData("ACTIVE_DIRECTORY", "", "DOMAIN=corp.example", DiagnosticStatus.Skipped, null)]
+        [InlineData("ODBC", "Driver={Some Driver}", "", DiagnosticStatus.Skipped, null)]
+        [InlineData("SQLITE", "Data Source=:memory:", "", DiagnosticStatus.Skipped, null)]
+        [InlineData("DIRECTORY", "C:/data", "", DiagnosticStatus.Skipped, null)]
+        public async Task A_connection_that_names_no_host(string type, string target, string option, DiagnosticStatus expected, string? remedy)
+        {
+            var provider = ETL_SQL.Program.ServiceProvider;
+            var engine = new ConnectionDiagnosticEngine(provider.GetRequiredService<IConnectorRegistry>());
+            var options = option.Length == 0 ? [] : new Dictionary<string, string> { [option.Split('=')[0]] = option.Split('=', 2)[1] };
+
+            var report = await engine.DiagnoseTargetAsync(provider.GetRequiredService<Evaluator>(), "c", type, target, options, 1);
+
+            var step = report.Steps.Single(s => s.Layer == "NETWORK");
+            Assert.Equal(expected, step.Status);
+            Assert.Equal(expected == DiagnosticStatus.Skipped, report.Succeeded);
+            if (remedy != null) Assert.Contains(remedy, step.Remedy);
+        }
+
         [Fact]
         public async Task DiagnoseTargetAsync_SerializesDiagnosticStatusAsString()
         {

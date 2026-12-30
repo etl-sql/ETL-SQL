@@ -58,7 +58,7 @@ Issue the enrollment in Portal's Gateway administration page, then run the gener
 on-premises host:
 
 ```powershell
-etlsql gateway setup --portal https://portal.example.com --tenant tenant-a `
+etl-sql gateway setup --portal https://portal.example.com --tenant tenant-a `
   --gateway-id hq-gateway --token ONE_TIME_TOKEN --non-interactive
 ```
 
@@ -66,7 +66,7 @@ The token is consumed over HTTPS and is never written to configuration. The conf
 the broker identity plus a machine-protected PKCS#8 private key. Start the daemon in the foreground:
 
 ```powershell
-etlsql gateway start
+etl-sql gateway start
 ```
 
 For unattended operation, use
@@ -80,11 +80,11 @@ Targets and credentials never pass through Portal. Propose locally, inspect, the
 
 ```powershell
 $env:ETLSQL_GATEWAY_SALES = 'local-password-or-structured-secret'
-etlsql gateway resource propose --resource-id corp-sql-sales --connector POSTGRES `
+etl-sql gateway resource propose --resource-id corp-sql-sales --connector POSTGRES `
   --target 'Host=db.corp.internal;Database=Sales;Password=${CREDENTIAL}' `
   --credential-ref ENV:ETLSQL_GATEWAY_SALES --operations READ,WRITE
-etlsql gateway resource approve --resource-id corp-sql-sales
-etlsql gateway resource list
+etl-sql gateway resource approve --resource-id corp-sql-sales
+etl-sql gateway resource list
 ```
 
 To enable asserted viewer context on PostgreSQL or SQL Server, configure the same Base64 256-bit-or-longer
@@ -92,7 +92,7 @@ To enable asserted viewer context on PostgreSQL or SQL Server, configure the sam
 expected database login for audit:
 
 ```powershell
-etlsql gateway resource propose --resource-id corp-pg-reports --connector POSTGRES `
+etl-sql gateway resource propose --resource-id corp-pg-reports --connector POSTGRES `
   --target 'Host=db.corp.internal;Database=Reports;Password=${CREDENTIAL}' `
   --credential-ref ENV:ETLSQL_GATEWAY_REPORTS --operations READ `
   --executing-credential-id svc_reporting --viewer-claims viewer_groups,viewer_roles `
@@ -109,7 +109,7 @@ all installed `SESSION_CONTEXT` keys before pool reuse and evicts broken connect
 new operations:
 
 ```powershell
-etlsql gateway resource disable --resource-id corp-sql-sales
+etl-sql gateway resource disable --resource-id corp-sql-sales
 ```
 
 ## Administrative workflow

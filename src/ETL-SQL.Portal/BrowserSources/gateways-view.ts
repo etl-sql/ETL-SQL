@@ -97,7 +97,7 @@ const formatDate = (value: string | null | undefined) => value ? new Date(value)
 /** Single-quoted PowerShell arguments keep gateway and tenant identifiers literal. */
 export function gatewaySetupCommand(origin: string, receipt: IssuedGatewayEnrollmentDto): string {
   const quote = (value: string) => "'" + value.replaceAll("'", "''") + "'";
-  return 'etlsql gateway setup --portal ' + quote(origin) + ' --tenant ' + quote(receipt.tenantId)
+  return 'etl-sql gateway setup --portal ' + quote(origin) + ' --tenant ' + quote(receipt.tenantId)
     + ' --gateway-id ' + quote(receipt.gatewayId) + ' --token ' + quote(receipt.oneTimeToken);
 }
 
