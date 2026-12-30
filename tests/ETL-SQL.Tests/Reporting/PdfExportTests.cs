@@ -294,10 +294,10 @@ namespace ETL_SQL.Tests
             var imagesPerPage = PdfText.ImagesPerPage(pdf);
 
             Assert.Equal(2, pages.Count);
-            Assert.DoesNotContain("DistributionAndMean", pages[0], StringComparison.Ordinal);
-            Assert.Contains("PriceAndVolume", pages[0], StringComparison.Ordinal);
+            Assert.DoesNotContain("Box plot plus mean tick", pages[0], StringComparison.Ordinal);
+            Assert.Contains("Candlestick plus volume", pages[0], StringComparison.Ordinal);
             Assert.Equal(1, imagesPerPage[0]);
-            Assert.Contains("DistributionAndMean", pages[1], StringComparison.Ordinal);
+            Assert.Contains("Box plot plus mean tick", pages[1], StringComparison.Ordinal);
             Assert.Equal(1, imagesPerPage[1]);
         }
 

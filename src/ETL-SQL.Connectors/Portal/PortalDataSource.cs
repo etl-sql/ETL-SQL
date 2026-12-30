@@ -2126,6 +2126,7 @@ namespace ETL_SQL.Connectors.Portal
             }
             catch (JsonException)
             {
+                return null;
             }
 
             return null;

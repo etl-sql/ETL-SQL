@@ -359,7 +359,7 @@ Kept:
   `finally`.
 - `Connectors.Remote/SftpConnector.cs:490`, `:527`, `:530` — remote temp cleanup; the file may belong
   to an active writer, and write-only accounts cannot list or delete.
-- `Connectors/Portal/PortalDataSource.cs:2043`, `Connectors/Rest/RestDataSource.cs:1299` — non-JSON
+- `Connectors/Rest/RestDataSource.cs:1299` — non-JSON
   response bodies are handled as text.
 - `Infrastructure.Docker/DockerContainerManager.cs:223` — probing Docker named pipes; the next pipe
   is tried.

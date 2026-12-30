@@ -1,9 +1,9 @@
 using ETL_SQL.Core;
 using ETL_SQL.Core.Data;
-using ETL_SQL.Core.Parser;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Core.Multitenancy;
+using ETL_SQL.Core.Parser;
 
 namespace ETL_SQL.Orchestrator.Execution;
 

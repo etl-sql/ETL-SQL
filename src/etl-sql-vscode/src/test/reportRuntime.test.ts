@@ -118,7 +118,7 @@ describe('non-interactive slicer', () => {
         const select = container.querySelector('select');
         expect(select).not.toBeNull();
         expect(select.disabled).toBe(true);
-        expect(Array.from(select.options).map((o: any) => o.textContent)).toEqual(['East', 'West']);
+        expect(Array.from(select.options).map((o: any) => o.textContent)).toEqual(['All', 'East', 'West']);
         const note = container.querySelector('.slicer-note')?.textContent ?? '';
         expect(note).toContain('ReportPlayer');
         expect(note).not.toContain('[');

@@ -630,7 +630,7 @@ rule_literal = string_literal | [ "-" ] number ;
 
 table_reference = table_name ;
 from_reference = from_primary { table_operator }
-                 [ "WITH" object_options ] [ "NOT" "INDEXED" | "INDEXED" "BY" ( identifier | string_literal ) ] ;
+                 [ "WITH" "(" [ named_parameter_list ] ")" ] [ "NOT" "INDEXED" | "INDEXED" "BY" ( identifier | string_literal ) ] ;
 from_primary = ( json_table_reference | table_name [ "(" [ expression_list ] ")" ] | "(" query_expression ")" ) [ [ "AS" ] identifier ]
              | "(" "VALUES" "(" expression_list ")" { "," "(" expression_list ")" } ")" [ "AS" ] identifier [ "(" column_list ")" ] ;
 json_table_reference = ( "JSON_TABLE" | "XMLTABLE" ) "(" expression "," expression "COLUMNS" "(" json_table_column { "," json_table_column } ")" ")" ;

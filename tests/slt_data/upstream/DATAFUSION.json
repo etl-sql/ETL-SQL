@@ -20,7 +20,7 @@
       "path": "datafusion/join.test",
       "source": "datafusion/sqllogictest/test_files/join.slt.part",
       "upstreamSha256": "3318ebedcf69f207f4043e5573452e03a61f3fb92f152ef6a6b6522199439a26",
-      "sha256": "4bd92ca48fa8019fe26942680a8aa5a0bbec3a15a628c81f408d7179f5b3fef9",
+      "sha256": "195630c00ad214728e784e33cdbaea4c27dc071ef3e1ea7b3afa54fd61c5f086",
       "adaptation": "setup statements in ETL-SQL syntax (CREATE TABLE AS); expected errors have the text of ETL-SQL; records that do not run are marked"
     },
     {

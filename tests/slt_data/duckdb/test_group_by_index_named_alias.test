@@ -277,12 +277,12 @@ SELECT a % 2 AS x, count(*) AS c FROM t GROUP BY a % 2 HAVING "0" = 1 ORDER BY A
 ----
 Binder Error: column "0" must appear in the GROUP BY clause or be used in an aggregate function
 
-statement error Unknown column '0'
+statement error Column '0' is not in GROUP BY
 SELECT a % 2 AS x, count(*) AS c FROM t GROUP BY 1 ORDER BY "0" DESC
 ----
 Binder Error: Referenced column "0" not found in FROM clause!
 
-statement error Unknown column '0'
+statement error Column '0' is not in GROUP BY
 SELECT a % 2 AS x, count(*) AS c FROM t GROUP BY a % 2 ORDER BY "0" DESC
 ----
 Binder Error: Referenced column "0" not found in FROM clause!

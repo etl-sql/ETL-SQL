@@ -254,7 +254,7 @@ history. Review coordinated file and manifest edits together. Run
 | cte_scope.test | 9 | 15 | I | Memory and spill | Arrow and JSON eligible | Local |
 | data_statement_coverage.test | 85 | 52 | IT | Memory and spill | Arrow and JSON eligible | Local |
 | datafusion/grouping.test | 16 | 40 | IPRT | Memory and spill | Arrow and JSON eligible | Apache DataFusion, adapted |
-| datafusion/join.test | 119 | 98 | BIRTeor | Memory and spill | Arrow and JSON eligible | Apache DataFusion, adapted |
+| datafusion/join.test | 121 | 96 | BIRTeor | Memory and spill | Arrow and JSON eligible | Apache DataFusion, adapted |
 | datafusion/join_exact_index.test | 19 | 12 | I | Memory and spill | Arrow and JSON eligible | Apache DataFusion, adapted |
 | datafusion/piecewise_merge_join_matrix.test | 74 | 90 | IR | Memory and spill | Arrow and JSON eligible | Apache DataFusion, adapted |
 | datafusion/sort_merge_join_matrix.test | 13 | 25 | IT | Memory and spill | Arrow and JSON eligible | Apache DataFusion, adapted |

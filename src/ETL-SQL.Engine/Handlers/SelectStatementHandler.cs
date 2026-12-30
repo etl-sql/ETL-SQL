@@ -1046,7 +1046,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             if (expression is IdentifierExpression id && stmt.GroupBy is { Count: > 0 } keys &&
                 keys.All(key => !string.Equals(AggregateEngine.NormalizedToSql(key), AggregateEngine.NormalizedToSql(id), StringComparison.OrdinalIgnoreCase)
                     && !(key is IdentifierExpression other && string.Equals(other.Name, id.Name, StringComparison.OrdinalIgnoreCase))))
-                throw new ExecutionException($"ORDER BY column '{id.Name}' must be in GROUP BY or an aggregate function.");
+                throw GroupedItems.Ungrouped(id.Name, id);
 
             var name = HiddenSortColumnPrefix + i;
             orderBy ??= new List<OrderByClause>(stmt.OrderBy);
