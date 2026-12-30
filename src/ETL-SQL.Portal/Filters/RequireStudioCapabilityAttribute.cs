@@ -39,7 +39,11 @@ public sealed class RequireStudioCapabilityAttribute(
 
         if (!authorization.HasCapability(context.HttpContext.User, capability))
         {
-            context.Result = new ForbidResult();
+            // COMPAT_BREAK: 0.25 — explain the existing script execution denial.
+            context.Result = capability == StudioCapabilities.ScriptRun
+                ? new ObjectResult(new { error = "Running scripts requires the ScriptRun permission. Ask your Portal administrator for access." })
+                { StatusCode = StatusCodes.Status403Forbidden }
+                : new ForbidResult();
             return;
         }
 

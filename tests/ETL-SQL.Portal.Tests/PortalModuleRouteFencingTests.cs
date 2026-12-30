@@ -80,6 +80,7 @@ public class PortalModuleRouteFencingTests
     }
 
     [Fact]
+    [Trait("CompatBreak", "0.25")]
     public async Task Studio_Capabilities_Are_DenyByDefault_And_ActionSpecific()
     {
         using var factory = new ModuleFenceFactory(config =>
@@ -100,8 +101,9 @@ public class PortalModuleRouteFencingTests
                 tempTable = "#missing",
                 script = "SELECT 1;"
             })).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden,
-            (await SendAsync(client, HttpMethod.Post, token, "/api/designer/run", new { script = "SELECT 1;" })).StatusCode);
+        var run = await SendAsync(client, HttpMethod.Post, token, "/api/designer/run", new { script = "SELECT 1;" });
+        Assert.Equal(HttpStatusCode.Forbidden, run.StatusCode);
+        Assert.Contains("ScriptRun", await run.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.Forbidden,
             (await SendAsync(client, HttpMethod.Post, token, "/api/scripts/upload", new { filename = "x.rptsql", contentBase64 = "" })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,

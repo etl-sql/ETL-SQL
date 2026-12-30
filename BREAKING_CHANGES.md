@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Portal: Missing ScriptRun permission (#678)
+- **What changed**: The Studio ScriptRun capability check returns an error message in the HTTP 403 response.
+- **Who is affected**: Clients receiving a ScriptRun denial.
+- **Migration**: Continue checking the status code and allow a JSON error body.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Runtime: SQL Server TIME reads through ODBC (#616)
 - **What changed**: Queries and table reads that failed with SS_TIME_EX now return time values with fractional seconds and preserve nulls.
 - **Who is affected**: SQL Server users reading TIME through ODBC Driver 17.

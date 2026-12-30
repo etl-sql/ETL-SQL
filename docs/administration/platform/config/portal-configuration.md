@@ -95,6 +95,8 @@ Certified topology profiles:
 | `Portal:Studio:PrivateDraftRevisionsKept` | int | `10` | Saved texts kept per private draft. |
 | `Portal:Studio:PrivateDraftsPerUser` | int | `25` | Private drafts one user may hold. |
 
+Studio **Run all** requires both `StudioAccess` and `ScriptRun`, including for Admin users. `ScriptPreview` alone does not grant execution. Check group capabilities and role mappings if Run all reports missing `ScriptRun`.
+
 Studio capability names: `StudioAccess`, `ScriptRead`, `ScriptPreview`, `ScriptRun`, `ScriptSave`, `ReportPublish`, `ReportApprove`, `ScriptIngress`, `SourceCommit`, `SourcePush`.
 
 - `Mode=Disabled` removes the entry page and all authoring APIs.
