@@ -9,6 +9,12 @@ using ETL_SQL.Core.Observability;
 
 namespace ETL_SQL.Data;
 
+/// <summary>Pass evaluated catalog arguments without splitting names on commas.</summary>
+public interface ICatalogFunctionSource
+{
+    IDataSource WithCatalogFunction(string tableName, IReadOnlyList<string> arguments);
+}
+
 /// <summary>
 /// Metadata about a single database column imported from the connector's catalog system.
 /// Tags are stored as <c>@db_*</c> prefixed entries in the lineage tracker.

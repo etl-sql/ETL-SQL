@@ -491,6 +491,17 @@ public class DataSourceManager(
         if (table.ConnectionName != null)
         {
             var targetTableName = table.SchemaName != null ? $"{table.SchemaName}.{table.TableName}" : table.TableName;
+            if (source is ICatalogFunctionSource catalog && table.FunctionCall is { } call
+                && string.Equals(table.SchemaName, "eng", StringComparison.OrdinalIgnoreCase))
+            {
+                var arguments = new List<string>();
+                foreach (var arg in call.Arguments)
+                {
+                    var value = ProtectionBoundary.ForNative(await _expressionEvaluator.EvaluateInternal(arg, new Row()));
+                    arguments.Add(value?.ToString() ?? "null");
+                }
+                return catalog.WithCatalogFunction(targetTableName, arguments);
+            }
             return source.WithTable(targetTableName);
         }
         return source;

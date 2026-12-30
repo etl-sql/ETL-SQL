@@ -2,6 +2,13 @@
 
 Query Portal users, reports, sessions, permissions, audit, dependencies, and operational data inside an `EXECUTE portal` block with ordinary `SELECT` statements.
 
+With a Portal connection named `portal`, you can also query effective permissions directly. The target can be a literal or a variable. Commas in a name stay part of that name.
+
+```sql
+DECLARE @target VARCHAR = 'jsmith';
+SELECT * FROM portal.eng.effective_permissions('USER', @target);
+```
+
 ## Syntax
 
 ```sql
