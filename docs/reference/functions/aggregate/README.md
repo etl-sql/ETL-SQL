@@ -4,6 +4,7 @@
 
 | Page | Description |
 | :--- | :--- |
+| [EVERY, ANY and SOME](every.md) | Test all or any non-null boolean inputs. |
 | [AVG](avg.md) | Returns the arithmetic mean of non-NULL values in a group or window. |
 | [CORR](corr.md) | Returns the Pearson correlation coefficient of two numeric expressions across a group. |
 | [COUNT](count.md) | Returns the number of rows or non-NULL values in a group or window. |

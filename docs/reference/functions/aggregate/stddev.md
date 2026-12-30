@@ -6,6 +6,7 @@ Returns the sample standard deviation of a numeric expression. `STDDEV` is an al
 
 ```sql
 STDDEV(expression)
+STDDEV_SAMP(expression)
 ```
 
 ## Parameters
