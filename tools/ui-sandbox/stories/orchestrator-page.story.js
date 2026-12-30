@@ -27,7 +27,7 @@ export function makeOrchestratorPageSandbox(fixtureId = 'healthy') {
       notifications: [{ jobId: 'job-0', notificationId: 'notification-0', notificationName: 'ops_mail', jobName: 'daily_sales', trigger: 'Failure' }],
       state: [{ jobName: 'daily_sales', stateKey: 'last_order_id', stateValue: '100520', updatedAt: '2026-10-09T11:00:00Z' }],
       history: [
-        { id: 42, jobName: 'daily_sales', startTime: '2026-10-09T02:00:00Z', endTime: '2026-10-09T02:00:41Z', status: 'Failed', errorMessage: 'Timeout',
+        { id: 42, jobName: 'daily_sales', startTime: '2026-10-09T02:00:00Z', endTime: null, status: 'FAILURE', errorMessage: 'Timeout',
           rowsProcessed: 1200, peakMemoryBytes: 0, cpuTimeSeconds: 0, rowsQuarantined: 0, rowsWarned: 0, checkpointLabel: 'load_orders', hasResumeSession: true },
         { id: 41, jobName: 'daily_sales', startTime: '2026-10-08T02:00:00Z', endTime: '2026-10-08T02:00:30Z', status: 'Success', errorMessage: null,
           rowsProcessed: 5000, peakMemoryBytes: 0, cpuTimeSeconds: 0, rowsQuarantined: 0, rowsWarned: 0, checkpointLabel: null, hasResumeSession: false }

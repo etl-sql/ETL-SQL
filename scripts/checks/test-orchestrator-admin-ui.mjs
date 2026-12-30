@@ -156,6 +156,12 @@ assert(waterfallHtml.includes('Timeout waiting for warehouse'), 'renders run err
 assert(waterfallHtml.includes('MERGE INTO target;'), 'renders statement SQL in waterfall');
 assert(waterfallHtml.includes('4,000 ms') || waterfallHtml.includes('4000 ms'), 'renders statement duration');
 
+const { renderIncident } = await import('../../src/ETL-SQL.Portal/wwwroot/js/triage-ui.js');
+const errors = 'Syntax Error at line 3, col 26Syntax Error at line 6: <bad>';
+for (const html of [renderRunWaterfallHtml({ errorMessage: errors, rowsProcessed: 0, statements: [] }), renderIncident({ sampleError: errors })]) {
+    assert(html.includes('col 26<br>Syntax Error at line 6: &lt;bad&gt;'), 'separates and escapes syntax errors');
+}
+
 const nodesHtml = renderFleetNodesHtml([{
     nodeId: 'orch-1:100', role: 'Orchestrator', isLive: true,
     firstSeenUtc: '2026-10-08T00:00:00Z', lastHeartbeatUtc: '2026-10-09T12:00:00Z', expiresAtUtc: '2026-10-09T12:00:30Z',

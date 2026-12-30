@@ -1,4 +1,4 @@
-import { esc, fmtDateTime, fmtTime, fmtDuration, fmtMetricDuration, fmtBytes, formatOverdue } from './triage-format.js';
+import { esc, renderRunError, fmtDateTime, fmtTime, fmtDuration, fmtMetricDuration, fmtBytes, formatOverdue } from './triage-format.js';
 import { isObject } from './http-error.js';
 import { readTriageBoard, readTriageRunDetail } from './triage-responses.js';
 export { formatOverdue } from './triage-format.js';
@@ -189,7 +189,7 @@ export function renderIncident(incident: TriageIncidentDto, {
         <button class="triage-incident-toggle" type="button" data-incident="${index}"
                 data-signature="${esc(incident.signature)}" aria-expanded="${expanded ? 'true' : 'false'}">
           <span class="triage-incident-count badge badge-error">${Number(incident.failureCount) || 0}×</span>
-          <span class="triage-incident-error">${esc(incident.sampleError)}</span>
+          <span class="triage-incident-error">${renderRunError(incident.sampleError)}</span>
           <span class="triage-incident-chevron" aria-hidden="true">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="9 18 15 12 9 6"></polyline>

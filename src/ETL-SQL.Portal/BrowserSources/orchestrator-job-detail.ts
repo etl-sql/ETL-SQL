@@ -431,9 +431,10 @@ export function createJobDetail(options: JobDetailOptions) {
     box('sparklineMetricRowsBtn').addEventListener('click', () => trendMetric('rows'), { signal: lifetime.signal });
 
     function historyRow(run: HistoryRun): string {
-        const succeeded = run.status === 'Success' || run.status === 'Completed';
-        const eligible = run.status === 'Failed' || run.status === 'Cancelled';
-        const isActive = !run.endTime || /^(running|queued)$/i.test(run.status);
+        // COMPAT_BREAK: 0.25 — match the scheduler's terminal statuses even without a finish timestamp.
+        const succeeded = /^(success|completed)$/i.test(run.status);
+        const eligible = /^(failure|failed|cancelled)$/i.test(run.status);
+        const isActive = !run.endTime && /^(running|queued)$/i.test(run.status);
         const duration = seconds(run);
         // Recovery needs three facts; when one is missing the reader is told which, not shown a dash.
         const resumeAction = eligible && run.hasResumeSession && run.checkpointLabel
@@ -503,7 +504,7 @@ export function createJobDetail(options: JobDetailOptions) {
             if (waterfallTitle) waterfallTitle.textContent = `Run #${detail.runId} — ${detail.jobName}`;
             if (waterfallSubtitle) waterfallSubtitle.textContent = `${detail.status} · Started ${fmtDt(detail.startTime)}`;
             if (waterfallCancel instanceof HTMLButtonElement) {
-                waterfallCancel.style.display = detail.completed ? 'none' : '';
+                waterfallCancel.style.display = !detail.completed && !detail.endTime && /^(running|queued)$/i.test(detail.status) ? '' : 'none';
             }
             waterfallBody.innerHTML = renderRunWaterfallHtml(detail);
         } catch (failure) {

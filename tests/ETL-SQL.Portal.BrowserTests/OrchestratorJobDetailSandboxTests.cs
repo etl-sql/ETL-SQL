@@ -15,6 +15,7 @@ namespace ETL_SQL.Portal.BrowserTests;
 /// </summary>
 [Trait("Category", "Browser")]
 [Collection(SandboxStoryCollection.Name)]
+[Trait("CompatBreak", "0.25")]
 public sealed class OrchestratorJobDetailSandboxTests(SandboxStoryFixture fixture) : IAsyncLifetime
 {
     private WebApplication? host;
@@ -59,6 +60,7 @@ public sealed class OrchestratorJobDetailSandboxTests(SandboxStoryFixture fixtur
         await Expect(page.Locator("#detailLinkedNotificationsWrap .badge")).ToHaveTextAsync("Failure");
         await Expect(page.Locator("#watermarksWrap")).ToContainTextAsync("last_order_id");
         await Expect(page.Locator("#historyTableWrap tbody tr")).ToHaveCountAsync(2);
+        await Expect(page.Locator("[data-cancel-run-id='42']")).ToHaveCountAsync(0);
         await Expect(page.Locator("[data-resume-id='42']")).ToHaveTextAsync("Resume · load_orders");
         await Expect(page.Locator("#historyTableWrap")).ToContainTextAsync("Only failed or cancelled runs can resume.");
         // The access panel renders its grants and its controls; it used to render an exception message.

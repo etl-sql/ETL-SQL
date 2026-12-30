@@ -366,6 +366,8 @@ finishes so the requested override set cannot be silently coalesced or discarded
 
 ### Resume from a named checkpoint
 
+Run history and Run Inspection offer **Cancel Run** only for active running or queued runs. A failed run without a saved checkpoint explains why Resume is unavailable. Triage and Output / Error display successive syntax errors on separate lines.
+
 Run history shows **Resume · `<label>`** only for a failed or cancelled run whose persistent session
 reached an author-declared top-level label. Selecting it restores that run's opaque session state and
 queues the current saved script with its session id and `--resume`. The same contract is honored by

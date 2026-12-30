@@ -1,3 +1,4 @@
+import { renderRunError } from './triage-format.js';
 // Renderers support camelCase API records and PascalCase projections used by older host fixtures.
 export type LegacyProjection<T> = Partial<T> & {
   [Key in keyof T as Capitalize<Key & string>]?: T[Key];
@@ -405,7 +406,7 @@ export function renderRunWaterfallHtml(run: JobRunDetailResponseDto) {
   const maxDuration = statements.reduce((max, item) => Math.max(max, item.durationMs || 0), 1);
 
   const errorBlock = run.errorMessage
-    ? `<div class="orch-run-error" role="status"><strong>Output / Error</strong><div>${escHtml(run.errorMessage)}</div></div>`
+    ? `<div class="orch-run-error" role="status"><strong>Output / Error</strong><div>${renderRunError(run.errorMessage)}</div></div>`
     : '';
 
   const rows = statements.length

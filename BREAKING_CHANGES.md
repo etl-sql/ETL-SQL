@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Portal: Run actions follow scheduler status (#670)
+- **What changed**: Portal recognizes FAILURE for resume and hides cancellation for terminal runs, even without a finish time.
+- **Who is affected**: Operators viewing run history or inspecting a run.
+- **Migration**: No configuration change required.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — PostgreSQL: Expressions in remote queries (#534)
 - **What changed**: PostgreSQL can execute previously rejected remainder, date, position and trim expressions. Variables inside BETWEEN, LIKE and CASE are bound as parameters.
 - **Who is affected**: Scripts sending these expressions to PostgreSQL.
