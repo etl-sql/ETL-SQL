@@ -23,13 +23,13 @@ pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 | Component | Files | License | Project |
 | :--- | :--- | :--- | :--- |
 | Tabulator | src/ETL-SQL.ReportRuntime/Resources/Shared/tabulator.min.js; src/ETL-SQL.ReportRuntime/Resources/Shared/tabulator.min.css | MIT | https://tabulator.info/ |
-| CodeMirror @codemirror/autocomplete 6.20.3 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
-| CodeMirror @codemirror/commands 6.10.4 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
-| CodeMirror @codemirror/language 6.12.4 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
+| CodeMirror @codemirror/autocomplete 6.20.4 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
+| CodeMirror @codemirror/commands 6.11.2 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
+| CodeMirror @codemirror/language 6.13.1 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | CodeMirror @codemirror/lint 6.9.7 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
-| CodeMirror @codemirror/search 6.7.2 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
+| CodeMirror @codemirror/search 6.7.3 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | CodeMirror @codemirror/state 6.7.6 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
-| CodeMirror @codemirror/view 6.43.15 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
+| CodeMirror @codemirror/view 6.44.2 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | Lezer @lezer/highlight 1.2.5 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://lezer.codemirror.net/ |
 | esbuild 0.28.2 | scripts/codemirror/package.json; scripts/codemirror/package-lock.json | MIT | https://esbuild.github.io/ |
 
@@ -140,11 +140,11 @@ pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 | @vscode/test-electron | ^3.1.0 | development | MIT | https://www.npmjs.com/package/@vscode/test-electron | src/etl-sql-vscode/package.json |
 | @vscode/vsce | 4.1.1 | development | MIT | https://www.npmjs.com/package/@vscode/vsce | scripts/vsix/package.json |
 | clsx | ^2.1.1 | runtime | MIT | https://www.npmjs.com/package/clsx | src/etl-sql-vscode/ui/package.json |
-| eslint | ^10.6.0; 10.15.0 | development | MIT | https://www.npmjs.com/package/eslint | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
+| eslint | ^10.6.0; 10.17.0 | development | MIT | https://www.npmjs.com/package/eslint | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
 | eslint-plugin-react-hooks | ^7.0.1 | development | MIT | https://www.npmjs.com/package/eslint-plugin-react-hooks | src/etl-sql-vscode/ui/package.json |
 | eslint-plugin-react-refresh | ^0.5.3 | development | MIT | https://www.npmjs.com/package/eslint-plugin-react-refresh | src/etl-sql-vscode/ui/package.json |
 | glob | ^14.0.3 | development | BlueOak-1.0.0 | https://www.npmjs.com/package/glob | src/etl-sql-vscode/package.json |
-| globals | ^17.7.0; 17.14.0 | development | MIT | https://www.npmjs.com/package/globals | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
+| globals | ^17.7.0; 17.15.0 | development | MIT | https://www.npmjs.com/package/globals | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
 | jsdom | ^29.0.2 | development | MIT | https://www.npmjs.com/package/jsdom | src/etl-sql-vscode/package.json |
 | lucide-react | ^1.21.0 | runtime | ISC | https://www.npmjs.com/package/lucide-react | src/etl-sql-vscode/ui/package.json |
 | mocha | ^11.3.0 | development | MIT | https://www.npmjs.com/package/mocha | src/etl-sql-vscode/package.json |
@@ -153,7 +153,7 @@ pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 | tailwindcss | ^4.3.1 | runtime | MIT | https://www.npmjs.com/package/tailwindcss | src/etl-sql-vscode/ui/package.json |
 | typescript | ^6.0.3; ^5.7.3; 6.0.3 | development | Apache-2.0 | https://www.npmjs.com/package/typescript | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/typecheck/package.json |
 | typescript-eslint | ^8.62.0 | development | MIT | https://www.npmjs.com/package/typescript-eslint | src/etl-sql-vscode/ui/package.json |
-| vite | ^8.3.8 | development | MIT | https://www.npmjs.com/package/vite | src/etl-sql-vscode/ui/package.json |
+| vite | ^8.4.4 | development | MIT | https://www.npmjs.com/package/vite | src/etl-sql-vscode/ui/package.json |
 | vitest | ^4.1.12 | development | MIT | https://www.npmjs.com/package/vitest | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json |
 | vscode-languageclient | ^10.0.1 | runtime | MIT | https://www.npmjs.com/package/vscode-languageclient | src/etl-sql-vscode/package.json |
 | xml2js | 0.6.2 | development | MIT | https://www.npmjs.com/package/xml2js | scripts/vsix/package.json |

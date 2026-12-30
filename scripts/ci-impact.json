@@ -93,7 +93,7 @@
     {
       "name": "Dockerfiles",
       "pattern": "^(?:.+/)?Dockerfile(?:\\.[^/]+)?$",
-      "lanes": ["docker-images"],
+      "lanes": ["docker-images", "docker-integration-tests"],
       "nativePackages": false
     },
     {

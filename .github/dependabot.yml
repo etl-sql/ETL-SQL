@@ -1,13 +1,19 @@
 version: 2
+# One pull request a month per ecosystem. Dependabot works on main, which changes only at a release, so
+# take the updates into the version in development and close the pull request. A security update still
+# gets its own pull request at once.
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
+    groups:
+      actions:
+        patterns: ["*"]
 
-  # Base images are pinned by digest (RG07), so this refreshes digests weekly in one grouped PR.
-  # Major tags are not bumped here: the Node.js major moves only through .node-version (RG06,
-  # enforced by scripts/check-node-version.mjs) and the .NET major through global.json.
+  # Base images are pinned by digest (RG07), so this refreshes the digests. Major tags are not bumped
+  # here: the Node.js major moves only through .node-version and the .NET major through global.json
+  # (scripts/check-node-version.mjs enforces both). Dependabot names an image without its registry.
   - package-ecosystem: "docker"
     directories:
       - "/src/ETL-SQL.App"
@@ -15,61 +21,42 @@ updates:
       - "/src/ETL-SQL.Portal"
       - "/tools/lean-worker-experiment"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     groups:
       base-images:
         patterns: ["*"]
     ignore:
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]
-      - dependency-name: "mcr.microsoft.com/dotnet/*"
+      - dependency-name: "dotnet/*"
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "nuget"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
+    groups:
+      nuget:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: "npm"
-    directory: "/src/etl-sql-vscode"
+    directories:
+      - "/src/etl-sql-vscode"
+      - "/src/etl-sql-vscode/ui"
+      - "/scripts/typecheck"
+      - "/scripts/lint"
+      - "/scripts/knip"
+      - "/scripts/codemirror"
+      - "/scripts/vsix"
+      - "/scripts/openvsx"
     schedule:
-      interval: "weekly"
-
-  - package-ecosystem: "npm"
-    directory: "/src/etl-sql-vscode/ui"
-    schedule:
-      interval: "weekly"
-
-  - package-ecosystem: "npm"
-    directory: "/scripts/typecheck"
-    schedule:
-      interval: "weekly"
+      interval: "monthly"
+    groups:
+      npm:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     # The browser build embeds the compiler API. Review major upgrades separately.
     ignore:
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
-
-  - package-ecosystem: "npm"
-    directory: "/scripts/lint"
-    schedule:
-      interval: "weekly"
-
-  - package-ecosystem: "npm"
-    directory: "/scripts/knip"
-    schedule:
-      interval: "weekly"
-
-  - package-ecosystem: "npm"
-    directory: "/scripts/codemirror"
-    schedule:
-      interval: "weekly"
-
-  - package-ecosystem: "npm"
-    directory: "/scripts/vsix"
-    schedule:
-      interval: "weekly"
-
-  - package-ecosystem: "npm"
-    directory: "/scripts/openvsx"
-    schedule:
-      interval: "weekly"

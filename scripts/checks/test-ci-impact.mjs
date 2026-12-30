@@ -55,7 +55,8 @@ const dockerfiles = [
 ];
 for (const file of dockerfiles) {
   const result = selectLanes([file]);
-  assert.deepEqual(result.lanes, ['source-preflight', 'docker-images'], file);
+  // docker-images builds only the first stage. #663 proposed .NET 11 images, and nothing built or ran them.
+  assert.deepEqual(result.lanes, ['source-preflight', 'docker-integration-tests', 'docker-images'], file);
   assert.equal(result.nativePackages, false, file);
   assert.deepEqual(result.testProjects, [], file);
 }

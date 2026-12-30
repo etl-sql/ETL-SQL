@@ -1,4 +1,4 @@
-FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS browser-assets
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS browser-assets
 WORKDIR /repo
 COPY scripts/typecheck/package.json scripts/typecheck/package-lock.json scripts/typecheck/.npmrc ./scripts/typecheck/
 RUN npm ci --prefix scripts/typecheck --no-audit --no-fund
@@ -11,7 +11,7 @@ COPY types/ ./types/
 COPY src/ ./src/
 RUN node scripts/sync-assets.js && node scripts/sync-assets.js -Check
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS publish
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60 AS publish
 WORKDIR /src
 
 # Keep preparation inputs and generated outputs together for .NET freshness verification.
@@ -26,7 +26,7 @@ RUN dotnet publish "tools/lean-worker-experiment/ETL-SQL.Worker.csproj" -c Relea
     /p:UseAppHost=true /p:PublishSingleFile=false /p:PublishReadyToRun=false \
     /p:NuGetAudit=false /p:TreatWarningsAsErrors=false
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0@sha256:521b9fe16b7ddb58d74c6b8c2a9a5cce1c1b75cfa9a76a51086a88362a10f4d8 AS final
+FROM mcr.microsoft.com/dotnet/runtime:10.0@sha256:5248d1fe87c7a74753b99db96a1509850cd22329285e614a2b58a21956ab785d AS final
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core libgssapi-krb5-2 \

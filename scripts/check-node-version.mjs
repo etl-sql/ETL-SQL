@@ -1,6 +1,7 @@
 // RG06: .node-version is the only place the Node.js major is stated. This check fails when an
 // `engines` pin, a workflow or a Dockerfile `node:` stage disagrees with it, so moving the toolchain
 // is a change to .node-version plus the `engines` pins and lock files, and nothing else.
+// The .NET images in a Dockerfile must have the major version of global.json in the same way.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -65,11 +66,18 @@ export function checkNodeVersion(root) {
     }
   }
 
+  let sdk;
+  try { sdk = /^(\d+)\./.exec(JSON.parse(read('global.json')).sdk.version)?.[1]; } catch { /* reported below */ }
+  if (!sdk) problems.push('global.json is missing or states no SDK version.');
+
   for (const file of dockerfiles(root)) {
     read(file).split(/\r?\n/).forEach((line, index) => {
       const tag = /^\s*FROM\s+(?:--platform=\S+\s+)?(?:docker\.io\/)?(?:library\/)?node:([^\s@]+)/i.exec(line)?.[1];
       if (tag && tag.split(/[.-]/)[0] !== stated)
         problems.push(`${file}:${index + 1} uses node:${tag}; .node-version states ${stated}.`);
+      const dotnet = /^\s*FROM\s+(?:--platform=\S+\s+)?mcr\.microsoft\.com\/dotnet\/[^\s:@]+:([^\s@]+)/i.exec(line)?.[1];
+      if (sdk && dotnet && dotnet.split(/[.-]/)[0] !== sdk)
+        problems.push(`${file}:${index + 1} uses .NET ${dotnet}; global.json states ${sdk}.`);
     });
   }
   return problems;

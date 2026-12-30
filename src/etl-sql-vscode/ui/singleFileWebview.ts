@@ -17,7 +17,8 @@ export function singleFileWebview(): Plugin {
                         if (chunk?.type !== 'chunk') this.error(`Webview script was not emitted: ${url}`);
                         inlined.add(filename);
                         // All dependencies are inline, so Vite's pending preload list is empty.
-                        const code = chunk.code.replace(/"?__VITE_PRELOAD__"?/g, 'void 0')
+                        // Since 8.4 Vite can add a 32-digit hash to the marker.
+                        const code = chunk.code.replace(/"?__VITE_PRELOAD__(?:[\da-f]{32})?"?/g, 'void 0')
                             .replace(/<\/script/gi, match => `<\\/${match.slice(2)}`)
                             .replace(/<!--/g, '\\x3c!--');
                         return `<script${before}${after}>${code}</script>`;
