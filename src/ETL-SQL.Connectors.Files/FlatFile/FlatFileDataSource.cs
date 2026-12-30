@@ -54,6 +54,7 @@ namespace ETL_SQL.Connectors.FlatFile
         private readonly bool _trim = true;
         private readonly CultureInfo _culture = CultureInfo.InvariantCulture;
         private readonly bool _cultureNamed;
+        private readonly CultureText? _cultureText;
         private readonly ILogger? _logger;
         private readonly IExecutionContext? _context; // Optional for backward compatibility, but required for security enforcement
         private bool _hasValidatedAccess = false;
@@ -67,6 +68,7 @@ namespace ETL_SQL.Connectors.FlatFile
             null => "",
             DateOnly date when _dateFormat != null => date.ToString(_dateFormat, _culture),
             DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            TimeOnly or TimeSpan => ETL_SQL.Core.Data.TypeConverter.ToInvariantText(value) ?? "", // the form of a culture has no seconds
             DateTime date when _dateFormat != null => date.ToString(_dateFormat, _culture),
             DateTimeOffset offset when _dateFormat != null => offset.ToString(_dateFormat, _culture),
             IFormattable formattable when _cultureNamed => formattable.ToString(null, _culture),
@@ -225,7 +227,7 @@ namespace ETL_SQL.Connectors.FlatFile
                 // Culture is already initialized to InvariantCulture
                 if (options.TryGetValue("CULTURE", out var cult))
                 {
-                    try { _culture = CultureInfo.GetCultureInfo(cult, predefinedOnly: true); _cultureNamed = true; }
+                    try { _culture = CultureInfo.GetCultureInfo(cult, predefinedOnly: true); _cultureNamed = true; _cultureText = new CultureText(_culture); }
                     catch (CultureNotFoundException) { throw FileOptionValues.Refused("CULTURE", cult, "the name of a culture, such as de-DE"); }
                 }
 
@@ -1051,7 +1053,8 @@ namespace ETL_SQL.Connectors.FlatFile
                         }
                         else
                         {
-                            row[i] = val;
+                            // COMPAT_BREAK: 0.25 — 12,50 stayed as it was, and 1.234 of a German file was cast to 1.234 (#735)
+                            row[i] = _cultureText?.Read(val) ?? val;
                         }
                     }
                 }

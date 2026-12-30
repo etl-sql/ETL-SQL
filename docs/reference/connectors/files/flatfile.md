@@ -22,7 +22,7 @@ Aliases: `CSV`, `TSV`
 | `ESCAPE_CHAR` | Character used to escape delimiters within fields (e.g. `'\\'`) | No |
 | `ENCODING` | `UTF8`, `ANSI`, `UTF16`, `LATIN1`, `UNICODE` (default: `UTF8`). A written `UTF8` file starts with a byte order mark (`EF BB BF`) unless `BOM=OFF` | No |
 | `BOM` | `ON`/`OFF` — start a written `UTF8`, `UTF16` or `UTF32` file with a byte order mark (default: `ON`). Use `OFF` for readers that do not expect one, such as Python's `csv` module opened with `encoding='utf-8'`, which would otherwise read the first header as `﻿id`. Appending never adds a second mark. Reading is unaffected: a byte order mark is always recognized and skipped | No |
-| `CULTURE` | Locale for reading and writing dates and numbers (e.g. `en-US`, `de-DE`). Without it, files are read and written the same on every host: dates as ISO `yyyy-MM-dd HH:mm:ss`, numbers with `.` | No |
+| `CULTURE` | Locale for reading and writing dates and numbers (e.g. `en-US`, `de-DE`). See [Numbers and dates of a country](#numbers-and-dates-of-a-country). Without it, files are read and written the same on every host: dates as ISO `yyyy-MM-dd HH:mm:ss`, numbers with `.` | No |
 | `NULL_AS` | How nulls are represented. A blank field is always `NULL`. This adds other texts, such as the word `NULL`. Single token: `NULL` · `EMPTY` · `BACKSLASH_N`. Multi-value list: `NULL_AS=['NULL','EMPTY']` (see [NULL_AS defaults and multi-value syntax](#null_as-defaults-and-multi-value-syntax)). | No |
 | `DATE_FORMAT` | Custom date pattern for reading and writing (e.g. `'yyyy-MM-dd'`) | No |
 | `START_AT` | Number of lines to skip before the header | No |
@@ -91,6 +91,15 @@ names the line. A quoted row can have at most 16 million characters.
 
 With `TEXT_QUALIFIER='NONE'`, a value that has the delimiter or a line break cannot be written, and is an error. A
 delimiter can be written if there is an `ESCAPE_CHAR`.
+
+## Numbers and dates of a country
+
+With `CULTURE='de-DE'`, `1.234,50` is read as `1234.50`, and `1.234` as `1234`. As in every flat file the column is text, so
+use `CAST(amount AS DECIMAL(10,2))` for a number. A date in the short form of the country, such as `15.06.2026` or
+`15.06.2026 14:30:05`, is read as a `DATETIME`. For another form, use `DATE_FORMAT`.
+
+This applies to every field that has such a form, also in a text column. Leading zeros stay. A `DATE` is written as
+`2026-06-15` and a time as `14:30:05` in every culture, unless `DATE_FORMAT` says otherwise for the date.
 
 ## NULL_AS defaults and multi-value syntax
 
