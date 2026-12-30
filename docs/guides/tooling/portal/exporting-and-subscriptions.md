@@ -56,7 +56,7 @@ Use a configured Portal connection and replace `sales_mail` with your SMTP alias
 -- Create a daily PDF subscription delivered using the default delivery time
 EXECUTE portal BEGIN
     CREATE SUBSCRIPTION 'morning_sales'
-    FOR REPORT 'Sales/DailyOverview'
+    FOR REPORT '/Sales/DailyOverview'
     DELIVER TO 'sales-team@company.com'
     SCHEDULE 'Daily'
     FORMAT PDF AT sales_mail;
@@ -67,7 +67,7 @@ END;
 -- Create a weekly CSV subscription with a parameter override
 EXECUTE portal BEGIN
     CREATE SUBSCRIPTION 'weekly_emea_csv'
-    FOR REPORT 'Sales/RegionalBreakdown'
+    FOR REPORT '/Sales/RegionalBreakdown'
     DELIVER TO 'emea-team@company.com'
     SCHEDULE 'Weekly'
     FORMAT CSV AT sales_mail

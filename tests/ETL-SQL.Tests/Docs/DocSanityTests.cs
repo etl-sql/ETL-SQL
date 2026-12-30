@@ -25,6 +25,19 @@ namespace ETL_SQL.Tests.Docs
                 Assert.Empty(TestHelpers.Parse(command).Diagnostics);
         }
 
+        /// <summary>The Portal finds a report by its name, or by a folder path that starts with a slash.</summary>
+        [Fact]
+        public void PortalGuideReportPathsStartWithASlash()
+        {
+            var paths = Directory.EnumerateFiles(RepoFile("docs/guides"), "*.md", SearchOption.AllDirectories)
+                .Concat(Directory.EnumerateFiles(RepoFile("docs/reference"), "*.md", SearchOption.AllDirectories))
+                .SelectMany(file => Regex.Matches(File.ReadAllText(file), @"\bFOR REPORT '([^']*/[^']*)'")
+                    .Select(match => $"{Path.GetFileName(file)}: {match.Groups[1].Value}"))
+                .ToList();
+            Assert.NotEmpty(paths);
+            Assert.All(paths, path => Assert.Contains(": /", path));
+        }
+
         [Fact]
         public void PortalValidationExampleReadsTheReturnedColumns()
         {
