@@ -22,6 +22,23 @@ public sealed class StudioRecoveryDraftTests
         protected override void CustomizePortalConfig(PortalConfig config) => config.Studio.DraftRecovery = false;
     }
 
+    private static async Task AssertNoDraftPayloadAsync(HttpClient client, string author, int reportId)
+    {
+        using var response = await Get(client, author, reportId);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+    }
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task NewDocumentHasNoRecoveryPayloadForItsAuthor()
+    {
+        using var factory = new PortalWebFactory();
+        using var client = factory.CreateClient();
+        var setup = await SetUpAsync(client);
+        var response = await Get(client, setup.Admin, setup.ReportId);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+    }
     [Fact]
     public async Task ADraftIsKeptForItsAuthorAndIsInvisibleToEveryoneElse()
     {
@@ -39,7 +56,7 @@ public sealed class StudioRecoveryDraftTests
         Assert.Equal("r1", body["baseSourceRevision"]!.GetValue<string>());
 
         // Another author of the same report sees nothing of it, and keeps a draft of their own.
-        Assert.Equal(HttpStatusCode.NotFound, (await Get(client, setup.Author, setup.ReportId)).StatusCode);
+        await AssertNoDraftPayloadAsync(client, setup.Author, setup.ReportId);
         Assert.Equal(HttpStatusCode.NoContent, (await Put(client, setup.Author, setup.ReportId,
             new { content = "-- author's edit" })).StatusCode);
         var own = await (await Get(client, setup.Author, setup.ReportId)).Content.ReadFromJsonAsync<JsonObject>();
@@ -49,7 +66,7 @@ public sealed class StudioRecoveryDraftTests
 
         // Deleting one author's draft leaves the other's.
         Assert.Equal(HttpStatusCode.NoContent, (await Send(client, HttpMethod.Delete, setup.Author, $"/api/studio/drafts/{setup.ReportId}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await Get(client, setup.Author, setup.ReportId)).StatusCode);
+        await AssertNoDraftPayloadAsync(client, setup.Author, setup.ReportId);
         Assert.Equal(HttpStatusCode.OK, (await Get(client, setup.Admin, setup.ReportId)).StatusCode);
     }
 
@@ -77,7 +94,10 @@ public sealed class StudioRecoveryDraftTests
             new { content = "CREATE CONNECTION db AS MSSQL(SERVER = 'h', PASSWORD = 'hunter2');" });
         Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
         Assert.Equal("PLAINTEXT_SECRET", (await refused.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
-        Assert.Equal(HttpStatusCode.NotFound, (await Get(client, setup.Admin, setup.ReportId)).StatusCode);
+        await AssertNoDraftPayloadAsync(client, setup.Admin, setup.ReportId);
+        using var check = factory.Services.CreateScope();
+        Assert.False(await check.ServiceProvider.GetRequiredService<PortalDbContext>().StudioRecoveryDrafts
+            .AnyAsync(draft => draft.ReportId == setup.ReportId));
 
         // A secret reference is not a credential.
         Assert.Equal(HttpStatusCode.NoContent, (await Put(client, setup.Admin, setup.ReportId,

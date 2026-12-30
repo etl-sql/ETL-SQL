@@ -25,9 +25,9 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Earliest removal**: N/A
 
 ### v0.25.0 — Portal: Folder creation and scheduled revisions (#669)
-- **What changed**: Portal trims surrounding slashes from new folder names. Studio identifies the saved revision and offers a separate publish action for an outdated schedule.
-- **Who is affected**: Folder creators and pipeline authors.
-- **Migration**: Review the schedule before publishing a saved revision. Existing folder paths are unchanged.
+- **What changed**: Authorized lookups of absent recovery drafts return 204. Portal trims surrounding slashes from new folder names. Studio identifies the saved revision and offers a separate publish action for an outdated schedule.
+- **Who is affected**: Folder creators, pipeline authors and Studio recovery clients.
+- **Migration**: Review the schedule before publishing a saved revision. Existing folder paths are unchanged. Handle HTTP 204 without parsing JSON when an authorized recovery lookup finds no draft.
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 

@@ -148,6 +148,7 @@ export function createPortalStudioHost(session: StudioSessionDto, fetch: Authori
                 const url = recoveryDraftUrl(doc);
                 if (!url) return null;
                 const response = await fetch(url);
+                if (response.status === 204) return null;
                 return response.ok ? readStudioDraft(await readAuthoringJson(response)) : null;
             },
             onSaveDraft: async (doc: PortalDocument, draft: DraftRecord, { keepalive = false } = {}): Promise<DraftSaveResult> => {
