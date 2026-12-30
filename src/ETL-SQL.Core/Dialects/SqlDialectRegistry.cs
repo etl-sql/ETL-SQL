@@ -16,6 +16,7 @@ public static class SqlDialectRegistry
         Register(new MySqlDialect());
         Register(new SqliteDialect());
         Register(new SnowflakeDialect());
+        Register(new OdbcDialect());
     }
 
     public static void Register(ISqlDialect dialect)
