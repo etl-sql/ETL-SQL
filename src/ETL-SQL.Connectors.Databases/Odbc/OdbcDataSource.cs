@@ -672,7 +672,7 @@ namespace ETL_SQL.Connectors.Odbc
                 try
                 {
                     return TimeOnly.ParseExact(reader.GetString(ordinal), ["HH:mm:ss", "HH:mm:ss.FFFFFFF"],
-                        System.Globalization.CultureInfo.InvariantCulture);
+                        System.Globalization.CultureInfo.InvariantCulture).ToTimeSpan();
                 }
                 catch (InvalidCastException) when (reader.IsDBNull(ordinal))
                 {

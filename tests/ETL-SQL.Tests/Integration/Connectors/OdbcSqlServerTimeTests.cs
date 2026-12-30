@@ -36,7 +36,7 @@ public sealed class OdbcSqlServerTimeTests
             Assert.Equal(2, rows.Count);
             Assert.Single(rows, row => row["observed"] == null);
             var value = rows.Single(row => row["observed"] != null)["observed"];
-            var time = value is TimeSpan span ? TimeOnly.FromTimeSpan(span) : Assert.IsType<TimeOnly>(value);
+            var time = TimeOnly.FromTimeSpan(Assert.IsType<TimeSpan>(value));
             Assert.Equal(new TimeOnly(13, 45, 30).Add(TimeSpan.FromTicks(1234560)), time);
         }
     }
