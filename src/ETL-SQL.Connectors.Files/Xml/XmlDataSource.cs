@@ -139,13 +139,24 @@ namespace ETL_SQL.Connectors.Xml
             CancellationToken cancellationToken = default)
         {
             var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var hasRows = false;
             await foreach (var record in StreamRecordsAsync(streamOpener, cancellationToken)
                 .WithCancellation(cancellationToken))
             {
+                hasRows = true;
                 foreach (var (name, _) in record.Attributes) columns.Add(name);
                 foreach (var (name, _) in record.Children) columns.Add(name);
             }
+            if (hasRows && columns.Count == 0 && !string.IsNullOrEmpty(_rootPath)) throw NotTheContainer("has no rows with columns");
             return columns.OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        // COMPAT_BREAK: 0.25 — a ROOT_PATH that names the rows, or nothing at all, gave no rows or a part of them (#736)
+        private ExecutionException NotTheContainer(string problem)
+        {
+            var parts = _rootPath!.Split(['.', '/'], StringSplitOptions.RemoveEmptyEntries);
+            var advice = parts.Length > 1 ? $"If {parts[^1]} is a row, use ROOT_PATH = '/{string.Join('/', parts[..^1])}'." : "Use the path from the root of the file.";
+            return new ExecutionException($"ROOT_PATH '{_rootPath}' {problem}. It must name the element that contains the rows. {advice}");
         }
 
         /// <summary>
@@ -164,7 +175,12 @@ namespace ETL_SQL.Connectors.Xml
             using var reader = XmlReader.Create(textReader, settings);
 
             int containerDepth = await NavigateToContainerAsync(reader, cancellationToken);
-            if (containerDepth < 0) yield break;
+            if (containerDepth < 0)
+            {
+                if (string.IsNullOrEmpty(_rootPath)) yield break;
+                throw NotTheContainer("is not in the file");
+            }
+            var container = reader.LocalName;
 
             while (await reader.ReadAsync())
             {
@@ -224,6 +240,11 @@ namespace ETL_SQL.Connectors.Xml
 
                 yield return new XmlRecord(attrs, children);
             }
+
+            // A second element with this name has rows too, and they were not read.
+            for (; !string.IsNullOrEmpty(_rootPath) && !reader.EOF && reader.Depth >= containerDepth; await reader.ReadAsync())
+                if (reader.NodeType == XmlNodeType.Element && reader.Depth == containerDepth && reader.LocalName == container)
+                    throw NotTheContainer("is in the file more than once");
         }
 
         private static void FlushChild(
