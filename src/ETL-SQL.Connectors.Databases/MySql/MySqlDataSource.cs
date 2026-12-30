@@ -222,9 +222,10 @@ namespace ETL_SQL.Connectors.MySql
             {
                 await command.PrepareAsync(cancellationToken);
             }
-            catch (MySqlException ex) when (ex.ErrorCode is not (MySqlErrorCode.CommandTimeoutExpired or MySqlErrorCode.QueryInterrupted))
+            catch (MySqlException ex) when (ex.Number is 1295 or 1461)
             {
-                // Not every statement can be prepared. If this one is wrong, running it reports the error.
+                // The server can't prepare this statement, or has no room for another. Any other error, such as a deadlock,
+                // must reach the caller, because it can end the transaction.
                 _logger.Debug("MySQL could not prepare a query, so it runs as text: error {Number}", ex.Number);
             }
         }
