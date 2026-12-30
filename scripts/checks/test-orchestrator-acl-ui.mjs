@@ -40,6 +40,9 @@ assert(splitPrincipal('service:sa:nightly').key === 'sa:nightly', 'only the firs
 
 // 2. An unowned object is Admin-only until adopted. Rendering it as blank — or as "none" — invites the
 //    reading that nobody owns it and therefore anyone may have it, which is the opposite of the rule.
+const catalogOwner = { ownerPrincipalKey: OWNER_KEY, ownerDisplayName: 'Author' };
+assert(ownerLabel('user:other', catalogOwner) === 'User other', 'a different job owner keeps its own identity');
+assert(ownerLabel('service:' + OWNER_KEY, catalogOwner) !== 'Author', 'a service is never labeled as the author');
 const unowned = ownerLabel(null);
 assert(/administrator/i.test(unowned), 'no owner reads as administrators-only');
 assert(!/^\s*$/.test(unowned) && !/^none$/i.test(unowned), 'no owner is never blank or "none"');

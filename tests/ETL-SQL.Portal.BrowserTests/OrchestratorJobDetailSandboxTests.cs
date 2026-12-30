@@ -48,6 +48,19 @@ public sealed class OrchestratorJobDetailSandboxTests(SandboxStoryFixture fixtur
     }
 
     [Fact]
+    public async Task LegalLinkDoesNotOverlayTheOrchestratorWorkspace()
+    {
+        await using var session = await fixture.NewSessionAsync();
+        var page = session.Page;
+        await page.SetViewportSizeAsync(1440, 960);
+        await OpenAsync(page);
+        await Expect(page.Locator(".portal-legal-link")).ToBeVisibleAsync();
+        Assert.True(await page.EvaluateAsync<bool>("""
+            () => document.querySelector('.portal-legal-link').getBoundingClientRect().top >=
+                  document.querySelector('.app-body').getBoundingClientRect().bottom
+            """));
+    }
+    [Fact]
     public async Task NonAdminAuditRetainsActorIdWithoutLookingUpUsers()
     {
         await using var session = await fixture.NewSessionAsync();
@@ -431,11 +444,13 @@ public sealed class OrchestratorJobDetailSandboxTests(SandboxStoryFixture fixtur
         var row = page.Locator("tr.job-row[data-name='PIPELINE:42']");
         await Expect(row).ToContainTextAsync("Nightly Customer Sync");
         await Expect(row).ToContainTextAsync("/Finance/Daily");
+        await Expect(row.Locator(".orch-owner-cell")).ToHaveTextAsync("Sandbox Administrator");
         await Expect(row.Locator("a[href='/studio.html?reportId=42']")).ToHaveTextAsync("Open in Studio ↗");
 
         // Opening PIPELINE:42 shows catalog metadata and replaces editable CodeMirror + Save with Studio preview.
         await row.Locator("td").First.ClickAsync();
         await Expect(page.Locator("#detailPanel")).ToHaveClassAsync(new System.Text.RegularExpressions.Regex("\\bopen\\b"));
+        await Expect(page.Locator("#metaOwner")).ToHaveTextAsync("Sandbox Administrator");
         await Expect(page.Locator("#detailCatalogNotice")).ToContainTextAsync("Studio Catalog Pipeline");
         await Expect(page.Locator("#detailCatalogNotice a[href='/studio.html?reportId=42']")).ToBeVisibleAsync();
         await Expect(page.Locator("#detailScriptEditor [data-catalog-managed='true']")).ToBeVisibleAsync();

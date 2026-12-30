@@ -48,8 +48,8 @@ export function makeOrchestratorPageSandbox(fixtureId = 'healthy') {
     pipelineCatalog = [
       {
         pipelineId: 42, jobName: 'PIPELINE:42', name: 'Nightly Customer Sync', description: 'Syncs customer ledger',
-        folderId: 7, folderPath: '/Finance/Daily', ownerPrincipalKey: 'author-key',
-        ownerDisplayName: 'Alice Author', version: 3, isProvisioned: true, orchestratorCreatedBy: 'user:sandbox-admin'
+        folderId: 7, folderPath: '/Finance/Daily', ownerPrincipalKey: 'sandbox-admin',
+        ownerDisplayName: 'Sandbox Administrator', version: 3, isProvisioned: true, orchestratorCreatedBy: 'user:sandbox-admin'
       },
       {
         pipelineId: 43, jobName: 'PIPELINE:43', name: 'Hourly Lead Enrichment', description: null,

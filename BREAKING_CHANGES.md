@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Portal: Orchestrator owners and footer (#668)
+- **What changed**: Orchestrator shows matching catalog owner names and reserves space for third-party notices.
+- **Who is affected**: Operators viewing catalog jobs.
+- **Migration**: No action required.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Portal: Folder creation and scheduled revisions (#669)
 - **What changed**: Portal trims surrounding slashes from new folder names. Studio identifies the saved revision and offers a separate publish action for an outdated schedule.
 - **Who is affected**: Folder creators and pipeline authors.

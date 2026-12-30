@@ -381,7 +381,7 @@ export function createJobDetail(options: JobDetailOptions) {
             const current = await options.reloadJob(target.name);
             if (!live(opened) || !current) return;
             selected = current;
-            box('metaOwner').textContent = ownerLabel(current.createdBy);
+            box('metaOwner').textContent = ownerLabel(current.createdBy, options.findCatalogPipeline?.(current.name));
         }
     };
 
@@ -716,7 +716,7 @@ export function createJobDetail(options: JobDetailOptions) {
         box('metaTargetKind').textContent = targetKindLabel(value.jobType, value.targetPath, value.name);
         box('metaSandboxProfile').textContent = sandboxProfile(value.options);
         box('metaVersion').textContent = `v${value.version}`;
-        box('metaOwner').textContent = ownerLabel(value.createdBy);
+        box('metaOwner').textContent = ownerLabel(value.createdBy, link);
         box('detailDescSection').style.display = value.description ? '' : 'none';
         box('detailDescription').textContent = value.description ?? '';
         box('detailSchedule').textContent = scheduleText(value);

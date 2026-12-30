@@ -340,6 +340,9 @@ Navigate to the Orchestrator tab in the portal after logging in with an eligible
 
 ## Operations Triage and Run Evidence
 
+Scheduled Jobs and job details show a catalog owner name when the recorded user key matches
+the pipeline owner. Otherwise the recorded principal remains visible.
+
 Use **Refresh** to update the jobs, open run history, Triage, schedules, notifications and fleet.
 A later successful run marks the affected job **Recovered** in Triage. An incident shows
 **Recovered** once every affected job has succeeded since its last failure in that incident.

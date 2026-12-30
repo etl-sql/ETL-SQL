@@ -72,7 +72,7 @@ export function renderScheduledJobsTable(
             ${catalogLink?.folderPath ? `<span class="badge" style="font-size:.72em;background:var(--portal-surface-subtle)" title="Catalog folder">📁 ${escHtml(catalogLink.folderPath)}</span>` : ''}
             ${sandbox !== 'Default' ? `<span class="badge badge-accent" style="font-size:.72em">${escHtml(sandbox)}</span>` : ''}</div>
             ${path ? `<div style="font-size:.72em;color:var(--portal-muted);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(path)}">${escHtml(path)}</div>` : ''}</td>
-          <td class="orch-owner-cell" title="${escHtml(ownerLabel(job.createdBy))}">${escHtml(ownerLabel(job.createdBy))}</td>
+          <td class="orch-owner-cell" title="${escHtml(ownerLabel(job.createdBy, catalogLink))}">${escHtml(ownerLabel(job.createdBy, catalogLink))}</td>
           <td>${escHtml(jobSchedule(job))}</td>
           <td>${job.isEnabled ? '<span class="badge badge-success">Active</span>' : '<span class="badge badge-neutral">Disabled</span>'}</td>
           <td>${job.lastRun ? fmtDt(job.lastRun) : '<span style="color:var(--portal-muted)">Never</span>'}</td>
