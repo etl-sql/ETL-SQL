@@ -709,12 +709,17 @@ namespace ETL_SQL.Connectors.Rest
             public int Successes { get; set; }
             public int Failures { get; set; }
             public int RequestIndex { get; set; }
+            public long AcceptedRows { get; set; }
+            public long RefusedRows { get; set; }
         }
 
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             // Parse options
@@ -896,7 +901,7 @@ namespace ETL_SQL.Connectors.Rest
                         _logger.WriteLine($"  Headers: {string.Join(", ", redactedHeaders)}", ConsoleColor.Yellow);
                     }
                 }
-                return;
+                return WriteResult.NotStated;
             }
 
             // Real execution
@@ -948,6 +953,8 @@ namespace ETL_SQL.Connectors.Rest
             {
                 await ProcessChunkAsync(rowBuffer, columnNames, batchIndex, rowBufferStartIndex, stats, successStatuses, errorMode, methodStr, retryCount, retryBackoffMs, retryStatuses, idempotencyKeyCol, idempotencyHeader, urlTemplate, bodyTemplate, bodyMode, batchRoot, errorBodyMaxChars, respTableDs, correlationCols, effectiveCancellationToken);
             }
+            // A refused row gets this far only with ERROR_MODE = CONTINUE.
+            return new WriteResult(stats.AcceptedRows, stats.RefusedRows);
         }
 
         private async Task ProcessChunkAsync(
@@ -1220,10 +1227,12 @@ namespace ETL_SQL.Connectors.Rest
             if (success)
             {
                 stats.Successes++;
+                stats.AcceptedRows += rowCount;
             }
             else
             {
                 stats.Failures++;
+                stats.RefusedRows += rowCount;
             }
 
             if (respTableDs != null)

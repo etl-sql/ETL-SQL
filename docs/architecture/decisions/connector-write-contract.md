@@ -173,6 +173,9 @@ public enum NoticeLevel { Refused, Notice }
   that doesn't match the rows the engine sent, the statement fails. This catches a quiet failure that nobody foresaw.
 - **`WHAT_IF`** runs the second check and shows its notices.
 - **A notice is shown once per statement**, in the run's output and the job history. It never contains a value.
+- **Built in part 2a (#633):** `WritePlan` holds only the action so far. The columns and their types come with the rule for
+  values, which is the first to need them. An index with `IGNORE_DUP_KEY = ON` counts as an option that asks for rows to be
+  skipped, except when a statement rewrites the table. A statement that the database runs itself has no `WriteResult`.
 - **The same code** is used at all three moments and on the connector's page, so a message can be looked up.
 
 Examples:

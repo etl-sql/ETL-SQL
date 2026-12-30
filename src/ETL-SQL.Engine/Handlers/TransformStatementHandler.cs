@@ -3374,7 +3374,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             var target = await context.ResolveDataSourceAsync(targetTable)
                 ?? throw new ExecutionException($"Could not resolve target dataset: {targetTable.TableName}");
 
-            ETL_SQL.Engine.Services.DestinationReplacement.EnsureAllowed(target, WriteAction.Replace);
+            await ETL_SQL.Engine.Services.DestinationReplacement.CheckAsync(context, target, WriteAction.Replace, targetTable);
 
             await MatchStoredNamesAsync(target, targetColumns, context);
             initialBatch.SetColumns(targetColumns);

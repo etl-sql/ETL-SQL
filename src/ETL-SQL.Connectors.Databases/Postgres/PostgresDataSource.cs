@@ -185,20 +185,24 @@ namespace ETL_SQL.Connectors.Postgres
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context != null && _context.IsWhatIf) return;
+            if (_context != null && _context.IsWhatIf) return WriteResult.NotStated;
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for Postgres data source write.");
 
-            if (append) await AppendRowsAsync(batches, effectiveCancellationToken);
-            else await ReplaceRowsAsync(batches, null, effectiveCancellationToken);
+            return append
+                ? await AppendRowsAsync(batches, effectiveCancellationToken)
+                : await ReplaceRowsAsync(batches, null, effectiveCancellationToken);
         }
 
-        public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken)
+        public Task<WriteResult> ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken)
         {
-            if (_context != null && _context.IsWhatIf) return Task.CompletedTask;
+            if (_context != null && _context.IsWhatIf) return Task.FromResult(WriteResult.NotStated);
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for Postgres data source write.");
             return ReplaceRowsAsync(batches, check, EffectiveCancellationToken(cancellationToken));
@@ -211,7 +215,7 @@ namespace ETL_SQL.Connectors.Postgres
         /// connection and transaction; inside the script's transaction a savepoint brings the previous rows back, so a
         /// caught failure followed by COMMIT keeps them.
         /// </summary>
-        private async Task ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        private async Task<WriteResult> ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
             if (_activeTransaction is { } open)
             {
@@ -223,9 +227,10 @@ namespace ETL_SQL.Connectors.Postgres
                 {
                     throw ConnectorExceptionWrapper.Wrap("PostgreSQL", ex);
                 }
+                WriteResult written;
                 try
                 {
-                    await EmptyAndFillAsync(batches, check, cancellationToken);
+                    written = await EmptyAndFillAsync(batches, check, cancellationToken);
                 }
                 catch
                 {
@@ -233,14 +238,15 @@ namespace ETL_SQL.Connectors.Postgres
                     throw;
                 }
                 await open.ReleaseAsync(ReplaceSavepoint, cancellationToken);
-                return;
+                return written;
             }
 
             await using var own = (PostgresDataSource)WithTable(_tableName!);
+            WriteResult result;
             try
             {
                 await own.BeginTransactionAsync();
-                await own.EmptyAndFillAsync(batches, check, cancellationToken);
+                result = await own.EmptyAndFillAsync(batches, check, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
             }
             catch
@@ -249,6 +255,7 @@ namespace ETL_SQL.Connectors.Postgres
                 throw;
             }
             await own.CommitReplacementAsync();
+            return result;
         }
 
         /// <summary>Locks the table against every other session until the transaction ends. The next read then sees its latest rows.</summary>
@@ -274,7 +281,7 @@ namespace ETL_SQL.Connectors.Postgres
             }
         }
 
-        private async Task EmptyAndFillAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        private async Task<WriteResult> EmptyAndFillAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
             if (check != null)
             {
@@ -282,7 +289,7 @@ namespace ETL_SQL.Connectors.Postgres
                 await check(ReadBatches(10000, cancellationToken), cancellationToken);
             }
             await TruncateAsync(cancellationToken);
-            await AppendRowsAsync(batches, cancellationToken);
+            return await AppendRowsAsync(batches, cancellationToken);
         }
 
         /// <summary>A failed undo means the connection is gone, and the server undoes the work itself. The first failure stays the reported one.</summary>
@@ -326,11 +333,14 @@ namespace ETL_SQL.Connectors.Postgres
             ex is PostgresException { SqlState: { } state }
             && !state.StartsWith("08", StringComparison.Ordinal) && !state.StartsWith("57", StringComparison.Ordinal);
 
-        private async Task AppendRowsAsync(IAsyncEnumerable<DataTable> batches, CancellationToken effectiveCancellationToken)
+        private async Task<WriteResult> AppendRowsAsync(IAsyncEnumerable<DataTable> batches, CancellationToken effectiveCancellationToken)
         {
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
             NpgsqlCopyTextWriter? writer = null;
             IReadOnlyCollection<string> columns = [];
+            var counting = RowCounting.EveryRowOrNone;
+            NpgsqlTransaction? own = null;
+            long sent = 0, before = 0;
             try
             {
                 await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
@@ -339,6 +349,12 @@ namespace ETL_SQL.Connectors.Postgres
 
                     if (writer == null)
                     {
+                        counting = await HowToCountAsync(conn, effectiveCancellationToken);
+                        if (counting == RowCounting.AskServer)
+                        {
+                            if (_activeTransaction == null) own = await conn.BeginTransactionAsync(effectiveCancellationToken);
+                            before = await InsertedRowsAsync(conn, own, effectiveCancellationToken);
+                        }
                         // A column name is data here. An embedded quote is doubled so it stays
                         // inside the identifier.
                         columns = batch.ColumnNames.ToList();
@@ -359,6 +375,7 @@ namespace ETL_SQL.Connectors.Postgres
                         });
                         await writer.WriteLineAsync(string.Join("\t", values).AsMemory(), effectiveCancellationToken);
                     }
+                    sent += batch.Rows.Count;
                 }
 
                 if (writer != null)
@@ -368,6 +385,16 @@ namespace ETL_SQL.Connectors.Postgres
                     writer = null;
                     await completing.DisposeAsync();
                 }
+
+                var result = new WriteResult(counting switch
+                {
+                    RowCounting.EveryRowOrNone => sent,
+                    RowCounting.AskServer => await InsertedRowsAsync(conn, own, effectiveCancellationToken) - before,
+                    _ => null
+                });
+                result.RequireAll(ConnectorType, sent);
+                if (own != null) await own.CommitAsync(effectiveCancellationToken);
+                return result;
             }
             catch (PostgresException pg) when (!string.IsNullOrEmpty(pg.Where))
             {
@@ -400,6 +427,7 @@ namespace ETL_SQL.Connectors.Postgres
                         _logger.Debug("PostgreSQL COPY cleanup after a failed write: {Message}", disposeEx.Message);
                     }
                 }
+                if (own != null) await own.DisposeAsync();
                 if (!isShared) await conn.DisposeAsync();
             }
         }

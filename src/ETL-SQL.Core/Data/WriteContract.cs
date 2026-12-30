@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ETL_SQL.Core.Common.Exceptions;
 
 namespace ETL_SQL.Data;
 
@@ -62,7 +63,8 @@ public enum WriteAction
     Replace = 1,
     UpdateAndDelete = 2,
     Merge = 4,
-    Change = UpdateAndDelete | Merge
+    Change = UpdateAndDelete | Merge,
+    Add = 8
 }
 
 public enum NoticeLevel
@@ -75,7 +77,36 @@ public enum NoticeLevel
 }
 
 /// <summary>Something a script author should know before writing to a connector. It never contains data or an option's value.</summary>
-public sealed record WriteNotice(WriteAction Action, NoticeLevel Level, string Code, string Text, string? Instead = null);
+public sealed record WriteNotice(WriteAction Action, NoticeLevel Level, string Code, string Text, string? Instead = null)
+{
+    /// <summary>The error of a refused statement.</summary>
+    public string ErrorFor(string connector) => $"{connector} [{Code}]: {Text} Nothing was changed. {Instead}".TrimEnd();
+}
+
+/// <summary>What a statement is about to do to a table (#633).</summary>
+public sealed record WritePlan(WriteAction Action);
+
+/// <summary>What a connector says after a write (#633).</summary>
+/// <param name="Confirmed">The rows that the system says it took. Null if the system does not say.</param>
+/// <param name="Skipped">The rows that were left out because an option of the connection or statement asks for it.</param>
+public readonly record struct WriteResult(long? Confirmed, long Skipped = 0)
+{
+    public static readonly WriteResult NotStated = new(null);
+
+    /// <summary>
+    /// Stops the statement when rows are missing. A connector calls this before it commits, so that the write is undone.
+    /// The engine calls it after every write.
+    /// </summary>
+    public void RequireAll(string connector, long sent)
+    {
+        // COMPAT_BREAK: 0.25 — a write that lost rows without an error succeeded (#633).
+        if (Confirmed is { } confirmed && confirmed + Skipped != sent)
+            throw new ExecutionException(
+                $"{connector} [ROWS_NOT_CONFIRMED]: {sent} rows were sent, and the system confirmed {confirmed}"
+                + (Skipped > 0 ? $" and skipped {Skipped}" : "")
+                + ". Something in the destination, such as a trigger, left rows out or added some. Check the destination before you run the statement again.");
+    }
+}
 
 /// <summary>
 /// #343: what a connector says about its writes. The engine and the linter read this and never look at which connector it
@@ -103,9 +134,7 @@ public sealed record WriteContract(ReplaceMethod Replace, ChangeMethod Change)
 
     /// <summary>The error for a statement that this connector never runs, or null if it does run <paramref name="action"/>.</summary>
     public string? RefusalOf(string connector, WriteAction action) =>
-        Notices.FirstOrDefault(notice => notice.Level == NoticeLevel.Refused && notice.Action.HasFlag(action)) is { } refusal
-            ? $"{connector} [{refusal.Code}]: {refusal.Text} Nothing was changed. {refusal.Instead}".TrimEnd()
-            : null;
+        Notices.FirstOrDefault(notice => notice.Level == NoticeLevel.Refused && notice.Action.HasFlag(action))?.ErrorFor(connector);
 
     public static readonly WriteContract Undeclared = new(ReplaceMethod.Undeclared, ChangeMethod.Undeclared);
     public static readonly WriteContract ReadOnly = new(ReplaceMethod.NotSupported, ChangeMethod.NotSupported);

@@ -279,6 +279,12 @@
         "sql": 1
       }
     },
+    "ETL-SQL.Connectors.Databases/Postgres/PostgresDataSource.Confirmation.cs": {
+      "route": "SQL-METADATA",
+      "sites": {
+        "sql": 2
+      }
+    },
     "ETL-SQL.Connectors.Databases/Postgres/PostgresDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {
@@ -306,7 +312,7 @@
     "ETL-SQL.Connectors.Databases/SqlServer/SqlServerDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {
-        "sql": 9
+        "sql": 10
       }
     },
     "ETL-SQL.Connectors.Databases/Sqlite/SqliteCatalogProvider.cs": {
@@ -318,7 +324,7 @@
     "ETL-SQL.Connectors.Databases/Sqlite/SqliteDataSource.cs": {
       "route": "SQL-NATIVE",
       "sites": {
-        "sql": 12
+        "sql": 13
       }
     },
     "ETL-SQL.Connectors.Databases/StoredProcedureCall.cs": {

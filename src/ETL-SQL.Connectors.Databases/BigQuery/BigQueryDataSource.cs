@@ -157,10 +157,13 @@ namespace ETL_SQL.Connectors.BigQuery
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context.IsWhatIf) return;
+            if (_context.IsWhatIf) return WriteResult.NotStated;
 
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for BigQuery data source write.");
@@ -172,6 +175,7 @@ namespace ETL_SQL.Connectors.BigQuery
                 ?? throw new ExecutionException("BigQuery: DATASET is required for write operations.");
 
             var client = await CreateClientAsync();
+            long confirmed = 0;
             try
             {
                 await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
@@ -203,9 +207,12 @@ namespace ETL_SQL.Connectors.BigQuery
                     // retries as well as connector retries for the non-idempotent insert.
                     // COMPAT_BREAK: 0.21.0 — ambiguous inserts fail without automatic replay.
                     client.Service.HttpClient.MessageHandler.NumTries = 1;
+                    // The client throws if BigQuery refuses any row of the request.
                     await MutationGuard.SendAsync(MutationGuard.CallEffect, this,
                         () => client.InsertRowsAsync(datasetId, table, rows, null, effectiveCancellationToken));
+                    confirmed += rows.Count;
                 }
+                return new WriteResult(confirmed);
             }
             catch (Exception ex) when (ex is Google.GoogleApiException or HttpRequestException)
             {

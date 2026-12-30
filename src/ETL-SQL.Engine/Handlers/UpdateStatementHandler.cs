@@ -99,7 +99,7 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
         else
         {
             _logger.Debug("Strategy: Engine-side Batch UPDATE (Streaming)");
-            DestinationReplacement.EnsureAllowed(connection, WriteAction.UpdateAndDelete);
+            await DestinationReplacement.CheckAsync(context, connection, WriteAction.UpdateAndDelete, stmt);
 
             // A row accepts any column name, so SET on a misspelt column added that column to the
             // updated rows and the statement succeeded.

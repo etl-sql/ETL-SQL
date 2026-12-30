@@ -160,25 +160,24 @@ namespace ETL_SQL.Connectors.Oracle
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context != null && _context.IsWhatIf) return;
+            if (_context != null && _context.IsWhatIf) return WriteResult.NotStated;
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for Oracle data source write.");
 
-            if (!append)
-            {
-                await ReplaceRowsAsync(batches, null, effectiveCancellationToken);
-                return;
-            }
+            if (!append) return await ReplaceRowsAsync(batches, null, effectiveCancellationToken);
 
             try
             {
                 using var conn = await OpenConnectionAsync(effectiveCancellationToken);
 
                 // Without a transaction each batch commits as it is written.
-                await InsertRowsAsync(conn, QuoteIdentifier(_tableName), batches, effectiveCancellationToken);
+                return await InsertRowsAsync(conn, QuoteIdentifier(_tableName), batches, effectiveCancellationToken);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {

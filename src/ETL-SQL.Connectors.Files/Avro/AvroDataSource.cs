@@ -156,12 +156,15 @@ namespace ETL_SQL.Connectors.Avro
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             ETL_SQL.Core.Common.FileConnectorPathHelper.AuthorizeWrite(_context, _filePath);
             try
             {
-                await WriteBatchesCore(batches, append, EffectiveCancellationToken(cancellationToken));
+                return await WriteBatchesCore(batches, append, EffectiveCancellationToken(cancellationToken));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or AvroException or InvalidDataException)
             {
@@ -169,13 +172,14 @@ namespace ETL_SQL.Connectors.Avro
             }
         }
 
-        private async Task WriteBatchesCore(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken effectiveCancellationToken)
+        private async Task<WriteResult> WriteBatchesCore(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken effectiveCancellationToken)
         {
             await using var enumerator = batches.GetAsyncEnumerator(effectiveCancellationToken);
             var firstBatch = await enumerator.MoveNextAsync() ? enumerator.Current : null;
             // Nothing names the new columns, so a replaced file keeps its own and loses its rows.
             bool emptied = firstBatch == null && !append && System.IO.File.Exists(ReadPath);
-            if (firstBatch == null && !emptied) return;
+            long written = 0;
+            if (firstBatch == null && !emptied) return new WriteResult(written);
 
             var dir = System.IO.Path.GetDirectoryName(_filePath);
             if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
@@ -228,6 +232,7 @@ namespace ETL_SQL.Connectors.Avro
                                     record.Add(field.Name, CastValue(val, field.Schema, field.Name));
                                 }
                                 writer.Append(record);
+                                written++;
                             }
                         }, effectiveCancellationToken);
                         more = await enumerator.MoveNextAsync();
@@ -242,6 +247,7 @@ namespace ETL_SQL.Connectors.Avro
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                 }
                 FileConnectorPathHelper.PublishStagedFile(publicationFile ?? stagingFile, _filePath);
+                return new WriteResult(written);
             }
             finally
             {

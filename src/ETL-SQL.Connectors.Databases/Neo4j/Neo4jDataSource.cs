@@ -485,7 +485,10 @@ namespace ETL_SQL.Connectors.Neo4j
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
             WriteAsync(batches, append, null, cancellationToken);
 
-        public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
+        public Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, null, cancellationToken);
+
+        public Task<WriteResult> ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
             WriteAsync(batches, append: false, check, cancellationToken);
 
         /// <summary>
@@ -569,16 +572,17 @@ namespace ETL_SQL.Connectors.Neo4j
                 ? list.Count == others.Count && list.Cast<object?>().Zip(others.Cast<object?>()).All(pair => SameValue(pair.First, pair.Second))
                 : one is null ? other is null : one.GetType() == other?.GetType() && one.Equals(other);
 
-        private async Task WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        private async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context != null && _context.IsWhatIf) return;
+            if (_context != null && _context.IsWhatIf) return WriteResult.NotStated;
 
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for Neo4j data source write.");
 
             var driver = GetDriver();
             var database = _options?.GetValueOrDefault("DATABASE", "neo4j") ?? "neo4j";
+            long sent = 0, confirmed = 0;
 
             try
             {
@@ -592,7 +596,8 @@ namespace ETL_SQL.Connectors.Neo4j
                         ? "{ " + string.Join(", ", keyColumns.Select(c => $"{QuoteCypherIdentifier(c)}: row.{QuoteCypherIdentifier(c)}")) + " }"
                         : "";
                     // A rewrite creates every row again, so that rows with the same key are not merged into one.
-                    var writeCypher = keyColumns.Count > 0 && check == null
+                    var merges = keyColumns.Count > 0 && check == null;
+                    var writeCypher = merges
                         ? $"UNWIND $rows AS row MERGE (n:{labelIdentifier} {mergeKey}) SET n += row"
                         : $"UNWIND $rows AS row CREATE (n:{labelIdentifier}) SET n += row";
 
@@ -626,11 +631,16 @@ namespace ETL_SQL.Connectors.Neo4j
                             }
 
                             effectiveCancellationToken.ThrowIfCancellationRequested();
-                            await RunToEndAsync(tx, writeCypher, new { rows = rowsList });
+                            var created = (await RunToEndAsync(tx, writeCypher, new { rows = rowsList })).Counters.NodesCreated;
+                            // MERGE finds a node or creates one, and does not say how often it did which.
+                            confirmed += merges ? rowsList.Count : created;
+                            sent += rowsList.Count;
                         }
+                        new WriteResult(confirmed).RequireAll(ConnectorType, sent);
                     }
 
                     await WriteInOneTransactionAsync(driver, database, WriteNodesAsync, replacing: !append, effectiveCancellationToken);
+                    return new WriteResult(confirmed);
                 }
                 else if (_tableName.StartsWith("EDGE_", StringComparison.OrdinalIgnoreCase))
                 {
@@ -658,6 +668,7 @@ namespace ETL_SQL.Connectors.Neo4j
                         {
                             effectiveCancellationToken.ThrowIfCancellationRequested();
                             if (batch.Rows.Count == 0) continue;
+                            sent += batch.Rows.Count;
 
                             var rowsList = new List<object>();
                             foreach (var row in batch.Rows)
@@ -713,7 +724,7 @@ namespace ETL_SQL.Connectors.Neo4j
                                 {edgeMergeCypher}
                                 SET r += row.properties
                                 RETURN count(r) AS written", new { rows = rowsList });
-                                await ValidateEdgeWriteCountAsync(cursor, rowsList.Count, skipMissingEndpoints, effectiveCancellationToken);
+                                confirmed += await ConfirmedEdgesAsync(cursor, rowsList.Count, skipMissingEndpoints, effectiveCancellationToken);
                             }
                             else
                             {
@@ -725,12 +736,14 @@ namespace ETL_SQL.Connectors.Neo4j
                                 {edgeMergeCypher}
                                 SET r += row.properties
                                 RETURN count(r) AS written", new { rows = rowsList });
-                                await ValidateEdgeWriteCountAsync(cursor, rowsList.Count, skipMissingEndpoints, effectiveCancellationToken);
+                                confirmed += await ConfirmedEdgesAsync(cursor, rowsList.Count, skipMissingEndpoints, effectiveCancellationToken);
                             }
                         }
                     }
 
                     await WriteInOneTransactionAsync(driver, database, WriteEdgesAsync, replacing: !append, effectiveCancellationToken);
+                    // Only SKIP_MISSING_ENDPOINTS leaves rows out. Without it the write has failed by now.
+                    return new WriteResult(confirmed, sent - confirmed);
                 }
                 else
                 {
@@ -909,14 +922,14 @@ namespace ETL_SQL.Connectors.Neo4j
             return val;
         }
 
-        private static async Task ValidateEdgeWriteCountAsync(
+        private static async Task<long> ConfirmedEdgesAsync(
             IResultCursor cursor,
             int expectedRows,
             bool skipMissingEndpoints,
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!await cursor.FetchAsync()) return;
+            if (!await cursor.FetchAsync()) return 0;
             cancellationToken.ThrowIfCancellationRequested();
 
             var written = Convert.ToInt64(cursor.Current["written"]);
@@ -924,6 +937,7 @@ namespace ETL_SQL.Connectors.Neo4j
             {
                 throw new ExecutionException($"Neo4j EDGE write matched {written} relationship endpoint pair(s) for {expectedRows} input row(s). Verify endpoint IDs or endpoint key labels/columns.");
             }
+            return written;
         }
 
         /// <summary>

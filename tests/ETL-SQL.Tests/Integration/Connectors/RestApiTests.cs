@@ -633,6 +633,26 @@ FROM #bed_usage;
             Assert.Contains("not supported for writing", ex.Message);
         }
 
+        /// <summary>#633: the service refuses one row, and the option asks to go on. The row counts as skipped, not as lost.</summary>
+        [Fact]
+        public async Task ErrorModeContinue_CountsARefusedRowAsSkipped()
+        {
+            await using var server = new LocalHttpApiServer(request => request.Body.Contains('2')
+                ? new LocalHttpResponse(400, "application/json", """{"error":"no"}""")
+                : LocalHttpResponse.Json("""{"status":"ok"}"""));
+            var ds = new RestDataSource(MakeContext(), server.Url, new Dictionary<string, string>
+            {
+                ["METHOD"] = "POST",
+                ["BODY_MODE"] = "ROW_OBJECT",
+                ["ERROR_MODE"] = "CONTINUE"
+            });
+            var table = new DataTable();
+            table.SetColumns(new[] { "id" });
+            foreach (var id in new[] { 1, 2, 3 }) await table.AddRowAsync(new Row(table.Schema) { ["id"] = id });
+
+            Assert.Equal(new WriteResult(2, Skipped: 1), await ds.WriteAsync(ToAsyncEnumerable(table), append: true, CancellationToken.None));
+        }
+
         [Fact]
         public async Task WriteBatches_InvalidErrorMode_Throws()
         {

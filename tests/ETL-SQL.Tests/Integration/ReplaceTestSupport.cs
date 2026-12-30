@@ -77,9 +77,12 @@ internal sealed class ChangedAfterRead(IDataSource table, Func<Task> change) : I
         await change();
     }
 
-    public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
+    public Task<WriteResult> ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
         ((ICheckedReplacement)table).ReplaceAsync(batches, check, cancellationToken);
     public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) => table.WriteBatches(batches, append);
+    public Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+        table.WriteAsync(batches, append, cancellationToken);
+    public Task<IReadOnlyList<WriteNotice>> CheckAsync(WritePlan plan, CancellationToken cancellationToken) => table.CheckAsync(plan, cancellationToken);
     public Task<IEnumerable<string>> GetColumnsAsync() => table.GetColumnsAsync();
     public object? Snapshot() => null;
     public void Restore(object? snapshot) { }

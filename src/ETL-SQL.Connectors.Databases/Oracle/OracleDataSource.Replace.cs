@@ -23,17 +23,18 @@ public partial class OracleDataSource
     /// themselves, so this uses DELETE and array-bound inserts. The table lock keeps out rows that another session
     /// would otherwise add between the two; readers go on seeing the previous rows.
     /// </summary>
-    private async Task ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
+    private async Task<WriteResult> ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken cancellationToken)
     {
         var table = QuoteIdentifier(_tableName!);
         using var connection = await OpenConnectionAsync(cancellationToken);
         using var transaction = connection.BeginTransaction();
+        WriteResult result;
         try
         {
             await RunAsync(connection, $"LOCK TABLE {table} IN EXCLUSIVE MODE", cancellationToken);
             if (check != null) await check(ReadRowsAsync(connection, 10000, cancellationToken), cancellationToken);
             await RunAsync(connection, $"DELETE FROM {table}", cancellationToken);
-            await InsertRowsAsync(connection, table, batches, cancellationToken);
+            result = await InsertRowsAsync(connection, table, batches, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
         }
         catch (Exception ex)
@@ -46,6 +47,7 @@ public partial class OracleDataSource
         try
         {
             transaction.Commit();
+            return result;
         }
         catch (Exception ex) when (ShouldWrapProviderException(ex) || ex is System.IO.IOException)
         {
@@ -57,9 +59,9 @@ public partial class OracleDataSource
         }
     }
 
-    public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken)
+    public Task<WriteResult> ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken)
     {
-        if (_context?.IsWhatIf == true) return Task.CompletedTask;
+        if (_context?.IsWhatIf == true) return Task.FromResult(WriteResult.NotStated);
         if (string.IsNullOrEmpty(_tableName)) throw new ExecutionException("No table specified for Oracle data source write.");
         return ReplaceRowsAsync(batches, check, EffectiveCancellationToken(cancellationToken));
     }
@@ -86,10 +88,11 @@ public partial class OracleDataSource
     /// <summary>
     /// Writes with array-bound inserts. OracleBulkCopy cut text that was too long for its column without an error.
     /// </summary>
-    private async Task InsertRowsAsync(OracleConnection connection, string table, IAsyncEnumerable<DataTable> batches, CancellationToken cancellationToken)
+    private async Task<WriteResult> InsertRowsAsync(OracleConnection connection, string table, IAsyncEnumerable<DataTable> batches, CancellationToken cancellationToken)
     {
         string? names = null;
         OracleDbType[] types = [];
+        long sent = 0, confirmed = 0;
         await foreach (var batch in batches.WithCancellation(cancellationToken))
         {
             if (batch.Rows.Count == 0) continue;
@@ -112,8 +115,12 @@ public partial class OracleDataSource
                     Value = batch.Rows.Select(row => row.Columns.TryGetValue(column, out var value) ? ToColumnValue(value, type) : DBNull.Value).ToArray()
                 });
             }
-            await insert.ExecuteNonQueryAsync(cancellationToken);
+            confirmed += await insert.ExecuteNonQueryAsync(cancellationToken);
+            sent += batch.Rows.Count;
         }
+        var result = new WriteResult(confirmed);
+        result.RequireAll(ConnectorType, sent);
+        return result;
     }
 
     /// <summary>A column name is one identifier, even when it contains a dot.</summary>

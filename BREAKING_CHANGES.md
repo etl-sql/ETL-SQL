@@ -17,6 +17,20 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Connector: A write that loses rows stops the run (#633)
+- **What changed**: Each connector now says how many rows the other system took. If that is not the number of rows that ETL-SQL sent, the statement fails. It used to succeed. A database that writes all rows in one transaction saves nothing then.
+- **Who is affected**: Loads into a table that leaves rows out without an error: a PostgreSQL `BEFORE INSERT` trigger that returns `NULL`, or a SQLite trigger with `RAISE(IGNORE)` or a key with `ON CONFLICT IGNORE`. The PostgreSQL trigger is fine if it puts the row into a child table. In SQL Server, an index with `IGNORE_DUP_KEY = ON` still leaves out duplicates, with the notice `DUPLICATES_LEFT_OUT`, but a `MERGE`, `UPDATE` or `TRANSFORM` that rewrites the table fails if it would lose a row that way.
+- **Migration**: Filter those rows in the query, or load a table without such a trigger and move the rows inside `EXECUTE … BEGIN … END`.
+- **Diagnostic**: `ROWS_NOT_CONFIRMED`
+- **Earliest removal**: N/A
+
+### v0.25.0 — Runtime: The linter stops a run whose write can never work (#633)
+- **What changed**: A statement that its connection never runs, such as `SELECT … INTO` on Snowflake or `UPDATE` on SQLite, is a linter error instead of a warning. The run does not start. It used to start and fail at that statement.
+- **Who is affected**: Scripts with such a statement, also in a branch that never runs or inside `TRY … CATCH`. A connection that the script defines more than once still gives a warning.
+- **Migration**: Remove the statement, or write it in the way that the message suggests.
+- **Diagnostic**: `REPLACE_UNSAFE`, `WRITE_NOT_SUPPORTED`, `ETLSQL-SQLITE-PROFILE-Mutation`
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Connector: Joining text with || in MySQL and ODBC (#749)
 - **What changed**: When MySQL ran the whole query, `a || b` returned `0` or `1`, because MySQL reads `||` as OR. It returns the joined text now. Through ODBC the engine joins the text, because the database behind the driver is not known.
 - **Who is affected**: Queries on MySQL or ODBC tables that use `||`.

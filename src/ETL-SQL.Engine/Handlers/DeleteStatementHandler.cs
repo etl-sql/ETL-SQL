@@ -67,7 +67,7 @@ public class DeleteStatementHandler(ILogger logger) : IStatementHandler
         else
         {
             _logger.Debug("Strategy: Engine-side Batch DELETE (Streaming)");
-            DestinationReplacement.EnsureAllowed(connection, WriteAction.UpdateAndDelete);
+            await DestinationReplacement.CheckAsync(context, connection, WriteAction.UpdateAndDelete, stmt);
 
             if (context.IsWhatIf)
             {

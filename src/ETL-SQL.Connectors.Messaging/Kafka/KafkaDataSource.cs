@@ -175,13 +175,17 @@ namespace ETL_SQL.Connectors.Kafka
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context != null && _context.IsWhatIf) return;
+            if (_context != null && _context.IsWhatIf) return WriteResult.NotStated;
 
             var config = GetProducerConfig();
             var producer = GetProducer(config);
+            long confirmed = 0, sent = 0;
 
             try
             {
@@ -214,11 +218,14 @@ namespace ETL_SQL.Connectors.Kafka
                             Value = value
                         };
 
-                        await MutationGuard.SendAsync(EffectKind.MessagePublish, this,
+                        var report = await MutationGuard.SendAsync(EffectKind.MessagePublish, this,
                             () => producer.ProduceAsync(_topic, message, effectiveCancellationToken),
                             delivery => delivery.Status == PersistenceStatus.Persisted ? SendConclusion.Completed : SendConclusion.Uncertain);
+                        sent++;
+                        if (report?.Status == PersistenceStatus.Persisted) confirmed++;
                     }
                 }
+                return new WriteResult(confirmed);
             }
             catch (Exception ex) when (ShouldWrapProviderException(ex))
             {

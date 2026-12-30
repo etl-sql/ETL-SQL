@@ -137,7 +137,7 @@ public class MergeStatementHandler : IStatementHandler
 
         // Strategy 2: In-Memory / Heterogeneous Merge
         _logger.Debug("Strategy: In-Memory Engine MERGE");
-        DestinationReplacement.EnsureAllowed(targetSource, WriteAction.Merge);
+        await DestinationReplacement.CheckAsync(context, targetSource, WriteAction.Merge, stmt);
         await PerformInMemoryMerge(stmt, targetSource, sourceSource, context);
     }
 

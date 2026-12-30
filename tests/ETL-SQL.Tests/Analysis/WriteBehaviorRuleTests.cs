@@ -60,9 +60,20 @@ public class WriteBehaviorRuleTests
     {
         var results = await Lint(statement);
         Assert.Equal(codes, string.Join(",", results.Select(r => r.Code)));
-        // v0.24.0: a warning never stops a run.
-        Assert.All(results, r => Assert.Equal(LintSeverity.Warning, r.Severity));
+        // An error stops the run, so only a statement that never works there gets one.
+        Assert.All(results, r => Assert.Equal(NeverWorks.Contains(r.Code) ? LintSeverity.Error : LintSeverity.Warning, r.Severity));
     }
+
+    private static readonly string[] NeverWorks = ["REPLACE_UNSAFE", "WRITE_NOT_SUPPORTED", "ETLSQL-SQLITE-PROFILE-Mutation"];
+
+    /// <summary>#633: which definition applies is known only when the script runs, so the run may start.</summary>
+    [Theory]
+    [Trait("CompatBreak", "0.25")]
+    [InlineData("SELECT * INTO sf.t FROM #s;", LintSeverity.Error)]
+    [InlineData("IF 1 = 1 CREATE CONNECTION sf AS POSTGRES(CONNECTION_STRING = 'Host=x'); SELECT * INTO sf.t FROM #s;", LintSeverity.Warning)]
+    [InlineData("SELECT * INTO sf.t FROM #s; ALTER CONNECTION sf AS POSTGRES(CONNECTION_STRING = 'Host=x');", LintSeverity.Warning)]
+    public async Task AConnectionDefinedMoreThanOnce_IsNoError(string statement, LintSeverity severity) =>
+        Assert.All(await Lint(statement), r => Assert.Equal(severity, r.Severity));
 
     [Fact]
     public async Task ReadsTheOptionsWrittenInTheScript()

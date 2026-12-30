@@ -109,7 +109,7 @@ public delegate Task CurrentRowsCheck(IAsyncEnumerable<DataTable> currentRows, C
 /// </summary>
 public interface ICheckedReplacement : IDataSource
 {
-    Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken);
+    Task<WriteResult> ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -132,6 +132,15 @@ public interface IDataSource : IAsyncDisposable
     /// <summary>Writes batches of data and observes cancellation while consuming the source stream.</summary>
     Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
         WriteBatches(ApplyCancellation(batches, cancellationToken), append);
+    /// <summary>
+    /// The same, and says how many rows arrived (#633). The engine writes with this one. A connector that can write must
+    /// answer it: <c>ConnectorContractTests</c> checks that.
+    /// </summary>
+    async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+    {
+        await WriteBatches(batches, append, cancellationToken);
+        return WriteResult.NotStated;
+    }
     /// <summary>Removes all data from the data source.</summary>
     Task TruncateAsync() => throw new NotSupportedException($"TRUNCATE is not supported for {GetType().Name}");
     /// <summary>Returns the list of column names in the data source.</summary>
@@ -159,6 +168,14 @@ public interface IDataSource : IAsyncDisposable
 
     /// <summary>#343: how this source replaces and changes what it holds. It must match <see cref="IConnector.DescribeWrites"/>.</summary>
     WriteContract Writes => WriteContract.Undeclared;
+
+    /// <summary>
+    /// Asked before a statement reads or changes anything (#633): what the real table allows, beyond what
+    /// <see cref="Writes"/> says about every table. A refusal stops the statement. The connector must still refuse
+    /// during the write, because a write can also reach it without this question.
+    /// </summary>
+    Task<IReadOnlyList<WriteNotice>> CheckAsync(WritePlan plan, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<WriteNotice>>([]);
 
     /// <summary>The columns and their declared types (#634), if the source knows them without reading. Null otherwise.</summary>
     TableSchema? DeclaredSchema => null;

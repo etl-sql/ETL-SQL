@@ -36,6 +36,7 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
         if (destination == null)
             throw new ExecutionException($"Target table {stmt.TargetTable.TableName} not found.");
         await InsertTarget.RequireColumnsAsync(stmt.Columns, destination, $"BULK INSERT {stmt.TargetTable.TableName}", stmt, context);
+        await DestinationReplacement.CheckAsync(context, destination, WriteAction.Add, stmt);
 
         string targetName = stmt.TargetTable.FullyQualifiedName;
 

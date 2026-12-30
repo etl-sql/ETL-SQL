@@ -1072,7 +1072,10 @@ namespace ETL_SQL.Connectors.FlatFile
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
             // Security Hardening: local write guardrail + enterprise policy re-check at the boundary.
@@ -1106,14 +1109,13 @@ namespace ETL_SQL.Connectors.FlatFile
                     }
                 }
 
+                long totalRows = 0;
                 var lastRowIsOpen = appendToExisting && LastRowIsOpen(tempFile);
                 using (var writer = new StreamWriter(tempFile, appendToExisting, _encoding))
                 {
                     if (_writesRowDelimiter) writer.NewLine = _rowDelimiter;
                     if (lastRowIsOpen) await writer.WriteLineAsync().ConfigureAwait(false);
                     bool headersWritten = appendToExisting && new System.IO.FileInfo(tempFile).Length > 0;
-                    int totalRows = 0;
-
                     await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
                     {
                         effectiveCancellationToken.ThrowIfCancellationRequested();
@@ -1296,6 +1298,7 @@ namespace ETL_SQL.Connectors.FlatFile
                 {
                     TempFileHelper.SafeDelete(zippedTemp, _logger);
                 }
+                return new WriteResult(totalRows);
             }
             finally
             {

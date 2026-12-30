@@ -37,6 +37,46 @@ public sealed class PostgresAllOrNothingReplaceTests(PostgresAllOrNothingReplace
         public bool IsCommit(byte[] data, int count) => Encoding.Latin1.GetString(data, 0, count).Contains("Q\0\0\0\u000bCOMMIT\0", StringComparison.Ordinal);
     }
 
+    /// <summary>#633: a trigger can leave a row out, and COPY reports no error then.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task ARowThatATriggerLeavesOut_FailsTheStatement_AndNothingIsSaved()
+    {
+        await Seed();
+        await Execute("CREATE OR REPLACE FUNCTION skip_one() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.a = '2' THEN RETURN NULL; END IF; RETURN NEW; END $$",
+            "CREATE TRIGGER skips BEFORE INSERT ON d FOR EACH ROW EXECUTE FUNCTION skip_one()");
+        foreach (var write in new[] { "INSERT INTO db.d (a, b) SELECT a, b FROM #n;", "SELECT a, b INTO db.d FROM #n;" })
+        {
+            var (_, error) = await Run("SELECT '1' AS a, 'new' AS b INTO #n; INSERT INTO #n VALUES ('2', 'new');\n" + write);
+            Assert.Contains("POSTGRES [ROWS_NOT_CONFIRMED]: 2 rows were sent, and the system confirmed 1", $"{error}");
+            Assert.Equal(Kept, await Rows());
+        }
+
+        // In the script's own transaction, rows from before the statement are not counted.
+        var (_, caught) = await Run("""
+            SELECT '1' AS a, 'new' AS b INTO #n;
+            BEGIN TRANSACTION;
+            INSERT INTO db.d (a, b) SELECT a, b FROM #n;
+            UPDATE #n SET a = '3' WHERE a = '1';
+            INSERT INTO db.d (a, b) SELECT a, b FROM #n;
+            COMMIT;
+            """);
+        Assert.Null(caught);
+        Assert.Equal("1:new,3:new," + Kept, await Rows());
+    }
+
+    /// <summary>An older kind of partitioning: the trigger moves each row to a child table. No row is lost.</summary>
+    [Fact]
+    public async Task ARowThatATriggerMovesToAChildTable_IsConfirmed()
+    {
+        await Execute("DROP TABLE IF EXISTS parent CASCADE", "CREATE TABLE parent (a VARCHAR(20), b VARCHAR(20))", "CREATE TABLE child () INHERITS (parent)",
+            "CREATE OR REPLACE FUNCTION to_child() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO child VALUES (NEW.*); RETURN NULL; END $$",
+            "CREATE TRIGGER moves BEFORE INSERT ON parent FOR EACH ROW EXECUTE FUNCTION to_child()");
+        var (_, error) = await Run("SELECT '1' AS a, 'new' AS b INTO #n;\nINSERT INTO db.parent (a, b) SELECT a, b FROM #n;");
+        Assert.Null(error);
+        Assert.Equal("1", await Scalar("SELECT COUNT(*) FROM child"));
+    }
+
     /// <summary>Such a transaction keeps seeing the rows from its start, so it could not notice a change.</summary>
     [Fact]
     public async Task ARewriteIsRefused_WhenTheTransactionCannotSeeTheLatestRows()
@@ -56,6 +96,31 @@ public sealed class PostgresAllOrNothingReplaceTests(PostgresAllOrNothingReplace
 public sealed class SqlServerAllOrNothingReplaceTests(SqlServerAllOrNothingReplaceTests.Server server)
     : DatabaseAllOrNothingReplaceTests(server), IClassFixture<SqlServerAllOrNothingReplaceTests.Server>
 {
+    /// <summary>#633: the index's own option leaves out a row whose key is there. The run says so, and a rewrite may not lose a row that way.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task ATableThatLeavesOutDuplicates_IsLoadedWithANotice_ButNotRewritten()
+    {
+        await Execute("DROP TABLE IF EXISTS d", "CREATE TABLE d (a VARCHAR(20) NOT NULL PRIMARY KEY WITH (IGNORE_DUP_KEY = ON), b VARCHAR(20))",
+            "INSERT INTO d VALUES ('7', 'keep'), ('8', 'keep')");
+        await using var ev = await Evaluator();
+        ev.RedirectOutput = true;
+        var db = ev.Connections["db"].WithTable("d");
+        var rows = () => new[] { ScriptedSource.Batch("7", "new"), ScriptedSource.Batch("9", "new") }.ToAsyncEnumerable();
+
+        Assert.Equal(new WriteResult(1, Skipped: 1), await db.WriteAsync(rows(), append: true, CancellationToken.None));
+        Assert.Equal(Kept + ",9:new", await Rows());
+
+        ev.SessionId = Guid.NewGuid().ToString("N"); // the logger keeps it for this flow only, and the evaluator was made in another
+        await ev.Evaluate(Parse("SELECT '8' AS a, 'new' AS b INTO #n;\nINSERT INTO db.d (a, b) SELECT a, b FROM #n;"));
+        Assert.Single(ev.Messages, m => m.Message.Contains("[DUPLICATES_LEFT_OUT]"));
+        Assert.Equal(Kept + ",9:new", await Rows());
+
+        var (_, error) = await Run("SELECT '9' AS a, '7' AS k INTO #n;\nMERGE INTO db.d AS t USING #n AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET a = s.k;");
+        Assert.Contains("ROWS_NOT_CONFIRMED", $"{error}");
+        Assert.Equal(Kept + ",9:new", await Rows());
+    }
+
     public sealed class Server : IReplaceTestServer, IAsyncLifetime
     {
         private readonly MsSqlContainer _container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
@@ -668,5 +733,5 @@ public abstract class DatabaseAllOrNothingReplaceTests(IReplaceTestServer server
         return (ev, error);
     }
 
-    private static Script Parse(string sql) => new Parser(new Lexer(sql).Tokenize(), sql).Parse();
+    protected static Script Parse(string sql) => new Parser(new Lexer(sql).Tokenize(), sql).Parse();
 }

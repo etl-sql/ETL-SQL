@@ -45,10 +45,15 @@ internal sealed class GatewayBoundDataSource(
 
     IAsyncEnumerable<DataTable> IDataSource.ReadBatches(int batchSize) => ReadBatches(batchSize);
 
-    public async Task WriteBatches(
-        IAsyncEnumerable<DataTable> batches, bool append = false, CancellationToken cancellationToken = default)
+    public Task WriteBatches(
+        IAsyncEnumerable<DataTable> batches, bool append = false, CancellationToken cancellationToken = default) =>
+        WriteAsync(batches, append, cancellationToken);
+
+    /// <summary>The gateway writes through the same check, so it fails if its connector does not confirm every row.</summary>
+    public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
     {
         var table = RequireTable();
+        long written = 0;
         await foreach (var batch in batches.WithCancellation(cancellationToken))
         {
             var columns = batch.ColumnNames;
@@ -59,7 +64,9 @@ internal sealed class GatewayBoundDataSource(
                 GatewayOperationBounds.Default,
                 JsonSerializer.Serialize(new { Table = table, Columns = columns, Rows = rows, Append = append }),
                 null, cancellationToken).ConfigureAwait(false);
+            written += rows.Count;
         }
+        return new WriteResult(written);
     }
 
     Task IDataSource.WriteBatches(IAsyncEnumerable<DataTable> batches, bool append) =>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
@@ -40,8 +41,37 @@ internal static class DestinationReplacement
     private static async Task<IDataSource> ResolveAllowedAsync(IExecutionContext context, TableReference table)
     {
         var destination = await context.ResolveDataSourceAsync(table);
-        if (destination != null) EnsureAllowed(destination, WriteAction.Replace);
+        if (destination != null) await CheckAsync(context, destination, WriteAction.Replace, table);
         return destination!;
+    }
+
+    /// <summary>
+    /// Asks the connector whether it can do this to the real table, before the statement reads or changes anything (#633).
+    /// A refusal stops the statement. A notice is shown once for each <paramref name="statement"/>, however often it runs.
+    /// </summary>
+    /// <param name="statement">The statement, or the part of it that names the destination.</param>
+    public static async Task CheckAsync(IExecutionContext context, IDataSource destination, WriteAction action, AstNode statement)
+    {
+        if (action != WriteAction.Add) EnsureAllowed(destination, action);
+        if (destination is IEngineLocalDataSource) return;
+
+        var asked = false;
+        HashSet<string> shown = [];
+        if (context is Evaluator evaluator)
+        {
+            asked = evaluator.ShownWriteNotices.TryGetValue(statement, out var before);
+            shown = before ?? (evaluator.ShownWriteNotices[statement] = shown);
+        }
+        // An INSERT in a loop asks once. It never empties a table, and the connector still checks each write.
+        if (asked && action == WriteAction.Add) return;
+
+        var notices = await destination.CheckAsync(new WritePlan(action), context.CancellationToken);
+        foreach (var notice in destination.Writes.Notices.Concat(notices).Where(notice => notice.Action.HasFlag(action)))
+        {
+            if (notice.Level == NoticeLevel.Refused) throw new ExecutionException(notice.ErrorFor(destination.ConnectorType));
+            if (shown.Add(notice.Code))
+                context.Logger.Warning($"{destination.ConnectorType} [{notice.Code}]: {notice.Text} {notice.Instead}".TrimEnd());
+        }
     }
 
     /// <summary>
@@ -53,10 +83,10 @@ internal static class DestinationReplacement
     }
 
     /// <summary>The same for a target of <c>INTO</c> that is loaded only after other work, such as a remote statement, has run.</summary>
-    public static void EnsureIntoAllowed(TableReference? into, IExecutionContext context)
+    public static async Task CheckIntoAsync(TableReference? into, IExecutionContext context)
     {
-        if (into != null && context.Connections.TryGetValue(into.ConnectionName ?? into.TableName, out var destination))
-            EnsureAllowed(destination, WriteAction.Replace);
+        if (into == null || !context.Connections.TryGetValue(into.ConnectionName ?? into.TableName, out var destination)) return;
+        await CheckAsync(context, into.ConnectionName == null ? destination : destination.WithTable(into.TableName), WriteAction.Replace, into);
     }
 
     private static readonly WriteContract EngineStore = new(ReplaceMethod.EmptyThenFill, ChangeMethod.Rewrite);
@@ -268,6 +298,7 @@ internal static class DestinationReplacement
         if (createdHere) context.Connections[destinationName] = new InMemoryDataSource();
         var targetRef = new TableReference(destinationName);
         var destination = await context.ResolveDataSourceAsync(targetRef);
+        await CheckAsync(context, destination, WriteAction.Replace, statement ?? targetRef);
         using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, targetRef, destination, statement);
         try
         {

@@ -172,13 +172,16 @@ namespace ETL_SQL.Connectors.Odbc
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
             WriteAsync(batches, append, null, cancellationToken);
 
-        public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
+        public Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, null, cancellationToken);
+
+        public Task<WriteResult> ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken) =>
             WriteAsync(batches, append: false, check, cancellationToken);
 
-        private async Task WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CurrentRowsCheck? check, CancellationToken cancellationToken)
+        private async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CurrentRowsCheck? check, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context != null && _context.IsWhatIf) return;
+            if (_context != null && _context.IsWhatIf) return WriteResult.NotStated;
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for ODBC data source write.");
 
@@ -186,7 +189,8 @@ namespace ETL_SQL.Connectors.Odbc
             OdbcTransaction? localTx = null;
             try
             {
-                if (!append) await EnsureReplacementCanBeUndoneAsync(conn, effectiveCancellationToken);
+                if (!append && await WhyNotUndoableAsync(conn, effectiveCancellationToken) is { } refusal)
+                    throw new ExecutionException(refusal.ErrorFor("ODBC"));
                 if (_transactionState.Transaction == null) localTx = conn.BeginTransaction();
             }
             catch (Exception ex)
@@ -200,6 +204,7 @@ namespace ETL_SQL.Connectors.Odbc
             OdbcCommand? insertCmd = null;
             var committing = false;
             var deleting = false;
+            var written = new RowByRowCount(ConnectorType);
             try
             {
                 // #260: in the same transaction as the inserts, so a failure brings the previous rows back.
@@ -240,12 +245,14 @@ namespace ETL_SQL.Connectors.Odbc
                             var colName = batch.ColumnNames[i];
                             insertCmd!.Parameters[i].Value = row[colName] ?? DBNull.Value;
                         }
-                        await insertCmd!.ExecuteNonQueryAsync(effectiveCancellationToken);
+                        written.Add(await insertCmd!.ExecuteNonQueryAsync(effectiveCancellationToken));
                     }
                 }
                 effectiveCancellationToken.ThrowIfCancellationRequested();
+                var result = written.Result();
                 committing = true;
                 localTx?.Commit();
+                return result;
             }
             catch (Exception ex) when (committing && localTx != null && !append && ShouldWrapProviderException(ex) && !IsServerRefusal(ex))
             {
@@ -575,7 +582,7 @@ namespace ETL_SQL.Connectors.Odbc
         /// MyISAM. The DELETE would then stay when an insert fails. So the replacement is refused, before any change,
         /// unless this database and this table are known to undo it.
         /// </summary>
-        private async Task EnsureReplacementCanBeUndoneAsync(OdbcConnection conn, CancellationToken cancellationToken)
+        private async Task<WriteNotice?> WhyNotUndoableAsync(OdbcConnection conn, CancellationToken cancellationToken)
         {
             var product = ProductName(conn);
             var reason = GetTransactionSupport(product) switch
@@ -587,10 +594,29 @@ namespace ETL_SQL.Connectors.Odbc
                     ? null : "it is not an ordinary table, or has partitions that may not be",
                 _ => $"ETL-SQL does not know whether every table of '{product}' takes part in transactions"
             };
-            if (reason != null)
-                throw new ExecutionException(
-                    $"ODBC [ODBC_REPLACE_UNSAFE]: the table cannot be replaced all or nothing, because {reason}. No changes were made. "
-                    + "If a failure may leave the table empty, use TRUNCATE TABLE and then INSERT INTO.");
+            return reason == null ? null : new WriteNotice(WriteAction.Replace | WriteAction.Change, NoticeLevel.Refused, "ODBC_REPLACE_UNSAFE",
+                $"the table cannot be replaced all or nothing, because {reason}.",
+                "If a failure may leave the table empty, use TRUNCATE TABLE and then INSERT INTO.");
+        }
+
+        public async Task<IReadOnlyList<WriteNotice>> CheckAsync(WritePlan plan, CancellationToken cancellationToken)
+        {
+            if (plan.Action == WriteAction.Add || string.IsNullOrEmpty(_tableName)) return [];
+            var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
+            var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
+            try
+            {
+                return await WhyNotUndoableAsync(conn, effectiveCancellationToken) is { } refusal ? [refusal] : [];
+            }
+            catch (Exception ex) when (ShouldWrapProviderException(ex))
+            {
+                if (isShared) _transactionState.MustRollBack = true; // the server may have ended it
+                throw ConnectorExceptionWrapper.WrapOrCancel("ODBC", ex, effectiveCancellationToken);
+            }
+            finally
+            {
+                if (!isShared) conn.Dispose();
+            }
         }
 
         /// <summary>#260: locks the table, hands its rows to the check, and returns how many there are.</summary>

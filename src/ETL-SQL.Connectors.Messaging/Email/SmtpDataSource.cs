@@ -69,9 +69,13 @@ namespace ETL_SQL.Connectors.Email
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
+            long sent = 0;
             if (!append) await TruncateAsync();
             await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
             {
@@ -79,8 +83,10 @@ namespace ETL_SQL.Connectors.Email
                 {
                     effectiveCancellationToken.ThrowIfCancellationRequested();
                     await SendEmail(row, effectiveCancellationToken);
+                    sent++;
                 }
             }
+            return new WriteResult(sent);
         }
 
         /// <summary>Sends a single email based on the data in the provided row.</summary>

@@ -107,6 +107,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
         await GuardDataQualityEvidenceInsertAsync(stmt, connName, destination, context);
         // GitHub #188, amendment 11 §5: refused before the destination is written, WHAT_IF included.
         SqliteExecutionProfile.EnsureInsertAllowed(stmt, destination, context);
+        await DestinationReplacement.CheckAsync(context, destination, WriteAction.Add, stmt);
         if (stmt.Output != null) await OutputClauseHelper.ValidateNamesAsync(stmt.Output, context, await destination.GetColumnsAsync(context.CancellationToken));
 
         if (destination is AppendOnlyColumnDataSource && stmt.IsReplace && !context.IsWhatIf)

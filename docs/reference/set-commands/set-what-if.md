@@ -39,6 +39,8 @@ The delete reports the proposed action. The query still runs and returns `2`.
   `COMPARE DATASETS … INTO`, `TRANSFORM`, `EXEC`/`EXECUTE … INTO`) run their checks and report the
   replacement they would make. The destination is left as it was, and a temp table that does not exist
   yet is not created, so a later statement in the same preview that reads it sees no new rows.
+- Before a write, the connector is asked about the real table, and its [refusals and notices](../connectors/files/transactional-writes.md#notices-before-a-write)
+  are shown. For that, the preview connects to the destination.
 - [`ASSERT JOB`](../statements/session-control/assert-job.md) is still evaluated, and
   `ON FAILURE THROW` still fails the run. `ON FAILURE NOTIFY` sends nothing.
 - `KILL JOB`, `REPLAY QUARANTINE`, `CREATE`/`ALTER SUBSCRIPTION`, `EXPORT LINEAGE`, and

@@ -29,7 +29,7 @@ public static class OutputClauseHelper
     public static async Task ValidateNamesAsync(OutputClause? output, IExecutionContext context, IEnumerable<string> targetColumns)
     {
         if (output == null) return;
-        DestinationReplacement.EnsureIntoAllowed(output.IntoTable, context);
+        await DestinationReplacement.CheckIntoAsync(output.IntoTable, context);
 
         var probe = new Row { ["$action"] = null };
         foreach (var col in targetColumns)

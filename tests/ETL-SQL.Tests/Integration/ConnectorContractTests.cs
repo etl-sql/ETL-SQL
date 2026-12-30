@@ -71,6 +71,36 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
         }
     }
 
+    /// <summary>#633: the connector says how many rows arrived, for rows that are added and for rows that replace the others.</summary>
+    [Fact]
+    public virtual async Task TheRowsItConfirms_AreTheRowsThatArrived()
+    {
+        async Task<WriteResult> Write(bool append)
+        {
+            await fixture.SeedAsync();
+            await using var ev = Evaluator();
+            return await Destination(ev).WriteAsync(
+                new[] { ScriptedSource.Batch("1", "new"), ScriptedSource.Batch("2", "new") }.ToAsyncEnumerable(), append, CancellationToken.None);
+        }
+
+        Assert.Equal(new WriteResult(2), await Write(append: true));
+        Assert.Equal("1:new,2:new," + Kept, await fixture.RowsAsync());
+        if (Contract().Replace == ReplaceMethod.NotSupported) return;
+        Assert.Equal(new WriteResult(2), await Write(append: false));
+        Assert.Equal("1:new,2:new", await fixture.RowsAsync());
+    }
+
+    /// <summary>#633: what the connector says before the write is true for an ordinary table: nothing stands in the way.</summary>
+    [Fact]
+    public virtual async Task TheCheckBeforeAWrite_ChangesNothing_AndAcceptsAnOrdinaryTable()
+    {
+        await fixture.SeedAsync();
+        await using var ev = Evaluator();
+        foreach (var action in new[] { WriteAction.Add, WriteAction.Replace, WriteAction.UpdateAndDelete, WriteAction.Merge })
+            Assert.Empty(await Destination(ev).CheckAsync(new WritePlan(action), CancellationToken.None));
+        Assert.Equal(Kept, await fixture.RowsAsync());
+    }
+
     [Fact]
     public virtual async Task AReplacementThatFails_LeavesThePreviousRows()
     {
@@ -259,7 +289,7 @@ public sealed class SqliteContractFixture : IContractFixture, IDisposable
         File.Delete(_file);
     }
 
-    private async Task<string> Query(string sql)
+    internal async Task<string> Query(string sql)
     {
         await using var connection = new SqliteConnection($"Data Source={_file};Pooling=False");
         await connection.OpenAsync();
@@ -269,4 +299,31 @@ public sealed class SqliteContractFixture : IContractFixture, IDisposable
     }
 }
 
-public sealed class SqliteContractTests(SqliteContractFixture f) : ConnectorContractTests(f), IClassFixture<SqliteContractFixture>;
+public sealed class SqliteContractTests(SqliteContractFixture f) : ConnectorContractTests(f), IClassFixture<SqliteContractFixture>
+{
+    /// <summary>#633: a trigger can leave a row out, and SQLite reports no error then.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task ARowThatATriggerLeavesOut_FailsTheStatement_AndNothingIsSaved()
+    {
+        await f.SeedAsync();
+        await f.Query("CREATE TRIGGER skips BEFORE INSERT ON d WHEN NEW.a = '2' BEGIN SELECT RAISE(IGNORE); END");
+        await using var ev = ReplaceTestRun.Evaluator(null);
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => f.Connect(ev).WithTable("d").WriteBatches(
+            new[] { ScriptedSource.Batch("1", "new"), ScriptedSource.Batch("2", "new") }.ToAsyncEnumerable(), append: true));
+        Assert.Contains("SQLITE [ROWS_NOT_CONFIRMED]: 2 rows were sent, and the system confirmed 1", error.Message);
+        Assert.Equal("7:keep,8:keep", await f.RowsAsync());
+    }
+
+    /// <summary>SQLite does not count the rows that a view's triggers write, so nothing can be confirmed.</summary>
+    [Fact]
+    public async Task AViewWithATrigger_CanStillBeWritten()
+    {
+        await f.SeedAsync();
+        await f.Query("DROP VIEW IF EXISTS v; CREATE VIEW v AS SELECT a, b FROM d; CREATE TRIGGER into_d INSTEAD OF INSERT ON v BEGIN INSERT INTO d VALUES (NEW.a, NEW.b); END");
+        await using var ev = ReplaceTestRun.Evaluator(null);
+        Assert.Equal(WriteResult.NotStated, await f.Connect(ev).WithTable("v").WriteAsync(
+            new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), append: true, CancellationToken.None));
+        Assert.Equal("1:new,7:keep,8:keep", await f.RowsAsync());
+    }
+}

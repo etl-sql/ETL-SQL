@@ -262,10 +262,13 @@ namespace ETL_SQL.Connectors.Snowflake
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var effectiveCancellationToken = EffectiveCancellationToken(cancellationToken);
-            if (_context != null && _context.IsWhatIf) return;
+            if (_context != null && _context.IsWhatIf) return WriteResult.NotStated;
 
             if (string.IsNullOrEmpty(_tableName))
                 throw new ExecutionException("No table specified for Snowflake data source write.");
@@ -273,6 +276,7 @@ namespace ETL_SQL.Connectors.Snowflake
             if (!append) throw new ExecutionException(SnowflakeConnector.Contract.RefusalOf("SNOWFLAKE", WriteAction.Replace)!);
 
             var (conn, isShared) = await GetConnectionAsync(effectiveCancellationToken);
+            var written = new RowByRowCount(ConnectorType);
             try
             {
                 await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
@@ -295,9 +299,10 @@ namespace ETL_SQL.Connectors.Snowflake
                             p.Value = row[batch.ColumnNames[i]] ?? DBNull.Value;
                             cmd.Parameters.Add(p);
                         }
-                        await cmd.ExecuteNonQueryAsync(effectiveCancellationToken);
+                        written.Add(await cmd.ExecuteNonQueryAsync(effectiveCancellationToken));
                     }
                 }
+                return written.Result();
             }
             catch (Exception ex) when (IsSnowflakeProviderException(ex))
             {

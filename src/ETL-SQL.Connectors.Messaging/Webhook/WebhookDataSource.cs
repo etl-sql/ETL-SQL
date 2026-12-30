@@ -121,7 +121,10 @@ namespace ETL_SQL.Connectors.Webhook
         public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append = false) =>
             WriteBatches(batches, append, CancellationToken.None);
 
-        public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+        public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+            WriteAsync(batches, append, cancellationToken);
+
+        public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             var ct = EffectiveCancellationToken(cancellationToken);
             long delivered = 0;
@@ -135,6 +138,7 @@ namespace ETL_SQL.Connectors.Webhook
                 }
             }
             _logger.Debug("WEBHOOK: delivered {Count} payload(s) to {Host}.", delivered, _uri.Host);
+            return new WriteResult(delivered);
         }
 
         private async Task PostRowAsync(Row row, CancellationToken ct)

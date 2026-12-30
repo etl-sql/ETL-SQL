@@ -17,18 +17,20 @@ namespace ETL_SQL.Connectors.MySql;
 
 public partial class MySqlDataSource
 {
-    public async Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
+    public Task WriteBatches(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken) =>
+        WriteAsync(batches, append, cancellationToken);
+
+    public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
     {
-        if (_context?.IsWhatIf == true) return;
+        if (_context?.IsWhatIf == true) return WriteResult.NotStated;
         var token = EffectiveCancellationToken(cancellationToken);
         token.ThrowIfCancellationRequested();
-        if (append) await WriteRowsAsync(batches, null, atomic: false, token);
-        else await ReplaceRowsAsync(batches, null, token);
+        return append ? await WriteRowsAsync(batches, null, atomic: false, token) : await ReplaceRowsAsync(batches, null, token);
     }
 
-    public Task ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken)
+    public Task<WriteResult> ReplaceAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check, CancellationToken cancellationToken)
     {
-        if (_context?.IsWhatIf == true) return Task.CompletedTask;
+        if (_context?.IsWhatIf == true) return Task.FromResult(WriteResult.NotStated);
         var token = EffectiveCancellationToken(cancellationToken);
         token.ThrowIfCancellationRequested();
         return ReplaceRowsAsync(batches, check, token);
@@ -40,6 +42,15 @@ public partial class MySqlDataSource
     /// </summary>
     private Task CheckCurrentRowsAsync(CurrentRowsCheck check, CancellationToken token) =>
         check(ConnectorExceptionWrapper.WrapAsync(ReadBatchesCore(10000, token, forUpdate: true), "MySql", ShouldWrapProviderException), token);
+
+    // COMPAT_BREAK: 0.24 — such a table was truncated and then filled, so a failure could lose its rows (#260).
+    private static readonly WriteNotice NoTransactions = new(WriteAction.Replace | WriteAction.Change, NoticeLevel.Refused, "MYSQL_REPLACE_UNSAFE",
+        "the table's storage engine has no transactions, so a failure could lose the old rows.",
+        "Convert the table to InnoDB, or use TRUNCATE TABLE and then INSERT INTO if the table may be empty after a failure.");
+
+    public async Task<IReadOnlyList<WriteNotice>> CheckAsync(WritePlan plan, CancellationToken cancellationToken) =>
+        plan.Action == WriteAction.Add || string.IsNullOrEmpty(_tableName) || await SupportsTransactionsAsync(EffectiveCancellationToken(cancellationToken))
+            ? [] : [NoTransactions];
 
     private const string ReplaceSavepoint = "etlsql_replace";
     private const int SavepointMissing = 1305;
@@ -53,23 +64,20 @@ public partial class MySqlDataSource
     /// savepoint brings the previous rows back. A storage engine without transactions, such as MyISAM, cannot do
     /// either, so the replacement is refused.
     /// </summary>
-    private async Task ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken token)
+    private async Task<WriteResult> ReplaceRowsAsync(IAsyncEnumerable<DataTable> batches, CurrentRowsCheck? check, CancellationToken token)
     {
         var table = WriteTable();
-        // COMPAT_BREAK: 0.24 — such a table was truncated and then filled, so a failure could lose its rows (#260).
-        if (!await SupportsTransactionsAsync(token))
-            throw new ExecutionException(
-                "MySQL write [MYSQL_REPLACE_UNSAFE]: the table's storage engine has no transactions, so a failure could lose the old rows. No changes were made. "
-                + "Convert the table to InnoDB, or use TRUNCATE TABLE and then INSERT INTO if the table may be empty after a failure.");
+        if (!await SupportsTransactionsAsync(token)) throw new ExecutionException(NoTransactions.ErrorFor(ConnectorType));
 
         var clear = $"DELETE FROM {table}";
+        WriteResult result;
         if (_activeTransaction is { } open)
         {
             await SetReplaceSavepointAsync(open, token);
             try
             {
                 if (check != null) await CheckCurrentRowsAsync(check, token);
-                await WriteRowsAsync(batches, clear, atomic: true, token);
+                result = await WriteRowsAsync(batches, clear, atomic: true, token);
             }
             catch
             {
@@ -77,7 +85,7 @@ public partial class MySqlDataSource
                 throw;
             }
             await open.ReleaseAsync(ReplaceSavepoint, token);
-            return;
+            return result;
         }
 
         await using var own = (MySqlDataSource)WithTable(_tableName!);
@@ -85,7 +93,7 @@ public partial class MySqlDataSource
         {
             await own.BeginTransactionAsync();
             if (check != null) await own.CheckCurrentRowsAsync(check, token);
-            await own.WriteRowsAsync(batches, clear, atomic: true, token);
+            result = await own.WriteRowsAsync(batches, clear, atomic: true, token);
             token.ThrowIfCancellationRequested();
         }
         catch
@@ -94,6 +102,7 @@ public partial class MySqlDataSource
             throw;
         }
         await own.CommitReplacementAsync();
+        return result;
     }
 
     /// <summary>
@@ -254,10 +263,12 @@ public partial class MySqlDataSource
 
     /// <param name="clearSql">Empties the table before the first row, or null to append.</param>
     /// <param name="atomic">The caller undoes everything when this fails.</param>
-    private async Task WriteRowsAsync(IAsyncEnumerable<DataTable> batches, string? clearSql, bool atomic, CancellationToken token)
+    /// <summary>Stops at the first statement for which the server does not confirm every row.</summary>
+    private async Task<WriteResult> WriteRowsAsync(IAsyncEnumerable<DataTable> batches, string? clearSql, bool atomic, CancellationToken token)
     {
         var table = WriteTable();
         bool dispatched = false;
+        long confirmed = 0;
         try
         {
             var (connection, shared) = await GetConnectionAsync(token);
@@ -310,10 +321,12 @@ public partial class MySqlDataSource
                         await BulkAsync(connection, table, batch, columns, start, end, token);
                     else
                         await InsertAsync(connection, prefix, batch, columns, start, end, token);
+                    confirmed += end - start;
                     start = end;
                 }
             }
             if (clearSql != null && !dispatched) await ClearAsync();
+            return new WriteResult(confirmed);
         }
         catch (OperationCanceledException) { throw; }
         catch (ProtectedValueException) { throw; }
