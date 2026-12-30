@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Semantic: Temporary table lint checks (#531)
+- **What changed**: INSERT and UPDATE lint checks follow temporary column additions, drops and renames in statement order.
+- **Who is affected**: Scripts that alter temporary tables before writing to them.
+- **Migration**: Use the current column name after each change.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Semantic: Unused connection warnings (#591)
 - **What changed**: The linter counts TRANSFORM sources and destinations as connection uses.
 - **Who is affected**: Scripts that use a connection only in TRANSFORM.

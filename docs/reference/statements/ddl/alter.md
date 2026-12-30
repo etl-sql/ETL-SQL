@@ -36,6 +36,7 @@ See syntax above.
 - A renamed column keeps its rules, and the rules that use it follow the new name.
 - `ROLLBACK` undoes a column change on a temp table that was made in the transaction.
 - Column names are case-insensitive.
+- The linter checks INSERT and UPDATE targets against the columns in effect after each ADD, DROP or RENAME COLUMN on a declared temporary table.
 - ALTER TABLE applies only to #temp tables, not external connection tables.
 - `ALTER CONNECTION name WITH (OPTION = value)` changes options of an existing connection and reopens it from the target it was declared with; `ALTER CONNECTION name AS TYPE(...)` replaces the definition.
 - `ALTER VIEW` requires the view to exist. Use `CREATE OR ALTER VIEW` for idempotent scripts.

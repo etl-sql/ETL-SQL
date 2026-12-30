@@ -31,10 +31,11 @@ public class SchemaValidationRule : ILintRule
         if (context.Metadata == null) return results;
 
         var scriptConnections = CollectConnections(script);
+        var schemas = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var statement in script.Statements)
         {
-            await AnalyzeStatementAsync(statement, context, results, scriptConnections);
+            await AnalyzeStatementAsync(statement, context, results, scriptConnections, schemas);
         }
         return results;
     }
@@ -197,8 +198,35 @@ public class SchemaValidationRule : ILintRule
         }
     }
 
-    private async Task AnalyzeStatementAsync(Statement statement, ILintContext context, List<LintResult> results, Dictionary<string, CreateConnectionStatement> scriptConnections)
+    private async Task AnalyzeStatementAsync(Statement statement, ILintContext context, List<LintResult> results, Dictionary<string, CreateConnectionStatement> scriptConnections, Dictionary<string, string[]> schemas)
     {
+        // COMPAT_BREAK: 0.25
+        // Replace arrays on each edit so conditional branches can share earlier snapshots.
+        if (statement is CreateTableStatement create && create.TargetTable.TableName.StartsWith('#'))
+        {
+            schemas[create.TargetTable.TableName] = create.Columns.Select(c => c.ColumnName).ToArray();
+            return;
+        }
+        if (statement is AlterTableStatement alter && alter.TargetTable.ConnectionName == null &&
+            schemas.TryGetValue(alter.TargetTable.TableName, out var before))
+        {
+            var columns = before.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            switch (alter.Action)
+            {
+                case AlterTableActionType.ADD:
+                    columns.Add(alter.NewColumn!.ColumnName);
+                    break;
+                case AlterTableActionType.DROP_COLUMN:
+                    columns.Remove(alter.ColumnToDelete!);
+                    break;
+                case AlterTableActionType.RENAME_COLUMN:
+                    if (columns.Remove(alter.OldColumnName!)) columns.Add(alter.NewColumnName!);
+                    break;
+            }
+            schemas[alter.TargetTable.TableName] = columns.ToArray();
+            return;
+        }
+
         if (statement is SelectStatement select)
         {
             var tablesInScope = new List<(string Conn, string Table, string? Alias)>();
@@ -227,7 +255,7 @@ public class SchemaValidationRule : ILintRule
         {
             var tablesInScope = new List<(string Conn, string Table, string? Alias)>();
             await ValidateTableRefAsync(insert.TargetTable, context, results, tablesInScope, scriptConnections, isInsert: true);
-            if (insert.SelectQuery != null) await AnalyzeStatementAsync(insert.SelectQuery, context, results, scriptConnections);
+            if (insert.SelectQuery != null) await AnalyzeStatementAsync(insert.SelectQuery, context, results, scriptConnections, schemas);
             if (insert.Columns != null && tablesInScope.Any())
             {
                 var scope = tablesInScope[0];
@@ -238,7 +266,7 @@ public class SchemaValidationRule : ILintRule
                 // columns read from a temp table are not.
                 if (scope.Table.StartsWith('#'))
                 {
-                    var declared = (await context.Metadata!.GetColumnsAsync("DEFAULT", scope.Table))
+                    var declared = (schemas.GetValueOrDefault(scope.Table) ?? await context.Metadata!.GetColumnsAsync("DEFAULT", scope.Table))
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);
                     if (declared.Count == 0) return;
                     foreach (var col in insert.Columns.Where(c => !declared.Contains(c, StringComparer.OrdinalIgnoreCase)))
@@ -300,7 +328,9 @@ public class SchemaValidationRule : ILintRule
                 {
                     var scope = tablesInScope[0];
                     var local = scope.Table.StartsWith('#') && update.TargetTable.ConnectionName == null;
-                    var cols = (await context.Metadata!.GetColumnsAsync(local ? "DEFAULT" : scope.Conn, scope.Table)).ToList();
+                    var cols = local && schemas.TryGetValue(scope.Table, out var current)
+                        ? current.ToList()
+                        : (await context.Metadata!.GetColumnsAsync(local ? "DEFAULT" : scope.Conn, scope.Table)).ToList();
                     if (local && cols.Count == 0) continue;
                     if (!cols.Contains(assign.ColumnName, StringComparer.OrdinalIgnoreCase))
                     {
@@ -325,31 +355,31 @@ public class SchemaValidationRule : ILintRule
         }
         else if (statement is BlockStatement block)
         {
-            foreach (var s in block.Statements) await AnalyzeStatementAsync(s, context, results, scriptConnections);
+            foreach (var s in block.Statements) await AnalyzeStatementAsync(s, context, results, scriptConnections, schemas);
         }
         else if (statement is IfStatement ifStmt)
         {
-            await AnalyzeStatementAsync(ifStmt.IfBody, context, results, scriptConnections);
+            await AnalyzeStatementAsync(ifStmt.IfBody, context, results, scriptConnections, new(schemas, schemas.Comparer));
             if (ifStmt.ElseIfClauses != null)
-                foreach (var ei in ifStmt.ElseIfClauses) await AnalyzeStatementAsync(ei.Body, context, results, scriptConnections);
-            if (ifStmt.ElseBody != null) await AnalyzeStatementAsync(ifStmt.ElseBody, context, results, scriptConnections);
+                foreach (var ei in ifStmt.ElseIfClauses) await AnalyzeStatementAsync(ei.Body, context, results, scriptConnections, new(schemas, schemas.Comparer));
+            if (ifStmt.ElseBody != null) await AnalyzeStatementAsync(ifStmt.ElseBody, context, results, scriptConnections, new(schemas, schemas.Comparer));
         }
         else if (statement is WhileStatement whileStmt)
         {
-            await AnalyzeStatementAsync(whileStmt.Body, context, results, scriptConnections);
+            await AnalyzeStatementAsync(whileStmt.Body, context, results, scriptConnections, new(schemas, schemas.Comparer));
         }
         else if (statement is ForStatement forStmt)
         {
-            await AnalyzeStatementAsync(forStmt.Body, context, results, scriptConnections);
+            await AnalyzeStatementAsync(forStmt.Body, context, results, scriptConnections, new(schemas, schemas.Comparer));
         }
         else if (statement is ForeachStatement foreachStmt)
         {
-            await AnalyzeStatementAsync(foreachStmt.Body, context, results, scriptConnections);
+            await AnalyzeStatementAsync(foreachStmt.Body, context, results, scriptConnections, new(schemas, schemas.Comparer));
         }
         else if (statement is TryCatchStatement tryCatch)
         {
-            await AnalyzeStatementAsync(tryCatch.TryBody, context, results, scriptConnections);
-            await AnalyzeStatementAsync(tryCatch.CatchBody, context, results, scriptConnections);
+            await AnalyzeStatementAsync(tryCatch.TryBody, context, results, scriptConnections, new(schemas, schemas.Comparer));
+            await AnalyzeStatementAsync(tryCatch.CatchBody, context, results, scriptConnections, new(schemas, schemas.Comparer));
         }
     }
 

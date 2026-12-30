@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -20,6 +20,28 @@ namespace ETL_SQL.Tests.Analysis
             var tokens = lexer.Tokenize();
             var parser = new ETL_SQL.Core.Parser.Parser(tokens, sql);
             return parser.Parse();
+        }
+
+        [Fact]
+        [Trait("CompatBreak", "0.25")]
+        public async Task AlterTempColumnsAppliesInStatementOrder()
+        {
+            var linter = new Linter();
+            linter.AddRule(new SchemaValidationRule());
+            var script = Parse("""
+                CREATE TABLE #items (id INT);
+                UPDATE #items SET extra = 2 WHERE id = 1;
+                ALTER TABLE #items ADD extra INT;
+                INSERT INTO #items (id, extra) VALUES (1, 3);
+                UPDATE #items SET EXTRA = 5 WHERE id = 1;
+                ALTER TABLE #items RENAME COLUMN extra TO updated;
+                UPDATE #items SET extra = 6 WHERE id = 1;
+                UPDATE #items SET updated = 7 WHERE id = 1;
+                ALTER TABLE #items DROP updated;
+                UPDATE #items SET updated = 8 WHERE id = 1;
+                """);
+            var results = await linter.AnalyzeAsync(script, new DefaultLintContext { Metadata = new MockFileMetadataProvider() });
+            Assert.Equal(new[] { 2, 7, 10 }, results.Where(r => r.Message.Contains("not found in target table")).Select(r => r.LineNumber));
         }
 
         [Fact]
