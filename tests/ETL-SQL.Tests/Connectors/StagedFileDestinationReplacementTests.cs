@@ -66,6 +66,29 @@ public sealed class StagedFileDestinationReplacementTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Formats))]
+    [Trait("CompatBreak", "0.25")]
+    public async Task CalendarReplacesLegacyHeadersWithCanonicalColumns(string format)
+    {
+        await Seed(format);
+        var (_, seedError) = await Run(Connections(format) + "SELECT a AS DateKey, b AS DayName INTO d FROM s;");
+        Assert.Null(seedError);
+        var (ev, error) = await Run(Connections(format) + "GENERATE CALENDAR FROM '2026-01-01' TO '2026-01-04' INTO d;", batchSize: 2);
+        Assert.Null(error);
+        var batches = await ev.Connections["d"].ReadBatches().ToListAsync();
+        Assert.Equal(4, batches.Sum(b => b.Rows.Count));
+        var expected = ETL_SQL.Tests.Statements.ProductivityStatementTests.CalendarColumns;
+        if (format == "XML")
+        {
+            // XML discovery sorts names. Check physical order separately.
+            var xml = System.Xml.Linq.XDocument.Load(P("dest." + Extension(format)));
+            Assert.Equal(expected, xml.Descendants("row").First().Elements().Select(e => e.Name.LocalName));
+            Assert.Equal(expected.Order(StringComparer.OrdinalIgnoreCase), batches.First().ColumnNames);
+        }
+        else Assert.Equal(expected, batches.First().ColumnNames);
+    }
+
+    [Theory]
+    [MemberData(nameof(Formats))]
     [Trait("CompatBreak", "0.24")]
     public async Task SelectInto_ReplacesTheFile_WithTheQuerysRowsAndColumns(string format)
     {

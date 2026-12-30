@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Semantic: Calendar output names (#608)
+- **What changed**: GENERATE CALENDAR emits 27 lower snake_case columns in the existing order. Temporary calendar lookups retain legacy aliases.
+- **Who is affected**: Calendar queries, stored schemas and file consumers.
+- **Migration**: Use date_key, full_date_iso and the other names listed in Data Prep. Map existing storage columns explicitly before writing.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Syntax: statement diagnostics (#564)
 - **What changed**: Object hints point to HELP, invalid SET targets explain assignment syntax and DECOMPRESS_DIRECTORY points to DECOMPRESS DIRECTORY.
 - **Who is affected**: Tools matching parser messages.

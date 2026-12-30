@@ -25,7 +25,7 @@ Returns `NULL` when `date` is `NULL` or cannot be interpreted as a date.
 
 - **The week always starts on Sunday.** This is fixed and does not follow the host locale or
   `DATEFIRST`, so results are stable across machines and platforms.
-- For an ISO week (Monday-based) key, use the `ISOWeek` column produced by
+- For an ISO week (Monday-based) key, use the `iso_week` column produced by
   [`GENERATE CALENDAR`](../../statements/data-prep.md).
 
 ## Examples

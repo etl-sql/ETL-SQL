@@ -15,8 +15,8 @@ public class HostIndependenceTests
         CultureInfo.CurrentCulture = new CultureInfo("de-DE");
         try
         {
-            Assert.Equal("MonthName,MonthShortName,DayName,DayShortName: December,Dec,Monday,Mon", await QueryResultText.RunAsync(
-                "GENERATE CALENDAR FROM '2023-12-25' TO '2023-12-25' INTO #c; SELECT MonthName, MonthShortName, DayName, DayShortName FROM #c;"));
+            Assert.Equal("month_name,month_short_name,day_name,day_short_name: December,Dec,Monday,Mon", await QueryResultText.RunAsync(
+                "GENERATE CALENDAR FROM '2023-12-25' TO '2023-12-25' INTO #c; SELECT month_name, month_short_name, day_name, day_short_name FROM #c;"));
         }
         finally
         {

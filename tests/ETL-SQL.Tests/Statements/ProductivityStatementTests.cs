@@ -13,6 +13,32 @@ namespace ETL_SQL.Tests.Statements;
 
 public class ProductivityStatementTests
 {
+    internal static readonly string[] CalendarColumns = "date_key date full_date_iso year quarter year_quarter month month_name month_short_name year_month day day_of_week day_name day_short_name day_of_year iso_week is_weekend is_weekday is_month_start is_month_end is_quarter_start is_quarter_end is_year_start is_year_end fiscal_year fiscal_quarter relative_days".Split(' ');
+
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task CalendarColumnsAcrossBatches()
+    {
+        var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        const string sql = "SET BATCHSIZE = 2; GENERATE CALENDAR FROM '2026-05-01' TO '2026-05-05' INTO #calendar;";
+        await evaluator.Evaluate(new Parser(new Lexer(sql).Tokenize(), sql).Parse());
+        var batches = await evaluator.Connections["#calendar"].ReadBatches(2).ToListAsync();
+        Assert.True(batches.Count >= 3);
+        foreach (var batch in batches)
+        {
+            Assert.Equal(CalendarColumns, batch.ColumnNames);
+            foreach (var row in batch.Rows)
+                Assert.Equal(CalendarColumns, row.Columns.Keys);
+        }
+    }
+
+    [Fact]
+    public async Task CalendarLegacyLookupDoesNotRequireExtraColumns()
+    {
+        Assert.Equal("k: 20260501", await ETL_SQL.Tests.Engine.QueryResultText.RunAsync(
+            "GENERATE CALENDAR FROM '2026-05-01' TO '2026-05-01' INTO #c; SELECT DateKey AS k FROM #c;"));
+    }
+
     [Fact]
     public async Task TestGenerateCalendarStatement()
     {
@@ -33,10 +59,10 @@ SELECT COUNT(*) AS TotalDays FROM #calendar;
         Assert.Equal(5, batches[0].Rows.Count);
 
         var firstRow = batches[0].Rows[0];
-        Assert.Equal(20260501, Convert.ToInt32(firstRow["DateKey"]));
-        Assert.Equal(2026, Convert.ToInt32(firstRow["Year"]));
-        Assert.Equal(5, Convert.ToInt32(firstRow["Month"]));
-        Assert.Equal("May", firstRow["MonthName"]?.ToString());
+        Assert.Equal(20260501, Convert.ToInt32(firstRow["date_key"]));
+        Assert.Equal(2026, Convert.ToInt32(firstRow["year"]));
+        Assert.Equal(5, Convert.ToInt32(firstRow["month"]));
+        Assert.Equal("May", firstRow["month_name"]?.ToString());
     }
 
     [Fact]
@@ -461,8 +487,8 @@ USING ROLLING_AGGREGATE (
 
         var row = Assert.Single(await RunAsync("GENERATE CALENDAR FROM '2026-08-16' TO '2026-08-16' INTO #c;", "#c"));
 
-        Assert.Equal(row.Columns.Keys.Order(), documented.Select(d => d[1]).Order());
-        foreach (var d in documented.Where(d => d[1] != "RelativeDays"))
+        Assert.Equal(row.Columns.Keys, documented.Select(d => d[1]));
+        foreach (var d in documented.Where(d => d[1] != "relative_days"))
         {
             var actual = row[d[1]] switch
             {
