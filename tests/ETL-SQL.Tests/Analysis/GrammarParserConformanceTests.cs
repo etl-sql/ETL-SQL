@@ -120,6 +120,42 @@ namespace ETL_SQL.Tests.Analysis
         };
 
         [Theory]
+        [InlineData("ALTER")]
+        [InlineData("REPLACE")]
+        [Trait("CompatBreak", "0.25")]
+        public void BookmarkDoesNotSilentlyDiscardCreationMode(string modifier)
+        {
+            const string plain = "CREATE BOOKMARK NorthView AS (PAGE = Main);";
+            Grammar_Accepts_EverythingTheParserAccepts(plain);
+            var sql = plain.Replace("CREATE ", $"CREATE OR {modifier} ");
+            var error = Assert.Throws<ETL_SQL.Core.Common.Exceptions.SyntaxException>(() => new Parser(Tokenize(sql), sql).ParseStatement());
+            Assert.Contains("not supported for BOOKMARK", error.Message);
+            Assert.False(StateTransitionsAccept(sql, out _));
+        }
+
+        [Theory]
+        [InlineData("CREATE TAG Item;")]
+        [InlineData("CREATE LINEAGE Item;")]
+        public void RetiredCreateKindsAreNotSuggested(string sql)
+        {
+            Assert.False(ParserAccepts(sql));
+            Assert.False(StateTransitionsAccept(sql, out _));
+        }
+
+        [Theory]
+        [InlineData("CREATE TABLE IF NOT EXISTS #stage (id INT);")]
+        [InlineData("CREATE OR ALTER BUTTON JumpBtn AS (ACTIONS (ON_CLICK = BACK));")]
+        [InlineData("CREATE OR REPLACE BUTTON JumpBtn AS (ACTIONS (ON_CLICK = BACK));")]
+        [InlineData("DROP TOOL IF EXISTS MyTool;")]
+        public void LifecycleSyntaxSurvivesFormatting(string sql)
+        {
+            var statement = new Parser(Tokenize(sql), sql).ParseStatement();
+            var formatted = statement.ToSql();
+            Assert.True(ParserAccepts(formatted), formatted);
+            Assert.Equal(sql, formatted);
+        }
+
+        [Theory]
         [InlineData("ON", true)]
         [InlineData("OFF", false)]
         [Trait("CompatBreak", "0.25")]

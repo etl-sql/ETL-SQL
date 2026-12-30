@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Syntax: Bookmark creation modes (#552)
+- **What changed**: CREATE BOOKMARK rejects OR ALTER and OR REPLACE instead of discarding them. Completion omits these modifiers and retired CREATE TAG and CREATE LINEAGE forms.
+- **Who is affected**: Scripts with unsupported bookmark modifiers.
+- **Migration**: Use plain CREATE BOOKMARK with a new name.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Syntax: Boolean SET formatting (#551)
 - **What changed**: The AST formatter preserves SET PERSIST ON and OFF. Completion omits unsupported equals signs for persistence, profiling, WHAT_IF and spill switches.
 - **Who is affected**: Clients that format parsed scripts or use completion.

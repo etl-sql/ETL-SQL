@@ -7,19 +7,22 @@ Unsupported object/mode pairs are parser errors; they must not parse as a plain 
 ## Syntax
 
 ```sql
-CREATE [OR ALTER | OR REPLACE] [IF NOT EXISTS] <object_type> <name> ...;
+CREATE [OR ALTER | OR REPLACE] <object_type> <name> ...;
+CREATE TABLE IF NOT EXISTS <name> ...;
 DROP <object_type> [IF EXISTS] <name>;
 ```
 
 ## Examples
 
-See capability matrix tables below for supported combinations by object tier.
+Use the tables below to check each combination. Put `IF NOT EXISTS` after `TABLE`. Bookmarks accept plain `CREATE BOOKMARK` only.
+
+[CREATE BINDING](ddl/create-binding.md) declares metadata. [CREATE TOOL](ddl/create-tool.md) and `DROP TOOL [IF EXISTS]` parse, but scripts cannot change the administrator tool catalog.
 
 Legend: ✓ supported, — unsupported, n/a not an object-lifecycle form.
 
 ## Core and Orchestrator objects
 
-| Object kind | `CREATE` | `CREATE IF NOT EXISTS` | `CREATE OR ALTER` | `CREATE OR REPLACE` | `ALTER` | `DROP` | `DROP IF EXISTS` | Notes |
+| Object kind | `CREATE` | `CREATE … IF NOT EXISTS` | `CREATE OR ALTER` | `CREATE OR REPLACE` | `ALTER` | `DROP` | `DROP IF EXISTS` | Notes |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | `CONNECTION` | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | Session or shared-catalog connection, depending on host/target. |
 | `TABLE` | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | `CREATE OR REPLACE TABLE` drops and recreates the table definition/data. |
@@ -34,12 +37,12 @@ Legend: ✓ supported, — unsupported, n/a not an object-lifecycle form.
 | `SSH_KEY_PAIR` | ✓ | — | — | — | — | n/a | n/a | Key generation is a file operation. |
 | `PGP_KEY_PAIR` | ✓ | — | — | — | — | n/a | n/a | Key generation is a file operation. |
 | `SETS` | ✓ | — | — | — | — | ✓ | ✓ | Named set definitions are replaced by explicit drop/create. |
-| `TAG` | ✓ | — | — | — | — | — | — | Scheduled for replacement by `INSERT`/`UPDATE`/`DELETE TAG`. |
-| `LINEAGE` | ✓ | — | — | — | — | — | — | Scheduled for replacement by `INSERT`/`DELETE LINEAGE`. |
+| `TAG` | — | — | — | — | — | — | — | Use `INSERT TAG`. |
+| `LINEAGE` | — | — | — | — | — | — | — | Use `INSERT LINEAGE`. |
 
 ## Report-SQL objects
 
-| Object kind | `CREATE` | `CREATE IF NOT EXISTS` | `CREATE OR ALTER` | `CREATE OR REPLACE` | `ALTER` | `DROP` | `DROP IF EXISTS` | Notes |
+| Object kind | `CREATE` | `CREATE … IF NOT EXISTS` | `CREATE OR ALTER` | `CREATE OR REPLACE` | `ALTER` | `DROP` | `DROP IF EXISTS` | Notes |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | `VISUAL` | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | `ALTER` patches supported clauses; visual type changes require `OR REPLACE`. |
 | `PAGE` | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | `STRUCTURE`/`MAP` are layout redefinitions; use `OR REPLACE`. |
@@ -56,7 +59,7 @@ Legend: ✓ supported, — unsupported, n/a not an object-lifecycle form.
 These statements run inside `EXECUTE <portal_conn> BEGIN … END`. They are Portal operations, not
 engine-owned replayable catalog objects, unless noted.
 
-| Object kind | `CREATE` | `CREATE IF NOT EXISTS` | `CREATE OR ALTER` | `CREATE OR REPLACE` | `ALTER` | `DROP` | `DROP IF EXISTS` | Notes |
+| Object kind | `CREATE` | `CREATE … IF NOT EXISTS` | `CREATE OR ALTER` | `CREATE OR REPLACE` | `ALTER` | `DROP` | `DROP IF EXISTS` | Notes |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | `USER` | ✓ | — | — | — | ✓ | ✓ | — | `DROP USER` may use `CASCADE`, not `IF EXISTS`. |
 | `GROUP` | ✓ | — | — | — | — | ✓ | — | `DROP GROUP` may use `CASCADE`, not `IF EXISTS`. |

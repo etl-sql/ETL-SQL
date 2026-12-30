@@ -166,11 +166,11 @@ assignment_target = identifier { "." identifier } ;
 delete_statement = "DELETE" [ "FROM" ] table_reference [ output_clause ] [ "WHERE" expression ] ;
 output_clause = "OUTPUT" select_item { "," select_item } [ "INTO" table_reference ] ;
 
-create_connection_statement = "CREATE" [ "OR" "ALTER" ] "CONNECTION" identifier "AS" connector_type "(" [ expression [ "," connection_options ] | connection_options ] ")" ";" ;
+create_connection_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "CONNECTION" identifier "AS" connector_type "(" [ expression [ "," connection_options ] | connection_options ] ")" ";" ;
 connector_type = "MSSQL" | "POSTGRES" | "ORACLE" | "ODBC" | "SNOWFLAKE" | "BIGQUERY" | "FLATFILE" | "CSV" | "EXCEL" | "JSON" | "XML" | "PARQUET" | "AVRO" | "API" | "REST" | "SFTP" | "FTP" | "AZURE_BLOB" | "SMTP" | "WEBHOOK" | "SLACK" | "TEAMS" | "DIRECTORY" | "PORTAL" | "ORCHESTRATOR" | "MYSQL" | "SQLITE" | "MONGODB" | "KAFKA" | "NEO4J" | "S3" | "SHAREPOINT" | "ACTIVE_DIRECTORY" | "MOCKDB" ;
 connection_options = identifier "=" expression { "," identifier "=" expression } ;
 
-create_job_statement = "CREATE" [ "OR" "REPLACE" ] "JOB" identifier "FOR" ( "SCRIPT" | "REPORT" ) string_literal
+create_job_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "JOB" identifier "FOR" ( "SCRIPT" | "REPORT" ) string_literal
                        [ "WITH" "(" job_option { "," job_option } ")" ] ;
 job_option = ( "MAX_RETRIES" | "RETRY_DELAY" ) "=" number
            | ( "DISPLAY_NAME" | "DESCRIPTION" | identifier ) "=" ( string_literal | identifier ) ;
@@ -297,7 +297,7 @@ drop_statement = "DROP" local_drop_kind [ "IF" "EXISTS" ] identifier
                | "DROP" "SUBSCRIPTION" number
                | "DROP" "SAVED" "VIEW" string_literal "FOR" "REPORT" string_literal
                | "DROP" "SNAPSHOT" "FOR" "REPORT" string_literal ;
-local_drop_kind = "CONNECTION" | "PROCEDURE" | "FUNCTION" | "VIEW" | "VISUAL" | "PAGE" | "CONTAINER" | "STYLE" | "BUTTON" | "NAVIGATION" | "TEMPLATE" | "THEME" | "JOB" | "BOOKMARK" ;
+local_drop_kind = "TOOL" | "CONNECTION" | "PROCEDURE" | "FUNCTION" | "VIEW" | "VISUAL" | "PAGE" | "CONTAINER" | "STYLE" | "BUTTON" | "NAVIGATION" | "TEMPLATE" | "THEME" | "JOB" | "BOOKMARK" ;
 create_directory_statement = "CREATE" "DIRECTORY" expression [ "WITH" "(" "OVERWRITE" "=" expression ")" ] [ "AT" identifier ] ;
 directory_operation_statement = ( "COPY" | "MOVE" | "RENAME" ) "DIRECTORY" expression [ "TO" expression ]
                                 [ directory_operation_options ] [ "AT" identifier [ directory_operation_options ] ]
@@ -412,8 +412,8 @@ column_constraint = "IDENTITY" [ "(" [ "-" ] number [ "," [ "-" ] number ] ")" ]
                   | [ "NOT" ] "NULL" | "DEFAULT" expression | "CHECK" "(" expression ")"
                   | "REFERENCES" table_reference "(" identifier ")" ;
 create_view_statement = "CREATE" [ "OR" ( "REPLACE" | "ALTER" ) ] "VIEW" identifier "AS" select_statement ;
-create_procedure_statement = "CREATE" [ "OR" "ALTER" ] "PROCEDURE" identifier [ "(" [ variable_name data_type { "," variable_name data_type } ] ")" ] "AS" block_statement ;
-create_function_statement = "CREATE" [ "OR" "ALTER" ] "FUNCTION" identifier "(" [ variable_name data_type { "," variable_name data_type } ] ")" "RETURNS" data_type "AS" block_statement ;
+create_procedure_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "PROCEDURE" identifier [ "(" [ variable_name data_type { "," variable_name data_type } ] ")" ] "AS" block_statement ;
+create_function_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "FUNCTION" identifier "(" [ variable_name data_type { "," variable_name data_type } ] ")" "RETURNS" data_type "AS" block_statement ;
 create_schedule_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "SCHEDULE" identifier "ON" string_literal [ "AT" "TIME" "ZONE" string_literal ] [ "WITH" metadata_options ] ;
 create_notification_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "NOTIFICATION" identifier "USING" identifier [ "TO" string_literal ] [ "WITH" metadata_options ] ;
 create_index_statement = "CREATE" [ "UNIQUE" ] "INDEX" identifier "ON" table_reference "(" column_list ")" ;
@@ -751,7 +751,7 @@ window_frame_bound = "UNBOUNDED" "PRECEDING" | "CURRENT" "ROW" | "UNBOUNDED" "FO
 identifier = letter { letter | digit | "_" } ;
 additional_identifier = letter { letter | digit | "_" } ;
 variable_name = "@" identifier ;
-create_visual_statement = "CREATE" [ "OR" "REPLACE" ] "VISUAL" identifier "AS"
+create_visual_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "VISUAL" identifier "AS"
                           ( sourced_visual_type "(" { visual_clause [ "," ] } "SOURCE" [ "=" ] visual_source [ "," ] { visual_clause [ "," ] } ")"
                           | sourceless_visual_type "(" { ( visual_clause | "SOURCE" [ "=" ] visual_source ) [ "," ] } ")"
                           | "CUSTOM" "(" { visual_clause [ "," ] } "SOURCE" [ "=" ] visual_source [ "," ] { visual_clause [ "," ] } advanced_chart_clause [ "," ] { visual_clause [ "," ] } ")" ) ;
@@ -928,7 +928,7 @@ bookmark_clause = "TITLE" "=" expression
 bookmark_parameter = ( variable_name | identifier ) "=" ( expression | string_literal | number ) ;
 bookmark_state_entry = identifier { "." identifier } "=" ( identifier | string_literal | number ) ;
 
-create_page_statement = "CREATE" "PAGE" identifier "AS" page_type "("
+create_page_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "PAGE" identifier "AS" page_type "("
                         { page_clause [ "," ] }
                         ( "STRUCTURE" "=" string_literal | "LAYOUT" "(" { page_layout_clause [ "," ] } "STRUCTURE" "=" string_literal [ "," ] { page_layout_clause [ "," ] } ")" )
                         [ "," ] { page_clause [ "," ] } ")" ;
@@ -950,13 +950,13 @@ page_mobile_clause = "STRUCTURE" "=" string_literal
 page_layout_clause = "MAP" "(" string_literal "=" identifier { "," string_literal "=" identifier } ")"
                    | "PINNABLE" "=" ( "ON" | "OFF" )
                    | identifier [ "=" ] ( identifier | string_literal | number ) ;
-create_dataset_statement = "CREATE" "DATASET" dataset_name { dataset_option } "AS" ( "(" select_statement ")" | select_statement ) ;
+create_dataset_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "DATASET" dataset_name { dataset_option } "AS" ( "(" select_statement ")" | select_statement ) ;
 dataset_option = "TTL" [ "=" ] string_literal | "COMPRESS" [ "=" ] ( "ON" | "OFF" )
                | "ENCRYPT" [ "=" ] ( "ON" | "MACHINE" | "PASSWORD" | "KEYFILE" )
                | "PASSWORD" [ "=" ] string_literal | "KEYFILE" [ "=" ] string_literal
                | "ACCESS" ( "PUBLIC" | "PRIVATE" ) ;
 dataset_name = "&" identifier ;
-create_container_statement = "CREATE" "CONTAINER" identifier "AS" container_type "(" { container_clause [ "," ] } ")" ;
+create_container_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "CONTAINER" identifier "AS" container_type "(" { container_clause [ "," ] } ")" ;
 container_type = "BOX" | "SCROLL" | "DRAWER" | "SIDEBAR" | "TABS" | "ACCORDION" | "MODAL" | "POPOVER" | "LAYER" ;
 container_clause = "STYLE" ( "=" identifier | style_body )
                  | ( "TITLE" | "SUBTITLE" ) [ "=" ] expression
@@ -972,7 +972,7 @@ container_layout_item = "STRUCTURE" "=" string_literal
 container_slot_binding = string_literal "=" identifier
                          [ "(" container_slot_option { "," container_slot_option } ")" ] ;
 container_slot_option = ( "ICON" | "BADGE" ) "=" ( string_literal | identifier | number ) ;
-create_navigation_statement = "CREATE" "NAVIGATION" identifier "AS" navigation_type "(" { navigation_clause [ "," ] } ")" ;
+create_navigation_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "NAVIGATION" identifier "AS" navigation_type "(" { navigation_clause [ "," ] } ")" ;
 navigation_type = "TAB" | "BUTTON" | "LINK" ;
 navigation_clause = "ORIENTATION" "=" ( "HORIZONTAL" | "VERTICAL" ) | "DEFAULT" "=" identifier
                   | "HIDE_INVISIBLE" "=" ( "ON" | "OFF" )
@@ -982,12 +982,12 @@ navigation_clause = "ORIENTATION" "=" ( "HORIZONTAL" | "VERTICAL" ) | "DEFAULT" 
                   | ( "STYLE" | "ACTIVE_STYLE" ) ( "=" identifier | style_body ) ;
 navigation_page_item = identifier [ "(" { navigation_item_option [ "," ] } ")" ] ;
 navigation_item_option = ( "ICON" | "LABEL" | "BADGE" ) "=" report_option_value ;
-create_button_statement = "CREATE" "BUTTON" identifier "AS" "(" { button_clause [ "," ] } ")" ;
+create_button_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "BUTTON" identifier "AS" "(" { button_clause [ "," ] } ")" ;
 button_clause = "TITLE" [ "=" ] expression | "TOOLTIP" [ "=" ] ( string_literal | identifier )
               | "OPTIONS" "(" [ report_option { "," report_option } ] ")"
               | "ACTIONS" "(" report_action_binding { "," report_action_binding } ")"
               | "STYLE" ( "=" identifier | style_body ) ;
-create_style_statement = "CREATE" "STYLE" identifier "AS" style_body ;
+create_style_statement = "CREATE" [ "OR" ( "ALTER" | "REPLACE" ) ] "STYLE" identifier "AS" style_body ;
 style_body = "(" [ style_key "=" style_value { "," style_key "=" style_value } ] ")" ;
 style_key = identifier { ( "-" | ":" ) ( identifier | string_literal ) } ;
 style_value = identifier | variable_name | string_literal | number | "ON" | "OFF" | "TRUE" | "FALSE"
