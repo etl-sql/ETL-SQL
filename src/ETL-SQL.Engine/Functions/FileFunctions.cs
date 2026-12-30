@@ -23,14 +23,14 @@ namespace ETL_SQL.Engine.Functions
         /// <summary>Registers file-related functions into the global function registry.</summary>
         public static void Register(IFunctionRegistry registry)
         {
-            registry.RegisterWithHelp("REMOTE_FILE_LIST", RemoteFileList, "REMOTE_FILE_LIST(conn_str, [path], [recursive]): Returns a table of files from a remote connection (SFTP/FTP/Blob/S3/SharePoint).");
+            registry.RegisterWithHelp("REMOTE_FILE_LIST", RemoteFileList, "REMOTE_FILE_LIST(conn_str, [path], [recursive]): Returns file_name, full_path, size, last_modified, is_directory, creation_time, permissions, owner and is_symlink.");
             registry.RegisterWithHelp("REMOTE_FILE_EXISTS", RemoteFileExists, "REMOTE_FILE_EXISTS(connection, path): Returns 1 if the remote file (or directory, for backward compatibility) exists, or 0 otherwise. Prefer REMOTE_DIRECTORY_EXISTS for directories.");
             registry.RegisterWithHelp("REMOTE_DIRECTORY_EXISTS", RemoteDirectoryExists, "REMOTE_DIRECTORY_EXISTS(connection, path): Returns 1 if the remote directory exists, or 0 otherwise.");
             registry.RegisterWithHelp("REMOTE_FILE_SIZE", RemoteFileSize, "REMOTE_FILE_SIZE(connection, path): Returns the size in bytes of a remote file, or NULL if not found.");
             registry.RegisterWithHelp("REMOTE_FILE_MODIFIED", RemoteFileModified, "REMOTE_FILE_MODIFIED(connection, path): Returns the last modified timestamp of a remote file as a DATETIME, or NULL if not found or unavailable.");
             registry.RegisterWithHelp("FILE_LIST", FileList, "FILE_LIST(path, [recursive]): Returns a table of files in a local directory.");
-            registry.RegisterWithHelp("ARCHIVE_LIST", ArchiveList, "ARCHIVE_LIST(path[, password]): Returns a table of archive entries (Name, FullPath, Size, CompressedSize, LastModified, IsDirectory) for .zip, .tar, .tar.gz, .tgz, or .gz files without extracting to disk.");
-            registry.RegisterWithHelp("EXCEL_SHEET_LIST", ExcelSheetList, "EXCEL_SHEET_LIST(path_or_connection): Returns a table of worksheets (SheetIndex, SheetName) in an Excel workbook (.xlsx, .xls, .xlsb) or EXCEL connection.");
+            registry.RegisterWithHelp("ARCHIVE_LIST", ArchiveList, "ARCHIVE_LIST(path[, password]): Returns a table of archive entries (file_name, full_path, size, compressed_size, last_modified, is_directory) for .zip, .tar, .tar.gz, .tgz, or .gz files without extracting to disk.");
+            registry.RegisterWithHelp("EXCEL_SHEET_LIST", ExcelSheetList, "EXCEL_SHEET_LIST(path_or_connection): Returns a table of worksheets (sheet_index, sheet_name) in an Excel workbook (.xlsx, .xls, .xlsb) or EXCEL connection.");
             registry.RegisterWithHelp("DIRECTORY", FileList, "DIRECTORY(path, [recursive]): Alias for FILE_LIST.");
             registry.RegisterWithHelp("FILE_EXISTS", FileExists, "FILE_EXISTS(path): Returns true if the file exists.");
             registry.RegisterWithHelp("DIRECTORY_EXISTS", DirectoryExists, "DIRECTORY_EXISTS(path): Returns true if the directory exists.");
@@ -308,7 +308,7 @@ namespace ETL_SQL.Engine.Functions
             var remoteFs = GetRemoteFileSystem(context, connName);
 
             var table = new DataTable();
-            table.SetColumns(FileMetaData.StandardColumns);
+            table.Schema = ListingSchema.Remote();
             if (recursive)
             {
                 await foreach (var entry in RemoteDirectoryWalker.WalkAsync(remoteFs, path, recursive: true, context, context.CancellationToken))
@@ -316,15 +316,15 @@ namespace ETL_SQL.Engine.Functions
                     var fileMeta = entry.Meta;
                     await table.AddRowAsync(new Row
                     {
-                        ["Name"] = fileMeta.Name,
-                        ["FullPath"] = fileMeta.FullPath,
-                        ["Size"] = fileMeta.Size,
-                        ["LastModified"] = fileMeta.LastModified,
-                        ["IsDirectory"] = fileMeta.IsDirectory,
-                        ["CreationTime"] = fileMeta.CreationTime,
-                        ["Permissions"] = fileMeta.Permissions,
-                        ["Owner"] = fileMeta.Owner,
-                        ["IsSymlink"] = fileMeta.IsSymlink
+                        ["file_name"] = fileMeta.Name,
+                        ["full_path"] = fileMeta.FullPath,
+                        ["size"] = fileMeta.Size,
+                        ["last_modified"] = fileMeta.LastModified,
+                        ["is_directory"] = fileMeta.IsDirectory,
+                        ["creation_time"] = fileMeta.CreationTime,
+                        ["permissions"] = fileMeta.Permissions,
+                        ["owner"] = fileMeta.Owner,
+                        ["is_symlink"] = fileMeta.IsSymlink
                     });
                 }
             }
@@ -334,15 +334,15 @@ namespace ETL_SQL.Engine.Functions
                 {
                     await table.AddRowAsync(new Row
                     {
-                        ["Name"] = fileMeta.Name,
-                        ["FullPath"] = fileMeta.FullPath,
-                        ["Size"] = fileMeta.Size,
-                        ["LastModified"] = fileMeta.LastModified,
-                        ["IsDirectory"] = fileMeta.IsDirectory,
-                        ["CreationTime"] = fileMeta.CreationTime,
-                        ["Permissions"] = fileMeta.Permissions,
-                        ["Owner"] = fileMeta.Owner,
-                        ["IsSymlink"] = fileMeta.IsSymlink
+                        ["file_name"] = fileMeta.Name,
+                        ["full_path"] = fileMeta.FullPath,
+                        ["size"] = fileMeta.Size,
+                        ["last_modified"] = fileMeta.LastModified,
+                        ["is_directory"] = fileMeta.IsDirectory,
+                        ["creation_time"] = fileMeta.CreationTime,
+                        ["permissions"] = fileMeta.Permissions,
+                        ["owner"] = fileMeta.Owner,
+                        ["is_symlink"] = fileMeta.IsSymlink
                     });
                 }
             }
@@ -431,7 +431,7 @@ namespace ETL_SQL.Engine.Functions
         private static async Task<object?> ArchiveList(List<object?> args, IExecutionContext context)
         {
             var table = new DataTable();
-            table.SetColumns(new[] { "Name", "FullPath", "Size", "CompressedSize", "LastModified", "IsDirectory" });
+            table.Schema = ListingSchema.Archive();
 
             if (args.Count < 1 || args[0] == null) return table;
             string rawPath = args[0]?.ToString() ?? "";
@@ -452,12 +452,12 @@ namespace ETL_SQL.Engine.Functions
                 context.CancellationToken.ThrowIfCancellationRequested();
                 await table.AddRowAsync(new Row
                 {
-                    ["Name"] = entry.Name,
-                    ["FullPath"] = entry.FullPath,
-                    ["Size"] = entry.Size,
-                    ["CompressedSize"] = entry.CompressedSize,
-                    ["LastModified"] = entry.LastModified,
-                    ["IsDirectory"] = entry.IsDirectory
+                    ["file_name"] = entry.Name,
+                    ["full_path"] = entry.FullPath,
+                    ["size"] = entry.Size,
+                    ["compressed_size"] = entry.CompressedSize,
+                    ["last_modified"] = entry.LastModified,
+                    ["is_directory"] = entry.IsDirectory
                 });
             }
 
@@ -603,7 +603,7 @@ namespace ETL_SQL.Engine.Functions
             if (result == null)
             {
                 result = new DataTable();
-                result.SetColumns(new[] { "SheetIndex", "SheetName" });
+                result.Schema = ListingSchema.Worksheets();
             }
             return result;
         }

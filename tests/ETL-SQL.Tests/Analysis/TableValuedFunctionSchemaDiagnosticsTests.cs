@@ -42,7 +42,7 @@ public sealed class TableValuedFunctionSchemaDiagnosticsTests
     [Theory]
     [InlineData("SELECT d.NAME FROM DIRECTORY('inbound') AS d;")]
     [InlineData("SELECT f.NAME FROM FILE_LIST('inbound') AS f;")]
-    [InlineData("SELECT r.NAME FROM REMOTE_FILE_LIST('review_only', '/in') AS r;")]
+    [InlineData("SELECT r.file_name FROM REMOTE_FILE_LIST('review_only', '/in') AS r;")]
     [InlineData("SELECT v.* FROM (VALUES (1), (2)) AS v;")]
     [InlineData("SELECT p.PatientId, d.NAME FROM eng.patient AS p JOIN DIRECTORY('inbound') AS d ON p.PatientId > 0;")]
     [InlineData("SELECT NAME FROM DIRECTORY('inbound') AS d;")]

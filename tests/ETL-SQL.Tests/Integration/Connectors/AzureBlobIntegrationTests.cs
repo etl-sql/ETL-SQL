@@ -91,7 +91,7 @@ namespace ETL_SQL.Tests.Integration.Connectors
 
             Assert.Single(tables);
             var row = Assert.Single(tables[0].Rows);
-            Assert.Equal("hello.txt", row["Name"]?.ToString());
+            Assert.Equal("hello.txt", row["file_name"]?.ToString());
         }
 
         // ── 3. Download a blob ────────────────────────────────────────────────────

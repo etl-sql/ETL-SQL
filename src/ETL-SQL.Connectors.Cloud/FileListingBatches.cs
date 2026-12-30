@@ -6,7 +6,7 @@ using ETL_SQL.Data;
 namespace ETL_SQL.Connectors
 {
     /// <summary>
-    /// Turns an object-store listing into <c>Name, FullPath, Size, LastModified, IsDirectory</c>
+    /// Turns an object-store listing into <c>file_name, full_path, size, last_modified, is_directory</c>
     /// batches of at most <c>batchSize</c> rows. <c>Size</c> is stored as <see cref="decimal"/>, the
     /// engine's runtime integer type.
     /// </summary>
@@ -27,16 +27,16 @@ namespace ETL_SQL.Connectors
                 cancellationToken.ThrowIfCancellationRequested();
                 await table.AddRowAsync(new Row
                 {
-                    ["Name"] = f.Name,
-                    ["FullPath"] = f.FullPath,
+                    ["file_name"] = f.Name,
+                    ["full_path"] = f.FullPath,
                     // COMPAT_BREAK: 0.22.0 — Size was long; listings also arrived as one batch.
-                    ["Size"] = (decimal)f.Size,
-                    ["LastModified"] = f.LastModified,
-                    ["IsDirectory"] = f.IsDirectory,
-                    ["CreationTime"] = f.CreationTime,
-                    ["Permissions"] = f.Permissions,
-                    ["Owner"] = f.Owner,
-                    ["IsSymlink"] = f.IsSymlink
+                    ["size"] = (decimal)f.Size,
+                    ["last_modified"] = f.LastModified,
+                    ["is_directory"] = f.IsDirectory,
+                    ["creation_time"] = f.CreationTime,
+                    ["permissions"] = f.Permissions,
+                    ["owner"] = f.Owner,
+                    ["is_symlink"] = f.IsSymlink
                 });
                 if (table.Rows.Count >= batchSize)
                 {
@@ -54,7 +54,7 @@ namespace ETL_SQL.Connectors
         private static DataTable NewTable()
         {
             var table = new DataTable();
-            table.SetColumns(Columns);
+            table.Schema = ListingSchema.Remote();
             return table;
         }
     }

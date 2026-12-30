@@ -1400,12 +1400,12 @@ namespace ETL_SQL.Connectors.Excel
             {
                 var sheets = (await parent.ListSheetNamesAsync(cancellationToken, throwOnError: true)).ToList();
                 var table = new ETL_SQL.Data.DataTable();
-                table.SetColumns(new[] { "SheetIndex", "SheetName" });
+                table.Schema = ETL_SQL.Data.ListingSchema.Worksheets();
                 for (int i = 0; i < sheets.Count; i++)
                 {
                     var row = table.NewRow();
-                    row["SheetIndex"] = (decimal)(i + 1);
-                    row["SheetName"] = sheets[i];
+                    row["sheet_index"] = (decimal)(i + 1);
+                    row["sheet_name"] = sheets[i];
                     await table.AddRowAsync(row);
                 }
                 yield return table;
@@ -1418,7 +1418,7 @@ namespace ETL_SQL.Connectors.Excel
                 throw new ExecutionException("EXCEL metadata view '_sheets' is read-only.");
 
             public Task<IEnumerable<string>> GetColumnsAsync() =>
-                Task.FromResult<IEnumerable<string>>(new[] { "SheetIndex", "SheetName" });
+                Task.FromResult<IEnumerable<string>>(ETL_SQL.Data.ListingSchema.Sheets);
 
             public Task<IEnumerable<string>> GetColumnsAsync(CancellationToken cancellationToken) =>
                 GetColumnsAsync();

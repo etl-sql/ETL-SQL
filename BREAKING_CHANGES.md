@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Connector: Listing metadata (#609)
+- **What changed**: Archive and remote listings use file_name and full_path. Worksheet discovery uses sheet_index and sheet_name. Generated headers use lower snake_case.
+- **Who is affected**: Consumers of file listings and workbook metadata.
+- **Migration**: Update projections and stored headers. Former names remain temporary lookup aliases. Source filenames, sheet names and workbook headers stay unchanged.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Semantic: Generated statement and function columns (#610)
 - **What changed**: Fixed result labels now use lower snake_case. Empty table functions retain observed headings when selected into a table.
 - **Who is affected**: Scripts and clients reading generated metadata.

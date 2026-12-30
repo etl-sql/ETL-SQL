@@ -1,6 +1,6 @@
 # EXCEL_SHEET_LIST
 
-Returns a table of worksheets (`SheetIndex`, `SheetName`) in a local Excel workbook (`.xlsx`, `.xls`, `.xlsb`) or an existing `EXCEL` connection, without reading cell data.
+Returns a table of worksheets (`sheet_index`, `sheet_name`) in a local Excel workbook (`.xlsx`, `.xls`, `.xlsb`) or an existing `EXCEL` connection, without reading cell data.
 
 ## Syntax
 
@@ -12,8 +12,8 @@ EXCEL_SHEET_LIST(path_or_connection)
 
 ## Return Columns
 
-- **SheetIndex** — 1-based worksheet position (`DECIMAL`).
-- **SheetName** — Worksheet name (`STRING`).
+- **sheet_index** — 1-based worksheet position (`DECIMAL`).
+- **sheet_name** — Worksheet name (`STRING`).
 
 > [!TIP]
 > You can also query worksheet metadata directly from any `EXCEL` connection with `SELECT * FROM xl_conn._sheets`.
@@ -22,13 +22,13 @@ EXCEL_SHEET_LIST(path_or_connection)
 
 ```sql
 -- Discover sheets from a workbook path
-SELECT SheetIndex, SheetName
+SELECT sheet_index, sheet_name
 FROM EXCEL_SHEET_LIST('C:\Reports\Q4.xlsx')
-ORDER BY SheetIndex;
+ORDER BY sheet_index;
 
 -- Discover sheets from an existing EXCEL connection
 CREATE CONNECTION xl_src AS EXCEL(PATH = 'C:\Reports\Q4.xlsx', HEADER = ON);
-SELECT SheetIndex, SheetName FROM xl_src._sheets;
+SELECT sheet_index, sheet_name FROM xl_src._sheets;
 ```
 
 ## References

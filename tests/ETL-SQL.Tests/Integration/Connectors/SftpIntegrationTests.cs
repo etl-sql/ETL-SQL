@@ -457,7 +457,7 @@ namespace ETL_SQL.Tests.Integration.Connectors
 
             // A second connector in list mode — ReadBatches lists the root home dir
             // (the connector's ReadBatches calls ListFilesAsync(""))
-            // Verify the batch table has Name, FullPath, Size, LastModified, IsDirectory columns
+            // Verify the batch table has file_name, full_path, size, last_modified, is_directory columns
             await using var listConnector = PasswordConnector();
             DataTable? batch = null;
             await foreach (var b in listConnector.ReadBatches())
@@ -467,11 +467,11 @@ namespace ETL_SQL.Tests.Integration.Connectors
             }
 
             Assert.NotNull(batch);
-            Assert.Contains("Name", batch.ColumnNames);
-            Assert.Contains("FullPath", batch.ColumnNames);
-            Assert.Contains("Size", batch.ColumnNames);
-            Assert.Contains("IsDirectory", batch.ColumnNames);
-            Assert.DoesNotContain(batch.Rows, r => r["Name"]?.ToString() is "." or "..");
+            Assert.Contains("file_name", batch.ColumnNames);
+            Assert.Contains("full_path", batch.ColumnNames);
+            Assert.Contains("size", batch.ColumnNames);
+            Assert.Contains("is_directory", batch.ColumnNames);
+            Assert.DoesNotContain(batch.Rows, r => r["file_name"]?.ToString() is "." or "..");
         }
 
         [Fact]
@@ -562,9 +562,9 @@ namespace ETL_SQL.Tests.Integration.Connectors
             await evaluator.Evaluate(new Parser(new Lexer(listSql).Tokenize(), listSql).Parse());
             var listed = (await ((IExecutionContext)evaluator).Connections["#sftp_rec"].ReadBatches().ToListAsync())
                 .SelectMany(b => b.Rows).ToList();
-            Assert.Contains(listed, r => r["Name"]?.ToString() == "top.txt");
-            Assert.Contains(listed, r => r["Name"]?.ToString() == "inner.txt");
-            Assert.Contains(listed, r => r["Name"]?.ToString() == "loop" && Equals(r["IsSymlink"], true));
+            Assert.Contains(listed, r => r["file_name"]?.ToString() == "top.txt");
+            Assert.Contains(listed, r => r["file_name"]?.ToString() == "inner.txt");
+            Assert.Contains(listed, r => r["file_name"]?.ToString() == "loop" && Equals(r["is_symlink"], true));
 
             // 2. Recursive RECEIVE FILE downloads nested tree cleanly
             var rxDir = Path.Combine(_tmpDir, "rx_tree");

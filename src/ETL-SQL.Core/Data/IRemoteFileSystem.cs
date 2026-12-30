@@ -5,12 +5,35 @@ using System.Threading.Tasks;
 
 namespace ETL_SQL.Data;
 
+public static class ListingSchema
+{
+    public static readonly IReadOnlyList<string> Sheets = Array.AsReadOnly(new[] { "sheet_index", "sheet_name" });
+
+    public static TableSchema Remote() => WithLegacyAliases(FileMetaData.StandardColumns);
+    public static TableSchema Archive() => WithLegacyAliases(
+        ["file_name", "full_path", "size", "compressed_size", "last_modified", "is_directory"]);
+    public static TableSchema Worksheets() => WithLegacyAliases(Sheets);
+
+    // COMPAT_BREAK: 0.25 — legacy names are lookup-only and scoped to generated listings.
+    private static TableSchema WithLegacyAliases(IReadOnlyList<string> names)
+    {
+        var schema = new TableSchema(names);
+        foreach (var name in names)
+        {
+            if (!name.Contains('_')) continue;
+            var alias = name == "file_name" ? "Name" : name.Replace("_", "");
+            schema.AddAlias(alias, schema.GetIndex(name));
+        }
+        return schema;
+    }
+}
+
 public record FileMetaData
 {
     public static readonly string[] StandardColumns =
     {
-        "Name", "FullPath", "Size", "LastModified", "IsDirectory",
-        "CreationTime", "Permissions", "Owner", "IsSymlink"
+        "file_name", "full_path", "size", "last_modified", "is_directory",
+        "creation_time", "permissions", "owner", "is_symlink"
     };
 
     public string Name { get; init; } = "";

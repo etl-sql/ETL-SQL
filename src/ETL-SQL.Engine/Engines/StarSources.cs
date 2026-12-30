@@ -25,14 +25,29 @@ internal sealed record StarSource(IReadOnlyList<string> Names, string? Qualifier
             && source.ConnectorType.Equals("DIRECTORY", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>
-    /// The old column names of a directory listing, for a query that returns all of its columns (#473). The result has only the
-    /// new names, but <c>FOREACH</c> reads a name that is not there as NULL.
-    /// </summary>
-    internal static TableSchema? DirectoryAliases(Statement? query, IExecutionContext context) =>
-        query is SelectStatement { Joins: not { Count: > 0 }, Columns: [{ } only], FromTable: { } from }
-        && StarSources.IsStar(only.Expression, out _) && IsDirectory(from, context)
-            ? DirectoryListing.CreateSchema() : null;
+    /// <summary>Lookup aliases survive an unmodified listing projection into a temporary table.</summary>
+    internal static TableSchema? DirectoryAliases(Statement? query, IExecutionContext context)
+    {
+        if (query is not SelectStatement { Joins: not { Count: > 0 }, Columns: [{ } only], FromTable: { } from }
+            || !StarSources.IsStar(only.Expression, out _) || from.Subquery != null || from.TableOperators.Count != 0)
+            return null;
+        if (IsDirectory(from, context)) return DirectoryListing.CreateSchema();
+        if (from.FunctionCall is { } call)
+            return call.FunctionName.ToUpperInvariant() switch
+            {
+                "ARCHIVE_LIST" => ListingSchema.Archive(),
+                "REMOTE_FILE_LIST" => ListingSchema.Remote(),
+                "EXCEL_SHEET_LIST" => ListingSchema.Worksheets(),
+                _ => null
+            };
+        if (!context.Connections.TryGetValue(from.ConnectionName ?? from.TableName, out var source)) return null;
+        return source.ConnectorType.ToUpperInvariant() switch
+        {
+            "EXCEL" when from.TableName.Equals("_sheets", StringComparison.OrdinalIgnoreCase) => ListingSchema.Worksheets(),
+            "SFTP" or "FTP" or "S3" or "AZURE_BLOB" => ListingSchema.Remote(),
+            _ => null
+        };
+    }
 
     public static StarSource Of(TableReference table, IReadOnlyList<string> columns, bool joined)
     {

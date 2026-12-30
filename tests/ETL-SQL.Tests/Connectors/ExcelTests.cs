@@ -596,44 +596,53 @@ namespace ETL_SQL.Tests.Connectors
                 };
                 MiniExcelLibs.MiniExcel.SaveAs(outPath, sheets);
 
+                var workbook = new ExcelDataSource(SystemExecutionContext.Instance, outPath, new Dictionary<string, string>());
+                Assert.Equal(new[] { "sheet_index", "sheet_name" }, await workbook.WithTable("_sheets").GetColumnsAsync());
+
                 var eval = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
                 var sql = $"""
-                    SELECT SheetIndex, SheetName FROM EXCEL_SHEET_LIST('{outPath}') ORDER BY SheetIndex;
+                    SELECT * FROM EXCEL_SHEET_LIST('{outPath}') ORDER BY sheet_index;
                     """;
                 await eval.Evaluate(new Parser(new Lexer(sql).Tokenize()).Parse());
 
                 Assert.NotNull(eval.LastResult);
                 Assert.Equal(2, eval.LastResult!.Rows.Count);
-                Assert.Equal(1m, Convert.ToDecimal(eval.LastResult.Rows[0]["SheetIndex"]));
-                Assert.Equal("Jan", eval.LastResult.Rows[0]["SheetName"]);
-                Assert.Equal(2m, Convert.ToDecimal(eval.LastResult.Rows[1]["SheetIndex"]));
-                Assert.Equal("Feb", eval.LastResult.Rows[1]["SheetName"]);
+                Assert.Equal(new[] { "sheet_index", "sheet_name" }, eval.LastResult.ColumnNames);
+                Assert.Equal(1m, Convert.ToDecimal(eval.LastResult.Rows[0]["sheet_index"]));
+                Assert.Equal("Jan", eval.LastResult.Rows[0]["sheet_name"]);
+                Assert.Equal(2m, Convert.ToDecimal(eval.LastResult.Rows[1]["sheet_index"]));
+                Assert.Equal("Feb", eval.LastResult.Rows[1]["sheet_name"]);
+
+                var legacy = $"SELECT SheetIndex AS i, SheetName AS n FROM EXCEL_SHEET_LIST('{outPath}') ORDER BY SheetIndex;";
+                await eval.Evaluate(new Parser(new Lexer(legacy).Tokenize(), legacy).Parse());
+                Assert.Equal("Jan", eval.LastResult!.Rows[0]["n"]);
+                Assert.Equal(1m, eval.LastResult.Rows[0]["i"]);
 
                 // Query _sheets metadata view and ingest all sheets in a FOREACH loop
                 var ingestSql = $"""
                     CREATE CONNECTION xl_book AS EXCEL(PATH = '{outPath}', HEADER = ON);
-                    CREATE TABLE #all_items (SheetName VARCHAR, Item VARCHAR, Qty INT);
-                    SELECT SheetIndex, SheetName INTO #tabs FROM xl_book._sheets ORDER BY SheetIndex;
+                    CREATE TABLE #all_items (sheet_name VARCHAR, Item VARCHAR, Qty INT);
+                    SELECT sheet_index, sheet_name INTO #tabs FROM xl_book._sheets ORDER BY sheet_index;
 
-                    FOREACH @tab IN (SELECT SheetName FROM #tabs)
+                    FOREACH @tab IN (SELECT sheet_name FROM #tabs)
                     BEGIN
-                        ALTER CONNECTION xl_book WITH (SHEET = @tab.SheetName);
-                        INSERT INTO #all_items (SheetName, Item, Qty)
-                        SELECT @tab.SheetName, Item, Qty FROM xl_book.FILE;
+                        ALTER CONNECTION xl_book WITH (SHEET = @tab.sheet_name);
+                        INSERT INTO #all_items (sheet_name, Item, Qty)
+                        SELECT @tab.sheet_name, Item, Qty FROM xl_book.FILE;
                     END;
 
-                    SELECT SheetName, Item, Qty FROM #all_items ORDER BY Item;
+                    SELECT sheet_name, Item, Qty FROM #all_items ORDER BY Item;
                     """;
                 await eval.Evaluate(new Parser(new Lexer(ingestSql).Tokenize()).Parse());
 
                 Assert.NotNull(eval.LastResult);
                 Assert.Equal(3, eval.LastResult!.Rows.Count);
-                Assert.Equal("Jan", eval.LastResult.Rows[0]["SheetName"]);
+                Assert.Equal("Jan", eval.LastResult.Rows[0]["sheet_name"]);
                 Assert.Equal("A", eval.LastResult.Rows[0]["Item"]);
                 Assert.Equal(10m, Convert.ToDecimal(eval.LastResult.Rows[0]["Qty"]));
-                Assert.Equal("Feb", eval.LastResult.Rows[1]["SheetName"]);
+                Assert.Equal("Feb", eval.LastResult.Rows[1]["sheet_name"]);
                 Assert.Equal("B", eval.LastResult.Rows[1]["Item"]);
-                Assert.Equal("Feb", eval.LastResult.Rows[2]["SheetName"]);
+                Assert.Equal("Feb", eval.LastResult.Rows[2]["sheet_name"]);
                 Assert.Equal("C", eval.LastResult.Rows[2]["Item"]);
 
                 Assert.Contains("EXCEL_SHEET_LIST", LanguageMetadata.Functions);
