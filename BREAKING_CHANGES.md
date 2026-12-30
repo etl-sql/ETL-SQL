@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Syntax: DROP correction hints (#563)
+- **What changed**: DROP TABLE and DROP INDEX hints preserve qualified targets or explain guard placement without a replacement.
+- **Who is affected**: Tools matching trailing IF EXISTS diagnostics.
+- **Migration**: Move IF EXISTS after the object kind and preserve the full target.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Syntax: Retired SHOW guidance (#554)
 - **What changed**: Unknown SHOW statements direct authors to engine catalog queries. Completion omits the retired statement.
 - **Who is affected**: Authors and clients consuming parser diagnostics.
