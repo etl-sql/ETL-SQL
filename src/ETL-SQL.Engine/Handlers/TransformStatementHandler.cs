@@ -799,10 +799,10 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         var nameCol = stmt.Options.ContainsKey("NAME_COL")
             ? GetStringOption(stmt.Options, "NAME_COL", algoName)
-            : "Name";
+            : "name";
         var valueCol = stmt.Options.ContainsKey("VALUE_COL")
             ? GetStringOption(stmt.Options, "VALUE_COL", algoName)
-            : "Value";
+            : "value";
 
         bool includeNulls = false;
         if (stmt.Options.ContainsKey("INCLUDE_NULLS"))
@@ -996,10 +996,10 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         var groupColumns = GetOptionalColumnList(stmt.Options, "BY_GROUP");
         var diffCol = stmt.Options.ContainsKey("DIFF_COL")
             ? GetStringOption(stmt.Options, "DIFF_COL", "PERIOD_COMPARISON")
-            : $"{valueCol}_Diff";
+            : $"{valueCol}_diff";
         var pctCol = stmt.Options.ContainsKey("PCT_COL")
             ? GetStringOption(stmt.Options, "PCT_COL", "PERIOD_COMPARISON")
-            : $"{valueCol}_Pct";
+            : $"{valueCol}_pct";
 
         using var staged = await StageSourceRows(stmt, context, "PERIOD_COMPARISON");
         var (rows, columns, sourceSchema, sourceName) = (staged.Rows, staged.Columns, staged.SourceSchema, staged.SourceName);
@@ -1123,7 +1123,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         var groupColumns = GetOptionalColumnList(stmt.Options, "BY_GROUP");
         var shareCol = stmt.Options.ContainsKey("SHARE_COL")
             ? GetStringOption(stmt.Options, "SHARE_COL", "SHARE_OF_TOTAL")
-            : $"{valueCol}_Share";
+            : $"{valueCol}_share";
 
         using var staged = await StageSourceRows(stmt, context, "SHARE_OF_TOTAL");
         var (rows, columns, sourceSchema, sourceName) = (staged.Rows, staged.Columns, staged.SourceSchema, staged.SourceName);
@@ -1187,7 +1187,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 $"NORMALIZE NORM_COL count ({explicitNormCols.Count}) must match VALUE_COLS count ({valueCols.Count}).");
         }
         var normCols = valueCols
-            .Select((col, idx) => explicitNormCols.Count > 0 ? explicitNormCols[idx] : $"{col}_Normalized")
+            .Select((col, idx) => explicitNormCols.Count > 0 ? explicitNormCols[idx] : $"{col}_normalized")
             .ToList();
 
         bool isMinMax = string.Equals(method, "MIN_MAX", StringComparison.OrdinalIgnoreCase);
@@ -1303,7 +1303,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         var groupColumns = GetOptionalColumnList(stmt.Options, "BY_GROUP");
         var rollingCol = stmt.Options.ContainsKey("ROLLING_COL")
             ? GetStringOption(stmt.Options, "ROLLING_COL", "ROLLING_AGGREGATE")
-            : $"{valueCol}_Rolling";
+            : $"{valueCol}_rolling";
 
         using var staged = await StageSourceRows(stmt, context, "ROLLING_AGGREGATE");
         var (rows, columns, sourceSchema, sourceName) = (staged.Rows, staged.Columns, staged.SourceSchema, staged.SourceName);
@@ -1893,9 +1893,9 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         if (method is not ("EQUAL_WIDTH" or "QUANTILE" or "THRESHOLDS"))
             throw new ExecutionException($"{algoName} METHOD must be EQUAL_WIDTH, QUANTILE, or THRESHOLDS, got '{method}'.");
 
-        var startCol = stmt.Options.ContainsKey("BIN_START_COL") ? GetStringOption(stmt.Options, "BIN_START_COL", algoName) : "Bin_Start";
-        var endCol = stmt.Options.ContainsKey("BIN_END_COL") ? GetStringOption(stmt.Options, "BIN_END_COL", algoName) : "Bin_End";
-        var labelCol = stmt.Options.ContainsKey("BIN_LABEL_COL") ? GetStringOption(stmt.Options, "BIN_LABEL_COL", algoName) : "Bin_Label";
+        var startCol = stmt.Options.ContainsKey("BIN_START_COL") ? GetStringOption(stmt.Options, "BIN_START_COL", algoName) : "bin_start";
+        var endCol = stmt.Options.ContainsKey("BIN_END_COL") ? GetStringOption(stmt.Options, "BIN_END_COL", algoName) : "bin_end";
+        var labelCol = stmt.Options.ContainsKey("BIN_LABEL_COL") ? GetStringOption(stmt.Options, "BIN_LABEL_COL", algoName) : "bin_label";
         var groupCols = GetOptionalColumnList(stmt.Options, "BY_GROUP");
 
         int binCount = 5;
@@ -2006,7 +2006,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         var flagCol = stmt.Options.ContainsKey("FLAG_COL")
             ? GetStringOption(stmt.Options, "FLAG_COL", algoName)
-            : $"{valueCol}_IsOutlier";
+            : $"{valueCol}_is_outlier";
         var groupCols = GetOptionalColumnList(stmt.Options, "BY_GROUP");
 
         double defaultThreshold = method switch
@@ -2994,9 +2994,9 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         if (trackCols.Count == 0)
             throw new ExecutionException($"{algoName} requires TRACK_COLS specifying at least one tracked attribute column.");
 
-        var fromCol = stmt.Options.ContainsKey("EFFECTIVE_FROM_COL") ? GetStringOption(stmt.Options, "EFFECTIVE_FROM_COL", algoName) : "EffectiveFrom";
-        var toCol = stmt.Options.ContainsKey("EFFECTIVE_TO_COL") ? GetStringOption(stmt.Options, "EFFECTIVE_TO_COL", algoName) : "EffectiveTo";
-        var curCol = stmt.Options.ContainsKey("IS_CURRENT_COL") ? GetStringOption(stmt.Options, "IS_CURRENT_COL", algoName) : "IsCurrent";
+        var fromCol = stmt.Options.ContainsKey("EFFECTIVE_FROM_COL") ? GetStringOption(stmt.Options, "EFFECTIVE_FROM_COL", algoName) : "effective_from";
+        var toCol = stmt.Options.ContainsKey("EFFECTIVE_TO_COL") ? GetStringOption(stmt.Options, "EFFECTIVE_TO_COL", algoName) : "effective_to";
+        var curCol = stmt.Options.ContainsKey("IS_CURRENT_COL") ? GetStringOption(stmt.Options, "IS_CURRENT_COL", algoName) : "is_current";
 
         DateTime effectiveDate = DateTime.UtcNow.Date;
         if (stmt.Options.TryGetValue("EFFECTIVE_DATE", out var effExpr))
@@ -3035,8 +3035,10 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             }
         }
 
+        var historyNames = new[] { fromCol, toCol, curCol };
         var targetColumnDefs = await BuildScd2ColumnsAsync(
-            stmt, context, stagedSource, existingTarget, existingRows.Count > 0, [fromCol, toCol, curCol]);
+            stmt, context, stagedSource, existingTarget, existingRows.Count > 0, historyNames);
+        (fromCol, toCol, curCol) = (historyNames[0], historyNames[1], historyNames[2]);
         var businessCols = targetColumnDefs.Select(c => c.ColumnName)
             .Where(c => !new[] { fromCol, toCol, curCol }.Contains(c, StringComparer.OrdinalIgnoreCase)).ToList();
 
@@ -3166,6 +3168,20 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         {
             var names = (await target.GetColumnsAsync(context.CancellationToken)).ToList();
             bool InTarget(string name) => names.Contains(name, StringComparer.OrdinalIgnoreCase);
+
+            if (!stmt.Options.ContainsKey("EFFECTIVE_FROM_COL") && !stmt.Options.ContainsKey("EFFECTIVE_TO_COL") &&
+                !stmt.Options.ContainsKey("IS_CURRENT_COL"))
+            {
+                string[] legacy = ["EffectiveFrom", "EffectiveTo", "IsCurrent"];
+                if (legacy.Any(InTarget) && !legacy.Where(InTarget).All(c => source.Columns.Contains(c, StringComparer.OrdinalIgnoreCase)))
+                {
+                    if (scdCols.Any(InTarget) || legacy.Any(c => source.Columns.Contains(c, StringComparer.OrdinalIgnoreCase) ||
+                        names.Count(n => n.Equals(c, StringComparison.OrdinalIgnoreCase)) != 1))
+                        throw new ExecutionException("SCD2 history names are ambiguous. Set EFFECTIVE_FROM_COL, EFFECTIVE_TO_COL and IS_CURRENT_COL.", null, stmt.Line, stmt.Column);
+                    for (int i = 0; i < legacy.Length; i++)
+                        scdCols[i] = names.Single(n => n.Equals(legacy[i], StringComparison.OrdinalIgnoreCase));
+                }
+            }
 
             // Refuse a target column that this rewrite would drop, for example a surrogate key.
             var dropped = names.Where(c => !source.Columns.Concat(scdCols).Contains(c, StringComparer.OrdinalIgnoreCase)).ToList();
@@ -3322,6 +3338,27 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 && (baseline != null || ETL_SQL.Engine.Services.DestinationReplacement.RequiresSingleWrite(target));
         }
 
+        // COMPAT_BREAK: 0.25 — only generated columns receive temporary pre-0.25 lookup names.
+        private static void AddLegacyAliases(InMemoryDataSource target, TransformStatement stmt, string algorithm, List<string> columns)
+        {
+            var schema = new TableSchema(columns);
+            if (algorithm == "SCD2")
+            {
+                if (schema.GetIndex("effective_from") < 0 && !stmt.Options.ContainsKey("EFFECTIVE_FROM_COL")) return;
+                if (!stmt.Options.ContainsKey("EFFECTIVE_FROM_COL")) schema.AddAlias("EffectiveFrom", schema.GetIndex("effective_from"));
+                if (!stmt.Options.ContainsKey("EFFECTIVE_TO_COL")) schema.AddAlias("EffectiveTo", schema.GetIndex("effective_to"));
+                if (!stmt.Options.ContainsKey("IS_CURRENT_COL")) schema.AddAlias("IsCurrent", schema.GetIndex("is_current"));
+            }
+            else if (algorithm == "OUTLIERS" && !stmt.Options.ContainsKey("FLAG_COL") &&
+                stmt.Options.ContainsKey("ACTION") && GetStringOption(stmt.Options, "ACTION", algorithm).Trim().Equals("FLAG", StringComparison.OrdinalIgnoreCase))
+            {
+                var value = GetStringOption(stmt.Options, "VALUE_COL", algorithm);
+                schema.AddAlias($"{value}_IsOutlier", schema.GetIndex($"{value}_is_outlier"));
+            }
+            else return;
+            target.SourceAliases = schema;
+        }
+
         public static Task<TransformOutputSink> CreateAsync(
             TransformStatement stmt,
             IExecutionContext context,
@@ -3418,6 +3455,9 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                     target = replacement;
                 }
 
+                if (target is InMemoryDataSource temp && algorithm is "SCD2" or "OUTLIERS")
+                    AddLegacyAliases(temp, stmt, algorithm, targetColumns);
+
                 // SKIP_ERROR would drop a row of the history, and nothing else holds it.
                 if (refusesInvalidRows && target is InMemoryDataSource rows) rows.RefusesInvalidRows = true;
             }
@@ -3445,7 +3485,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             return false;
         }
 
-        // COMPAT_BREAK: 0.25 — a generated name such as EffectiveFrom did not match the stored effectivefrom (#588).
+        // COMPAT_BREAK: 0.25 — a generated name could differ from its stored spelling (#588).
         private static async Task MatchStoredNamesAsync(IDataSource target, List<string> columns, IExecutionContext context)
         {
             if (!target.Writes.ExactColumnNames) return;

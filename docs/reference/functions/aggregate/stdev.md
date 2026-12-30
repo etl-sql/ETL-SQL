@@ -6,6 +6,7 @@ Returns the sample standard deviation of values in a group.
 
 ```sql
 STDEV(expression)
+STDDEV(expression)
 STDDEV_SAMP(expression)
 STDEV(expression) OVER (...)
 ```

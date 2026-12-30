@@ -44,14 +44,14 @@ MATCH_RECOGNIZE (
 ) AS incidents;
 
 -- 3. Detail Classification per Row (ALL ROWS PER MATCH)
--- Annotates every row in the matching stream with MATCH_NUMBER and CLASSIFIER variable.
+-- Annotates every row in the matching stream with match_number and classifier variable.
 PRINT '=== MATCH_RECOGNIZE: Labeled Stream Rows (ALL ROWS PER MATCH) ===';
 SELECT
     ServerId,
     StepSeq,
     CpuPct,
-    MATCH_NUMBER,
-    CLASSIFIER
+    match_number,
+    classifier
 FROM #server_telemetry
 MATCH_RECOGNIZE (
     PARTITION BY ServerId

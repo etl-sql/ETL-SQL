@@ -37,6 +37,50 @@ public sealed class ProviderRobustnessTests
         new MetadataManager(ETL_SQL.Common.NullLogger.Instance, new ETL_SQL.Data.ConnectorRegistry()),
         store);
 
+    [Theory]
+    [InlineData("ARCHIVE_LIST(path[, password])")]
+    [InlineData("REGEXP_LIKE(str, pattern[, flags])")]
+    [InlineData("REGEXP_SUBSTR(str, pattern[, pos[, occ[, flags]]])")]
+    [InlineData("REGEXP_REPLACE(str, pattern, new_str[, pos[, occ[, flags]]])")]
+    [InlineData("REGEXP_INSTR(str, pat[, pos[, occ[, option[, flags]]]])")]
+    [InlineData("REGEXP_COUNT(str, pattern[, pos[, flags]])")]
+    [InlineData("EOMONTH(date[, months_to_add])")]
+    [InlineData("LOG(n[, base])")]
+    [InlineData("SUBSTR(str, start[, length])")]
+    public void OptionalArgumentsAreSelectable(string label)
+    {
+        var call = label.Split('(')[0] + "(" + new string(',', label.Count(c => c == ','));
+        var result = SignatureHelp(new DocumentStateStore()).Resolve(call, call.Length);
+        var signature = result!.Signatures.Single();
+        Assert.Equal(label, signature.Label);
+        Assert.Equal(call.Count(c => c == ','), result.ActiveParameter);
+        Assert.Equal(result.ActiveParameter + 1, signature.Parameters!.Count());
+    }
+
+    [Theory]
+    [InlineData("SELECT REPLACE(UPPER('a'), ")]
+    [InlineData("SELECT REPLACE('a,b', ")]
+    [InlineData("SELECT REPLACE('a'',b' /* ( */, -- ,\n ")]
+    [InlineData("SELECT REPLACE(\r\n  name, ")]
+    public async Task ActiveCallTracksOnlyItsOwnCommas(string text)
+    {
+        var lines = text.Split('\n');
+        var result = await SignatureHelp(StoreWith(text)).Handle(new SignatureHelpParams
+        {
+            TextDocument = new TextDocumentIdentifier(Uri),
+            Position = new Position(lines.Length - 1, lines[^1].Length)
+        }, CancellationToken.None);
+        Assert.StartsWith("REPLACE(", result!.Signatures.Single().Label);
+        Assert.Equal(1, result.ActiveParameter);
+    }
+
+    [Fact]
+    public void ClosedCallHasNoSignature()
+    {
+        const string text = "SELECT UPPER('a')";
+        Assert.Null(SignatureHelp(new DocumentStateStore()).Resolve(text, text.Length));
+    }
+
     [Fact]
     public async Task SignatureHelp_HandleResolvesFromTheSyncedDocument()
     {

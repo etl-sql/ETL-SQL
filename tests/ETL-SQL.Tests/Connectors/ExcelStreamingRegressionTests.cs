@@ -29,7 +29,7 @@ public sealed class ExcelStreamingRegressionTests
 
     [Theory]
     [InlineData("ON", "A1:B3", "label", "value")]
-    [InlineData("OFF", "A2:B3", "Column1", "Column2")]
+    [InlineData("OFF", "A2:B3", "column_1", "column_2")]
     public async Task RangeHeadersAndBatchBoundariesPreserveRows(string header, string range, string label, string value)
     {
         using var workbook = new Workbook();
@@ -77,14 +77,26 @@ public sealed class ExcelStreamingRegressionTests
             new Dictionary<string, string> { ["HEADER"] = header, ["RANGE"] = range });
         var batches = await source.ReadBatches(1).ToListAsync();
         Assert.Equal(count, batches.Sum(batch => batch.Rows.Count));
-        if (header == "OFF") Assert.Equal("Two", batches[0].Rows[0]["Column1"]);
+        if (header == "OFF") Assert.Equal("Two", batches[0].Rows[0]["column_1"]);
+    }
+
+    [Fact]
+    public async Task MixedHeaders_KeepSuppliedNames()
+    {
+        using var workbook = new Workbook(blank: true);
+        await using var source = new ExcelDataSource(SystemExecutionContext.Instance, workbook.Path, new Dictionary<string, string> { ["HEADER"] = "ON" });
+        string[] expected = ["column_1_1", "column_1"];
+        Assert.Equal(expected, await source.GetColumnsAsync());
+        var batches = await source.ReadBatches(1).ToListAsync();
+        Assert.All(batches, batch => Assert.Equal(expected, batch.ColumnNames));
+        Assert.Equal("One", batches[0].Rows[0]["Column1"]);
     }
 
     private sealed class Workbook : IDisposable
     {
         public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "etlsql-streaming-" + Guid.NewGuid().ToString("N") + ".xlsx");
 
-        public Workbook(bool corruptSecondSheet = false, bool trailingEmptyRows = false)
+        public Workbook(bool corruptSecondSheet = false, bool trailingEmptyRows = false, bool blank = false)
         {
             using var archive = ZipFile.Open(Path, ZipArchiveMode.Create);
             Add("[Content_Types].xml", """
@@ -129,6 +141,7 @@ public sealed class ExcelStreamingRegressionTests
             void Add(string name, string xml)
             {
                 using var writer = new StreamWriter(archive.CreateEntry(name).Open());
+                if (blank && name.EndsWith("sheet1.xml")) xml = xml.Replace(">label<", "><").Replace(">value<", ">column_1<");
                 writer.Write(xml);
             }
         }

@@ -53,10 +53,11 @@ public sealed class MachineKeyAndJwtSecretTests
         var handler = new GenerateJwtSecretStatementHandler(logger);
         await handler.Execute(new GenerateJwtSecretStatement(), evaluator);
 
+        Assert.Equal(new[] { "secret", "encrypted_config_value" }, evaluator.LastResult!.ColumnNames);
         var row = Assert.Single(evaluator.LastResult!.Rows);
-        var secret = Assert.IsType<string>(row["Secret"]);
+        var secret = Assert.IsType<string>(row["secret"]);
         Assert.Equal(32, Convert.FromBase64String(secret).Length);
-        Assert.Equal(secret, CryptoUtils.Decrypt((string)row["EncryptedConfigValue"]!, SecurityService.GetMachineKey()));
+        Assert.Equal(secret, CryptoUtils.Decrypt((string)row["encrypted_config_value"]!, SecurityService.GetMachineKey()));
 
         Assert.DoesNotContain(evaluator.Messages, entry => entry.Message.Contains(secret, StringComparison.Ordinal));
         lock (logged) Assert.DoesNotContain(logged, message => message.Contains(secret, StringComparison.Ordinal));

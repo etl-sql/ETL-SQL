@@ -199,15 +199,15 @@ USING NORMALIZE (
 ");
         var minmaxRows = await ReadRowsAsync(evaluator, "#minmax");
         Assert.Equal(3, minmaxRows.Count);
-        Assert.Equal(0m, Convert.ToDecimal(minmaxRows.Single(r => Convert.ToInt32(r["Id"]) == 1)["Val_Normalized"]));
-        Assert.Null(minmaxRows.Single(r => Convert.ToInt32(r["Id"]) == 2)["Val_Normalized"]);
-        Assert.Equal(1m, Convert.ToDecimal(minmaxRows.Single(r => Convert.ToInt32(r["Id"]) == 3)["Val_Normalized"]));
+        Assert.Equal(0m, Convert.ToDecimal(minmaxRows.Single(r => Convert.ToInt32(r["Id"]) == 1)["Val_normalized"]));
+        Assert.Null(minmaxRows.Single(r => Convert.ToInt32(r["Id"]) == 2)["Val_normalized"]);
+        Assert.Equal(1m, Convert.ToDecimal(minmaxRows.Single(r => Convert.ToInt32(r["Id"]) == 3)["Val_normalized"]));
 
         var zscoreRows = await ReadRowsAsync(evaluator, "#zscore");
         Assert.Equal(3, zscoreRows.Count);
-        Assert.Equal(-1m, Convert.ToDecimal(zscoreRows.Single(r => Convert.ToInt32(r["Id"]) == 1)["Val_Normalized"]));
-        Assert.Null(zscoreRows.Single(r => Convert.ToInt32(r["Id"]) == 2)["Val_Normalized"]);
-        Assert.Equal(1m, Convert.ToDecimal(zscoreRows.Single(r => Convert.ToInt32(r["Id"]) == 3)["Val_Normalized"]));
+        Assert.Equal(-1m, Convert.ToDecimal(zscoreRows.Single(r => Convert.ToInt32(r["Id"]) == 1)["Val_normalized"]));
+        Assert.Null(zscoreRows.Single(r => Convert.ToInt32(r["Id"]) == 2)["Val_normalized"]);
+        Assert.Equal(1m, Convert.ToDecimal(zscoreRows.Single(r => Convert.ToInt32(r["Id"]) == 3)["Val_normalized"]));
     }
 
     [Fact]
@@ -225,9 +225,9 @@ USING SHARE_OF_TOTAL (
 ");
         var rows = await ReadRowsAsync(evaluator, "#shares");
         Assert.Equal(3, rows.Count);
-        Assert.Equal(0.25m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "A")["Val_Share"]));
-        Assert.Null(rows.Single(r => r["Item"]?.ToString() == "B")["Val_Share"]);
-        Assert.Equal(0.75m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "C")["Val_Share"]));
+        Assert.Equal(0.25m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "A")["Val_share"]));
+        Assert.Null(rows.Single(r => r["Item"]?.ToString() == "B")["Val_share"]);
+        Assert.Equal(0.75m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "C")["Val_share"]));
     }
 
     [Fact]
@@ -254,16 +254,16 @@ USING PERIOD_COMPARISON (
         var momRows = await ReadRowsAsync(evaluator, "#mom");
         Assert.Equal(4, momRows.Count);
         var feb = momRows.Single(r => r["Dt"] is DateOnly d && d == new DateOnly(2026, 2, 28));
-        Assert.Equal(50m, Convert.ToDecimal(feb["Val_Diff"]));
-        Assert.Equal(50m, Convert.ToDecimal(feb["Val_Pct"]));
+        Assert.Equal(50m, Convert.ToDecimal(feb["Val_diff"]));
+        Assert.Equal(50m, Convert.ToDecimal(feb["Val_pct"]));
 
         var mar = momRows.Single(r => r["Dt"] is DateOnly d && d == new DateOnly(2026, 3, 31));
-        Assert.Null(mar["Val_Diff"]);
-        Assert.Null(mar["Val_Pct"]);
+        Assert.Null(mar["Val_diff"]);
+        Assert.Null(mar["Val_pct"]);
 
         var apr = momRows.Single(r => r["Dt"] is DateOnly d && d == new DateOnly(2026, 4, 30));
-        Assert.Null(apr["Val_Diff"]);
-        Assert.Null(apr["Val_Pct"]);
+        Assert.Null(apr["Val_diff"]);
+        Assert.Null(apr["Val_pct"]);
     }
 
     [Fact]
@@ -374,7 +374,7 @@ USING ROLLING_AGGREGATE (
         Assert.Equal(20m, Convert.ToDecimal(interpRows.Single(r => r["DtStr"]?.ToString() == "2026-01-02")["Val"]));
 
         var rollRows = await ReadRowsAsync(evaluator, "#roll");
-        Assert.Equal(25m, Convert.ToDecimal(rollRows.Single(r => r["DtStr"]?.ToString() == "2026-01-03")["Val_Rolling"]));
+        Assert.Equal(25m, Convert.ToDecimal(rollRows.Single(r => r["DtStr"]?.ToString() == "2026-01-03")["Val_rolling"]));
 
         await Assert.ThrowsAsync<ExecutionException>(() => RunScriptAsync(@"
 CREATE TABLE #bad_order (Seq INT, Val INT);
@@ -428,8 +428,8 @@ USING SHARE_OF_TOTAL (
 ");
         var rows = await ReadRowsAsync(evaluator, "#t");
         Assert.Equal(2, rows.Count);
-        Assert.Equal(0.25m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "A")["Val_Share"]));
-        Assert.Equal(0.75m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "B")["Val_Share"]));
+        Assert.Equal(0.25m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "A")["Val_share"]));
+        Assert.Equal(0.75m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "B")["Val_share"]));
     }
 
     [Fact]
@@ -535,8 +535,8 @@ USING PIVOT (
         var period = Assert.IsType<InMemoryDataSource>(evaluator.Connections["#period"]);
         Assert.Equal("INT", period.Schema["Id"].DataType);
         Assert.Equal("DECIMAL(18,2)", period.Schema["Val"].DataType);
-        Assert.Equal("DECIMAL", period.Schema["Val_Diff"].DataType);
-        Assert.Equal("DECIMAL", period.Schema["Val_Pct"].DataType);
+        Assert.Equal("DECIMAL", period.Schema["Val_diff"].DataType);
+        Assert.Equal("DECIMAL", period.Schema["Val_pct"].DataType);
 
         var pivoted = Assert.IsType<InMemoryDataSource>(evaluator.Connections["#pivoted"]);
         Assert.Equal("INT", pivoted.Schema["Id"].DataType);
@@ -654,8 +654,8 @@ USING NORMALIZE (
 
         var normRows = await ReadRowsAsync(evaluator, "#norm_multi");
         var midNorm = normRows.Single(r => Convert.ToDecimal(r["Seq"]) == 2m);
-        Assert.Equal(0.5m, Convert.ToDecimal(midNorm["Temp_Normalized"]));
-        Assert.Equal(0.5m, Convert.ToDecimal(midNorm["Humidity_Normalized"]));
+        Assert.Equal(0.5m, Convert.ToDecimal(midNorm["Temp_normalized"]));
+        Assert.Equal(0.5m, Convert.ToDecimal(midNorm["Humidity_normalized"]));
 
         await Assert.ThrowsAsync<ExecutionException>(() => RunScriptAsync(@"
 CREATE TABLE #t (Id INT, A INT, B INT);
@@ -696,13 +696,13 @@ USING PERIOD_COMPARISON (
 ");
         var wowRows = await ReadRowsAsync(evaluator, "#wow");
         var jan12 = wowRows.Single(r => r["Dt"] is DateOnly d && d == new DateOnly(2026, 1, 12));
-        Assert.Equal(25m, Convert.ToDecimal(jan12["Val_Diff"]));
-        Assert.Equal(25m, Convert.ToDecimal(jan12["Val_Pct"]));
+        Assert.Equal(25m, Convert.ToDecimal(jan12["Val_diff"]));
+        Assert.Equal(25m, Convert.ToDecimal(jan12["Val_pct"]));
 
         var qoqRows = await ReadRowsAsync(evaluator, "#qoq");
         var feb28 = qoqRows.Single(r => r["Dt"] is DateOnly d && d == new DateOnly(2026, 2, 28));
-        Assert.Equal(50m, Convert.ToDecimal(feb28["Val_Diff"]));
-        Assert.Equal(25m, Convert.ToDecimal(feb28["Val_Pct"]));
+        Assert.Equal(50m, Convert.ToDecimal(feb28["Val_diff"]));
+        Assert.Equal(25m, Convert.ToDecimal(feb28["Val_pct"]));
     }
 
     [Fact]

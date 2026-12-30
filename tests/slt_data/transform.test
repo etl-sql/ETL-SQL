@@ -252,7 +252,7 @@ USING PERIOD_COMPARISON (
 );
 
 query TIII
-SELECT CAST(Dt AS STRING), Val, Val_Diff, Val_Pct FROM #pc_out ORDER BY Dt;
+SELECT CAST(Dt AS STRING), Val, Val_diff, Val_pct FROM #pc_out ORDER BY Dt;
 ----
 2026-01-01
 100
@@ -285,7 +285,7 @@ USING SHARE_OF_TOTAL (
 );
 
 query TIR
-SELECT Item, Val, Val_Share FROM #share_out ORDER BY Item;
+SELECT Item, Val, Val_share FROM #share_out ORDER BY Item;
 ----
 A
 10
@@ -314,7 +314,7 @@ USING NORMALIZE (
 );
 
 query IIR
-SELECT Id, Val, Val_Normalized FROM #norm_out ORDER BY Id;
+SELECT Id, Val, Val_normalized FROM #norm_out ORDER BY Id;
 ----
 1
 10
@@ -343,7 +343,7 @@ USING NORMALIZE (
 );
 
 query IIR
-SELECT Id, Val, Val_Normalized FROM #ident_norm ORDER BY Id;
+SELECT Id, Val, Val_normalized FROM #ident_norm ORDER BY Id;
 ----
 1
 10
@@ -361,7 +361,7 @@ USING NORMALIZE (
 );
 
 query IIR
-SELECT Id, Val, Val_Normalized FROM #ident_z ORDER BY Id;
+SELECT Id, Val, Val_normalized FROM #ident_z ORDER BY Id;
 ----
 1
 10
@@ -392,7 +392,7 @@ USING ROLLING_AGGREGATE (
 );
 
 query IIR
-SELECT Seq, Val, Val_Rolling FROM #roll_out ORDER BY Seq;
+SELECT Seq, Val, Val_rolling FROM #roll_out ORDER BY Seq;
 ----
 1
 10
@@ -438,7 +438,7 @@ USING NORMALIZE (
 );
 
 query IRR
-SELECT Id, Val, Val_Normalized FROM #null_norm_out ORDER BY Id;
+SELECT Id, Val, Val_normalized FROM #null_norm_out ORDER BY Id;
 ----
 1
 10.000
@@ -457,7 +457,7 @@ USING SHARE_OF_TOTAL (
 );
 
 query IRR
-SELECT Id, Val, Val_Share FROM #t_null_norm ORDER BY Id;
+SELECT Id, Val, Val_share FROM #t_null_norm ORDER BY Id;
 ----
 1
 10.000
@@ -488,7 +488,7 @@ USING PERIOD_COMPARISON (
 );
 
 query TRRR
-SELECT CAST(Dt AS STRING), Val, Val_Diff, Val_Pct FROM #mom_me_out ORDER BY Dt;
+SELECT CAST(Dt AS STRING), Val, Val_diff, Val_pct FROM #mom_me_out ORDER BY Dt;
 ----
 2026-01-31
 100.000
@@ -721,7 +721,7 @@ USING BIN (
 );
 
 query ITT rowsort
-SELECT Id, COALESCE(CAST(Bin_Start AS STRING), 'NULL'), COALESCE(Bin_Label, 'NULL')
+SELECT Id, COALESCE(CAST(bin_start AS STRING), 'NULL'), COALESCE(bin_label, 'NULL')
 FROM #t_bin_ew;
 ----
 1
@@ -750,7 +750,7 @@ USING BUCKETIZE (
 );
 
 query IT rowsort
-SELECT Id, COALESCE(Bin_Label, 'NULL')
+SELECT Id, COALESCE(bin_label, 'NULL')
 FROM #t_bin_thresh;
 ----
 1
@@ -786,7 +786,7 @@ USING OUTLIERS (
 );
 
 query IT rowsort
-SELECT Id, COALESCE(CAST(Val_IsOutlier AS STRING), 'NULL')
+SELECT Id, COALESCE(CAST(Val_is_outlier AS STRING), 'NULL')
 FROM #t_out_flag;
 ----
 1
@@ -1067,7 +1067,7 @@ USING SCD2 (
 );
 
 query ITTTI rowsort
-SELECT CustomerId, Tier, CAST(EffectiveFrom AS STRING), COALESCE(CAST(EffectiveTo AS STRING), 'NULL'), IsCurrent
+SELECT CustomerId, Tier, CAST(effective_from AS STRING), COALESCE(CAST(effective_to AS STRING), 'NULL'), is_current
 FROM #t_dim_cust;
 ----
 1
@@ -1108,7 +1108,7 @@ USING SCD2 (
 
 # 15. SCD2 keeps the history exact, or changes nothing (#567, #568, #569)
 statement ok
-CREATE TABLE #t_hist (id INT, amt DECIMAL(18,4), EffectiveFrom DATE, EffectiveTo DATE, IsCurrent INT);
+CREATE TABLE #t_hist (id INT, amt DECIMAL(18,4), effective_from DATE, effective_to DATE, is_current INT);
 
 statement ok
 INSERT INTO #t_hist VALUES (1, 12.3456, '2025-01-01', '2025-06-01', 0), (1, 45.6789, '2025-06-01', NULL, 1);
@@ -1128,7 +1128,7 @@ TRANSFORM #t_hist FROM #t_hist_snap
 USING SCD2 (KEY_COLS = 'id', TRACK_COLS = 'amt', EFFECTIVE_DATE = '2026-01-01');
 
 query TTTI
-SELECT CAST(amt AS STRING), CAST(EffectiveFrom AS STRING), COALESCE(CAST(EffectiveTo AS STRING), 'NULL'), IsCurrent FROM #t_hist ORDER BY EffectiveFrom;
+SELECT CAST(amt AS STRING), CAST(effective_from AS STRING), COALESCE(CAST(effective_to AS STRING), 'NULL'), is_current FROM #t_hist ORDER BY effective_from;
 ----
 12.3456
 2025-01-01

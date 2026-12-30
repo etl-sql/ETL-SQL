@@ -1,6 +1,8 @@
 # TEST CONNECTION
 Actively diagnoses a catalog connection and prints a plain-English troubleshooting report. Layers are checked in order: DNS resolution, TCP reachability, TLS handshake, and connector-specific credential authentication. The report stops at the first failure with a specific remedy.
 
+The result columns are `layer`, `status`, `detail` and `remedy` for local and shared connections.
+
 ## Syntax
 ```sql
 TEST CONNECTION <alias>;

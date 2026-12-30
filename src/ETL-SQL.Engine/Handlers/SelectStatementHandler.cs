@@ -231,6 +231,8 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
 
                     await foreach (var batch in source)
                     {
+                        if (tempReplace && totalRows == 0 && batch.Schema != null && writeTarget is InMemoryDataSource { SourceAliases: null } memory)
+                            memory.SourceAliases = OrdinalAliases(statement, batch.Schema, context);
                         totalRows += batch.Rows.Count;
                         if (trackedColumns is { Count: > 0 })
                         {
@@ -366,6 +368,32 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                 throw new ExecutionException($"ORDER BY position {position} is out of range (1..{names.Count}).", null, item.Line, item.Column);
             return new IdentifierExpression(names[(int)position - 1]) { Line = item.Line, Column = item.Column };
         }
+    }
+
+    private static TableSchema? OrdinalAliases(Statement statement, TableSchema output, IExecutionContext context)
+    {
+        if (statement is not SelectStatement select) return null;
+        if (select.Columns is [var only] && StarSources.IsStar(only.Expression, out _) &&
+            select.Joins is not { Count: > 0 } && select.FromTable is { } from &&
+            context.ReturnedSchema(from) is { } source && source.ColumnNames.SequenceEqual(output.ColumnNames))
+        {
+            if (source.GetNamesWithAliases().Count == source.ColumnCount) return null;
+            var copy = new TableSchema(output.ColumnNames);
+            source.CopyAliasesTo(copy);
+            return copy;
+        }
+
+        if (select.Columns.Count != output.ColumnCount) return null;
+        TableSchema? aliases = null;
+        for (int i = 0; i < select.Columns.Count; i++)
+        {
+            var column = select.Columns[i];
+            if (column.Alias != null || column.Expression is IdentifierExpression ||
+                StarSources.IsStar(column.Expression, out _) || output.GetName(i) != GeneratedColumns.Name(i + 1)) continue;
+            aliases ??= new TableSchema(output.ColumnNames);
+            aliases.AddAlias($"column{i + 1}", i);
+        }
+        return aliases;
     }
 
     /// <summary>
@@ -953,7 +981,8 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         var effectiveBatches = streamingEngine.ReplayBatches(firstBatch, enumerator);
         var batchColumns = firstBatch is { ColumnNames.Count: > 0 }
             ? firstBatch.ColumnNames
-            : await DeclaredInMemoryColumnsAsync(stmt, context) ?? new List<string>();
+            // COMPAT_BREAK: 0.25 — keep the observed table-function schema even when no batch was returned.
+            : context.ReturnedColumns(stmt.FromTable)?.ToList() ?? await DeclaredInMemoryColumnsAsync(stmt, context) ?? new List<string>();
         await using var starSources = await StarSources.ResolveAsync(stmt, batchColumns, firstBatch, context, _logger);
         stmt = starSources.Statement;
         var (finalColumns, colNames) = metadataHelper.ExpandColumns(stmt, batchColumns, starSources.Tables, firstBatch?.Schema);

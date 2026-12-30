@@ -13,6 +13,32 @@ namespace ETL_SQL.Tests.Statements;
 
 public class ProductivityStatementTests
 {
+    internal static readonly string[] CalendarColumns = "date_key date full_date_iso year quarter year_quarter month month_name month_short_name year_month day day_of_week day_name day_short_name day_of_year iso_week is_weekend is_weekday is_month_start is_month_end is_quarter_start is_quarter_end is_year_start is_year_end fiscal_year fiscal_quarter relative_days".Split(' ');
+
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task CalendarColumnsAcrossBatches()
+    {
+        var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        const string sql = "SET BATCHSIZE = 2; GENERATE CALENDAR FROM '2026-05-01' TO '2026-05-05' INTO #calendar;";
+        await evaluator.Evaluate(new Parser(new Lexer(sql).Tokenize(), sql).Parse());
+        var batches = await evaluator.Connections["#calendar"].ReadBatches(2).ToListAsync();
+        Assert.True(batches.Count >= 3);
+        foreach (var batch in batches)
+        {
+            Assert.Equal(CalendarColumns, batch.ColumnNames);
+            foreach (var row in batch.Rows)
+                Assert.Equal(CalendarColumns, row.Columns.Keys);
+        }
+    }
+
+    [Fact]
+    public async Task CalendarLegacyLookupDoesNotRequireExtraColumns()
+    {
+        Assert.Equal("k: 20260501", await ETL_SQL.Tests.Engine.QueryResultText.RunAsync(
+            "GENERATE CALENDAR FROM '2026-05-01' TO '2026-05-01' INTO #c; SELECT DateKey AS k FROM #c;"));
+    }
+
     [Fact]
     public async Task TestGenerateCalendarStatement()
     {
@@ -33,10 +59,10 @@ SELECT COUNT(*) AS TotalDays FROM #calendar;
         Assert.Equal(5, batches[0].Rows.Count);
 
         var firstRow = batches[0].Rows[0];
-        Assert.Equal(20260501, Convert.ToInt32(firstRow["DateKey"]));
-        Assert.Equal(2026, Convert.ToInt32(firstRow["Year"]));
-        Assert.Equal(5, Convert.ToInt32(firstRow["Month"]));
-        Assert.Equal("May", firstRow["MonthName"]?.ToString());
+        Assert.Equal(20260501, Convert.ToInt32(firstRow["date_key"]));
+        Assert.Equal(2026, Convert.ToInt32(firstRow["year"]));
+        Assert.Equal(5, Convert.ToInt32(firstRow["month"]));
+        Assert.Equal("May", firstRow["month_name"]?.ToString());
     }
 
     [Fact]
@@ -317,16 +343,16 @@ USING PERIOD_COMPARISON (
         Assert.Equal(3, rows.Count);
 
         var r1 = rows.Single(r => AsDate(r["Dt"]) == new DateTime(2026, 1, 1));
-        Assert.Null(r1["Val_Diff"]);
-        Assert.Null(r1["Val_Pct"]);
+        Assert.Null(r1["Val_diff"]);
+        Assert.Null(r1["Val_pct"]);
 
         var r2 = rows.Single(r => AsDate(r["Dt"]) == new DateTime(2026, 1, 2));
-        Assert.Equal(50m, Convert.ToDecimal(r2["Val_Diff"]));
-        Assert.Equal(50m, Convert.ToDecimal(r2["Val_Pct"]));
+        Assert.Equal(50m, Convert.ToDecimal(r2["Val_diff"]));
+        Assert.Equal(50m, Convert.ToDecimal(r2["Val_pct"]));
 
         var r3 = rows.Single(r => AsDate(r["Dt"]) == new DateTime(2026, 1, 3));
-        Assert.Equal(-30m, Convert.ToDecimal(r3["Val_Diff"]));
-        Assert.Equal(-20m, Convert.ToDecimal(r3["Val_Pct"]));
+        Assert.Equal(-30m, Convert.ToDecimal(r3["Val_diff"]));
+        Assert.Equal(-20m, Convert.ToDecimal(r3["Val_pct"]));
     }
 
     [Fact]
@@ -356,8 +382,8 @@ USING SHARE_OF_TOTAL (
 
         // Total = 40. A = 10 / 40 = 0.25. B = 30 / 40 = 0.75.
         Assert.Equal(2, rows.Count);
-        Assert.Equal(0.25m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "A")["Val_Share"]));
-        Assert.Equal(0.75m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "B")["Val_Share"]));
+        Assert.Equal(0.25m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "A")["Val_share"]));
+        Assert.Equal(0.75m, Convert.ToDecimal(rows.Single(r => r["Item"]?.ToString() == "B")["Val_share"]));
     }
 
     [Fact]
@@ -390,9 +416,9 @@ USING NORMALIZE (
         // Min = 10, Max = 30. range = 20.
         // 10 -> 0.0. 20 -> 0.5. 30 -> 1.0.
         Assert.Equal(3, rows.Count);
-        Assert.Equal(0m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Id"]) == 1)["Val_Normalized"]));
-        Assert.Equal(0.5m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Id"]) == 2)["Val_Normalized"]));
-        Assert.Equal(1m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Id"]) == 3)["Val_Normalized"]));
+        Assert.Equal(0m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Id"]) == 1)["Val_normalized"]));
+        Assert.Equal(0.5m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Id"]) == 2)["Val_normalized"]));
+        Assert.Equal(1m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Id"]) == 3)["Val_normalized"]));
     }
 
     [Fact]
@@ -429,9 +455,9 @@ USING ROLLING_AGGREGATE (
         // Row 2: [10, 20] -> 15.
         // Row 3: [20, 30] -> 25.
         Assert.Equal(3, rows.Count);
-        Assert.Equal(10m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Seq"]) == 1)["Val_Rolling"]));
-        Assert.Equal(15m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Seq"]) == 2)["Val_Rolling"]));
-        Assert.Equal(25m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Seq"]) == 3)["Val_Rolling"]));
+        Assert.Equal(10m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Seq"]) == 1)["Val_rolling"]));
+        Assert.Equal(15m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Seq"]) == 2)["Val_rolling"]));
+        Assert.Equal(25m, Convert.ToDecimal(rows.Single(r => Convert.ToInt32(r["Seq"]) == 3)["Val_rolling"]));
     }
 
     // A DATE column holds DateOnly; DATETIME holds DateTime.
@@ -461,8 +487,8 @@ USING ROLLING_AGGREGATE (
 
         var row = Assert.Single(await RunAsync("GENERATE CALENDAR FROM '2026-08-16' TO '2026-08-16' INTO #c;", "#c"));
 
-        Assert.Equal(row.Columns.Keys.Order(), documented.Select(d => d[1]).Order());
-        foreach (var d in documented.Where(d => d[1] != "RelativeDays"))
+        Assert.Equal(row.Columns.Keys, documented.Select(d => d[1]));
+        foreach (var d in documented.Where(d => d[1] != "relative_days"))
         {
             var actual = row[d[1]] switch
             {

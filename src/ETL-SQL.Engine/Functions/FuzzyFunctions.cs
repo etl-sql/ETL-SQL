@@ -973,23 +973,24 @@ namespace ETL_SQL.Engine.Functions
 
         private static async Task<object?> NgramsFn(List<object?> args, IExecutionContext ctx)
         {
-            if (args.Count < 2 || args[0] == null) return new DataTable();
+            var dt = new DataTable();
+            dt.SetColumns(new[] { "value" });
+            if (args.Count < 2 || args[0] == null) return dt;
             string s = args[0]!.ToString()!;
             int n = Math.Max(1, Convert.ToInt32(args[1] ?? 3));
 
-            var dt = new DataTable();
-            dt.SetColumns(new[] { "Value" });
-            foreach (var run in Characters.Runs(s, n)) await dt.AddRowAsync(new Row { ["Value"] = run });
+            foreach (var run in Characters.Runs(s, n)) await dt.AddRowAsync(new Row { ["value"] = run });
             return dt;
         }
 
         private static async Task<object?> NgramTokensFn(List<object?> args, IExecutionContext ctx)
         {
-            if (args.Count < 1 || args[0] == null) return new DataTable();
-            string s = " " + (args[0]!.ToString() ?? "").ToLowerInvariant() + " ";
             var dt = new DataTable();
-            dt.SetColumns(new[] { "Value" });
-            foreach (var run in Characters.Runs(s, 3)) await dt.AddRowAsync(new Row { ["Value"] = run });
+            dt.SetColumns(new[] { "value" });
+            if (args.Count < 1 || args[0] == null) return dt;
+            string s = " " + (args[0]!.ToString() ?? "").ToLowerInvariant() + " ";
+
+            foreach (var run in Characters.Runs(s, 3)) await dt.AddRowAsync(new Row { ["value"] = run });
             return dt;
         }
     }

@@ -120,6 +120,30 @@ namespace ETL_SQL.Tests.Analysis
         };
 
         [Theory]
+        [Trait("CompatBreak", "0.25")]
+        [InlineData("SHOW;", "eng.tables")]
+        [InlineData("SHOW missing;", "eng.tables")]
+        [InlineData("SHOW DATASETS;", "eng.datasets")]
+        public void ShowGuidanceUsesEngineQueries(string sql, string replacement)
+        {
+            var diagnostic = Assert.Single(new Parser(Tokenize(sql), sql).Parse().Diagnostics);
+            Assert.Contains(replacement, diagnostic.Message);
+            Assert.DoesNotContain("Expected PROFILE", diagnostic.Message);
+            Assert.Null(DefaultGrammar.Build().GetStartNode("SHOW"));
+        }
+
+        [Theory]
+        [InlineData("SHOW PORTAL USAGE METRICS;", false)]
+        [InlineData("SELECT * INTO #metrics FROM eng.usage_metrics(30);", true)]
+        [InlineData("SELECT * INTO #ops FROM eng.operational_metrics;", true)]
+        public void PortalMetricsUseSelectInsideNativeBlock(string inner, bool valid)
+        {
+            var sql = $"EXECUTE portal BEGIN {inner} END;";
+            var block = Assert.IsType<ETL_SQL.Core.ExecutePushdownStatement>(new Parser(Tokenize(sql), sql).ParseStatement());
+            Assert.Equal(valid, ParserAccepts(block.SqlText));
+        }
+
+        [Theory]
         [InlineData("ALTER")]
         [InlineData("REPLACE")]
         [Trait("CompatBreak", "0.25")]

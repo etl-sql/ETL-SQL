@@ -14,9 +14,12 @@ namespace ETL_SQL.Portal.Tests;
 public sealed class AdminAuditCatalogTests
 {
     [Theory]
+    [Trait("CompatBreak", "0.25")]
+    [InlineData(false, "actor_vis")]
+    [InlineData(true, "actor_vis")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task CatalogAndCsvRetainEventsWithoutATenantAccount(bool export)
+    public async Task CatalogAndCsvRetainEventsWithoutATenantAccount(bool export, string? fragment = null)
     {
         using var factory = new PortalWebFactory();
         using var client = factory.CreateClient();
@@ -45,7 +48,7 @@ public sealed class AdminAuditCatalogTests
             ids = events.Select(item => item.Id).OrderDescending().ToArray();
             token = scope.ServiceProvider.GetRequiredService<TokenService>().GenerateJwt(admin, await users.GetRolesAsync(admin));
         }
-        var url = export ? $"/api/admin/audit/export/csv?action={action}" : $"/api/admin/audit?action={action}";
+        var url = export ? $"/api/admin/audit/export/csv?action={fragment ?? action}" : $"/api/admin/audit?action={fragment ?? action}";
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var response = await client.SendAsync(request);

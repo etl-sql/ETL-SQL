@@ -286,6 +286,8 @@ load balancer can preserve affinity for those process-local sessions.
 
 ## 6. Subscriptions & Orchestrator Integration
 
+For active subscriptions without a future stored run time, Portal calculates the next planned time from the same cron schedule and time zone used by Orchestrator. This estimate does not confirm delivery. Paused subscriptions show no next run.
+
 When a subscription is created:
 
 1. The portal generates an ETL-SQL job script (`.etlsql`) in `ScriptRootPath` that runs the report, formats the output, and sends the email via a `SEND EMAIL` statement.
@@ -645,7 +647,7 @@ group that was deleted, before enabling further writes.
 
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
-| GET | `/api/admin/audit` | Admin | Browse audit log (paginated) |
+| GET | `/api/admin/audit` | Admin | Browse audit log (paginated). The action filter matches literal substrings regardless of case on both endpoints. |
 | GET | `/api/admin/audit/export/csv` | Admin | Download audit log as CSV |
 
 The audit catalog returns `PagedResult<AuditLogDto>` with `items`, `total`, `page`, and `pageSize`.

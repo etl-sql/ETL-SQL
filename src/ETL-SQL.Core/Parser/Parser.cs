@@ -2470,6 +2470,10 @@ public class Parser : IParser
     public Expression ParseExpressionTerm() => _expressionParser.ParseExpressionTerm();
 
     /// <inheritdoc />
+    string? IParser.ExactSource(Token start, Token end) =>
+        !string.IsNullOrEmpty(_source) && start.Offset >= 0 && start.Offset < end.EndOffset && end.EndOffset <= _source.Length
+            ? _source[start.Offset..end.EndOffset] : null;
+
     public string SliceSource(Token start, Token end)
     {
         if (!string.IsNullOrEmpty(_source) &&

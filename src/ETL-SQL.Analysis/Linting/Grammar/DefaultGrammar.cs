@@ -1702,7 +1702,7 @@ public static class DefaultGrammar
         // 6. Generic administrative/enterprise statements
         foreach (var cmd in new[] {
             "REBUILD", "PUBLISH", "REFRESH", "DISCONNECT", "REVOKE", "RESTART", "SHUTDOWN",
-            "SHOW", "GRANT", "USE", "COMMIT", "ROLLBACK", "RETURN", "BREAK", "CONTINUE",
+            "GRANT", "USE", "COMMIT", "ROLLBACK", "RETURN", "BREAK", "CONTINUE",
             "RAISERROR", "RAISEERROR", "ASSERT", "KILL"
         })
         {

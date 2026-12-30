@@ -37,7 +37,7 @@ AAPL
 
 # ALL ROWS PER MATCH should copy matched source rows and emit classifier metadata.
 query TIIT
-SELECT symbol, tstamp, MATCH_NUMBER, CLASSIFIER
+SELECT symbol, tstamp, match_number, classifier
 FROM stock_ticker
 MATCH_RECOGNIZE (
   PARTITION BY symbol
@@ -86,7 +86,7 @@ INSERT INTO alerts VALUES
 
 # Multiple ALL ROWS matches in one partition should advance match numbers and avoid false positives in other partitions.
 query TIIT
-SELECT account_id, event_ts, MATCH_NUMBER, CLASSIFIER
+SELECT account_id, event_ts, match_number, classifier
 FROM alerts
 MATCH_RECOGNIZE (
   PARTITION BY account_id

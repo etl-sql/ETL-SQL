@@ -762,20 +762,20 @@ namespace ETL_SQL.Connectors
         private async IAsyncEnumerable<DataTable> ReadBatchesCore(int batchSize)
         {
             var table = new DataTable();
-            table.SetColumns(FileMetaData.StandardColumns);
+            table.Schema = ListingSchema.Remote();
             await foreach (var f in ListFilesAsync(""))
             {
                 await table.AddRowAsync(new Row
                 {
-                    ["Name"] = f.Name,
-                    ["FullPath"] = f.FullPath,
-                    ["Size"] = f.Size,
-                    ["LastModified"] = f.LastModified,
-                    ["IsDirectory"] = f.IsDirectory,
-                    ["CreationTime"] = f.CreationTime,
-                    ["Permissions"] = f.Permissions,
-                    ["Owner"] = f.Owner,
-                    ["IsSymlink"] = f.IsSymlink
+                    ["file_name"] = f.Name,
+                    ["full_path"] = f.FullPath,
+                    ["size"] = f.Size,
+                    ["last_modified"] = f.LastModified,
+                    ["is_directory"] = f.IsDirectory,
+                    ["creation_time"] = f.CreationTime,
+                    ["permissions"] = f.Permissions,
+                    ["owner"] = f.Owner,
+                    ["is_symlink"] = f.IsSymlink
                 });
             }
             yield return table;

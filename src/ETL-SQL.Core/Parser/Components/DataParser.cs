@@ -428,7 +428,8 @@ public class DataParser : ParserComponent
             return _parent.PortalParser.ParseCreateSmtpConnection(startToken);
         }
 
-        throw new SyntaxException("Expected CONNECTION, TABLE, PROCEDURE, FUNCTION, VIEW, INDEX, SETS, SSH_KEY_PAIR, VISUAL, PAGE, DATASET, CONTAINER, NAVIGATION, STYLE, BUTTON, TEMPLATE, or THEME after CREATE", _parser.Current.Line, _parser.Current.Column);
+        // COMPAT_BREAK: 0.25
+        throw new SyntaxException("Expected an object kind after CREATE, for example VIEW, JOB or SCHEDULE. See HELP CREATE.", _parser.Current.Line, _parser.Current.Column);
     }
 
     private void RejectUnsupportedCreateMode(
@@ -511,7 +512,7 @@ public class DataParser : ParserComponent
         if (Match(TokenType.SUBSCRIPTION)) return _parent.PortalParser.ParseAlterSubscription(startToken);
         if (Match(TokenType.ALERT)) return _parent.PortalParser.ParseAlterAlert(startToken);
 
-        throw new SyntaxException("Expected CONNECTION, PROCEDURE, FUNCTION, VIEW, TABLE, JOB, or REPORT object after ALTER", _parser.Current.Line, _parser.Current.Column);
+        throw new SyntaxException("Expected an object kind after ALTER, for example TABLE, SCHEDULE or NOTIFICATION. See HELP ALTER.", _parser.Current.Line, _parser.Current.Column);
     }
 
 
@@ -663,14 +664,28 @@ public class DataParser : ParserComponent
             _parser.Current.Line, _parser.Current.Column);
     }
 
+    // COMPAT_BREAK: 0.25
+    private void RejectTrailingIfExists(string objectKind, Token first)
+    {
+        if (_parser.Current.Type != TokenType.IF || _parser.Peek.Type != TokenType.EXISTS) return;
+
+        var target = _parser.ExactSource(first, _parser.Previous);
+        if (target == null || target.Contains("/*") || target.Contains("--") || target.Any(char.IsControl))
+            throw new SyntaxException($"Place IF EXISTS immediately after DROP {objectKind}. Keep the entire target unchanged.",
+                _parser.Current.Line, _parser.Current.Column);
+
+        RejectTrailingIfExists(objectKind, target);
+    }
+
     public Statement ParseDrop(Token startToken)
     {
         bool ifExists = false;
         if (Match(TokenType.TABLE))
         {
             if (Match(TokenType.IF)) { Consume(TokenType.EXISTS, "Expected EXISTS"); ifExists = true; }
+            var first = _parser.Current;
             var target = ParseTableReference(false);
-            RejectTrailingIfExists("TABLE", target.TableName);
+            RejectTrailingIfExists("TABLE", first);
             if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
             return new DropTableStatement(target, ifExists) { Line = startToken.Line, Column = startToken.Column };
         }
@@ -709,6 +724,7 @@ public class DataParser : ParserComponent
         else if (Match(TokenType.INDEX))
         {
             if (Match(TokenType.IF)) { Consume(TokenType.EXISTS, "Expected EXISTS"); ifExists = true; }
+            var first = _parser.Current;
             var idxName = ConsumeIdentifier("Expected index name").Value;
             TableReference? target = null;
             // Support dotted notation: DROP INDEX TableName.IndexName
@@ -719,7 +735,7 @@ public class DataParser : ParserComponent
                 idxName = indexPart;
             }
             else if (Match(TokenType.ON)) target = ParseTableReference();
-            RejectTrailingIfExists("INDEX", idxName);
+            RejectTrailingIfExists("INDEX", first);
             if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
             return new DropIndexStatement(idxName, target, ifExists) { Line = startToken.Line, Column = startToken.Column };
         }
@@ -865,7 +881,7 @@ public class DataParser : ParserComponent
             _parser.Current.Value.Equals("SNAPSHOT", StringComparison.OrdinalIgnoreCase))
             return _parent.PortalParser.ParseDropSnapshot(startToken);
 
-        throw new SyntaxException("Expected TABLE, CONNECTION, PROCEDURE, FUNCTION, INDEX, SETS, or REPORT object after DROP", _parser.Current.Line, _parser.Current.Column);
+        throw new SyntaxException("Expected an object kind after DROP, for example VIEW, JOB or SCHEDULE. See HELP DROP.", _parser.Current.Line, _parser.Current.Column);
     }
 
     public Statement ParseKillJob(Token startToken)

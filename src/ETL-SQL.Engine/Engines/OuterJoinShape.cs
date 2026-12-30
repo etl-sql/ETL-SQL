@@ -185,7 +185,7 @@ internal sealed class OuterJoinShape
                 : null;
         if (table.ColumnAliases is { Count: > 0 }) return table.ColumnAliases;
         if (table.ValuesRows != null)
-            return table.ValuesRows.Count == 0 ? null : Enumerable.Range(1, table.ValuesRows[0].Count).Select(i => $"column{i}").ToList();
+            return table.ValuesRows.Count == 0 ? null : Enumerable.Range(1, table.ValuesRows[0].Count).Select(i => ETL_SQL.Data.GeneratedColumns.Name(i)).ToList();
 
         if (table.Subquery != null) return await SelectListAsync(table.Subquery, context, depth, askSources);
 
@@ -222,7 +222,7 @@ internal sealed class OuterJoinShape
         {
             if (!string.IsNullOrEmpty(column.Alias)) { names.Add(column.Alias!); continue; }
             if (column.Expression is StarExpression) return null;
-            if (column.Expression is not IdentifierExpression id) { names.Add($"column{names.Count + 1}"); continue; }
+            if (column.Expression is not IdentifierExpression id) { names.Add(ETL_SQL.Data.GeneratedColumns.Name(names.Count + 1)); continue; }
             if (id.Name == "*" || id.Name.EndsWith(".*", StringComparison.Ordinal))
             {
                 // `SELECT *`: the names of every table the query reads. `t.*`: the names of t.

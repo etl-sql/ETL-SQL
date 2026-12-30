@@ -21,6 +21,9 @@ namespace ETL_SQL.Connectors.Kafka
         /// </summary>
         public EffectKind WriteEffectKind => EffectKind.MessagePublish;
 
+        private static readonly IReadOnlyList<string> MetadataColumns = Array.AsReadOnly(
+            new[] { "partition", "offset", "key", "value", "timestamp", "headers" });
+
         private readonly string _bootstrapServers;
         private readonly string _topic;
         private readonly Dictionary<string, string> _options = new(StringComparer.OrdinalIgnoreCase);
@@ -101,7 +104,7 @@ namespace ETL_SQL.Connectors.Kafka
                 throw ConnectorExceptionWrapper.Wrap("Kafka", ex);
             }
 
-            var columns = new[] { "Partition", "Offset", "Key", "Value", "Timestamp", "Headers" };
+            var columns = MetadataColumns;
             var table = new DataTable();
             table.SetColumns(columns);
 
@@ -148,12 +151,12 @@ namespace ETL_SQL.Connectors.Kafka
 
                 var row = table.NewRow();
                 // COMPAT_BREAK: 0.22.0 — Partition/Offset were int/long; runtime integers are decimal.
-                row["Partition"] = (decimal)result.Partition.Value;
-                row["Offset"] = (decimal)result.Offset.Value;
-                row["Key"] = result.Message.Key;
-                row["Value"] = result.Message.Value;
-                row["Timestamp"] = result.Message.Timestamp.UtcDateTime;
-                row["Headers"] = headersJson;
+                row["partition"] = (decimal)result.Partition.Value;
+                row["offset"] = (decimal)result.Offset.Value;
+                row["key"] = result.Message.Key;
+                row["value"] = result.Message.Value;
+                row["timestamp"] = result.Message.Timestamp.UtcDateTime;
+                row["headers"] = headersJson;
 
                 await table.AddRowAsync(row);
                 messageCount++;
@@ -166,7 +169,7 @@ namespace ETL_SQL.Connectors.Kafka
                 }
             }
 
-            if (table.Rows.Count > 0)
+            if (table.Rows.Count > 0 || messageCount == 0)
             {
                 yield return table;
             }
@@ -191,20 +194,25 @@ namespace ETL_SQL.Connectors.Kafka
             {
                 await foreach (var batch in batches.WithCancellation(effectiveCancellationToken))
                 {
+                    // COMPAT_BREAK: 0.25 — a complete read result can be sent back as messages.
+                    // Other lowercase payload properties retain the existing whole-row JSON behavior.
+                    var metadata = batch.ColumnNames.SequenceEqual(MetadataColumns, StringComparer.Ordinal);
+                    var hasKey = metadata || batch.ColumnNames.Contains("Key");
+                    var hasValue = metadata || batch.ColumnNames.Contains("Value");
                     foreach (var row in batch.Rows)
                     {
                         effectiveCancellationToken.ThrowIfCancellationRequested();
                         string? key = null;
                         string value;
 
-                        if (batch.ColumnNames.Contains("Key"))
+                        if (hasKey)
                         {
-                            key = row["Key"]?.ToString();
+                            key = row["key"]?.ToString();
                         }
 
-                        if (batch.ColumnNames.Contains("Value"))
+                        if (hasValue)
                         {
-                            value = row["Value"]?.ToString() ?? "";
+                            value = row["value"]?.ToString() ?? "";
                         }
                         else
                         {
@@ -308,7 +316,7 @@ namespace ETL_SQL.Connectors.Kafka
 
         public Task<IEnumerable<string>> GetColumnsAsync()
         {
-            return Task.FromResult<IEnumerable<string>>(new[] { "Partition", "Offset", "Key", "Value", "Timestamp", "Headers" });
+            return Task.FromResult<IEnumerable<string>>(MetadataColumns);
         }
 
         public object? Snapshot() => null;

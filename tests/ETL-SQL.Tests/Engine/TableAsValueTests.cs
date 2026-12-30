@@ -23,12 +23,12 @@ public class TableAsValueTests
         Assert.Contains("STRING_SPLIT returns a table", await QueryResultText.ErrorAsync("SELECT STRING_SPLIT('a,b', ',') AS x;"));
 
     [Theory]
-    [InlineData("SELECT Value AS v FROM UNNEST([1, 2]) q;", "v: 1 | 2")]
-    [InlineData("SELECT Value AS v FROM UNNEST(UNNEST([1, 2])) q;", "v: 1 | 2")]
-    [InlineData("SELECT 1 AS id, [3, 4] AS l INTO #t; SELECT t.id, q.Value AS v FROM #t t CROSS APPLY UNNEST(t.l) q;", "id,v: 1,3 | 1,4")]
-    [InlineData("DECLARE @t = UNNEST([1, 2]); SELECT Value AS v FROM @t;", "v: 1 | 2")]
+    [InlineData("SELECT value AS v FROM UNNEST([1, 2]) q;", "v: 1 | 2")]
+    [InlineData("SELECT value AS v FROM UNNEST(UNNEST([1, 2])) q;", "v: 1 | 2")]
+    [InlineData("SELECT 1 AS id, [3, 4] AS l INTO #t; SELECT t.id, q.value AS v FROM #t t CROSS APPLY UNNEST(t.l) q;", "id,v: 1,3 | 1,4")]
+    [InlineData("DECLARE @t = UNNEST([1, 2]); SELECT value AS v FROM @t;", "v: 1 | 2")]
     [InlineData("CREATE TABLE #t (v INT); FOREACH @r IN UNNEST([1, 2]) BEGIN INSERT INTO #t VALUES (@r); END; SELECT v FROM #t;", "v: 1 | 2")]
-    [InlineData("CREATE FUNCTION f() RETURNS ANY AS BEGIN RETURN UNNEST([1, 2]); END; SELECT Value AS v FROM f() q;", "v: 1 | 2")]
+    [InlineData("CREATE FUNCTION f() RETURNS ANY AS BEGIN RETURN UNNEST([1, 2]); END; SELECT value AS v FROM f() q;", "v: 1 | 2")]
     [InlineData("SELECT GENERATE_SERIES(1, 3) AS l;", "l: [1,2,3]")]
     public async Task A_table_still_works_where_a_table_belongs(string script, string expected) =>
         Assert.Equal(expected, await QueryResultText.RunAsync(script));

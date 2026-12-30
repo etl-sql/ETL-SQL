@@ -17,6 +17,62 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Semantic: Generated column names (#611)
+- **What changed**: Generated ordinal names start at column_1. Kafka metadata uses lowercase names and SQLite reports rows_affected. Supplied names are preserved.
+- **Who is affected**: Scripts using unnamed expressions, VALUES, generated file headers, Kafka metadata or SQLite update results.
+- **Migration**: Use column_1, column_2 and subsequent ordinals. Replace Col1 or Column1 references on generated file columns and RowsAffected on SQLite results. Legacy lookup aliases do not change exported headers. Use explicit aliases for persisted contracts.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Semantic: TRANSFORM defaults (#566)
+- **What changed**: TRANSFORM uses snake_case for generated names and suffixes. Input spellings and explicit output names are preserved.
+- **Who is affected**: Scripts using generated columns and existing SCD2 dimensions.
+- **Migration**: Use effective_from, effective_to and is_current in new dimensions. Complete unambiguous legacy dimensions keep their history names automatically. To specify the names explicitly, set EFFECTIVE_FROM_COL='EffectiveFrom', EFFECTIVE_TO_COL='EffectiveTo', IS_CURRENT_COL='IsCurrent'. Use FLAG_COL for a stored custom outlier name.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: Listing metadata (#609)
+- **What changed**: Archive and remote listings use file_name and full_path. Worksheet discovery uses sheet_index and sheet_name. Generated headers use lower snake_case.
+- **Who is affected**: Consumers of file listings and workbook metadata.
+- **Migration**: Update projections and stored headers. Former names remain temporary lookup aliases. Source filenames, sheet names and workbook headers stay unchanged.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Semantic: Generated statement and function columns (#610)
+- **What changed**: Fixed result labels now use lower snake_case. Empty table functions retain observed headings when selected into a table.
+- **Who is affected**: Scripts and clients reading generated metadata.
+- **Migration**: Use value for one-column functions, dummy for DUAL and the updated statement references for summaries. EXPLAIN retains readable captions. FOR JSON and FOR XML keep their compatibility labels for existing consumers. Declared columns and source properties keep their names.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Semantic: Calendar output names (#608)
+- **What changed**: GENERATE CALENDAR emits 27 lower snake_case columns in the existing order. Temporary calendar lookups retain legacy aliases.
+- **Who is affected**: Calendar queries, stored schemas and file consumers.
+- **Migration**: Use date_key, full_date_iso and the other names listed in Data Prep. Map existing storage columns explicitly before writing.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Syntax: statement diagnostics (#564)
+- **What changed**: Object hints point to HELP, invalid SET targets explain assignment syntax and DECOMPRESS_DIRECTORY points to DECOMPRESS DIRECTORY.
+- **Who is affected**: Tools matching parser messages.
+- **Migration**: Use the diagnostic code and position. Write DECOMPRESS DIRECTORY as two words.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Syntax: DROP correction hints (#563)
+- **What changed**: DROP TABLE and DROP INDEX hints preserve qualified targets or explain guard placement without a replacement.
+- **Who is affected**: Tools matching trailing IF EXISTS diagnostics.
+- **Migration**: Move IF EXISTS after the object kind and preserve the full target.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Syntax: Retired SHOW guidance (#554)
+- **What changed**: Unknown SHOW statements direct authors to engine catalog queries. Completion omits the retired statement.
+- **Who is affected**: Authors and clients consuming parser diagnostics.
+- **Migration**: Use SELECT on eng.* tables for inspection.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Runtime: error messages no longer show values from the data (#619)
 - **What changed**: An error of a conversion, a table rule, a data quality rule or a database named the value. It now names the column, the type and, for a load into a table, the row number.
 - **Who is affected**: Scripts that look for a value or for the old words in `ERROR_MESSAGE()`.
@@ -175,6 +231,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **What changed**: The report viewer retains History, Structure, Dependencies and authorized Design actions after a failed run. Admin Reports shows refresh status, sanitized errors and a Failed only filter.
 - **Who is affected**: Report readers and designers.
 - **Migration**: Use the viewer toolbar to investigate or retry.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Portal: Audit searches and subscription times (#682)
+- **What changed**: Audit searches and CSV exports match partial action names without case sensitivity. Active subscriptions show their next planned run when the stored time is missing or past.
+- **Who is affected**: Portal users and audit API clients.
+- **Migration**: Compare returned action names exactly if required. Treat the next run as a schedule estimate.
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 

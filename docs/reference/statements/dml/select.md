@@ -138,6 +138,8 @@ FROM #departments;
 
 `SELECT INTO` rejects an empty or whitespace-only alias before creating the target.
 
+An unnamed expression or a `VALUES` column without an alias gets `column_1`, `column_2`, and so on, using its position starting at one. Supply aliases to give a persisted result stable names.
+
 If two columns of a result have the same name, each column after the first gets a number:
 
 ```sql

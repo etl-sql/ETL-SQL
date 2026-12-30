@@ -248,6 +248,7 @@ public class OrchestratorDataSourceConnectionCatalogTests
                 ["USER"] = Literal("etl")
             }), context);
         await source.ExecuteAdminStatementAsync(new TestConnectionStatement("notify_smtp"), context);
+        Assert.Equal("layer status detail remedy".Split(' '), context.LastResult!.ColumnNames);
         await source.ExecuteAdminStatementAsync(new ShowConnectionConfigStatement("notify_smtp"), context);
 
         Assert.Equal(HttpMethod.Get, requests[0].Method);
@@ -332,6 +333,7 @@ public class OrchestratorDataSourceConnectionCatalogTests
             }), context);
         await source.ExecuteAdminStatementAsync(new ShowConnectionsStatement(), context);
         await source.ExecuteAdminStatementAsync(new TestConnectionStatement("notify_smtp"), context);
+        Assert.Equal("layer status detail remedy".Split(' '), context.LastResult!.ColumnNames);
         await source.ExecuteAdminStatementAsync(new ShowConnectionConfigStatement("notify_smtp"), context);
         await source.ExecuteAdminStatementAsync(new DropConnectionStatement("notify_smtp", ifExists: false), context);
 

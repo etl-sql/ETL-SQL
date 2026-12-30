@@ -29,6 +29,24 @@ public sealed class HelpDocsCouplingTests
 
     // Every EmbeddedResource Include in ETL-SQL.Core.csproj that points into the docs/ or snippets/
     // trees must still resolve to at least one file (globs) or an existing file (explicit paths).
+    [Theory]
+    [InlineData("EVERY", "EVERY", "ANY", "SOME")]
+    [InlineData("STDEV", "STDEV", "STDDEV", "STDDEV_SAMP")]
+    [InlineData("STDEVP", "STDEVP", "STDDEV_POP")]
+    public void AggregateSignaturesMatchEmbeddedHelp(string topic, params string[] names)
+    {
+        var index = File.ReadLines(Path.Combine(RepoRoot, "docs", "syntax-index.md"));
+        var row = Assert.Single(index, line => line.StartsWith($"| `{topic}(expression)"));
+        Assert.Contains($"reference/functions/aggregate/{topic.ToLowerInvariant()}.md", row);
+        var help = new LanguageHelpRegistry().GetHelp("FUNCTION", topic);
+        Assert.NotNull(help);
+        foreach (var name in names)
+        {
+            Assert.Contains($"{name}(expression)", row);
+            Assert.Contains($"{name}(expression)", help);
+        }
+    }
+
     [Fact]
     public void EmbeddedHelpResources_AllResolveOnDisk()
     {

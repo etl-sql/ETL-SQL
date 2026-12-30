@@ -111,7 +111,7 @@ public sealed class ColumnQualityValidator
             // SyntaxException at parse time, with a position, for every caller including this one.
             var bindings = ColumnExpectProjection.ToBindings(column);
 
-            var name = i < outputColumnNames.Count ? outputColumnNames[i] : column.Alias ?? $"Column{i + 1}";
+            var name = i < outputColumnNames.Count ? outputColumnNames[i] : column.Alias ?? ETL_SQL.Data.GeneratedColumns.Name(i + 1);
             bool isPii = IsPiiTagged(column.Metadata!);
             ruleSets.Add(new ColumnRuleSet(i, name, bindings, isPii, ResolveOwner(column.Metadata!)));
         }

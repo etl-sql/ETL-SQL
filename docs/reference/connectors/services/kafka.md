@@ -3,6 +3,8 @@
 Connects to an Apache Kafka message-broker cluster using the Confluent.Kafka driver. `SELECT` pulls
 messages from a topic as a table; `INSERT` publishes messages to a topic.
 
+The read schema is `partition`, `offset`, `key`, `value`, `timestamp`, `headers` in that order. Sending the complete result back uses its message key and value. A user row containing only lowercase `key` and `value` still serializes as a JSON object when passed directly to the connector.
+
 ## Options
 
 | Option | Description | Mandatory |
@@ -45,10 +47,10 @@ CREATE CONNECTION kfk_auth AS KAFKA(
 );
 
 -- Read messages from a topic as a table
-SELECT Key, Value, Partition, Offset, Timestamp FROM kfk_auth;
+SELECT key, value, partition, offset, timestamp FROM kfk_auth;
 
--- Publish a message to a topic
-INSERT INTO kfk_simple (Key, Value) VALUES ('msg-100', '{"event": "UserSignup", "userId": 42}');
+-- Publish the two supplied fields as one JSON object
+INSERT INTO kfk_simple (key, value) VALUES ('msg-100', '{"event": "UserSignup", "userId": 42}');
 ```
 
 ## Troubleshooting

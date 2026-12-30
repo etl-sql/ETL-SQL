@@ -22,7 +22,7 @@ SELECT * FROM XMLTABLE(xml, row_xpath [COLUMNS (...)])
 ## Returns
 
 Returns a table shaped by the `COLUMNS` clause. Without `COLUMNS`, the attributes and child elements of the rows are the
-columns, or there is one column `VALUE` if the rows have no child elements.
+columns, or there is one column `value` if the rows have no child elements.
 
 ## Null Behavior
 

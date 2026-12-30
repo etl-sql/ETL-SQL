@@ -2,19 +2,19 @@
 -- Demonstrates custom connection parameters (HEADER=OFF, DELIMITER=PIPE) for file exports and imports.
 
 DROP TABLE IF EXISTS #temp_out;
-CREATE TABLE #temp_out (Col1 VARCHAR(50), Col2 VARCHAR(50));
+CREATE TABLE #temp_out (column_1 VARCHAR(50), column_2 VARCHAR(50));
 INSERT INTO #temp_out VALUES ('value1', 'value2');
 INSERT INTO #temp_out VALUES ('value3', 'value4');
 
 -- 1. Write out pipe-delimited data with no headers
 CREATE CONNECTION pipe_out AS FLATFILE('samples/output/pipe.csv', HEADER=OFF, DELIMITER=PIPE);
-INSERT INTO pipe_out SELECT Col1, Col2 FROM #temp_out;
+INSERT INTO pipe_out SELECT column_1, column_2 FROM #temp_out;
 
--- 2. Read back from pipe-delimited file (auto-generating column names Col1, Col2)
+-- 2. Read back from pipe-delimited file (auto-generating column names column_1, column_2)
 CREATE CONNECTION pipe_in AS FLATFILE('samples/output/pipe.csv', HEADER=OFF, DELIMITER=PIPE);
 
 PRINT 'Read pipe-delimited records from file:';
-SELECT Col1, Col2 FROM pipe_in;
+SELECT column_1, column_2 FROM pipe_in;
 
 -- 3. Cleanup temporary file
 DELETE FILE 'samples/output/pipe.csv';

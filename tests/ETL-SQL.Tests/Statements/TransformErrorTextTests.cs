@@ -13,7 +13,7 @@ public sealed class TransformErrorTextTests
 {
     private const string Marker = "SYNTH7Q";
 
-    private const string Dim = "CREATE TABLE #dim (id VARCHAR(20), tier VARCHAR(20), amt INT, EffectiveFrom DATE, EffectiveTo DATE, IsCurrent INT); ";
+    private const string Dim = "CREATE TABLE #dim (id VARCHAR(20), tier VARCHAR(20), amt INT, effective_from DATE, effective_to DATE, is_current INT); ";
     private const string Snap = "CREATE TABLE #src (id VARCHAR(20), tier VARCHAR(20), amt VARCHAR(20)); ";
     private const string Scd2 = "TRANSFORM #dim FROM #src USING SCD2 (KEY_COLS='id', TRACK_COLS='tier', EFFECTIVE_DATE='2026-01-01');";
     private const string Bad = "CREATE TABLE #src (g INT, c VARCHAR(20), v INT); INSERT INTO #src VALUES (1,'" + Marker + "',1),(1,'2',2); ";

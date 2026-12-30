@@ -38,18 +38,18 @@ public sealed class TransformTr07Tests
                 BY_GROUP = 'Grp'
             );
 
-            SELECT Id, Bin_Start, Bin_End, Bin_Label FROM #binned ORDER BY Id;
+            SELECT Id, bin_start, bin_end, bin_label FROM #binned ORDER BY Id;
             """);
 
         Assert.Equal(7, eval.LastResult!.Rows.Count);
-        Assert.Equal(0m, Convert.ToDecimal(eval.LastResult.Rows[0]["Bin_Start"]));
-        Assert.Equal(15m, Convert.ToDecimal(eval.LastResult.Rows[0]["Bin_End"]));
-        Assert.Equal(15m, Convert.ToDecimal(eval.LastResult.Rows[2]["Bin_Start"]));
-        Assert.Equal(30m, Convert.ToDecimal(eval.LastResult.Rows[2]["Bin_End"]));
-        Assert.Null(eval.LastResult.Rows[4]["Bin_Start"]);
-        Assert.Null(eval.LastResult.Rows[4]["Bin_Label"]);
-        Assert.Equal(100m, Convert.ToDecimal(eval.LastResult.Rows[5]["Bin_Start"]));
-        Assert.Equal(150m, Convert.ToDecimal(eval.LastResult.Rows[5]["Bin_End"]));
+        Assert.Equal(0m, Convert.ToDecimal(eval.LastResult.Rows[0]["bin_start"]));
+        Assert.Equal(15m, Convert.ToDecimal(eval.LastResult.Rows[0]["bin_end"]));
+        Assert.Equal(15m, Convert.ToDecimal(eval.LastResult.Rows[2]["bin_start"]));
+        Assert.Equal(30m, Convert.ToDecimal(eval.LastResult.Rows[2]["bin_end"]));
+        Assert.Null(eval.LastResult.Rows[4]["bin_start"]);
+        Assert.Null(eval.LastResult.Rows[4]["bin_label"]);
+        Assert.Equal(100m, Convert.ToDecimal(eval.LastResult.Rows[5]["bin_start"]));
+        Assert.Equal(150m, Convert.ToDecimal(eval.LastResult.Rows[5]["bin_end"]));
     }
 
     [Fact]
@@ -89,9 +89,9 @@ public sealed class TransformTr07Tests
         var binSql = "TRANSFORM #out FROM #src USING BIN (VALUE_COL = 'Val', BINS = 4);";
         var binStmt = (TransformStatement)new Parser(new Lexer(binSql).Tokenize()).Parse().Statements[0];
         var binCols = TransformSchemaProjection.ProjectColumns(binStmt, [new ColumnMetadata("Val", "DECIMAL")]);
-        Assert.Contains(binCols, c => c.Name == "Bin_Start" && c.DataType == "DECIMAL");
-        Assert.Contains(binCols, c => c.Name == "Bin_End" && c.DataType == "DECIMAL");
-        Assert.Contains(binCols, c => c.Name == "Bin_Label" && c.DataType == "VARCHAR");
+        Assert.Contains(binCols, c => c.Name == "bin_start" && c.DataType == "DECIMAL");
+        Assert.Contains(binCols, c => c.Name == "bin_end" && c.DataType == "DECIMAL");
+        Assert.Contains(binCols, c => c.Name == "bin_label" && c.DataType == "VARCHAR");
 
         var outSql = "TRANSFORM #out FROM #src USING OUTLIERS (VALUE_COL = 'Val', ACTION = 'FLAG', FLAG_COL = 'Flag');";
         var outStmt = (TransformStatement)new Parser(new Lexer(outSql).Tokenize()).Parse().Statements[0];
@@ -113,13 +113,13 @@ public sealed class TransformTr07Tests
 
         // ColumnDefinition's third argument is isIdentity; the added columns must be ordinary nullable columns.
         var binned = Assert.IsType<ETL_SQL.Data.InMemoryDataSource>(eval.Connections["#binned"]);
-        foreach (var col in new[] { "Bin_Start", "Bin_End", "Bin_Label" })
+        foreach (var col in new[] { "bin_start", "bin_end", "bin_label" })
         {
             Assert.False(binned.Schema[col].IsIdentity, col);
             Assert.True(binned.Schema[col].IsNullable, col);
         }
         var flagged = Assert.IsType<ETL_SQL.Data.InMemoryDataSource>(eval.Connections["#flagged"]);
-        Assert.False(flagged.Schema["Val_IsOutlier"].IsIdentity);
+        Assert.False(flagged.Schema["Val_is_outlier"].IsIdentity);
         var clipped = Assert.IsType<ETL_SQL.Data.InMemoryDataSource>(eval.Connections["#clipped"]);
         Assert.False(clipped.Schema["Val"].IsIdentity);
         Assert.Equal("DECIMAL", clipped.Schema["Val"].DataType);

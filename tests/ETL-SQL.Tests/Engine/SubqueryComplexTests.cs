@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
@@ -42,7 +42,7 @@ namespace ETL_SQL.Tests.Engine
                              var m = new PersistentMockDatabaseSource();
                              // Return one row to satisfy SELECT ... FROM src
                              var dt = new DataTable();
-                             dt.SetColumns(new[] { "DUMMY" });
+                             dt.SetColumns(new[] { "dummy" });
                              dt.AddRowAsync(new Row(dt.Schema, new object[] { 1 })).GetAwaiter().GetResult();
                              m.SeededResult = dt;
                              return m;

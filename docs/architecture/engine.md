@@ -558,7 +558,7 @@ The engine contributes three things:
   empty or `FALSE` — they fail closed rather than defaulting to "allow".
 - **Identity functions** registered in `StandardFunctions.System.cs`: `HAS_GROUP('name')`,
   `HAS_ROLE('name')`, and the table-valued `USER_GROUPS()` for
-  `WHERE col IN (SELECT Value FROM USER_GROUPS())`. **Administrators bypass these by default** — a
+  `WHERE col IN (SELECT value FROM USER_GROUPS())`. **Administrators bypass these by default** — a
   filter written with them does not restrict an admin, which is deliberate and is exactly what an
   impersonation or preview-as feature exists to work around when you need to see what someone else
   would see.

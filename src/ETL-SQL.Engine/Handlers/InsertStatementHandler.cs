@@ -416,7 +416,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                 if (stmt.Columns != null) destinationCols.AddRange(stmt.Columns);
                 else
                 {
-                    for (int i = 0; i < stmt.Values[0].Count; i++) destinationCols.Add($"Col{i + 1}");
+                    for (int i = 0; i < stmt.Values[0].Count; i++) destinationCols.Add(ETL_SQL.Data.GeneratedColumns.Name(i + 1));
                 }
             }
 

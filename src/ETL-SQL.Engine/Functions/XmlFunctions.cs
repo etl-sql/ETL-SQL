@@ -181,11 +181,11 @@ namespace ETL_SQL.Engine.Functions
 
                 if (!hasChildElements)
                 {
-                    // Leaf nodes — single VALUE column
+                    // Leaf nodes — single value column
                     var dt2 = new DataTable();
-                    dt2.SetColumns(new[] { "VALUE" });
+                    dt2.SetColumns(new[] { "value" });
                     foreach (var row in rows)
-                        await dt2.AddRowAsync(new Row { ["VALUE"] = row.Value });
+                        await dt2.AddRowAsync(new Row { ["value"] = row.Value });
                     return dt2;
                 }
 

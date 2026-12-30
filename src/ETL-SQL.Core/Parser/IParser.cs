@@ -47,6 +47,8 @@ public interface IParser
     /// itself back (a data-quality rule, for one) still reads correctly.
     /// </summary>
     string SliceSource(Token start, Token end);
+
+    string? ExactSource(Token start, Token end) => null;
     string ParseType();
     TableReference ParseTableReference(bool allowFunction = true, bool allowWithClause = true, bool allowAlias = true);
     SelectColumn ParseSelectColumn();

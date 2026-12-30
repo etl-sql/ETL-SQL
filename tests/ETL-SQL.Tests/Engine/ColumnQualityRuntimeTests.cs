@@ -349,7 +349,7 @@ namespace ETL_SQL.Tests.Engine
                 await transaction.CommitAsync();
             }
             await Run(eval, "REPLAY QUARANTINE pg.intake_quarantine;");
-            Assert.Equal("replayed", Assert.Single(eval.LastResult!.Rows)["Status"]);
+            Assert.Equal("replayed", Assert.Single(eval.LastResult!.Rows)["status"]);
             command.CommandText = "SELECT __dq_status FROM intake_quarantine";
             Assert.Equal("replayed", await command.ExecuteScalarAsync());
             await Run(eval, "SELECT * FROM #clean;");
@@ -374,11 +374,12 @@ namespace ETL_SQL.Tests.Engine
             await Run(eval, "REPLAY QUARANTINE #q;");
 
             var row = Assert.Single(eval.LastResult!.Rows);
-            Assert.Equal("nightly_import", row["JobName"]);
-            Assert.Equal("import_rows", row["SectionLabel"]);
-            Assert.Equal("#src", row["SourceTable"]);
-            Assert.Equal(1L, row["ReleasedRows"]);
-            Assert.Equal("replayed", row["Status"]);
+            Assert.Equal("job_name script_path section_label source_table quarantine_target released_rows input_schema_fingerprint status".Split(' '), eval.LastResult!.ColumnNames);
+            Assert.Equal("nightly_import", row["job_name"]);
+            Assert.Equal("import_rows", row["section_label"]);
+            Assert.Equal("#src", row["source_table"]);
+            Assert.Equal(1L, row["released_rows"]);
+            Assert.Equal("replayed", row["status"]);
             Assert.Equal(1, provider.LeasesAcquired);
             Assert.Equal(1, provider.LeasesReleased);
 
@@ -411,7 +412,7 @@ namespace ETL_SQL.Tests.Engine
             Assert.Equal(0, provider.LeasesAcquired);
 
             await Run(eval, "REPLAY QUARANTINE #q;");
-            Assert.Equal(1L, Assert.Single(eval.LastResult!.Rows)["ReleasedRows"]);
+            Assert.Equal(1L, Assert.Single(eval.LastResult!.Rows)["released_rows"]);
         }
 
         // Record 46 X-2: a run that records its effects refuses to resume from a checkpoint, but a quarantine
@@ -433,7 +434,7 @@ namespace ETL_SQL.Tests.Engine
             using (ETL_SQL.Core.Execution.Effects.MutationGuard.Attach(new ETL_SQL.Core.Execution.Effects.EffectRegister()))
                 await Run(eval, "REPLAY QUARANTINE #q;");
 
-            Assert.Equal("replayed", Assert.Single(eval.LastResult!.Rows)["Status"]);
+            Assert.Equal("replayed", Assert.Single(eval.LastResult!.Rows)["status"]);
         }
 
         [Fact]
@@ -814,7 +815,7 @@ namespace ETL_SQL.Tests.Engine
             await Run(eval, "UPDATE #q SET Id = 10, __dq_status = 'released' WHERE __dq_status = 'quarantined';");
             await Run(eval, "REPLAY QUARANTINE #q;");
 
-            Assert.Equal("replayed", Assert.Single(eval.LastResult!.Rows)["Status"]);
+            Assert.Equal("replayed", Assert.Single(eval.LastResult!.Rows)["status"]);
 
             await Run(eval, "SELECT Id, Name, Region FROM #clean WHERE Id = 10;");
             var cleanRow = Assert.Single(eval.LastResult!.Rows);

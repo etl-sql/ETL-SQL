@@ -34,10 +34,11 @@ public class GenerateJwtSecretStatementHandler(ILogger logger) : IStatementHandl
         var encryptedSecret = CryptoUtils.Encrypt(secret, machineKey);
 
         var result = new ETL_SQL.Data.DataTable();
-        result.SetColumns(new[] { "Secret", "EncryptedConfigValue" });
+        result.SetColumns(new[] { "secret", "encrypted_config_value" });
+        result.Schema.AddAlias("EncryptedConfigValue", 1);
         var row = result.NewRow();
-        row["Secret"] = secret;
-        row["EncryptedConfigValue"] = encryptedSecret;
+        row["secret"] = secret;
+        row["encrypted_config_value"] = encryptedSecret;
         await result.AddRowAsync(row);
         result.TotalRowsMatched = 1;
 

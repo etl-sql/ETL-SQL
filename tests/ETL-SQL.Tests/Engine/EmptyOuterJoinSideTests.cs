@@ -142,7 +142,7 @@ public sealed class EmptyOuterJoinSideTests
     [InlineData("s.ax", MatchNoMatch)]
     // ALL ROWS PER MATCH returns the source's columns and the match columns too.
     [InlineData("s.x", MatchNoMatch)]
-    [InlineData("s.CLASSIFIER", MatchNoMatch)]
+    [InlineData("s.classifier", MatchNoMatch)]
     public async Task ARealColumnOfAnEmptyRowDependentSideReadsNull(string column, string rightSide)
     {
         var rows = await Run(Setup + DynamicSetup + $"SELECT o.id AS id, {column} AS v FROM (SELECT 1 AS id) o LEFT JOIN {rightSide};");

@@ -49,7 +49,7 @@ namespace ETL_SQL.Tests.Statements
         {
             var ev = Build();
             var sql = @"
-                SELECT MATCH_NUMBER, CLASSIFIER
+                SELECT *
                 FROM (VALUES (1, 10), (2, 20)) AS e(ts, amount)
                 MATCH_RECOGNIZE (
                     ORDER BY ts
@@ -57,13 +57,15 @@ namespace ETL_SQL.Tests.Statements
                     PATTERN (A+)
                     DEFINE A AS A.amount >= 10
                 ) AS mr
-                ORDER BY MATCH_NUMBER, CLASSIFIER;";
+                ORDER BY match_number, classifier;";
 
             var batch = await ev.ExecuteQuery(Parse(sql).Statements[0]).FirstAsync();
 
             Assert.Equal(2, batch.Rows.Count);
-            Assert.All(batch.Rows, row => Assert.Equal("A", row["CLASSIFIER"]?.ToString()));
-            Assert.All(batch.Rows, row => Assert.Equal(1m, Convert.ToDecimal(row["MATCH_NUMBER"])));
+            Assert.Contains("match_number", batch.ColumnNames);
+            Assert.Contains("classifier", batch.ColumnNames);
+            Assert.All(batch.Rows, row => Assert.Equal("A", row["classifier"]?.ToString()));
+            Assert.All(batch.Rows, row => Assert.Equal(1m, Convert.ToDecimal(row["match_number"])));
         }
 
         // #414. The measures used to read the wrong rows, and {2,3} was read as a variable.

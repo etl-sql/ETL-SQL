@@ -19,11 +19,25 @@ public sealed class RemoteMetadataTests
 {
     private static readonly string[] ExpectedColumns =
     [
-        "Name", "FullPath", "Size", "LastModified", "IsDirectory",
-        "CreationTime", "Permissions", "Owner", "IsSymlink"
+        "file_name", "full_path", "size", "last_modified", "is_directory",
+        "creation_time", "permissions", "owner", "is_symlink"
     ];
 
     [Fact]
+    public async Task EmptyRemoteListingKeepsItsColumns()
+    {
+        var evaluator = ETL_SQL.Program.ServiceProvider.GetRequiredService<Evaluator>();
+        var source = new Mock<IDataSource>();
+        source.As<IRemoteFileSystem>().Setup(r => r.ListFilesAsync("/empty"))
+            .Returns(Array.Empty<FileMetaData>().ToAsyncEnumerable());
+        evaluator.Connections["empty_remote"] = source.Object;
+        const string sql = "SELECT * INTO #empty_files FROM REMOTE_FILE_LIST(empty_remote, '/empty');";
+        await evaluator.Evaluate(new Parser(new Lexer(sql).Tokenize(), sql).Parse());
+        Assert.Equal(ExpectedColumns, await evaluator.Connections["#empty_files"].GetColumnsAsync());
+    }
+
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
     public async Task AllRemoteConnectors_PinStandardNineColumnList()
     {
         Assert.Equal(ExpectedColumns, FileMetaData.StandardColumns);
@@ -81,15 +95,19 @@ public sealed class RemoteMetadataTests
         var table = Assert.Single(batches);
         Assert.Equal(ExpectedColumns, table.ColumnNames.ToArray());
         Assert.Equal(2, table.Rows.Count);
+        Assert.Equal("blob.parquet", table.Rows[1]["file_name"]);
+        Assert.Equal("in/blob.parquet", table.Rows[1]["full_path"]);
+        Assert.Equal(table.Rows[1]["file_name"], table.Rows[1]["Name"]);
+        Assert.Equal(table.Rows[1]["full_path"], table.Rows[1]["FullPath"]);
 
-        Assert.Equal("rw-r-----", table.Rows[0]["Permissions"]);
-        Assert.Equal("1001", table.Rows[0]["Owner"]);
-        Assert.Equal(false, table.Rows[0]["IsSymlink"]);
-        Assert.NotNull(table.Rows[0]["CreationTime"]);
+        Assert.Equal("rw-r-----", table.Rows[0]["permissions"]);
+        Assert.Equal("1001", table.Rows[0]["owner"]);
+        Assert.Equal(false, table.Rows[0]["is_symlink"]);
+        Assert.NotNull(table.Rows[0]["creation_time"]);
 
-        Assert.Null(table.Rows[1]["CreationTime"]);
-        Assert.Null(table.Rows[1]["Permissions"]);
-        Assert.Null(table.Rows[1]["Owner"]);
-        Assert.Null(table.Rows[1]["IsSymlink"]);
+        Assert.Null(table.Rows[1]["creation_time"]);
+        Assert.Null(table.Rows[1]["permissions"]);
+        Assert.Null(table.Rows[1]["owner"]);
+        Assert.Null(table.Rows[1]["is_symlink"]);
     }
 }

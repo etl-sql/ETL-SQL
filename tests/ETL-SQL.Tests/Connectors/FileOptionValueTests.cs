@@ -119,6 +119,20 @@ public sealed class FileOptionValueTests : IDisposable
     }
 
     [Fact]
+    public async Task LegacyFlatFileOrdinalsSurviveStarMaterialization()
+    {
+        var path = PathOf("old.csv");
+        await File.WriteAllTextAsync(path, "a,b\n", CancellationToken.None);
+        await using var ev = New();
+        await RunAsync(ev, $"""
+            CREATE CONNECTION src AS FLATFILE(PATH='{path}', HEADER=OFF);
+            SELECT * INTO #legacy FROM src.FILE;
+            SELECT Col2 AS n FROM #legacy;
+            """);
+        Assert.Equal("b", Assert.Single(ev.LastResult!.Rows)["n"]);
+    }
+
+    [Fact]
     public async Task AHeaderText_IsNotReadAsAFile_WhenAFileHasThatName()
     {
         await File.WriteAllTextAsync(PathOf("x,y"), "secret,other");
@@ -166,7 +180,7 @@ public sealed class FileOptionValueTests : IDisposable
 
     [Theory]
     [InlineData("*")]
-    [InlineData("Col1, Col3")]
+    [InlineData("column_1, column_3")]
     public async Task HeaderlessFlatFile_PreservesFirstRowAndGeneratedNames(string projection)
     {
         var path = PathOf("waits.psv");
@@ -177,13 +191,36 @@ public sealed class FileOptionValueTests : IDisposable
             SELECT {projection} FROM received.FILE;
             """);
 
-        Assert.Equal(new[] { "Col1", "Col2", "Col3" }, await evaluator.Connections["received"].GetColumnsAsync());
+        Assert.Equal(new[] { "column_1", "column_2", "column_3" }, await evaluator.Connections["received"].GetColumnsAsync());
         var rows = evaluator.LastResult!.Rows;
         Assert.Equal(2, rows.Count);
-        Assert.Equal("APPT-6001", rows[0]["Col1"]?.ToString());
-        Assert.Equal("0", rows[0]["Col3"]?.ToString());
-        Assert.Equal("APPT-6002", rows[1]["Col1"]?.ToString());
-        Assert.Equal("12", rows[1]["Col3"]?.ToString());
+        Assert.Equal("APPT-6001", rows[0]["column_1"]?.ToString());
+        Assert.Equal("0", rows[0]["column_3"]?.ToString());
+        Assert.Equal("APPT-6002", rows[1]["column_1"]?.ToString());
+        Assert.Equal("12", rows[1]["column_3"]?.ToString());
+    }
+
+    [Fact]
+    public async Task InsertValues_PersistsGeneratedHeaders()
+    {
+        var path = PathOf("insert.psv");
+        await using var evaluator = New();
+        await RunAsync(evaluator, $"CREATE CONNECTION sink AS FLATFILE(PATH='{path}', HEADER=ON, DELIMITER='PIPE'); INSERT INTO sink.FILE VALUES (1, 'Two');");
+        Assert.Equal(new[] { "column_1", "column_2" }, await evaluator.Connections["sink"].GetColumnsAsync());
+        Assert.Equal(new[] { "column_1|column_2", "1|Two" }, await File.ReadAllLinesAsync(path, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task MixedHeaders_KeepSuppliedNames()
+    {
+        var path = PathOf("mixed.psv");
+        await File.WriteAllTextAsync(path, "|Given|column_1\nOne|Two|Three\n", CancellationToken.None);
+        await using var evaluator = New();
+        await RunAsync(evaluator, $"CREATE CONNECTION received AS FLATFILE(PATH='{path}', HEADER=ON, DELIMITER='PIPE'); SELECT * FROM received.FILE;");
+        string[] expected = ["column_1_1", "Given", "column_1"];
+        Assert.Equal(expected, await evaluator.Connections["received"].GetColumnsAsync());
+        Assert.Equal(expected, evaluator.LastResult!.ColumnNames);
+        Assert.Equal("One", evaluator.LastResult.Rows[0]["column_1_1"]);
     }
 
     [Fact]

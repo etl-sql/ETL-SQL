@@ -241,6 +241,16 @@ DECOMPRESS DIRECTORY '{Sql("tree.tgz")}' TO '{Sql("selective")}' WITH (PATTERN =
     }
 
     [Fact]
+    public async Task EmptyArchiveRetainsSchema()
+    {
+        using (ZipFile.Open(P("empty.zip"), ZipArchiveMode.Create)) { }
+        var evaluator = await RunAsync($"SELECT * INTO #entries FROM ARCHIVE_LIST('{Sql("empty.zip")}');");
+        var target = evaluator.Connections["#entries"];
+        Assert.Equal("file_name full_path size compressed_size last_modified is_directory".Split(' '), await target.GetColumnsAsync());
+        Assert.Empty((await target.ReadBatches().ToListAsync()).SelectMany(b => b.Rows));
+    }
+
+    [Fact]
     public async Task ArchiveList_InspectsZipTarAndTarGzWithoutExtracting()
     {
         var srcDir = P("inspect_src");
@@ -255,18 +265,19 @@ COMPRESS DIRECTORY '{Sql("inspect_src")}' TO '{Sql("inspect.tar.gz")}';
 ");
 
         var evaluator = await RunAsync($@"
-SELECT Name, FullPath, Size, CompressedSize, LastModified, IsDirectory INTO #zip_list FROM ARCHIVE_LIST('{Sql("inspect.zip")}') ORDER BY FullPath;
-SELECT Name, FullPath, Size, CompressedSize, LastModified, IsDirectory INTO #tar_list FROM ARCHIVE_LIST('{Sql("inspect.tar")}') ORDER BY FullPath;
-SELECT Name, FullPath, Size, CompressedSize, LastModified, IsDirectory INTO #tgz_list FROM ARCHIVE_LIST('{Sql("inspect.tar.gz")}') ORDER BY FullPath;
+SELECT * INTO #zip_list FROM ARCHIVE_LIST('{Sql("inspect.zip")}') ORDER BY full_path;
+SELECT * INTO #tar_list FROM ARCHIVE_LIST('{Sql("inspect.tar")}') ORDER BY full_path;
+SELECT * INTO #tgz_list FROM ARCHIVE_LIST('{Sql("inspect.tar.gz")}') ORDER BY full_path;
 ");
 
         foreach (var tbl in new[] { "#zip_list", "#tar_list", "#tgz_list" })
         {
             var ds = evaluator.Connections[tbl] as InMemoryDataSource;
             Assert.NotNull(ds);
+            Assert.Equal("file_name full_path size compressed_size last_modified is_directory".Split(' '), await ds.GetColumnsAsync());
             var rows = (await ds.ReadBatches().ToListAsync()).SelectMany(b => b.Rows).ToList();
-            Assert.Contains(rows, r => r["Name"]?.ToString() == "alpha.csv" && !(bool)r["IsDirectory"]! && Convert.ToDecimal(r["Size"]) == 11m);
-            Assert.Contains(rows, r => r["FullPath"]?.ToString() == "nested/beta.json" && !(bool)r["IsDirectory"]!);
+            Assert.Contains(rows, r => r["file_name"]?.ToString() == "alpha.csv" && !(bool)r["is_directory"]! && Convert.ToDecimal(r["size"]) == 11m);
+            Assert.Contains(rows, r => r["full_path"]?.ToString() == "nested/beta.json" && !(bool)r["is_directory"]!);
         }
 
         // Verify nothing was extracted to disk during ARCHIVE_LIST

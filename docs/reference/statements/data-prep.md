@@ -16,46 +16,48 @@ GENERATE CALENDAR FROM <start_date> TO <end_date> INTO <destination_table>;
 
 ### Generated Table Schema
 
+From v0.25.0, calendar columns use lower snake_case. Temporary calendars accept the previous spellings as lookup aliases. A replacement file contains only the new headers. Update downstream queries and map existing stored columns explicitly before loading a fixed schema.
+
 | Column | Type | Example | Description |
 | :--- | :--- | :--- | :--- |
-| `Date` | `DATE` | `2026-08-16` | Normalized ISO date |
-| `DateKey` | `INT` | `20260816` | Numeric integer surrogate key (`YYYYMMDD`) |
-| `FullDateISO` | `VARCHAR` | `'2026-08-16'` | Date as text (`YYYY-MM-DD`) |
-| `Year` | `INT` | `2026` | Calendar year |
-| `Quarter` | `INT` | `3` | Calendar quarter (1–4) |
-| `YearQuarter` | `VARCHAR` | `'2026-Q3'` | Formatted year and quarter |
-| `Month` | `INT` | `8` | Calendar month (1–12) |
-| `MonthName` | `VARCHAR` | `'August'` | Full month name |
-| `MonthShortName` | `VARCHAR` | `'Aug'` | 3-letter month abbreviation |
-| `YearMonth` | `INT` | `202608` | Year and month as a number (`YYYYMM`) |
-| `Day` | `INT` | `16` | Day of the month (1–31) |
-| `DayOfWeek` | `INT` | `7` | Day of week (1=Monday, 7=Sunday) |
-| `DayName` | `VARCHAR` | `'Sunday'` | Full day name |
-| `DayShortName` | `VARCHAR` | `'Sun'` | 3-letter day abbreviation |
-| `DayOfYear` | `INT` | `228` | Day of the year (1–366) |
-| `ISOWeek` | `INT` | `33` | ISO 8601 week number |
-| `IsWeekend` | `BIT` | `1` | `1` if Saturday or Sunday, else `0` |
-| `IsWeekday` | `BIT` | `0` | `1` if Monday–Friday, else `0` |
-| `IsMonthStart` | `BIT` | `0` | `1` on the 1st of each month |
-| `IsMonthEnd` | `BIT` | `0` | `1` on the last day of each month |
-| `IsQuarterStart` | `BIT` | `0` | `1` on the first day of each quarter |
-| `IsQuarterEnd` | `BIT` | `0` | `1` on the last day of each quarter |
-| `IsYearStart` | `BIT` | `0` | `1` on January 1 |
-| `IsYearEnd` | `BIT` | `0` | `1` on December 31 |
-| `FiscalYear` | `INT` | `2026` | Fiscal year |
-| `FiscalQuarter` | `VARCHAR` | `'FQ3'` | Fiscal quarter, the same as the calendar quarter |
-| `RelativeDays` | `INT` | `0` | Difference in days relative to current execution date |
+| `date_key` | `INT` | `20260816` | Numeric integer surrogate key (`YYYYMMDD`) |
+| `date` | `DATE` | `2026-08-16` | Normalized ISO date |
+| `full_date_iso` | `VARCHAR` | `'2026-08-16'` | Date as text (`YYYY-MM-DD`) |
+| `year` | `INT` | `2026` | Calendar year |
+| `quarter` | `INT` | `3` | Calendar quarter (1–4) |
+| `year_quarter` | `VARCHAR` | `'2026-Q3'` | Formatted year and quarter |
+| `month` | `INT` | `8` | Calendar month (1–12) |
+| `month_name` | `VARCHAR` | `'August'` | Full month name |
+| `month_short_name` | `VARCHAR` | `'Aug'` | 3-letter month abbreviation |
+| `year_month` | `INT` | `202608` | Year and month as a number (`YYYYMM`) |
+| `day` | `INT` | `16` | Day of the month (1–31) |
+| `day_of_week` | `INT` | `7` | Day of week (1=Monday, 7=Sunday) |
+| `day_name` | `VARCHAR` | `'Sunday'` | Full day name |
+| `day_short_name` | `VARCHAR` | `'Sun'` | 3-letter day abbreviation |
+| `day_of_year` | `INT` | `228` | Day of the year (1–366) |
+| `iso_week` | `INT` | `33` | ISO 8601 week number |
+| `is_weekend` | `BIT` | `1` | `1` if Saturday or Sunday, else `0` |
+| `is_weekday` | `BIT` | `0` | `1` if Monday–Friday, else `0` |
+| `is_month_start` | `BIT` | `0` | `1` on the 1st of each month |
+| `is_month_end` | `BIT` | `0` | `1` on the last day of each month |
+| `is_quarter_start` | `BIT` | `0` | `1` on the first day of each quarter |
+| `is_quarter_end` | `BIT` | `0` | `1` on the last day of each quarter |
+| `is_year_start` | `BIT` | `0` | `1` on January 1 |
+| `is_year_end` | `BIT` | `0` | `1` on December 31 |
+| `fiscal_year` | `INT` | `2026` | Fiscal year |
+| `fiscal_quarter` | `VARCHAR` | `'FQ3'` | Fiscal quarter, the same as the calendar quarter |
+| `relative_days` | `INT` | `0` | Difference in days relative to current execution date |
 
 ### Example
 ```sql
 GENERATE CALENDAR FROM '2026-01-01' TO '2026-12-31' INTO #calendar;
 
 -- Align sparse sales with calendar dates to guarantee uninterrupted time-series
-SELECT c.Date, c.DayName, c.IsWeekend, COALESCE(SUM(s.Amount), 0.0) AS DailyRevenue
+SELECT c.date, c.day_name, c.is_weekend, COALESCE(SUM(s.Amount), 0.0) AS DailyRevenue
 FROM #calendar AS c
-LEFT JOIN #sales AS s ON c.Date = s.OrderDate
-GROUP BY c.Date, c.DayName, c.IsWeekend
-ORDER BY c.Date;
+LEFT JOIN #sales AS s ON c.date = s.OrderDate
+GROUP BY c.date, c.day_name, c.is_weekend
+ORDER BY c.date;
 ```
 
 ---

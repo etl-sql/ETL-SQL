@@ -2,6 +2,8 @@
 <!-- DropCatalogObjectStatement -->
 Removes a table, connection, index, or named set from the current session.
 
+Place `IF EXISTS` immediately after the object kind. Keep the full target, including qualifiers, identifier quotes and any `ON` clause.
+
 ## Variants
 
 - **DROP TABLE** - remove a #temp table and release its memory/disk resources.

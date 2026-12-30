@@ -2,8 +2,11 @@
 
 General-purpose connector for delimited (CSV/TSV) and fixed-width text files — the most flexible
 file-based connector. Query the `FILE` table to read rows. By default, the first row supplies the
-column names. With `HEADER=OFF` and no explicit schema, delimited files use `Col1`, `Col2`, … in
+column names. With `HEADER=OFF` and no explicit schema, delimited files use `column_1`, `column_2`, … in
 file order and keep the first row as data.
+
+A blank header uses its one-based position. If a supplied header already uses `column_1`,
+a blank first header becomes `column_1_1`. Only generated names receive a suffix.
 
 Aliases: `CSV`, `TSV`
 
@@ -147,7 +150,7 @@ CREATE CONNECTION csv_in AS FLATFILE(PATH='C:\Data\employees.csv', HEADER=ON, DE
 
 -- For a first row of APPT-6001|North|0, this returns APPT-6001 and 0.
 CREATE CONNECTION received AS FLATFILE(PATH='waits.psv', HEADER=OFF, DELIMITER='PIPE');
-SELECT Col1, Col3 FROM received.FILE;
+SELECT column_1, column_3 FROM received.FILE;
 
 -- For a partner: only their private key opens partner_feed.zip.pgp, and the signature shows it is from you
 CREATE CONNECTION partner AS FLATFILE(PATH='outbound/partner_feed.csv', COMPRESS=ON, ENCRYPT=ON,

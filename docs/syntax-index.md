@@ -129,7 +129,7 @@ Statements are the top-level actions in an ETL-SQL script.
 | `eng.active_sessions` | Portal Admin | [Engine Catalog](reference/eng/README.md) | [Portal eng.* Catalog](reference/eng/portal-catalog.md) |
 | `Service Accounts` | Portal Admin | [Statement Reference](reference/statements/README.md) | [Service Accounts](reference/portal-commands/service-accounts.md) |
 | `Admin Identity CLI` | Portal Admin | [Portal Admin](reference/portal-commands/README.md) | [admin identity cli](reference/portal-commands/admin-identity-cli.md) |
-| `PORTAL SHOW` | Portal Admin | [Portal Admin](reference/portal-commands/README.md) | [portal show](reference/portal-commands/portal-show.md) |
+| `EXECUTE portal` | Portal Admin | [Portal Admin](reference/portal-commands/README.md) | [Query Portal eng.* tables](reference/portal-commands/portal-show.md) |
 | `EXPECT SCHEMA` | DDL / Validation | [Statement Reference](reference/statements/README.md) | [EXPECT SCHEMA](reference/statements/ddl/expect-schema.md) |
 | `TEST CONNECTION` | DDL / Diagnostics | [Statement Reference](reference/statements/README.md) | [TEST CONNECTION](reference/statements/ddl/test-connection.md) |
 | `CREATE BINDING` | DDL / Declarative | [Statement Reference](reference/statements/README.md) | [CREATE BINDING](reference/statements/ddl/create-binding.md) |
@@ -522,7 +522,7 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `DIRECTORY_FILE_COUNT(path, [recursive])` | File | [DIRECTORY_FILE_COUNT.md](reference/functions/file-path/directory_file_count.md) | Number of files in a local directory |
 | `FILE_LIST(path, [mask])` | File | [FILE_LIST.md](reference/functions/file-path/file_list.md) | Returns table of files in path |
 | `ARCHIVE_LIST(path)` | File | [ARCHIVE_LIST.md](reference/functions/file-path/archive_list.md) | Lists archive entries without extracting |
-| `EXCEL_SHEET_LIST(path_or_connection)` | File | [EXCEL_SHEET_LIST.md](reference/functions/file-path/excel_sheet_list.md) | Lists worksheets (`SheetIndex`, `SheetName`) in an Excel workbook |
+| `EXCEL_SHEET_LIST(path_or_connection)` | File | [EXCEL_SHEET_LIST.md](reference/functions/file-path/excel_sheet_list.md) | Lists worksheets (`sheet_index`, `sheet_name`) in an Excel workbook |
 | `REMOTE_FILE_LIST(connection, path)` | File | [REMOTE_FILE_LIST.md](reference/functions/file-path/remote_file_list.md) | Table of files on remote connection |
 | `REMOTE_FILE_EXISTS(connection, path)` | File | [REMOTE_FILE_EXISTS.md](reference/functions/file-path/remote_file_exists.md) | 1 if remote file exists, 0 otherwise |
 | `REMOTE_DIRECTORY_EXISTS(connection, path)` | File | [REMOTE_DIRECTORY_EXISTS.md](reference/functions/file-path/remote_directory_exists.md) | 1 if remote directory exists, 0 otherwise |
@@ -544,12 +544,12 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `MAX(expression)` | Aggregate | [MAX.md](reference/functions/aggregate/max.md) | Maximum value |
 | `MIN(expression)` | Aggregate | [MIN.md](reference/functions/aggregate/min.md) | Minimum value |
 | `APPROX_COUNT_DISTINCT(expression)` | Aggregate | [Aggregate Functions](reference/functions/aggregate/avg.md) | HyperLogLog approximate distinct count |
-| `EVERY(expression)` / `ANY(expression)` / `SOME(expression)` | Aggregate | [Aggregate Functions](reference/functions/aggregate/avg.md) | Standard boolean aggregates |
+| `EVERY(expression)` / `ANY(expression)` / `SOME(expression)` | Aggregate | [Boolean aggregates](reference/functions/aggregate/every.md) | Test all or any non-null inputs |
 | `MEDIAN(expression)` | Aggregate | [MEDIAN.md](reference/functions/aggregate/median.md) | Median (50th percentile) |
 | `VAR(expression)` / `VAR_SAMP` | Aggregate | [VAR.md](reference/functions/aggregate/var.md) | Sample variance |
 | `VARP(expression)` / `VAR_POP` | Aggregate | [VARP.md](reference/functions/aggregate/varp.md) | Population variance |
-| `STDEV(expression)` / `STDDEV` | Aggregate | [STDEV.md](reference/functions/aggregate/stdev.md) / [STDDEV.md](reference/functions/aggregate/stddev.md) | Sample standard deviation |
-| `STDEVP(expression)` | Aggregate | [STDEVP.md](reference/functions/aggregate/stdevp.md) | Population standard deviation |
+| `STDEV(expression)` / `STDDEV(expression)` / `STDDEV_SAMP(expression)` | Aggregate | [STDEV.md](reference/functions/aggregate/stdev.md) / [STDDEV.md](reference/functions/aggregate/stddev.md) | Sample standard deviation |
+| `STDEVP(expression)` / `STDDEV_POP(expression)` | Aggregate | [STDEVP.md](reference/functions/aggregate/stdevp.md) | Population standard deviation |
 | `COVAR_SAMP(expr1, expr2)` | Aggregate | [COVAR_SAMP.md](reference/functions/aggregate/covar_samp.md) | Sample covariance |
 | `COVAR_POP(expr1, expr2)` | Aggregate | [COVAR_POP.md](reference/functions/aggregate/covar_pop.md) | Population covariance |
 | `CORR(expr1, expr2)` | Aggregate | [CORR.md](reference/functions/aggregate/corr.md) | Pearson correlation |
@@ -1344,7 +1344,7 @@ Used in the `FROM` clause to combine rows from multiple sources.
 | `JOIN LATERAL` / `, LATERAL` | Type | ANSI alias for `CROSS APPLY` (correlated subquery) |
 | `LEFT JOIN LATERAL` | Type | ANSI alias for `OUTER APPLY` |
 | `ASOF [LEFT] JOIN` | Type | Nearest-match join on one inequality + optional equality keys |
-| `USER_GROUPS()` / `USER_ROLES()` | Table function | Viewer identity helpers. Each returns a table with one `Value` column. |
+| `USER_GROUPS()` / `USER_ROLES()` | Table function | Viewer identity helpers. Each returns a table with one `value` column. |
 | `UNNEST(list)` / `FLATTEN(list)` | Table function | Expands a list/array into rows (use in FROM / CROSS APPLY) |
 | `HASH JOIN` | Hint | Forces hash-based join algorithm |
 | `LOOP JOIN` | Hint | Forces nested-loop join algorithm |

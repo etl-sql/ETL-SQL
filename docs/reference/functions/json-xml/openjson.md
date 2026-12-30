@@ -15,7 +15,7 @@ SELECT * FROM OPENJSON(json [, path])
 
 ## Returns
 
-Returns a table of JSON entries. The row shape follows ETL-SQL's JSON table-valued function behavior for key, value, and type metadata.
+Returns a table of JSON entries. The generated columns are `key`, `value` and `type`, in that order.
 
 ## Null Behavior
 

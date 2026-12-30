@@ -66,6 +66,8 @@ A variable that is not in `DEFINE` matches every row.
 - **`PREV(column [, n])`** — The value one row (or `n` rows) before, within the partition.
 - **`NEXT(column [, n])`** — The value one row (or `n` rows) after, within the partition.
 
+The generated match identifier is `match_number`. `ALL ROWS PER MATCH` adds `classifier`.
+
 With `ALL ROWS PER MATCH`, `A.column` uses the rows up to the current row. `FIRST`, `LAST` and aggregates always use the whole match.
 
 ---

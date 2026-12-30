@@ -38,8 +38,8 @@ public static class TransformSchemaProjection
         {
             var idCols = GetOptionColumnList(statement.Options, "ID_COLS");
             var valueCols = GetOptionColumnList(statement.Options, "VALUE_COLS");
-            var nameCol = TryGetOptionString(statement.Options, "NAME_COL") ?? "Name";
-            var valueCol = TryGetOptionString(statement.Options, "VALUE_COL") ?? "Value";
+            var nameCol = TryGetOptionString(statement.Options, "NAME_COL") ?? "name";
+            var valueCol = TryGetOptionString(statement.Options, "VALUE_COL") ?? "value";
             var projected = idCols
                 .Select(name => new ColumnMetadata(name, sourceByName.TryGetValue(name, out var t) ? t : "ANY"))
                 .ToList();
@@ -139,8 +139,8 @@ public static class TransformSchemaProjection
                     var dateCol = TryGetOptionString(options, "DATE_COL");
                     if (!string.IsNullOrEmpty(valCol))
                     {
-                        var diffCol = TryGetOptionString(options, "DIFF_COL") ?? $"{valCol}_Diff";
-                        var pctCol = TryGetOptionString(options, "PCT_COL") ?? $"{valCol}_Pct";
+                        var diffCol = TryGetOptionString(options, "DIFF_COL") ?? $"{valCol}_diff";
+                        var pctCol = TryGetOptionString(options, "PCT_COL") ?? $"{valCol}_pct";
                         var deps = string.IsNullOrEmpty(dateCol) ? [valCol] : new[] { valCol, dateCol };
                         specs.Add(new ComputedColumnSpec(diffCol, "DECIMAL", deps, ReplacesExisting: false));
                         specs.Add(new ComputedColumnSpec(pctCol, "DECIMAL", deps, ReplacesExisting: false));
@@ -152,7 +152,7 @@ public static class TransformSchemaProjection
                     var valCol = TryGetOptionString(options, "VALUE_COL");
                     if (!string.IsNullOrEmpty(valCol))
                     {
-                        var shareCol = TryGetOptionString(options, "SHARE_COL") ?? $"{valCol}_Share";
+                        var shareCol = TryGetOptionString(options, "SHARE_COL") ?? $"{valCol}_share";
                         specs.Add(new ComputedColumnSpec(shareCol, "DECIMAL", [valCol], ReplacesExisting: false));
                     }
                     break;
@@ -164,7 +164,7 @@ public static class TransformSchemaProjection
                     for (int i = 0; i < valueCols.Count; i++)
                     {
                         var valCol = valueCols[i];
-                        var normCol = i < normCols.Count ? normCols[i] : $"{valCol}_Normalized";
+                        var normCol = i < normCols.Count ? normCols[i] : $"{valCol}_normalized";
                         specs.Add(new ComputedColumnSpec(normCol, "DECIMAL", [valCol], ReplacesExisting: false));
                     }
                     break;
@@ -176,7 +176,7 @@ public static class TransformSchemaProjection
                     var agg = (TryGetOptionString(options, "AGGREGATE") ?? "AVG").ToUpperInvariant();
                     if (!string.IsNullOrEmpty(valCol))
                     {
-                        var rollingCol = TryGetOptionString(options, "ROLLING_COL") ?? $"{valCol}_Rolling";
+                        var rollingCol = TryGetOptionString(options, "ROLLING_COL") ?? $"{valCol}_rolling";
                         var srcType = sourceTypes != null && sourceTypes.TryGetValue(valCol, out var t) ? t : "DECIMAL";
                         var outType = InferAggregateType(agg, srcType);
                         var deps = string.IsNullOrEmpty(orderCol) ? [valCol] : new[] { valCol, orderCol };
@@ -188,8 +188,8 @@ public static class TransformSchemaProjection
             case "MELT":
                 {
                     var valueCols = GetOptionColumnList(options, "VALUE_COLS");
-                    var nameCol = TryGetOptionString(options, "NAME_COL") ?? "Name";
-                    var valueCol = TryGetOptionString(options, "VALUE_COL") ?? "Value";
+                    var nameCol = TryGetOptionString(options, "NAME_COL") ?? "name";
+                    var valueCol = TryGetOptionString(options, "VALUE_COL") ?? "value";
                     specs.Add(new ComputedColumnSpec(nameCol, "VARCHAR", valueCols, ReplacesExisting: false));
                     specs.Add(new ComputedColumnSpec(valueCol, InferUnpivotValueType(valueCols, sourceTypes), valueCols, ReplacesExisting: false));
                     break;
@@ -200,9 +200,9 @@ public static class TransformSchemaProjection
                     var valCol = TryGetOptionString(options, "VALUE_COL");
                     if (!string.IsNullOrEmpty(valCol))
                     {
-                        var startCol = TryGetOptionString(options, "BIN_START_COL") ?? "Bin_Start";
-                        var endCol = TryGetOptionString(options, "BIN_END_COL") ?? "Bin_End";
-                        var labelCol = TryGetOptionString(options, "BIN_LABEL_COL") ?? "Bin_Label";
+                        var startCol = TryGetOptionString(options, "BIN_START_COL") ?? "bin_start";
+                        var endCol = TryGetOptionString(options, "BIN_END_COL") ?? "bin_end";
+                        var labelCol = TryGetOptionString(options, "BIN_LABEL_COL") ?? "bin_label";
                         specs.Add(new ComputedColumnSpec(startCol, "DECIMAL", [valCol], ReplacesExisting: false));
                         specs.Add(new ComputedColumnSpec(endCol, "DECIMAL", [valCol], ReplacesExisting: false));
                         specs.Add(new ComputedColumnSpec(labelCol, "VARCHAR", [valCol], ReplacesExisting: false));
@@ -217,7 +217,7 @@ public static class TransformSchemaProjection
                     {
                         if (action == "FLAG")
                         {
-                            var flagCol = TryGetOptionString(options, "FLAG_COL") ?? $"{valCol}_IsOutlier";
+                            var flagCol = TryGetOptionString(options, "FLAG_COL") ?? $"{valCol}_is_outlier";
                             specs.Add(new ComputedColumnSpec(flagCol, "INT", [valCol], ReplacesExisting: false));
                         }
                         else if (action is "CLIP" or "NULL")
@@ -293,9 +293,9 @@ public static class TransformSchemaProjection
                 }
             case "SCD2":
                 {
-                    var fromCol = TryGetOptionString(options, "EFFECTIVE_FROM_COL") ?? "EffectiveFrom";
-                    var toCol = TryGetOptionString(options, "EFFECTIVE_TO_COL") ?? "EffectiveTo";
-                    var curCol = TryGetOptionString(options, "IS_CURRENT_COL") ?? "IsCurrent";
+                    var fromCol = TryGetOptionString(options, "EFFECTIVE_FROM_COL") ?? "effective_from";
+                    var toCol = TryGetOptionString(options, "EFFECTIVE_TO_COL") ?? "effective_to";
+                    var curCol = TryGetOptionString(options, "IS_CURRENT_COL") ?? "is_current";
                     var trackCols = GetOptionColumnList(options, "TRACK_COLS");
                     specs.Add(new ComputedColumnSpec(fromCol, "DATE", trackCols, ReplacesExisting: false));
                     specs.Add(new ComputedColumnSpec(toCol, "DATE", trackCols, ReplacesExisting: false));

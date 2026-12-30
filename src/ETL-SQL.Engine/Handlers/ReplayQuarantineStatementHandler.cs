@@ -310,24 +310,31 @@ public class ReplayQuarantineStatementHandler(ILogger logger) : IStatementHandle
     private static DataTable BuildResult(Core.Data.QuarantineReplayManifest manifest, long releasedRows, string status)
     {
         var table = new DataTable();
-        table.AddColumn("JobName");
-        table.AddColumn("ScriptPath");
-        table.AddColumn("SectionLabel");
-        table.AddColumn("SourceTable");
-        table.AddColumn("QuarantineTarget");
-        table.AddColumn("ReleasedRows");
-        table.AddColumn("InputSchemaFingerprint");
-        table.AddColumn("Status");
+        table.AddColumn("job_name");
+        table.AddColumn("script_path");
+        table.AddColumn("section_label");
+        table.AddColumn("source_table");
+        table.AddColumn("quarantine_target");
+        table.AddColumn("released_rows");
+        table.AddColumn("input_schema_fingerprint");
+        table.AddColumn("status");
+        table.Schema.AddAlias("JobName", 0);
+        table.Schema.AddAlias("ScriptPath", 1);
+        table.Schema.AddAlias("SectionLabel", 2);
+        table.Schema.AddAlias("SourceTable", 3);
+        table.Schema.AddAlias("QuarantineTarget", 4);
+        table.Schema.AddAlias("ReleasedRows", 5);
+        table.Schema.AddAlias("InputSchemaFingerprint", 6);
 
-        var row = new Row();
-        row["JobName"] = manifest.JobName;
-        row["ScriptPath"] = manifest.ScriptPath;
-        row["SectionLabel"] = manifest.SectionLabel;
-        row["SourceTable"] = manifest.SourceTable;
-        row["QuarantineTarget"] = manifest.QuarantineTarget;
-        row["ReleasedRows"] = releasedRows;
-        row["InputSchemaFingerprint"] = manifest.InputSchemaFingerprint;
-        row["Status"] = status;
+        var row = table.NewRow();
+        row["job_name"] = manifest.JobName;
+        row["script_path"] = manifest.ScriptPath;
+        row["section_label"] = manifest.SectionLabel;
+        row["source_table"] = manifest.SourceTable;
+        row["quarantine_target"] = manifest.QuarantineTarget;
+        row["released_rows"] = releasedRows;
+        row["input_schema_fingerprint"] = manifest.InputSchemaFingerprint;
+        row["status"] = status;
         table.Rows.Add(row);
         return table;
     }

@@ -285,10 +285,10 @@ namespace ETL_SQL.Engine.Functions
                 var timeout = TimeSpan.FromMilliseconds(ctx.RegexMatchTimeoutMs);
                 var parts = Regex.Split(input, pattern, GetOptions(null), timeout);
                 var dt = new DataTable();
-                dt.SetColumns(new[] { "VALUE" });
+                dt.SetColumns(new[] { "value" });
                 foreach (var part in parts)
                 {
-                    await dt.AddRowAsync(new Row { ["VALUE"] = part });
+                    await dt.AddRowAsync(new Row { ["value"] = part });
                 }
                 return dt;
             }

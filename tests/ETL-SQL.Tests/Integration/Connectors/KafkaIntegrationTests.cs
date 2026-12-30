@@ -84,9 +84,9 @@ namespace ETL_SQL.Tests.Integration.Connectors
 
             // 1. Produce (WriteBatches)
             var table = new DataTable();
-            table.SetColumns(new[] { "Key", "Value" });
-            await table.AddRowAsync(new Row { ["Key"] = "alert-101", ["Value"] = "Host down event" });
-            await table.AddRowAsync(new Row { ["Key"] = "alert-102", ["Value"] = "High memory event" });
+            table.SetColumns("partition offset key value timestamp headers".Split(' '));
+            await table.AddRowAsync(new Row { ["key"] = "alert-101", ["value"] = "Host down event" });
+            await table.AddRowAsync(new Row { ["key"] = "alert-102", ["value"] = "High memory event" });
 
             async IAsyncEnumerable<DataTable> GetBatches()
             {
@@ -122,13 +122,13 @@ namespace ETL_SQL.Tests.Integration.Connectors
             var resultTable = batches[0];
             Assert.Equal(2, resultTable.Rows.Count);
 
-            var row1 = resultTable.Rows.FirstOrDefault(r => r["Key"]?.ToString() == "alert-101");
+            var row1 = resultTable.Rows.FirstOrDefault(r => r["key"]?.ToString() == "alert-101");
             Assert.NotNull(row1);
-            Assert.Equal("Host down event", row1["Value"]?.ToString());
+            Assert.Equal("Host down event", row1["value"]?.ToString());
 
-            var row2 = resultTable.Rows.FirstOrDefault(r => r["Key"]?.ToString() == "alert-102");
+            var row2 = resultTable.Rows.FirstOrDefault(r => r["key"]?.ToString() == "alert-102");
             Assert.NotNull(row2);
-            Assert.Equal("High memory event", row2["Value"]?.ToString());
+            Assert.Equal("High memory event", row2["value"]?.ToString());
         }
     }
 }

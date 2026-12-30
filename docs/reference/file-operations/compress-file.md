@@ -73,7 +73,7 @@ WITH (OVERWRITE = ON);
 
 ```sql
 -- Inspect archive entries first without extracting
-SELECT Name, FullPath, Size, IsDirectory
+SELECT file_name, full_path, size, is_directory
 FROM ARCHIVE_LIST('C:\archives\august_2026_logs.tar.gz');
 
 -- Extract only CSV files into staging

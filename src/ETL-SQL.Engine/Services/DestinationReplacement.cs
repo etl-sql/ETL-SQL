@@ -304,7 +304,7 @@ internal static class DestinationReplacement
         IDataSource destination,
         bool createdHere,
         IAsyncEnumerable<DataTable> batches,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, TableSchema? sourceAliases = null)
     {
         EnsureAllowed(destination, WriteAction.Replace);
         if (!IsTempTable(destination))
@@ -317,6 +317,7 @@ internal static class DestinationReplacement
         var swapped = false;
         try
         {
+            if (copy is InMemoryDataSource memory) memory.SourceAliases = sourceAliases;
             await foreach (var batch in batches.WithCancellation(cancellationToken))
                 await MutationGuard.WriteBatches(copy, One(batch), append: true, cancellationToken);
 

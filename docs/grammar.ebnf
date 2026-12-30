@@ -483,7 +483,7 @@ json_value = json_object | json_array | literal | identifier | variable_name | "
    target host; ETL-SQL itself checks only that BEGIN/END are balanced. The portal_* commands below
    are what the Report Portal accepts inside such a block. They are documented here because that is
    where authors meet them, not because the ETL-SQL parser validates them. */
-execute_inner_command = statement | portal_show_command | portal_legacy_grant_command | portal_legacy_revoke_command
+execute_inner_command = statement | portal_legacy_grant_command | portal_legacy_revoke_command
                       | portal_legacy_dataset_revoke | portal_legacy_create_folder | portal_legacy_alter_folder | portal_legacy_alter_report
                       | portal_legacy_create_user | portal_legacy_alter_user
                       | portal_subscription_command | portal_saved_view_command | portal_share_command
@@ -998,7 +998,6 @@ set_report_metadata_statement = "SET" "REPORT" report_metadata_key "=" string_li
 report_metadata_key = "TITLE" | "DESCRIPTION" | "CSS" | "JS" | "HEAD" | "BODY" | "FOOTER"
                     | "FAVICON" | "LOGO" | "BACKGROUND" | "THEME" | "NAVIGATION"
                     | "TIME_ZONE" | "LOCALE" | "NULL_LABEL" ;
-portal_show_command = "SHOW" "PORTAL" ( "USAGE" | "OPERATIONAL" ) "METRICS" ;
 
 report_options = report_clause { "," report_clause } ;
 report_clause = identifier [ "=" expression | "(" report_options ")" ] ;

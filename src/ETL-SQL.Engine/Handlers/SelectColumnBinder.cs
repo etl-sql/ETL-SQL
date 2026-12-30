@@ -108,6 +108,9 @@ internal static class SelectColumnBinder
             return null;
 
         var columns = new HashSet<string>(await ((IDataSource)memory).GetColumnsAsync(context.CancellationToken), StringComparer.OrdinalIgnoreCase);
+        if (memory.SourceAliases is { } aliases)
+            foreach (var name in aliases.ColumnNames)
+                if (columns.Contains(name)) columns.UnionWith(aliases.EnumerateAliasesOf(name));
         return columns.Count == 0 ? null : columns;
     }
 

@@ -20,6 +20,14 @@ public class GenerateCalendarStatementHandler(ILogger logger) : IStatementHandle
 
     public Type SupportedStatementType => typeof(GenerateCalendarStatement);
 
+    // Remove this lookup shim when pre-0.25 calendar references retire.
+    private static void AddLegacyCalendarAliases(TableSchema schema)
+    {
+        foreach (var column in schema.ColumnNames)
+            if (column.Contains('_'))
+                schema.AddAlias(column.Replace("_", ""), schema.GetIndex(column));
+    }
+
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (GenerateCalendarStatement)statement;
@@ -72,12 +80,13 @@ public class GenerateCalendarStatementHandler(ILogger logger) : IStatementHandle
             return;
         }
 
+        // COMPAT_BREAK: 0.25 — calendar output uses lower snake_case (#608).
         var columns = new[] {
-            "DateKey", "Date", "FullDateISO", "Year", "Quarter", "YearQuarter",
-            "Month", "MonthName", "MonthShortName", "YearMonth", "Day", "DayOfWeek",
-            "DayName", "DayShortName", "DayOfYear", "ISOWeek", "IsWeekend", "IsWeekday",
-            "IsMonthStart", "IsMonthEnd", "IsQuarterStart", "IsQuarterEnd", "IsYearStart",
-            "IsYearEnd", "FiscalYear", "FiscalQuarter", "RelativeDays"
+            "date_key", "date", "full_date_iso", "year", "quarter", "year_quarter",
+            "month", "month_name", "month_short_name", "year_month", "day", "day_of_week",
+            "day_name", "day_short_name", "day_of_year", "iso_week", "is_weekend", "is_weekday",
+            "is_month_start", "is_month_end", "is_quarter_start", "is_quarter_end", "is_year_start",
+            "is_year_end", "fiscal_year", "fiscal_quarter", "relative_days"
         };
 
         var today = DateTime.Today;
@@ -88,6 +97,7 @@ public class GenerateCalendarStatementHandler(ILogger logger) : IStatementHandle
         {
             var batch = new DataTable();
             batch.SetColumns(columns);
+
             var yielded = false;
             for (var dt = startDate.Date; dt <= endDate.Date; dt = dt.AddDays(1))
             {
@@ -96,35 +106,35 @@ public class GenerateCalendarStatementHandler(ILogger logger) : IStatementHandle
                 bool isWeekend = dt.DayOfWeek == DayOfWeek.Saturday || dt.DayOfWeek == DayOfWeek.Sunday;
                 bool isMonthEnd = dt.Day == DateTime.DaysInMonth(dt.Year, dt.Month);
 
-                row["DateKey"] = dt.Year * 10000 + dt.Month * 100 + dt.Day;
-                row["Date"] = dt;
-                row["FullDateISO"] = dt.ToString("yyyy-MM-dd");
-                row["Year"] = dt.Year;
-                row["Quarter"] = quarter;
-                row["YearQuarter"] = $"{dt.Year}-Q{quarter}";
-                row["Month"] = dt.Month;
+                row["date_key"] = dt.Year * 10000 + dt.Month * 100 + dt.Day;
+                row["date"] = dt;
+                row["full_date_iso"] = dt.ToString("yyyy-MM-dd");
+                row["year"] = dt.Year;
+                row["quarter"] = quarter;
+                row["year_quarter"] = $"{dt.Year}-Q{quarter}";
+                row["month"] = dt.Month;
                 // COMPAT_BREAK: 0.24 — the names were in the language of the server (#434).
-                row["MonthName"] = dt.ToString("MMMM", System.Globalization.CultureInfo.InvariantCulture);
-                row["MonthShortName"] = dt.ToString("MMM", System.Globalization.CultureInfo.InvariantCulture);
-                row["YearMonth"] = dt.Year * 100 + dt.Month;
-                row["Day"] = dt.Day;
+                row["month_name"] = dt.ToString("MMMM", System.Globalization.CultureInfo.InvariantCulture);
+                row["month_short_name"] = dt.ToString("MMM", System.Globalization.CultureInfo.InvariantCulture);
+                row["year_month"] = dt.Year * 100 + dt.Month;
+                row["day"] = dt.Day;
                 // COMPAT_BREAK: 0.24 — Sunday was 0 (#417).
-                row["DayOfWeek"] = dt.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)dt.DayOfWeek;
-                row["DayName"] = dt.ToString("dddd", System.Globalization.CultureInfo.InvariantCulture);
-                row["DayShortName"] = dt.ToString("ddd", System.Globalization.CultureInfo.InvariantCulture);
-                row["DayOfYear"] = dt.DayOfYear;
-                row["ISOWeek"] = System.Globalization.ISOWeek.GetWeekOfYear(dt);
-                row["IsWeekend"] = isWeekend;
-                row["IsWeekday"] = !isWeekend;
-                row["IsMonthStart"] = dt.Day == 1;
-                row["IsMonthEnd"] = isMonthEnd;
-                row["IsQuarterStart"] = dt.Day == 1 && (dt.Month == 1 || dt.Month == 4 || dt.Month == 7 || dt.Month == 10);
-                row["IsQuarterEnd"] = isMonthEnd && (dt.Month == 3 || dt.Month == 6 || dt.Month == 9 || dt.Month == 12);
-                row["IsYearStart"] = dt.Day == 1 && dt.Month == 1;
-                row["IsYearEnd"] = dt.Day == 31 && dt.Month == 12;
-                row["FiscalYear"] = dt.Year;
-                row["FiscalQuarter"] = $"FQ{quarter}";
-                row["RelativeDays"] = (dt.Date - today).Days;
+                row["day_of_week"] = dt.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)dt.DayOfWeek;
+                row["day_name"] = dt.ToString("dddd", System.Globalization.CultureInfo.InvariantCulture);
+                row["day_short_name"] = dt.ToString("ddd", System.Globalization.CultureInfo.InvariantCulture);
+                row["day_of_year"] = dt.DayOfYear;
+                row["iso_week"] = System.Globalization.ISOWeek.GetWeekOfYear(dt);
+                row["is_weekend"] = isWeekend;
+                row["is_weekday"] = !isWeekend;
+                row["is_month_start"] = dt.Day == 1;
+                row["is_month_end"] = isMonthEnd;
+                row["is_quarter_start"] = dt.Day == 1 && (dt.Month == 1 || dt.Month == 4 || dt.Month == 7 || dt.Month == 10);
+                row["is_quarter_end"] = isMonthEnd && (dt.Month == 3 || dt.Month == 6 || dt.Month == 9 || dt.Month == 12);
+                row["is_year_start"] = dt.Day == 1 && dt.Month == 1;
+                row["is_year_end"] = dt.Day == 31 && dt.Month == 12;
+                row["fiscal_year"] = dt.Year;
+                row["fiscal_quarter"] = $"FQ{quarter}";
+                row["relative_days"] = (dt.Date - today).Days;
 
                 await batch.AddRowAsync(row);
                 totalRows++;
@@ -135,6 +145,7 @@ public class GenerateCalendarStatementHandler(ILogger logger) : IStatementHandle
                     yielded = true;
                     batch = new DataTable();
                     batch.SetColumns(columns);
+
                 }
             }
 
@@ -145,7 +156,10 @@ public class GenerateCalendarStatementHandler(ILogger logger) : IStatementHandle
         using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.Target, destination, stmt);
         try
         {
-            await DestinationReplacement.ReplaceAsync(context, stmt.Target.TableName, destination, createdHere, Batches(), context.CancellationToken);
+            var aliases = new TableSchema(columns);
+            AddLegacyCalendarAliases(aliases);
+            await DestinationReplacement.ReplaceAsync(context, stmt.Target.TableName, destination, createdHere,
+                Batches(), context.CancellationToken, aliases);
             WriteOutcomeTracker.Complete(writeScope, totalRows, destination, context);
         }
         catch (Exception ex)

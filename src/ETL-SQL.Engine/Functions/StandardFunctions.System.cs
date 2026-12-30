@@ -24,7 +24,7 @@ namespace ETL_SQL.Engine.Functions
             registry.RegisterWithHelp("CAST", (args, ctx) => args.Count >= 2 ? EvaluationUtils.CastExplicit(args[0], args[1]?.ToString() ?? "STRING") : args[0], "CAST(expr AS type): Converts an expression to a target data type.");
             registry.RegisterWithHelp("COUNT", Count, "COUNT(col): Returns the number of items in a collection.");
             registry.RegisterWithHelp("GENERATE_SERIES", GenerateSeries, "GENERATE_SERIES(start, stop[, step]): Generates a series of numbers.");
-            registry.RegisterWithHelp("UNNEST", Unnest, "UNNEST(list): Table-valued — expands a list/array into one 'Value' row per element. Use in FROM or CROSS APPLY.");
+            registry.RegisterWithHelp("UNNEST", Unnest, "UNNEST(list): Table-valued — expands a list/array into one 'value' row per element. Use in FROM or CROSS APPLY.");
             registry.RegisterWithHelp("FLATTEN", Flatten, "FLATTEN(list): Like UNNEST but flattens one level of nested lists.");
 
             registry.RegisterWithHelp("HASHBYTES", HashBytes, "HASHBYTES('algo', val): Returns a cryptographic hash (MD5, SHA1, SHA256, SHA512).");
@@ -69,9 +69,9 @@ namespace ETL_SQL.Engine.Functions
             }, "HAS_ROLE('name'): TRUE if the current user holds the role (row-level security). Admins bypass by default; FALSE when no identity is present.");
 
             registry.RegisterWithHelp("USER_GROUPS", UserGroups,
-                "USER_GROUPS(): Table-valued — one 'Value' row per group the current user belongs to. Use in WHERE col IN (SELECT Value FROM USER_GROUPS()). Empty when no identity is present.");
+                "USER_GROUPS(): Table-valued — one 'value' row per group the current user belongs to. Use in WHERE col IN (SELECT value FROM USER_GROUPS()). Empty when no identity is present.");
             registry.RegisterWithHelp("USER_ROLES", UserRoles,
-                "USER_ROLES(): Table-valued — one 'Value' row per role the current user holds. Empty when no identity is present.");
+                "USER_ROLES(): Table-valued — one 'value' row per role the current user holds. Empty when no identity is present.");
 
             registry.RegisterWithHelp("CURRENT_TENANT", (args, ctx) =>
                 ctx.StorageCapability?.Tenant.Tenant.Value ?? ctx.ExecutionIdentity?.TenantId ?? "standalone",
@@ -163,29 +163,29 @@ namespace ETL_SQL.Engine.Functions
             return (args[0] is System.Collections.ICollection ic) ? (decimal)ic.Count : (args[0] is System.Collections.IEnumerable ie && args[0] is not string ? (decimal)Enumerable.Count(ie.Cast<object>()) : (args[0] == null ? 0m : 1m));
         }
 
-        /// <summary>USER_GROUPS() — table-valued; one 'Value' row per group in the injected identity.</summary>
+        /// <summary>USER_GROUPS() — table-valued; one 'value' row per group in the injected identity.</summary>
         private static async Task<object?> UserGroups(List<object?> args, IExecutionContext ctx)
             => await IdentityValuesTable(ctx.ExecutionIdentity?.Groups);
 
-        /// <summary>USER_ROLES() — table-valued; one 'Value' row per role in the injected identity.</summary>
+        /// <summary>USER_ROLES() — table-valued; one 'value' row per role in the injected identity.</summary>
         private static async Task<object?> UserRoles(List<object?> args, IExecutionContext ctx)
             => await IdentityValuesTable(ctx.ExecutionIdentity?.Roles);
 
         private static async Task<DataTable> IdentityValuesTable(IEnumerable<string>? values)
         {
             var dt = new DataTable();
-            dt.SetColumns(new[] { "Value" });
+            dt.SetColumns(new[] { "value" });
             if (values is not null)
                 foreach (var value in values)
-                    await dt.AddRowAsync(new Row { ["Value"] = value });
+                    await dt.AddRowAsync(new Row { ["value"] = value });
             return dt;
         }
 
-        /// <summary>UNNEST(list) — table-valued; one 'Value' row per list element.</summary>
+        /// <summary>UNNEST(list) — table-valued; one 'value' row per list element.</summary>
         private static async Task<object?> Unnest(List<object?> args, IExecutionContext ctx)
         {
             var dt = new DataTable();
-            dt.SetColumns(new[] { "Value" });
+            dt.SetColumns(new[] { "value" });
             if (args.Count > 0) await AddUnnestRows(dt, args[0], flatten: false);
             return dt;
         }
@@ -194,7 +194,7 @@ namespace ETL_SQL.Engine.Functions
         private static async Task<object?> Flatten(List<object?> args, IExecutionContext ctx)
         {
             var dt = new DataTable();
-            dt.SetColumns(new[] { "Value" });
+            dt.SetColumns(new[] { "value" });
             if (args.Count > 0) await AddUnnestRows(dt, args[0], flatten: true);
             return dt;
         }
@@ -204,7 +204,7 @@ namespace ETL_SQL.Engine.Functions
             if (value == null) return;
             if (value is DataTable inner)
             {
-                foreach (var r in inner.Rows) await dt.AddRowAsync(new Row { ["Value"] = r[0] });
+                foreach (var r in inner.Rows) await dt.AddRowAsync(new Row { ["value"] = r[0] });
                 return;
             }
             if (value is System.Collections.IEnumerable en && value is not string)
@@ -212,13 +212,13 @@ namespace ETL_SQL.Engine.Functions
                 foreach (var item in en)
                 {
                     if (flatten && item is System.Collections.IEnumerable nested && item is not string)
-                        foreach (var sub in nested) await dt.AddRowAsync(new Row { ["Value"] = sub });
+                        foreach (var sub in nested) await dt.AddRowAsync(new Row { ["value"] = sub });
                     else
-                        await dt.AddRowAsync(new Row { ["Value"] = item });
+                        await dt.AddRowAsync(new Row { ["value"] = item });
                 }
                 return;
             }
-            await dt.AddRowAsync(new Row { ["Value"] = value }); // scalar → single row
+            await dt.AddRowAsync(new Row { ["value"] = value }); // scalar → single row
         }
 
         private static object? GenerateSeries(List<object?> args, IExecutionContext ctx)

@@ -6,6 +6,7 @@ Returns the population standard deviation of a numeric expression.
 
 ```sql
 STDEVP(expression)
+STDDEV_POP(expression)
 ```
 
 ## Parameters

@@ -18,7 +18,7 @@ namespace ETL_SQL.Tests.Statements;
 public sealed class TransformScd2HistoryTests
 {
     private const string Dimension = """
-        CREATE TABLE #dim (id INT, tier VARCHAR(10), amt DECIMAL(18,4), seen DATETIME, EffectiveFrom DATE, EffectiveTo DATE, IsCurrent INT);
+        CREATE TABLE #dim (id INT, tier VARCHAR(10), amt DECIMAL(18,4), seen DATETIME, effective_from DATE, effective_to DATE, is_current INT);
         INSERT INTO #dim VALUES
           (1,'A',12.3456,'2025-01-01 13:45:10','2025-01-01','2025-06-01',0),
           (1,'B',45.6789,'2025-01-01 13:45:10','2025-06-01',NULL,1),
@@ -32,6 +32,26 @@ public sealed class TransformScd2HistoryTests
     private static string Load(string date, string source = "#snap", string more = "") =>
         $"TRANSFORM #dim FROM {source} USING SCD2 (KEY_COLS='id', TRACK_COLS='tier', EFFECTIVE_DATE='{date}'{more});\n";
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LegacyHistory_UsesExistingTrioOnlyWhenComplete(bool complete)
+    {
+        await using var ev = NewEvaluator(true);
+        var legacy = Dimension.Replace("effective_from", "EffectiveFrom").Replace("effective_to", "EffectiveTo");
+        if (complete) legacy = legacy.Replace("is_current", "IsCurrent");
+        await RunAsync(ev, legacy + "CREATE TABLE #snap (id INT, tier VARCHAR(10), amt DECIMAL(18,4), seen DATETIME); INSERT INTO #snap VALUES (1,'D',10,'2026-01-01');");
+        if (complete)
+            await RunAsync(ev, Load("2026-01-01"));
+        else
+            Assert.Contains("EFFECTIVE_FROM_COL", (await Assert.ThrowsAsync<ExecutionException>(() => RunAsync(ev, Load("2026-01-01")))).Message);
+
+        await RunAsync(ev, "SELECT * FROM #dim ORDER BY id, EffectiveFrom;");
+        Assert.Equal(complete ? 4 : 3, ev.LastResult!.Rows.Count);
+        Assert.Equal("EffectiveFrom", ev.LastResult.ColumnNames[4]);
+        Assert.Equal(complete ? "D" : "C", ev.LastResult.Rows[2]["tier"]);
+    }
+
     private static Evaluator NewEvaluator(bool byRow)
     {
         var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
@@ -43,7 +63,7 @@ public sealed class TransformScd2HistoryTests
 
     private static async Task<string> RowsAsync(Evaluator ev, string table = "#dim")
     {
-        await RunAsync(ev, $"SELECT * FROM {table} ORDER BY id, EffectiveFrom, IsCurrent;");
+        await RunAsync(ev, $"SELECT * FROM {table} ORDER BY id, effective_from, is_current;");
         var result = ev.LastResult!;
         return string.Join("; ", result.Rows.Select(row =>
             string.Join("|", result.ColumnNames.Select(c => TypeConverter.ToInvariantText(row[c])))));
@@ -76,7 +96,7 @@ public sealed class TransformScd2HistoryTests
     {
         await using var ev = NewEvaluator(byRow);
         await RunAsync(ev, """
-            CREATE TABLE #dim (id INT, amt DECIMAL(10,2), EffectiveFrom DATE, EffectiveTo DATE, IsCurrent BOOLEAN);
+            CREATE TABLE #dim (id INT, amt DECIMAL(10,2), effective_from DATE, effective_to DATE, is_current BOOLEAN);
             INSERT INTO #dim VALUES (1, 1.50, '2025-01-01', NULL, TRUE);
             CREATE TABLE #snap (id VARCHAR(5), amt DECIMAL(18,6));
             INSERT INTO #snap VALUES ('01', 2.123456);
@@ -166,10 +186,10 @@ public sealed class TransformScd2HistoryTests
         await using var ev = NewEvaluator(byRow: false);
         await RunAsync(ev, "CREATE TABLE #snap (id INT, tier VARCHAR(10)); INSERT INTO #snap VALUES (1,'A');");
         var error = await Assert.ThrowsAsync<ExecutionException>(() => RunAsync(ev, Load("2026-02-01 13:45:00")));
-        Assert.Contains("'EffectiveFrom'", error.Message);
+        Assert.Contains("'effective_from'", error.Message);
         Assert.False(ev.Connections.ContainsKey("#dim"));
 
-        await RunAsync(ev, "CREATE TABLE #dim (id INT, tier VARCHAR(10), EffectiveFrom DATETIME, EffectiveTo DATETIME, IsCurrent INT);"
+        await RunAsync(ev, "CREATE TABLE #dim (id INT, tier VARCHAR(10), effective_from DATETIME, effective_to DATETIME, is_current INT);"
             + Load("2026-02-01 13:45:00") + "UPDATE #snap SET tier = 'B';" + Load("2026-02-01 14:00:00"));
         Assert.Equal("1|A|2026-02-01 13:45:00|2026-02-01 14:00:00|0; 1|B|2026-02-01 14:00:00||1", await RowsAsync(ev));
     }
@@ -182,7 +202,7 @@ public sealed class TransformScd2HistoryTests
     {
         await using var ev = NewEvaluator(byRow: false);
         await RunAsync(ev, $"""
-            CREATE TABLE #dim (id INT, tier VARCHAR(20), EffectiveFrom DATE, EffectiveTo DATE, IsCurrent INT);
+            CREATE TABLE #dim (id INT, tier VARCHAR(20), effective_from DATE, effective_to DATE, is_current INT);
             INSERT INTO #dim VALUES (1,'gold','2025-01-01',NULL,1),(1,'silver','2025-06-01',NULL,1);
             CREATE TABLE #snap (id INT, tier VARCHAR(20)); INSERT INTO #snap VALUES {row};
             """);
@@ -214,7 +234,7 @@ public sealed class TransformScd2HistoryTests
             await using var ev = NewEvaluator(byRow: true);
             await RunAsync(ev, """
                 CREATE TABLE #snap (id INT, tier VARCHAR(10)); INSERT INTO #snap VALUES (1,'B');
-                CREATE TABLE #store (id INT, tier VARCHAR(10), effectivefrom DATE, effectiveto DATE, iscurrent INT);
+                CREATE TABLE #store (id INT, tier VARCHAR(10), effective_from DATE, effective_to DATE, is_current INT);
                 INSERT INTO #store VALUES (1,'A','2025-01-01',NULL,1),(2,'C','2025-01-01',NULL,1);
                 """);
             var store = (InMemoryDataSource)ev.Connections["#store"];

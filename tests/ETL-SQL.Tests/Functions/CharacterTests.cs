@@ -6,6 +6,16 @@ namespace ETL_SQL.Tests.Functions;
 /// <summary>An emoji is one character (#388), and LIKE and PATINDEX (#390).</summary>
 public class CharacterTests
 {
+    [Fact]
+    public async Task CharIndexHelpMatchesLocalArity()
+    {
+        Assert.Equal("r: 2", await QueryResultText.RunAsync("SELECT CHARINDEX('a', 'banana') AS r;"));
+        Assert.Contains("takes 2 arguments", await QueryResultText.ErrorAsync("SELECT CHARINDEX('a', 'banana', 3) AS r;"));
+        var help = new ETL_SQL.Core.Metadata.LanguageHelpRegistry().GetHelp("FUNCTION", "CHARINDEX");
+        Assert.Contains("CHARINDEX(find, string)", help);
+        Assert.DoesNotContain("CHARINDEX(find, string, start)", help);
+    }
+
     [Theory]
     [InlineData("LEN('a😀b')", "3")]
     [InlineData("CHAR_LENGTH('😀')", "1")]
@@ -54,7 +64,7 @@ public class CharacterTests
     [InlineData("NGRAMS('abcd', 3)", "abc | bcd")]
     [InlineData("NGRAM_TOKENS('😀b')", " 😀b | 😀b ")]
     public async Task Runs_of_characters_are_whole(string call, string expected) =>
-        Assert.Equal("Value: " + expected, await QueryResultText.RunAsync($"SELECT Value FROM {call} AS n;", sorted: false));
+        Assert.Equal("value: " + expected, await QueryResultText.RunAsync($"SELECT value FROM {call} AS n;", sorted: false));
 
     [Theory]
     [InlineData("REGEXP_SUBSTR('a😀b', '.', 2)", "😀")]

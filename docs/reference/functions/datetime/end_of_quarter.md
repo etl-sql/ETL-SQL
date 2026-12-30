@@ -23,7 +23,7 @@ Returns `NULL` when `date` is `NULL` or cannot be interpreted as a date.
 
 ## Remarks
 
-- Quarters are **calendar** quarters starting in January. For a fiscal quarter, use the `FiscalQuarter`
+- Quarters are **calendar** quarters starting in January. For a fiscal quarter, use the `fiscal_quarter`
   column produced by [`GENERATE CALENDAR`](../../statements/data-prep.md).
 
 ## Examples

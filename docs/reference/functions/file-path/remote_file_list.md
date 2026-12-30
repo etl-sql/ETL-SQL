@@ -18,11 +18,11 @@ REMOTE_FILE_LIST(connection_name, path, recursive)
 
 ## Returns
 
-Returns a table with these columns: `Name`, `FullPath`, `Size`, `LastModified`, `IsDirectory`, `CreationTime`, `Permissions`, `Owner`, and `IsSymlink`.
+The leaf name is `file_name`, as in local listings. The provider supplies `full_path`, which can include a remote directory or object prefix. The columns in order are `file_name`, `full_path`, `size`, `last_modified`, `is_directory`, `creation_time`, `permissions`, `owner`, and `is_symlink`.
 
 ### Connector Metadata Matrix
 
-| Connector | `CreationTime` | `Permissions` | `Owner` | `IsSymlink` |
+| Connector | `creation_time` | `permissions` | `owner` | `is_symlink` |
 | :--- | :--- | :--- | :--- | :--- |
 | `SFTP` | `NULL` (SFTP v3 has no birth time) | POSIX mode string (e.g. `rwxr-x---`) | Numeric UID string | `TRUE` / `FALSE` |
 | `FTP` | Server `MLSD` `create` fact when reported, else `NULL` | POSIX mode string when reported, else `NULL` | Raw owner when reported, else `NULL` | `TRUE` / `FALSE` |
@@ -39,10 +39,10 @@ Returns no rows when `path` is `NULL` or the remote directory cannot be listed.
 ```sql
 CREATE CONNECTION sftp_src AS SFTP(HOST='files.partner.com', USER='etl', KEYFILE='C:\keys\sftp.pem');
 
-SELECT NAME, SIZE, LASTMODIFIED
+SELECT file_name, size, last_modified
 INTO #remote_files
 FROM REMOTE_FILE_LIST(sftp_src, '/var/ftp/incoming/')
-WHERE NAME LIKE '%.csv' AND LASTMODIFIED > DATEADD(DAY, -1, GETDATE());
+WHERE file_name LIKE '%.csv' AND last_modified > DATEADD(DAY, -1, GETDATE());
 ```
 
 ## References

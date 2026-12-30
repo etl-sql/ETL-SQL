@@ -643,7 +643,8 @@ namespace ETL_SQL.Connectors.FlatFile
                 var expectedCols = _templateSchema.Select(c => c.ColumnName).ToList();
                 var csvCols = _hasHeader
                     ? headers.Select(h => h.Trim()).ToList()
-                    : Enumerable.Range(1, headers.Length).Select(i => $"Col{i}").ToList();
+                    : Enumerable.Range(1, headers.Length).Select(i => GeneratedColumns.Name(i)).ToList();
+                if (_hasHeader) GeneratedColumns.FillBlanks(csvCols, "Col");
                 sourceColumnCount = csvCols.Count;
 
                 if (_mapByHeaderName && _hasHeader)
@@ -744,13 +745,16 @@ namespace ETL_SQL.Connectors.FlatFile
                 {
                     actualHeaders = _fixedColumns != null
                         ? _fixedColumns.Select(c => c.Name).ToList()
-                        : Enumerable.Range(1, headers.Length).Select(i => $"Col{i}").ToList();
+                        : Enumerable.Range(1, headers.Length).Select(i => GeneratedColumns.Name(i)).ToList();
                 }
                 sourceMapping = Enumerable.Range(0, actualHeaders.Count).ToList();
             }
 
             var currentBatch = new DataTable();
-            currentBatch.SetColumns(actualHeaders);
+            var schema = _templateSchema != null || _fixedColumns != null ? new TableSchema(actualHeaders)
+                : _hasHeader ? GeneratedColumns.FillBlanks(actualHeaders, "Col")
+                : GeneratedColumns.Headerless(actualHeaders, "Col");
+            currentBatch.Schema = schema.CopyColumns();
             long targetBytes = _context?.EffectiveBatchTargetBytes ?? ETL_SQL.Core.Spill.SpillFanOut.DefaultTargetBatchBytes;
             long currentBatchBytes = 0;
             var ignoredExtraColumnCount = Math.Max(0, sourceColumnCount - sourceMapping.Where(i => i >= 0).Distinct().Count());
@@ -771,7 +775,7 @@ namespace ETL_SQL.Connectors.FlatFile
                     yieldedAny = true;
                     yield return currentBatch;
                     currentBatch = new DataTable();
-                    currentBatch.SetColumns(actualHeaders);
+                    currentBatch.Schema = schema.CopyColumns();
                     currentBatchBytes = 0;
                 }
             }
@@ -798,7 +802,7 @@ namespace ETL_SQL.Connectors.FlatFile
                         yieldedAny = true;
                         yield return currentBatch;
                         currentBatch = new DataTable();
-                        currentBatch.SetColumns(actualHeaders);
+                        currentBatch.Schema = schema.CopyColumns();
                         currentBatchBytes = 0;
                     }
                 }
@@ -1349,8 +1353,8 @@ namespace ETL_SQL.Connectors.FlatFile
 
                 if (string.IsNullOrWhiteSpace(headerLine)) return Enumerable.Empty<string>();
                 var headers = SplitLine(headerLine);
-                if (_hasHeader) return headers.Select(h => h.Trim());
-                return headers.Select((h, i) => $"Col{i + 1}");
+                if (_hasHeader) return GeneratedColumns.FillBlanks(headers.Select(h => h.Trim()).ToList(), "Col").ColumnNames;
+                return headers.Select((h, i) => GeneratedColumns.Name(i + 1));
             }
             catch (Exception ex) { _logger?.Debug("[FlatFileDataSource.GetColumnsAsync] Failed to read headers from '{FilePath}': {Message}", _filePath, ex.Message); return Enumerable.Empty<string>(); }
         }

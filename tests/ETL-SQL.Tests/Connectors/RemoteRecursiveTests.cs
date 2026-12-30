@@ -85,6 +85,8 @@ public sealed class RemoteRecursiveTests : IDisposable
         var rows = (await ((IExecutionContext)evaluator).Connections["#sym"].ReadBatches().ToListAsync())
             .SelectMany(b => b.Rows).ToList();
         Assert.Equal(2, rows.Count);
+        Assert.All(rows, row => Assert.Equal("file_name full_path size last_modified is_directory creation_time permissions owner is_symlink".Split(' '), row.Columns.Keys));
+        Assert.Contains(rows, row => Equals(row["file_name"], "loop") && Equals(row["is_symlink"], true));
         fs.Verify(r => r.ListFilesAsync("/root/loop"), Times.Never);
     }
 

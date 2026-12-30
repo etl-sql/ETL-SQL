@@ -61,6 +61,7 @@ public sealed class AdminSubscriptionCatalogTests
         var first = await PageAsync(client, "q=Catalog%20fixture&page=1&pageSize=5");
         var second = await PageAsync(client, "q=Catalog%20fixture&page=2&pageSize=5");
         Assert.Equal(12, first.Total);
+        Assert.All(first.Items, item => Assert.NotNull(item.NextRunAt));
         Assert.Equal(["Delivery 01", "Delivery 02", "Delivery 03", "Delivery 04", "Delivery 05"], first.Items.Select(item => item.Name));
         Assert.Equal(["Delivery 06", "Delivery 07", "Delivery 08", "Delivery 09", "Delivery 10"], second.Items.Select(item => item.Name));
 

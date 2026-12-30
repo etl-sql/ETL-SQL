@@ -224,8 +224,8 @@ namespace ETL_SQL.Tests.Integration.Connectors
             await evaluator.Evaluate(new Parser(new Lexer(listSql).Tokenize(), listSql).Parse());
             var listed = (await ((IExecutionContext)evaluator).Connections["#ftp_rec"].ReadBatches().ToListAsync())
                 .SelectMany(b => b.Rows).ToList();
-            Assert.Contains(listed, r => r["Name"]?.ToString() == "top.txt");
-            Assert.Contains(listed, r => r["Name"]?.ToString() == "inner.txt");
+            Assert.Contains(listed, r => r["file_name"]?.ToString() == "top.txt");
+            Assert.Contains(listed, r => r["file_name"]?.ToString() == "inner.txt");
 
             // 2. Depth > 5 fails instead of truncating
             var deepRoot = $"rt06_deep_{Guid.NewGuid():N}";

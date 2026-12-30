@@ -19,6 +19,43 @@ namespace ETL_SQL.Tests.Core.Parsing
             return new Parser(tokens, sql).Parse();
         }
 
+        [Theory]
+        [Trait("CompatBreak", "0.25")]
+        [InlineData("TABLE", "dbx.sales.orders")]
+        [InlineData("TABLE", "[sales orders]")]
+        [InlineData("TABLE", "#stage")]
+        [InlineData("INDEX", "orders.ix")]
+        [InlineData("INDEX", "ix ON #stage")]
+        public void MisplacedGuardPreservesTarget(string kind, string target)
+        {
+            var rejected = Parse($"DROP {kind} {target} IF EXISTS;");
+            var diagnostic = Assert.Single(rejected.Diagnostics);
+            string correction = $"DROP {kind} IF EXISTS {target}";
+            Assert.Contains($"'{correction}'", diagnostic.Message);
+            var corrected = Parse(correction);
+            Assert.Empty(corrected.Diagnostics);
+            var statement = Assert.Single(corrected.Statements);
+            if (kind == "TABLE") Assert.True(Assert.IsType<DropTableStatement>(statement).IfExists);
+            else Assert.True(Assert.IsType<DropIndexStatement>(statement).IfExists);
+        }
+
+        [Fact]
+        public void DiagnosticOmitsInterleavedComments()
+        {
+            var diagnostic = Assert.Single(Parse("DROP INDEX ix /* private remark */ ON #stage IF EXISTS;").Diagnostics);
+            Assert.DoesNotContain("private remark", diagnostic.Message);
+            Assert.DoesNotContain("DROP INDEX IF EXISTS ix'", diagnostic.Message);
+        }
+
+        [Fact]
+        public void TokensAloneGivePlacementWithoutReconstructingQuotes()
+        {
+            var script = new Parser(new Lexer("DROP TABLE [sales orders] IF EXISTS;").Tokenize()).Parse();
+            var diagnostic = Assert.Single(script.Diagnostics);
+            Assert.Contains("immediately after DROP TABLE", diagnostic.Message);
+            Assert.DoesNotContain("sales orders", diagnostic.Message);
+        }
+
         /// <summary>Every kind that accepts <c>IF EXISTS</c> accepts it before the name.</summary>
         [Theory]
         [InlineData("DROP TABLE IF EXISTS #t;")]

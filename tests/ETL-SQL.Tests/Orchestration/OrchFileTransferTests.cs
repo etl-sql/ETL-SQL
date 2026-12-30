@@ -95,8 +95,8 @@ namespace ETL_SQL.Tests.Orchestration
             public async IAsyncEnumerable<DataTable> ReadBatches(int batchSize = 10000)
             {
                 var table = new DataTable();
-                table.ColumnNames.Add("Name");
-                foreach (var f in RemoteFiles.Keys) await table.AddRowAsync(new Row { ["Name"] = f });
+                table.ColumnNames.Add("file_name");
+                foreach (var f in RemoteFiles.Keys) await table.AddRowAsync(new Row { ["file_name"] = f });
                 yield return table;
                 await Task.CompletedTask;
             }
@@ -152,7 +152,7 @@ namespace ETL_SQL.Tests.Orchestration
             await foreach (var batch in evaluator.ExecuteQuery(scriptList.Statements[0])) results.Add(batch);
 
             Assert.Single(results);
-            Assert.Contains(results[0].Rows, r => r["Name"]?.ToString() == "remote/test.txt");
+            Assert.Contains(results[0].Rows, r => r["file_name"]?.ToString() == "remote/test.txt");
 
             // 3. RECEIVE FILE
             string sqlReceive = $"RECEIVE FILE FROM 'remote/test.txt' TO '{downloadFile.Replace("\\", "\\\\")}' AT MYREMOTE";

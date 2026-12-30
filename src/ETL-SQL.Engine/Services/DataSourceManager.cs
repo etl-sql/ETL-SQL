@@ -289,8 +289,8 @@ public class DataSourceManager(
                 mem.MaxInMemoryBatches = _evaluator.MaxInMemoryBatches;
 
                 var dtResult = new DataTable();
-                dtResult.SetColumns(new[] { "Value" });
-                foreach (var item in list) await dtResult.AddRowAsync(new Row { ["Value"] = scope.Close(item) });
+                dtResult.SetColumns(new[] { "value" });
+                foreach (var item in list) await dtResult.AddRowAsync(new Row { ["value"] = scope.Close(item) });
                 await MutationGuard.WriteWorkTable(mem, new[] { dtResult }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
                 return mem;
             }
@@ -457,8 +457,8 @@ public class DataSourceManager(
                 dual.MaxInMemoryBatches = _evaluator.MaxInMemoryBatches;
 
                 var dualTable = new DataTable();
-                dualTable.SetColumns(new[] { "DUMMY" });
-                await dualTable.AddRowAsync(new Row { ["DUMMY"] = "X" });
+                dualTable.SetColumns(new[] { "dummy" });
+                await dualTable.AddRowAsync(new Row { ["dummy"] = "X" });
                 await MutationGuard.WriteWorkTable(dual, new[] { dualTable }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
                 connections["DUAL"] = dual;
             }
@@ -475,8 +475,8 @@ public class DataSourceManager(
                 mem.MaxInMemoryBatches = _evaluator.MaxInMemoryBatches;
 
                 var dt = new DataTable();
-                dt.SetColumns(new[] { "Value" });
-                foreach (var item in list) await dt.AddRowAsync(new Row { ["Value"] = item });
+                dt.SetColumns(new[] { "value" });
+                foreach (var item in list) await dt.AddRowAsync(new Row { ["value"] = item });
                 await MutationGuard.WriteWorkTable(mem, new[] { dt }.ToAsyncEnumerable(), append: false, cancellationToken: _evaluator.CancellationToken);
                 return mem;
             }
@@ -569,7 +569,7 @@ public class DataSourceManager(
 
         var columnNames = table.ColumnAliases != null && table.ColumnAliases.Count > 0
             ? table.ColumnAliases
-            : Enumerable.Range(1, columnCount).Select(i => $"column{i}").ToList();
+            : Enumerable.Range(1, columnCount).Select(i => ETL_SQL.Data.GeneratedColumns.Name(i)).ToList();
 
         if (columnNames.Count != columnCount)
         {
@@ -577,7 +577,9 @@ public class DataSourceManager(
         }
 
         var result = new DataTable();
-        result.SetColumns(columnNames);
+        if (table.ColumnAliases is { Count: > 0 }) result.SetColumns(columnNames);
+        else result.Schema = GeneratedColumns.Headerless(columnNames, "column");
+
         foreach (var valueRow in rows)
         {
             var dataRow = new Row(result.Schema);
@@ -589,7 +591,7 @@ public class DataSourceManager(
             await result.AddRowAsync(dataRow);
         }
 
-        var mem = new InMemoryDataSource();
+        var mem = new InMemoryDataSource { SourceAliases = result.Schema };
         mem.Validator = _evaluator;
         mem.ExecutionContext = _evaluator;
         mem.MaxInMemoryBatches = _evaluator.MaxInMemoryBatches;
@@ -598,7 +600,7 @@ public class DataSourceManager(
     }
 
     // The column names of functions that don't take names from their input.
-    private static readonly HashSet<string> FixedColumnNames = new(StringComparer.OrdinalIgnoreCase) { "Value", "Key", "Type" };
+    private static readonly HashSet<string> FixedColumnNames = new(StringComparer.OrdinalIgnoreCase) { "value", "key", "type" };
 
     /// <summary>
     /// Protects every cell of a table a function made from a protected argument. Column names can't be masked,
