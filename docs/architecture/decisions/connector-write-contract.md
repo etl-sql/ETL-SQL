@@ -248,6 +248,83 @@ stop a run, come with v0.25.0.
 freeze on 29 December allows. #338 (Oracle cuts long text) breaks the rule for values too. It is already planned for
 v0.24.0 and doesn't depend on this design.
 
+## Addition: queries that a database runs (#535)
+
+**Status:** proposed on 30 December 2026. The Product Owner has not approved it yet, and nothing of it is built.
+
+### Why
+
+When all tables of a query are in one database, ETL-SQL translates the query and the database runs it. The database then
+answers the query that it was sent. Twice that was not the query in the script: clauses such as `QUALIFY` were left out
+(#359), and `COUNT(DISTINCT id)` was sent as `COUNT(id)` (#533).
+
+Two more cases turned up while this was written, both on a real MySQL server and without an error. `a || b` returned `0`
+or `1`, because MySQL reads `||` as OR (fixed in #749). `id / 2` returns `0.5` for the integer 1, and `0` in the engine.
+
+One class translates for all databases. It knows some parts of a query. **Whatever it does not know, it copies in ETL-SQL
+syntax**, and the database may refuse that or read it differently. Two lists elsewhere in the engine name the functions
+that a database lacks. Nothing fails when a new part of the language is added and nobody thinks of the translation.
+
+### Rule
+
+**The query that is sent means the same as the query in the script. Otherwise it is not sent, and the engine runs it.**
+
+### Approaches
+
+| Approach | Trade-off |
+| :--- | :--- |
+| A. Keep one translator and add the missing cases | Least work. The next new part is forgotten again |
+| **B. One strict translator, and each connector gives the forms of its database (recommended)** | Every part of the language is listed once. Some queries move to the engine until their form is added |
+| C. Each connector translates the whole query | Most freedom. Seven translators to keep right, and the same mistake can be made in each |
+
+### How it works
+
+1. **The translator refuses what it does not know.** The line that copies a part as it is goes away. A refusal names the
+   part, such as "`AT TIME ZONE` in PostgreSQL".
+2. **The connector owns the form.** The dialect moves from the shared list in the core to the connector, next to
+   `WriteContract`. It says how its database writes each operator, function and clause, and which it lacks. The lists of
+   functions by database name in the engine go away. A connector without a form for a part refuses it.
+3. **A query that is not sent is run by the engine**, as today. Where the engine can't, such as `EXEC (SELECT ...) AT db`,
+   the statement stops with an error that names the part.
+4. **The author can see it.** `EXPLAIN` and the run's debug log say which part kept a query in the engine. It is no
+   warning, because the result is the same.
+5. **A function that ETL-SQL does not know is sent as it is**, as today. It can only be one of the database's own.
+
+### How it is checked
+
+- **Completeness, without a database.** Every query of the SQL logic tests goes through the translation of each database.
+  It is refused, or the text is read again and must have the same structure as the original. The report shows how many
+  queries are sent, how many are refused, and why.
+- **New parts.** A test goes through all expression and clause types of the language. It fails for one that the translator
+  neither writes nor refuses by name.
+- **Meaning, with a database.** One small test for each form runs in the real database and in the engine, and compares the
+  answers. SQL Server, PostgreSQL, MySQL and Oracle run it in Docker. Snowflake and BigQuery have only the first check.
+- The checks must fail on the code before #359 and #533.
+
+### Decisions for the Product Owner
+
+1. **Approach B**, and the rule above.
+2. **Some queries will run in the engine that a database runs today.** The rows are then read first, which can be slower.
+   Common parts (`LIKE`, `CASE`, `BETWEEN`, `IS NULL`, `IN`, arithmetic, the usual functions) get their forms first, so
+   they are still sent.
+3. **Where the same text means something else.** Proposed:
+   - *Calculations and the order of NULL* follow the script. If the database differs, the translator writes a form that
+     gives the same answer, or does not send the query. A division of two columns in MySQL is an example: the
+     translator doesn't know whether both are integers, so the engine runs it unless a `CAST` says so.
+   - *Comparing and sorting text* follows the database. ETL-SQL ignores case by default, and PostgreSQL and Oracle do
+     not. Changing that would stop the database from using its indexes, and authors expect the rules of their database.
+     The connector's page says so.
+
+### Delivery
+
+| Part | Content | Scripts affected |
+| :--- | :--- | :--- |
+| R1 | The three checks, as a report. Nothing is refused yet | None |
+| R2 | The common parts get their form in every database. Closes #534 | Fewer errors from databases |
+| R3 | The translator refuses the rest, and the dialects move to the connectors | Some queries run in the engine |
+
+All parts are for v0.25.0, after part 6 of the write contract or beside it. They don't touch how rows are written.
+
 ## Left to the builder
 
 Names of types and files, batch sizes, how keys are saved with the list of changes, and the wording of errors.
