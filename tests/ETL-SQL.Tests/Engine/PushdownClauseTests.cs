@@ -206,6 +206,19 @@ public class PushdownClauseTests
         Assert.Equal(expected, Assert.Single(database.Queries).ReplaceLineEndings("\n"));
     }
 
+    // The loader does not know such a target, and said so after the database had run the block (#734).
+    [Theory]
+    [InlineData("EXECUTE db INTO db.t BEGIN DELETE FROM x; SELECT 1 AS id; END", "db.t")]
+    [InlineData("EXEC ('DELETE FROM x') AT db INTO db.t", "db.t")]
+    [InlineData("EXECUTE db INTO nowhere BEGIN DELETE FROM x; END", "nowhere")]
+    public async Task A_result_with_an_unknown_target_stops_before_the_database_runs_it(string script, string target)
+    {
+        var database = new RecordingDatabase("MSSQL");
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(script, database));
+        Assert.Contains($"into {target}. Nothing was sent.", error.Message);
+        Assert.Empty(database.Queries);
+    }
+
     [Theory]
     [InlineData("MSSQL", "ADD \"order\" INT DEFAULT 0", "ALTER TABLE [t] ADD [order] INT DEFAULT 0")]
     [InlineData("MSSQL", "DROP COLUMN \"order\"", "ALTER TABLE [t] DROP COLUMN [order]")]

@@ -205,10 +205,10 @@ public static class SqliteExecutionProfile
     public static void EnsureIntoAllowed(string statement, TableReference? into, IExecutionContext context)
     {
         if (into == null || into.TableName.StartsWith('#') || into.TableName.StartsWith('@')) return;
-        if (!context.Connections.TryGetValue(into.TableName, out var destination)) return;
+        if (!context.Connections.TryGetValue(into.ConnectionName ?? into.TableName, out var destination)) return;
         if (IsSessionLocal(destination) || !Applies(destination)) return;
-        Refuse(context, statement.ToLowerInvariant().Replace(' ', '-'), into.TableName, "PersistentDestination",
-            $"{statement} INTO '{into.TableName}' was not run ({DiagnosticPrefix}PersistentDestination): INTO empties its "
+        Refuse(context, statement.ToLowerInvariant().Replace(' ', '-'), into.ConnectionName ?? into.TableName, "PersistentDestination",
+            $"{statement} INTO '{into.FullyQualifiedName}' was not run ({DiagnosticPrefix}PersistentDestination): INTO empties its "
             + "destination before it loads the rowset, and ETL-SQL does not replace the rows of a SQLite table. Nothing was "
             + "sent or changed. Load the rowset INTO a temporary #table; INSERT from it appends rows.");
     }

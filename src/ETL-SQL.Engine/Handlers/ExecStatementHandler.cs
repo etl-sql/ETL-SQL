@@ -23,9 +23,7 @@ public class ExecStatementHandler : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (ExecStatement)statement;
-        // PD-9 (#188): INTO a persistent SQLite table is refused before the native statement is sent.
-        ETL_SQL.Engine.Services.SqliteExecutionProfile.EnsureIntoAllowed("EXEC", stmt.IntoTable, context);
-        await ETL_SQL.Engine.Services.DestinationReplacement.CheckIntoAsync(stmt.IntoTable, context);
+        await ETL_SQL.Engine.Services.DestinationReplacement.CheckCaptureAsync("EXEC", stmt.IntoTable, context);
 
         var sqlObj = ProtectionBoundary.ForCode(await context.EvaluateValue(stmt.SqlExpression, new Row()));
         if (sqlObj == null) return;
