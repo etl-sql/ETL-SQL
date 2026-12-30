@@ -1640,7 +1640,10 @@ public class AdminController(
                 r.Id, r.Name, r.Description, r.ScriptPath, r.FolderId,
                 r.Folder != null ? r.Folder.Name : "Root",
                 r.Folder != null ? r.Folder.Path : "/",
-                r.CreatedAt, r.UpdatedAt, r.Version))
+                r.CreatedAt, r.UpdatedAt, r.Version, r.LastRefreshStatus,
+                r.LastRefreshStatus == "Failed" && r.LastRefreshError != null
+                    ? ETL_SQL.Core.Common.SecretRedactor.Redact(ETL_SQL.Core.Common.LogSanitizer.Clean(r.LastRefreshError))
+                    : null))
             .ToListAsync(HttpContext.RequestAborted);
 
         return Ok(reports);

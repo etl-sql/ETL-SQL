@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Portal: Report failure actions (#687)
+- **What changed**: The report viewer retains History, Structure, Dependencies and authorized Design actions after a failed run. Admin Reports shows refresh status, sanitized errors and a Failed only filter.
+- **Who is affected**: Report readers and designers.
+- **Migration**: Use the viewer toolbar to investigate or retry.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Lineage: Dataset storage lineage (#679)
 - **What changed**: Dataset storage writes stay in lineage history and no longer count as separate governed assets.
 - **Who is affected**: Stewards and clients reading lineage operations.

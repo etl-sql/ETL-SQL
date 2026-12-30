@@ -105,9 +105,11 @@ export function renderRunningView(report: Pick<ViewerReport, 'name' | 'descripti
           <span><b>Running report.</b> Building a fresh snapshot and preserving your current page.</span></div>`);
 }
 
-export function renderRunFailureView(report: Pick<ViewerReport, 'name' | 'hasSnapshot'>, message: string): string {
+// COMPAT_BREAK: 0.25
+export function renderRunFailureView(report: Pick<ViewerReport, 'name' | 'hasSnapshot'>, message: string, canDesign = false): string {
     return frame('Run failed', report, message, '',
-        action('retryRun', 'Retry', true) + (report.hasSnapshot ? action('sub', 'Subscribe')
+        action('retryRun', 'Retry', true) + design(canDesign) + action('structure', 'Structure') + action('dependencies', 'Dependencies')
+            + action('history', 'History') + (report.hasSnapshot ? action('sub', 'Subscribe')
             : '<button class="btn btn-outline btn-sm" type="button" disabled title="A successful snapshot is required">Subscribe</button>'),
         `<div class="viewer-body viewer-body-empty"><div class="empty-state empty-state-panel empty-state-error" role="alert">
           <div class="empty-state-icon empty-state-icon-alert" aria-hidden="true"></div>

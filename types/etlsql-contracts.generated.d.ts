@@ -77,6 +77,8 @@ interface AdminReportDto {
     createdAt: string;
     updatedAt: string;
     version: number;
+    lastRefreshStatus?: string | null;
+    lastRefreshError?: string | null;
 }
 
 interface AdminRoleOptionDto {

@@ -93,3 +93,4 @@ await assert.rejects(() => adminReportsApi.update(report, body), error => !(erro
 reply = () => Response.json({ error: 'Report catalog unavailable' }, { status: 503 });
 await assert.rejects(() => adminReportsApi.catalog(), error => !(error instanceof AdminReportOutcomeUnconfirmed) && error.status === 503);
 console.log('admin report catalog, script validation, private versions, exact receipts, and unconfirmed-outcome checks passed');
+assert.throws(() => readAdminReportCatalog([{ ...report, lastRefreshStatus: 'Failed', lastRefreshError: {} }]));

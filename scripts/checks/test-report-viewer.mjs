@@ -78,3 +78,8 @@ assert.doesNotMatch(live, /id="designBtn"|id="execBtn"|Built |Stale/);
 assert.match(renderLiveView({ ...report, perViewer: true }, true), /id="designBtn"/);
 assert.doesNotMatch(renderLiveView({ ...hostile, perViewer: true }, false), /<img|<script/);
 console.log('report viewer checks passed');
+const failedFirst = { ...report, hasSnapshot: false };
+const authorFailure = renderRunFailureView(failedFirst, 'failed', true);
+for (const label of ['Design', 'History', 'Structure', 'Dependencies'])
+  assert.ok(authorFailure.includes('>' + label + '<'), label);
+assert.doesNotMatch(renderRunFailureView(failedFirst, 'failed', false), />Design</);

@@ -14,6 +14,7 @@ function isReport(value: unknown): value is AdminReportDto {
   return isObject(value) && positive(value.id) && positive(value.folderId) && positive(value.version)
     && nonempty(value.name) && nullableText(value.description) && nonempty(value.scriptPath)
     && nonempty(value.folderName) && nonempty(value.folderPath) && value.folderPath.startsWith('/')
+    && nullableText(value.lastRefreshStatus) && nullableText(value.lastRefreshError)
     && date(value.createdAt) && date(value.updatedAt);
 }
 export function readAdminReportCatalog(value: unknown): AdminReportDto[] {

@@ -178,7 +178,7 @@ export function createReportViewer(options: ReportViewerOptions) {
     async function run(current: ViewerReport, parameters: Record<string, string>) {
         const opened = enter();
         report = current; runInputs = null;
-        const failed = (message: string) => { if (live(opened)) main.innerHTML = renderRunFailureView(current, message); };
+        const failed = (message: string) => { if (live(opened)) main.innerHTML = renderRunFailureView(current, message, options.canDesign()); };
         main.innerHTML = renderRunningView(current);
         let jobId: string;
         try {

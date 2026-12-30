@@ -110,6 +110,7 @@ public sealed class ReportViewerSandboxTests(SandboxStoryFixture fixture) : IAsy
     [Theory]
     [InlineData("Failed", "Report execution failed: Division by zero in visual Sales.")]
     [InlineData("Cancelled", "Report execution was cancelled.")]
+    [Trait("CompatBreak", "0.25")]
     public async Task ARunThatDoesNotCompleteShowsItsReasonAndCanBeRetried(string state, string reason)
     {
         await using var session = await fixture.NewSessionAsync();
@@ -118,6 +119,8 @@ public sealed class ReportViewerSandboxTests(SandboxStoryFixture fixture) : IAsy
         await page.EvaluateAsync("state => window.__readerMock.setRun(state)", state);
         await page.Locator("#refreshBtn").ClickAsync();
         await Expect(page.Locator(".viewer-body [role='alert'] p")).ToHaveTextAsync(reason, new() { Timeout = 15_000 });
+        foreach (var id in new[] { "structureBtn", "dependenciesBtn", "historyBtn" })
+            await Expect(page.Locator("#" + id)).ToBeVisibleAsync();
         await Expect(page.Locator("#subBtn")).ToBeEnabledAsync();
         await page.EvaluateAsync("() => window.__readerMock.setRun('Completed')");
         await page.Locator("#retryRunBtn").ClickAsync();
