@@ -133,17 +133,25 @@ public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.
     }
 
     [Fact]
-    [Trait("CompatBreak", "0.24")]
-    public async Task ARewrite_NeverUndoesAnotherSessionsChange_AndSeesItsOwnTransaction()
+    public async Task AMerge_SeesItsOwnTransaction()
     {
-        await using var db = Source(null);
-        await RewriteTest.KeepsTheOtherSessionsChangeAsync("db.NODE_D", () => db, Seed, Rows,
-            "CREATE (:D {a: '9', b: 'other'})", "MATCH (n:D {a: '8'}) SET n.b = 'other'", "MATCH (n:D {a: '8'}) DELETE n", cypher => Query(cypher));
-
         await Seed();
         const string merge = "MERGE INTO db.NODE_D AS t USING scripted AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = CONCAT(t.b, '+') WHEN NOT MATCHED THEN INSERT (a, b) VALUES (s.a, s.b);\n";
         Assert.Null(await Run($"BEGIN TRANSACTION;\n{merge}{merge}COMMIT;", new ScriptedSource(0, fail: false, lastValue: "x", lastKey: "9")));
         Assert.Equal(Kept + ",9:x+", await Rows());
+    }
+
+    /// <summary>A TRANSFORM of its own target still writes every node back, so it stops for any change of another session.</summary>
+    [Theory]
+    [InlineData("CREATE (:D {a: '9', b: 'other'})", Kept + ",9:other")]
+    [InlineData("MATCH (n:D {a: '8'}) SET n.b = 'other'", "7:keep,8:other")]
+    public async Task ATransform_NeverUndoesAnotherSessionsChange(string change, string expected)
+    {
+        await Seed();
+        var ev = ReplaceTestRun.Evaluator(null);
+        ev.Connections["db"] = new ChangedAfterRead(Source(null, null, ev), () => Query(change));
+        Assert.Contains("DESTINATION_CHANGED", $"{await ReplaceTestRun.RunAsync(ev, "TRANSFORM db.NODE_D USING DEDUPLICATE (KEY_COLS = 'a');")}");
+        Assert.Equal(expected, await Rows());
     }
 
     /// <summary>A new node cannot be locked out, so the number removed is compared with the number checked.</summary>
@@ -163,88 +171,138 @@ public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.
         Assert.Equal(Kept + ",9:other", await Rows());
     }
 
-    /// <summary>GitHub #341: a rewrite deletes the nodes and creates them again from their rows.</summary>
-    [Theory]
-    [Trait("CompatBreak", "0.24")]
-    [InlineData("MATCH (x:D {a: '7'}), (y:D {a: '8'}) CREATE (x)-[:R]->(y)", "relationships")]
-    [InlineData("MATCH (x:D {a: '7'}) SET x:Extra", "more than one label")]
-    [InlineData("MATCH (x:D {a: '7'}) SET x.day = date('2026-12-23')", "'day'")]
-    [InlineData("MATCH (x:D {a: '7'}) SET x._id = 'own'", "'_id'")]
-    [InlineData("MATCH (x:D {a: '7'}) SET x._LABELS = 'own'", "'_LABELS'")]
-    [InlineData("MATCH (x:D {a: '7'}) SET x.place = point({x: 1, y: 2})", "'place'")]
-    public async Task ARewriteThatWouldLoseData_IsRefused(string setup, string reason)
+    /// <summary>Everything about each node and relationship, except the property b, which the tests change.</summary>
+    private async Task<string> Everything(bool withIds = true)
     {
-        const string everything = "MATCH (n:D) RETURN n.a + n.b + toString(labels(n)) + toString(size([(n)--() | 1])) + toString(size(keys(n))) AS v ORDER BY v";
+        await using var session = server.Driver.AsyncSession();
+        var items = await (await session.RunAsync("MATCH (n:D) RETURN n AS item UNION ALL MATCH ()-[r]->() RETURN r AS item")).ToListAsync(record => record["item"].As<IEntity>());
+        return string.Join("\n", items.Select(item => $"{(withIds ? item.ElementId : "")} {(item is INode node ? string.Join(",", node.Labels.Order()) : ((IRelationship)item).Type)} "
+            + string.Join(",", item.Properties.Where(p => p.Key != "b").OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value} {p.Value.GetType().Name}"))).Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>#342: these were refused, because the nodes were deleted and created again. TRANSFORM still does that, and refuses what it would lose.</summary>
+    [Theory]
+    [Trait("CompatBreak", "0.25")]
+    [InlineData("MATCH (x:D {a: '7'}), (y:D {a: '8'}) CREATE (x)-[:R {v: 'one'}]->(y)", "REWRITE_LOSES_DATA")]
+    [InlineData("MATCH (x:D) SET x:Extra", "REWRITE_LOSES_DATA")]
+    [InlineData("MATCH (x:D) SET x.day = date('2026-12-23'), x.at = datetime('2026-12-23T01:02:03.123456789+01:00'), x.span = duration('P1M2D'), x.local = localdatetime('2026-12-23T01:02:03.5'), x.t = time('01:02:03+01:00'), x.lt = localtime('01:02:03.000000001')", null)]
+    [InlineData("MATCH (x:D) SET x._id = 'own', x._LABELS = 'own'", "REWRITE_LOSES_DATA|Duplicate column")]
+    [InlineData("MATCH (x:D) SET x.place = point({x: 1, y: 2}), x.there = point({longitude: 1.5, latitude: 2, height: 3})", null)]
+    public async Task WhatAStatementDoesNotName_StaysAsItIs(string setup, string? rewriteRefusal)
+    {
         foreach (var statement in new[]
         {
             "UPDATE db.NODE_D SET b = 'new' WHERE a = '8';",
-            "DELETE FROM db.NODE_D WHERE a = '8';",
+            "UPDATE db.NODE_D SET B = 'new' WHERE A = '8';", // the script's spelling must not become a new property
             "MERGE INTO db.NODE_D AS t USING scripted AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new';"
         })
         {
             await Seed();
             await Query(setup);
-            var before = await Query(everything.Replace("toString(labels(n))", "reduce(t = '', l IN labels(n) | t + l)"));
-            var error = await Run(statement, new ScriptedSource(0, fail: false, lastValue: "x", lastKey: "8"));
-            Assert.Contains("REWRITE_LOSES_DATA", $"{error}");
-            Assert.Contains(reason, $"{error}");
-            Assert.Equal(before, await Query(everything.Replace("toString(labels(n))", "reduce(t = '', l IN labels(n) | t + l)")));
+            var before = await Everything();
+            Assert.Null(await Run(statement, new ScriptedSource(0, fail: false, lastValue: "x", lastKey: "8")));
+            Assert.Equal("7:keep,8:new", await Rows());
+            Assert.Equal(before, await Everything());
+        }
+
+        foreach (var settings in new[] { "", "SET TEMP_TABLE_SPILL_THRESHOLD = 1; SET EXTERNAL_SORT_CHUNK_SIZE = 1; " })
+        {
+            await Seed();
+            await Query(setup);
+            var before = await Everything(withIds: false);
+            var error = await Run(settings + "TRANSFORM db.NODE_D USING DEDUPLICATE (KEY_COLS = 'a');");
+            if (rewriteRefusal != null) Assert.Matches(rewriteRefusal, $"{error}");
+            else if (settings.Length == 0) Assert.Null(error);
+            else Assert.Contains("SPILL_TYPE_NOT_SUPPORTED", $"{error}"); // #636: Neo4j's own types cannot be saved to disk yet
+            Assert.True(before == await Everything(withIds: false), $"{settings} {error}\n{before}\n{await Everything(withIds: false)}");
         }
     }
 
     [Fact]
-    public async Task ARewrite_SeesPropertiesOutsideTheSample_AndKeepsWhatItCanWriteBack()
+    public async Task DeletingANodeWithRelationships_IsRefused_AndOtherNodesCanGo()
     {
         await Seed();
-        await Query("MATCH (n:D {a: '7'}) SET n.n = 5, n.f = 1.5, n.t = true, n.list = ['x', 'y']");
-        Assert.Null(await Run("UPDATE db.NODE_D SET b = 'new' WHERE a = '8';"));
-        Assert.Equal("7:keep,8:new", await Rows());
-        Assert.Equal("1", await Query("MATCH (n:D {a: '7'}) WHERE n.n = 5 AND n.f = 1.5 AND n.t = true AND n.list = ['x', 'y'] RETURN count(n)"));
+        await Query("CREATE (:D {a: '9', b: 'keep'}) WITH 1 AS one MATCH (x:D {a: '7'}), (y:D {a: '8'}) CREATE (x)-[:R]->(y)");
+        var error = $"{await Run("DELETE FROM db.NODE_D WHERE a IN ('8', '9');")}";
+        Assert.Contains("NODE_HAS_RELATIONSHIPS", error);
+        Assert.Equal(Kept + ",9:keep", await Rows());
 
-        await using var db = Source("NODE_D", ("SCHEMA_SAMPLE_SIZE", "1"));
-        await Query("MATCH (n:D) SET n.rare7 = CASE n.a WHEN '7' THEN 'x' END, n.rare8 = CASE n.a WHEN '8' THEN 'x' END");
-        var error = await Assert.ThrowsAsync<RewriteLosesDataException>(() => db.ReplaceAsync(
-            new[] { ScriptedSource.Batch("1", "new") }.ToAsyncEnumerable(), (_, _) => Task.CompletedTask, CancellationToken.None));
-        Assert.Contains("SCHEMA_SAMPLE_SIZE", error.Message);
-        Assert.Equal("7:keep,8:new", await Rows());
+        Assert.Null(await Run("DELETE FROM db.NODE_D WHERE a = '9';"));
+        Assert.Equal(Kept, await Rows());
+        Assert.Null(await Run("DELETE FROM db.EDGE_R;\nDELETE FROM db.NODE_D WHERE a = '8';"));
+        Assert.Equal("7:keep", await Rows());
     }
 
+    /// <summary>Such a statement was accepted, and the new value was dropped.</summary>
     [Theory]
-    [Trait("CompatBreak", "0.24")]
-    [InlineData("_id")]
-    [InlineData("_from_id")]
-    [InlineData("_to_id")]
-    [InlineData("_from_label")]
-    [InlineData("_to_label")]
-    [InlineData("_from_key")]
-    [InlineData("_to_key")]
-    public async Task ARewriteOfRelationships_WithAPropertyNamedLikeAnAddedColumn_IsRefused(string property)
+    [Trait("CompatBreak", "0.25")]
+    [InlineData("UPDATE db.NODE_D SET _labels = 'X' WHERE a = '8';")]
+    [InlineData("UPDATE db.EDGE_R SET _to_id = _from_id;")]
+    public async Task AColumnThatEtlSqlAdds_CannotBeSet(string statement)
     {
         await Seed();
-        await Query($"MATCH (x:D {{a: '7'}}), (y:D {{a: '8'}}) CREATE (x)-[:R {{v: 'one', {property}: 'own'}}]->(y), (x)-[:R {{v: 'two'}}]->(y)");
-        var error = $"{await Run("UPDATE db.EDGE_R SET v = 'new' WHERE v = 'two';")}";
-        Assert.Contains("REWRITE_LOSES_DATA", error);
-        Assert.Contains($"'{property}'", error);
-        Assert.Equal("one:own,two:", await Query($"MATCH ()-[r:R]->() RETURN r.v + ':' + coalesce(r.{property}, '') AS v ORDER BY v"));
+        await Query("MATCH (x:D {a: '7'}), (y:D {a: '8'}) CREATE (x)-[:R]->(y)");
+        Assert.Contains("COLUMN_NOT_STORED", $"{await Run(statement)}");
+        Assert.Equal("7", await Query("MATCH (x)-[:R]->(:D {a: '8'}) RETURN x.a"));
     }
 
-    /// <summary>Upsert keys and skipped endpoints are for loading. In a rewrite they would drop what was there.</summary>
     [Fact]
-    public async Task ARewriteOfRelationships_KeepsEveryOne_WhateverTheLoadOptions()
+    public async Task AChangeOutsideTheColumnsThatWereRead_IsNoticed()
     {
         await Seed();
-        await Query("MATCH (x:D {a: '7'}), (y:D {a: '8'}) CREATE (x)-[:R {k: 1, v: 'one'}]->(y), (x)-[:R {k: 1, v: 'two'}]->(y)");
-        async Task<Exception?> Update(params (string, string)[] options)
+        await using var db = Source("NODE_D", ("SCHEMA_SAMPLE_SIZE", "1"));
+        var read = await db.ReadForChangeAsync(10, CancellationToken.None).ToListAsync();
+        var key = read.Single().Keys[1];
+        await Query($"MATCH (n:D) WHERE elementId(n) = '{key.Id}' SET n.rare = 1");
+        await Assert.ThrowsAsync<DestinationChangedException>(() => db.ApplyAsync(
+            new[] { new RowChange(RowChangeKind.Update, key, new Dictionary<string, object?> { ["b"] = "new" }) }.ToAsyncEnumerable(), CancellationToken.None));
+        Assert.Equal(Kept, await Rows());
+    }
+
+    [Fact]
+    public async Task PropertiesThatDifferOnlyInCase_AreNotGuessed()
+    {
+        await Seed();
+        await Query("MATCH (n:D {a: '8'}) SET n.B = 'upper'");
+        Assert.Contains("AMBIGUOUS_PROPERTY", $"{await Run("UPDATE db.NODE_D SET b = 'new' WHERE a = '8';")}");
+        Assert.Equal("keepupper", await Query("MATCH (n:D {a: '8'}) RETURN n.b + n.B"));
+    }
+
+    [Fact]
+    public async Task ManyChanges_TakeSeveralQueries_AndADateKeepsItsType()
+    {
+        await Query("MATCH (n) DETACH DELETE n");
+        await Query("UNWIND range(1, 2500) AS i CREATE (:D {a: toString(i), b: 'keep', day: date('2026-12-23')})");
+        Assert.Null(await Run("UPDATE db.NODE_D SET b = 'new', day = day WHERE a <> '1';"));
+        Assert.Equal("2499", await Query("MATCH (n:D {b: 'new'}) WHERE n.day = date('2026-12-23') RETURN count(n)"));
+        Assert.Null(await Run("DELETE FROM db.NODE_D WHERE b = 'new';"));
+        Assert.Equal("1:keep", await Rows());
+    }
+
+    /// <summary>Upsert keys and skipped endpoints are for loading. They must not leave out or merge a relationship here.</summary>
+    [Fact]
+    public async Task ChangesToRelationships_KeepEveryOne_WhateverTheLoadOptions()
+    {
+        await Seed();
+        await Query("MATCH (x:D {a: '7'}), (y:D {a: '8'}) CREATE (x)-[:R {k: 1, v: 'one', _id: 'own'}]->(y), (x)-[:R {k: 1, v: 'two'}]->(y)");
+        async Task<Exception?> Statement(string sql, params (string, string)[] options)
         {
             var ev = ReplaceTestRun.Evaluator(null);
             ev.Connections["db"] = Source(null, null, ev, options);
-            return await ReplaceTestRun.RunAsync(ev, "UPDATE db.EDGE_R SET v = 'new' WHERE v = 'two';");
+            return await ReplaceTestRun.RunAsync(ev, sql);
         }
 
-        Assert.Null(await Update(("KEY_COLUMNS", "k"), ("SKIP_MISSING_ENDPOINTS", "TRUE")));
+        Assert.Null(await Statement("UPDATE db.EDGE_R SET v = 'new' WHERE v = 'two';", ("KEY_COLUMNS", "k"), ("SKIP_MISSING_ENDPOINTS", "TRUE")));
         Assert.Equal("new,one", await Query("MATCH (:D {a: '7'})-[r:R]->(:D {a: '8'}) RETURN r.v AS v ORDER BY v"));
-        Assert.NotNull(await Update(("FROM_LABEL", "D"), ("TO_LABEL", "D"), ("SKIP_MISSING_ENDPOINTS", "TRUE")));
-        Assert.Equal("new,one", await Query("MATCH ()-[r:R]->() RETURN r.v AS v ORDER BY v"));
+        // With labels for the endpoints this failed, because the rows have no _from_key.
+        Assert.Null(await Statement("UPDATE db.EDGE_R SET v = 'two' WHERE v = 'new';", ("FROM_LABEL", "D"), ("TO_LABEL", "D"), ("SKIP_MISSING_ENDPOINTS", "TRUE")));
+        Assert.Equal("one,two", await Query("MATCH ()-[r:R]->() RETURN r.v AS v ORDER BY v"));
+        Assert.NotNull(await Statement("""
+            SELECT 'x' AS f, 'none' AS t INTO #s;
+            MERGE INTO db.EDGE_R AS t USING #s AS s ON t.v = s.f WHEN NOT MATCHED THEN INSERT (_from_id, _to_id, v) VALUES (s.f, s.t, 'lost');
+            """, ("SKIP_MISSING_ENDPOINTS", "TRUE")));
+        Assert.Null(await Statement("DELETE FROM db.EDGE_R WHERE v = 'one';"));
+        Assert.Equal("two", await Query("MATCH ()-[r:R]->() RETURN r.v"));
     }
 
     private Neo4jDataSource Source(string? table, params (string Key, string Value)[] extra) => Source(table, null, null, extra);

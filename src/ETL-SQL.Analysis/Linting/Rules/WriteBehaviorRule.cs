@@ -82,7 +82,8 @@ public class WriteBehaviorRule : ILintRule
             AddNotices(statement, verb, target, notices);
             if (notices.Any(notice => notice.Level == NoticeLevel.Refused)) return;
 
-            if (runsThere) return;
+            // MERGE still holds both sides in memory to match them.
+            if (runsThere || contract?.Change == ChangeMethod.ByRow && action != WriteAction.Merge) return;
             Add(statement, FullRewrite,
                 $"{verb} on '{target}' currently fully materializes the match set and is not certified as a bounded large-data operation. "
                 + "Use selective predicates, batch the mutation, or stage candidate rows before running at large scale."

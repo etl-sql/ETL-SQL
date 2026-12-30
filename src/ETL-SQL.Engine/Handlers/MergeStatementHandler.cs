@@ -165,7 +165,10 @@ public class MergeStatementHandler : IStatementHandler
         TableSchema? targetSchema = null;
         var sourceRows = await ReadBoundedRows(source, "source");
         var baseline = new RewriteBaseline();
-        var targetRows = await ReadBoundedRows(target, "target", DestinationReplacement.ChecksRewrites(target) && !context.IsWhatIf ? baseline : null);
+        var byRow = DestinationReplacement.ByRow(target);
+        var keys = new Dictionary<Row, RowKey>(ReferenceEqualityComparer.Instance);
+        var targetRows = byRow != null ? await ReadKeyedRows(byRow)
+            : await ReadBoundedRows(target, "target", DestinationReplacement.ChecksRewrites(target) && !context.IsWhatIf ? baseline : null);
         // The rows of a temp table are read in place, and adding one to the new table can change it.
         if (target is InMemoryDataSource && !context.IsWhatIf)
         {
@@ -179,7 +182,7 @@ public class MergeStatementHandler : IStatementHandler
         var matchedTargetRows = new HashSet<Row>();
         // The new values of a target row, or null when it is deleted. They are applied after all rows are matched, so
         // that every source row is matched against the target as it was.
-        var changes = new Dictionary<Row, Row?>();
+        var changes = new Dictionary<Row, ChangedRow>();
         var rowsToAdd = new List<Row>();
         var outputRows = new List<MergeOutputRow>();
 
@@ -273,13 +276,13 @@ public class MergeStatementHandler : IStatementHandler
                     {
                         if (clause.ActionType == MergeActionType.DELETE)
                         {
-                            changes.Add(tRow, null);
+                            changes.Add(tRow, ChangedRow.Deleted);
                             outputRows.Add(new MergeOutputRow(null, tRow, "DELETE"));
                         }
                         else if (clause.ActionType == MergeActionType.UPDATE)
                         {
                             var newRow = await Updated(clause.UpdateAssignments!, tRow, tEvalRow, context);
-                            changes.Add(tRow, newRow);
+                            changes.Add(tRow, new ChangedRow(newRow, clause.UpdateAssignments!));
                             outputRows.Add(new MergeOutputRow(newRow.Clone(), tRow.Clone(), "UPDATE"));
                         }
                         processedCount++;
@@ -297,20 +300,12 @@ public class MergeStatementHandler : IStatementHandler
         }
         else
         {
-            var finalRows = targetRows.Select(row => changes.TryGetValue(row, out var changed) ? changed : row).OfType<Row>().Concat(rowsToAdd);
-
-            _logger.Debug("Finalizing MERGE by overwriting {TargetType}", target.GetType().Name);
-            var finalBatch = await CreateDataTable(finalRows, await target.GetColumnsAsync(context.CancellationToken));
-            // MERGE sets any value, so a column keeps its declared type only if all its values still have it.
-            for (var i = 0; i < finalBatch.Schema.ColumnCount; i++)
-                if (targetSchema?.TypeOf(finalBatch.Schema.GetName(i)) is { } type && finalBatch.Rows.All(row => type.Holds(row[i])))
-                    finalBatch.Schema.SetType(i, type);
             // PO D-4: initial ROWS_WRITTEN counts inserted rows only (rowsToAdd.Count), not updates or deletes.
             using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, target, stmt);
             try
             {
-                await DestinationReplacement.RewriteAsync(
-                    context, stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName, target, stmt.TargetTable, baseline, new[] { finalBatch }.ToAsyncEnumerable());
+                if (byRow != null) await ApplyByRowAsync(byRow);
+                else await RewriteAsync();
                 WriteOutcomeTracker.Complete(writeScope, rowsToAdd.Count, target, context);
             }
             catch (Exception ex)
@@ -327,6 +322,43 @@ public class MergeStatementHandler : IStatementHandler
             await OutputClauseHelper.ProcessAsync(stmt.Output, context, outputRows.Select(r => (r.Deleted, r.Inserted, (string?)r.Action)));
         }
 
+        async Task RewriteAsync()
+        {
+            var finalRows = targetRows.Select(row => changes.TryGetValue(row, out var changed) ? changed.New : row).OfType<Row>().Concat(rowsToAdd);
+
+            _logger.Debug("Finalizing MERGE by overwriting {TargetType}", target.GetType().Name);
+            var finalBatch = await CreateDataTable(finalRows, await target.GetColumnsAsync(context.CancellationToken));
+            // MERGE sets any value, so a column keeps its declared type only if all its values still have it.
+            for (var i = 0; i < finalBatch.Schema.ColumnCount; i++)
+                if (targetSchema?.TypeOf(finalBatch.Schema.GetName(i)) is { } type && finalBatch.Rows.All(row => type.Holds(row[i])))
+                    finalBatch.Schema.SetType(i, type);
+            await DestinationReplacement.RewriteAsync(
+                context, stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName, target, stmt.TargetTable, baseline, new[] { finalBatch }.ToAsyncEnumerable());
+        }
+
+        async Task ApplyByRowAsync(IRowChanges destination)
+        {
+            await using var list = new RowChangeList(context, destination);
+            foreach (var (row, changed) in changes)
+            {
+                if (changed.New == null) await list.DeleteAsync(keys[row]);
+                else await list.UpdateAsync(keys[row], changed.Set.Select(assignment => assignment.ColumnName), changed.New);
+            }
+            foreach (var row in rowsToAdd) await list.InsertAsync(row);
+            await list.ApplyAsync();
+        }
+
+        async Task<List<Row>> ReadKeyedRows(IRowChanges dataSource)
+        {
+            var rows = new List<Row>();
+            await foreach (var batch in dataSource.ReadForChangeAsync(context.EffectiveBatchSize, context.CancellationToken))
+            {
+                Retain(batch.Rows.Rows, "target", rows);
+                for (var i = 0; i < batch.Keys.Count; i++) keys.Add(batch.Rows.Rows[i], batch.Keys[i]);
+            }
+            return rows;
+        }
+
         async Task<List<Row>> ReadBoundedRows(IDataSource dataSource, string side, RewriteBaseline? observer = null)
         {
             var rows = new List<Row>();
@@ -334,29 +366,40 @@ public class MergeStatementHandler : IStatementHandler
             {
                 observer?.Add(batch);
                 if (side == "target" && batch.Schema.ColumnCount > 0) targetSchema ??= batch.Schema.CopyColumns();
-                foreach (var row in batch.Rows)
-                {
-                    context.CancellationToken.ThrowIfCancellationRequested();
-                    // MERGE retains both inputs, hash buckets, match/delete sets, inserted rows,
-                    // optional before/after OUTPUT clones, and a final rewrite batch. Reserve a
-                    // conservative multiple before retaining each row so growth remains bounded.
-                    var rowBudget = checked(256L + row.EstimateHeapBytes() * 6L);
-                    var prospective = checked(retainedBytes + rowBudget);
-                    if (operatorBudget > 0 && prospective > operatorBudget
-                        || mergeLease.RegisterAndCheckSpill(prospective))
-                        throw new ExecutionException(
-                            $"Engine MERGE exceeded its bounded memory grant while retaining the {side} input " +
-                            $"({retainedBytes:N0} bytes reserved). Increase Engine:OperatorMemoryGrantMB, " +
-                            "reduce the merge scope, or use same-database MSSQL pushdown.");
-                    retainedBytes = prospective;
-                    rows.Add(row);
-                }
+                Retain(batch.Rows, side, rows);
             }
             return rows;
         }
+
+        void Retain(List<Row> read, string side, List<Row> rows)
+        {
+            foreach (var row in read)
+            {
+                context.CancellationToken.ThrowIfCancellationRequested();
+                // MERGE retains both inputs, hash buckets, match/delete sets, inserted rows,
+                // optional before/after OUTPUT clones, and a final rewrite batch. Reserve a
+                // conservative multiple before retaining each row so growth remains bounded.
+                var rowBudget = checked(256L + row.EstimateHeapBytes() * 6L);
+                var prospective = checked(retainedBytes + rowBudget);
+                if (operatorBudget > 0 && prospective > operatorBudget
+                    || mergeLease.RegisterAndCheckSpill(prospective))
+                    throw new ExecutionException(
+                        $"Engine MERGE exceeded its bounded memory grant while retaining the {side} input " +
+                        $"({retainedBytes:N0} bytes reserved). Increase Engine:OperatorMemoryGrantMB, " +
+                        "reduce the merge scope, or use same-database MSSQL pushdown.");
+                retainedBytes = prospective;
+                rows.Add(row);
+            }
+        }
     }
 
-    private async Task HandleMatched(MergeStatement stmt, Row combinedRow, Row tRow, Dictionary<Row, Row?> changes, List<MergeOutputRow> outputRows, IExecutionContext context, Action onAction)
+    /// <summary>The new row, or null when it is deleted, and what the statement sets in it.</summary>
+    private sealed record ChangedRow(Row? New, IReadOnlyList<Assignment> Set)
+    {
+        public static readonly ChangedRow Deleted = new(null, []);
+    }
+
+    private async Task HandleMatched(MergeStatement stmt, Row combinedRow, Row tRow, Dictionary<Row, ChangedRow> changes, List<MergeOutputRow> outputRows, IExecutionContext context, Action onAction)
     {
         foreach (var clause in stmt.MatchedClauses)
         {
@@ -371,12 +414,12 @@ public class MergeStatementHandler : IStatementHandler
                 if (clause.ActionType == MergeActionType.UPDATE)
                 {
                     var newRow = await Updated(clause.UpdateAssignments!, tRow, combinedRow, context);
-                    changes.Add(tRow, newRow);
+                    changes.Add(tRow, new ChangedRow(newRow, clause.UpdateAssignments!));
                     outputRows.Add(new MergeOutputRow(newRow.Clone(), tRow.Clone(), "UPDATE"));
                 }
                 else if (clause.ActionType == MergeActionType.DELETE)
                 {
-                    changes.Add(tRow, null);
+                    changes.Add(tRow, ChangedRow.Deleted);
                     outputRows.Add(new MergeOutputRow(null, tRow, "DELETE"));
                 }
                 onAction();

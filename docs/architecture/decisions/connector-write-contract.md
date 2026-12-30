@@ -105,20 +105,25 @@ One service in the engine picks the action. Statement handlers never look at the
 ```csharp
 public interface IRowChanges : IDataSource
 {
-    IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(CancellationToken cancellationToken);
-    Task ApplyAsync(IAsyncEnumerable<RowChange> changes, CancellationToken cancellationToken);
+    IAsyncEnumerable<KeyedBatch> ReadForChangeAsync(int batchSize, CancellationToken cancellationToken);
+    Task<WriteResult> ApplyAsync(IAsyncEnumerable<RowChange> changes, CancellationToken cancellationToken);
 }
 
-public sealed record KeyedBatch(DataTable Rows, IReadOnlyList<object> Keys);   // one key for each row
-public sealed record RowChange(RowChangeKind Kind, object? Key, Row? Read, IReadOnlyDictionary<string, object?>? Values);
+public sealed record KeyedBatch(DataTable Rows, IReadOnlyList<RowKey> Keys);   // one key for each row
+public sealed record RowKey(object Id, string Version);
+public sealed record RowChange(RowChangeKind Kind, RowKey? Key, IReadOnlyDictionary<string, object?> Values);
 ```
 
-- **The key belongs to the connector.** It might be a primary key, a MongoDB `_id` or a Neo4j element id. The engine never
-  reads it, only hands it back.
+- **The key belongs to the connector.** `Id` might be a primary key, a MongoDB `_id` or a Neo4j element id. The engine
+  never reads the key, only hands it back.
 - **`Values` holds only what the statement sets.** Relationships, labels, nested documents and unknown fields are never
   touched, because they are never written.
-- **`Read` holds the row as it was read.** The connector locks the row, compares it, and fails with `DESTINATION_CHANGED`
-  if it differs or is gone.
+- **`Version` is a fingerprint of everything in the row**, also of what no column shows. The connector locks the row,
+  compares it, and fails with `DESTINATION_CHANGED` if it differs or is gone. (The approved sketch handed back the whole
+  row as it was read. That misses a property outside the schema sample, takes more space, and some values, such as a
+  Neo4j date, can't be saved to disk.)
+- **Deletes come first, then updates, then inserts**, so `MERGE` can replace a row by another with the same key.
+- **`TRANSFORM` of its own target keeps the checked rewrite.** It computes the whole table, not single changes.
 - **The engine saves the list of changes first**, in the encrypted store when it is large. Locks are held only for the
   write.
 - **Without a usable key**, a table keeps the checked rewrite from #260. If that would lose data, it is refused.
@@ -237,7 +242,7 @@ Each part can be released by itself.
 | 1a | The linter rule that reads the declaration, as warnings only. It replaces the general warning | Better warnings | v0.24.0 |
 | 2 | The shared test suite, built from the #260 tests, for the databases and files it covers now | None | v0.24.0 |
 | 2a | The check before a change, and confirmed row counts | Some quiet failures become errors | v0.25.0 |
-| 3 | Row changes in the engine, with Neo4j first (#342) | `REWRITE_LOSES_DATA` goes away | v0.25.0 |
+| 3 | Row changes in the engine, with Neo4j first (#342) | `REWRITE_LOSES_DATA` goes away, except for `TRANSFORM` | v0.25.0 |
 | 4 | Row changes for MongoDB (#342) | The same, on a replica set | v0.25.0 |
 | 5 | Row changes by primary key for PostgreSQL, SQL Server, MySQL, Oracle and ODBC | Fewer `DESTINATION_CHANGED` errors | v0.25.0 |
 | 6 | The rule for values, one connector at a time, Neo4j dates first | Some loads are refused | v0.25.0 |

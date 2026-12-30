@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Connector: UPDATE, DELETE and MERGE on Neo4j change only the matching rows (#342)
+- **What changed**: These statements used to delete all nodes with the label and create them again. They now change the matching nodes or relationships in place. Most statements that failed with `REWRITE_LOSES_DATA` work. Three cases are new: deleting a node that has relationships is refused, setting a column that ETL-SQL adds, such as `_labels` or `_to_id`, is refused (it was ignored, or moved the relationship), and changes that other sessions make to other rows no longer stop the statement.
+- **Who is affected**: Scripts that run `UPDATE`, `DELETE` or `MERGE` on a `NEO4J` connection.
+- **Migration**: Delete the relationships before their nodes, or use `DETACH DELETE` in `EXECUTE`. To move a relationship, delete it and insert a new one.
+- **Diagnostic**: `NODE_HAS_RELATIONSHIPS`, `COLUMN_NOT_STORED`
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Connector: A write that loses rows stops the run (#633)
 - **What changed**: Each connector now says how many rows the other system took. If that is not the number of rows that ETL-SQL sent, the statement fails. It used to succeed. A database that writes all rows in one transaction saves nothing then.
 - **Who is affected**: Loads into a table that leaves rows out without an error: a PostgreSQL `BEFORE INSERT` trigger that returns `NULL`, or a SQLite trigger with `RAISE(IGNORE)` or a key with `ON CONFLICT IGNORE`. The PostgreSQL trigger is fine if it puts the row into a child table. In SQL Server, an index with `IGNORE_DUP_KEY = ON` still leaves out duplicates, with the notice `DUPLICATES_LEFT_OUT`, but a `MERGE`, `UPDATE` or `TRANSFORM` that rewrites the table fails if it would lose a row that way.

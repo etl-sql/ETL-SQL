@@ -93,48 +93,49 @@ public class DeleteStatementHandler(ILogger logger) : IStatementHandler
 
             connection = await TempTableStorageRouter.EnsureMutableAsync(context, connName, connection, "DELETE");
 
-            // 1. Read existing and filter
             int deletedCount = 0;
-            var baseline = new RewriteBaseline();
-            var batches = connection.ReadBatches(context.EffectiveBatchSize);
-            if (DestinationReplacement.ChecksRewrites(connection)) batches = baseline.Observe(batches, context.CancellationToken);
             var rowInfos = new List<(Row? Before, Row? After, string? Action)>();
 
-            async IAsyncEnumerable<DataTable> FilterBatches()
+            async Task<bool> DeletesAsync(Row row)
             {
+                if (stmt.WhereClause != null && !await context.EvaluateCondition(stmt.WhereClause, row)) return false;
+                GuardDataQualityEvidenceDelete(row, connName);
+                if (stmt.Output != null) rowInfos.Add((row.Clone(), null, "DELETE"));
+                deletedCount++;
+                return true;
+            }
+
+            async Task RewriteAsync()
+            {
+                var baseline = new RewriteBaseline();
+                var batches = connection.ReadBatches(context.EffectiveBatchSize);
+                if (DestinationReplacement.ChecksRewrites(connection)) batches = baseline.Observe(batches, context.CancellationToken);
+                var materialized = new List<DataTable>();
                 await foreach (var batch in batches)
                 {
                     var survivingRows = new List<Row>();
                     foreach (var row in batch.Rows)
-                    {
-                        if (stmt.WhereClause == null || await context.EvaluateCondition(stmt.WhereClause, row))
-                        {
-                            GuardDataQualityEvidenceDelete(row, connName);
-                            if (stmt.Output != null)
-                            {
-                                rowInfos.Add((row.Clone(), null, "DELETE"));
-                            }
-                            deletedCount++;
-                        }
-                        else
-                        {
-                            survivingRows.Add(row);
-                        }
-                    }
+                        if (!await DeletesAsync(row)) survivingRows.Add(row);
 
-                    var filteredBatch = new DataTable();
-                    filteredBatch.SetColumnsOf(batch);
-                    foreach (var row in survivingRows) await filteredBatch.AddRowAsync(row);
-                    yield return filteredBatch;
+                    var surviving = new DataTable();
+                    surviving.SetColumnsOf(batch);
+                    foreach (var row in survivingRows) await surviving.AddRowAsync(row);
+                    materialized.Add(surviving);
                 }
+
+                await DestinationReplacement.RewriteAsync(
+                    context, connName, connection, stmt.TargetTable, baseline, materialized.ToAsyncEnumerable());
             }
 
-            var filtered = FilterBatches();
-            var materialized = new List<DataTable>();
-            await foreach (var b in filtered) materialized.Add(b);
-
-            await DestinationReplacement.RewriteAsync(
-                context, connName, connection, stmt.TargetTable, baseline, materialized.ToAsyncEnumerable());
+            if (DestinationReplacement.ByRow(connection) is { } byRow)
+            {
+                await using var changes = new RowChangeList(context, byRow);
+                await foreach (var batch in byRow.ReadForChangeAsync(context.EffectiveBatchSize, context.CancellationToken))
+                    for (var i = 0; i < batch.Keys.Count; i++)
+                        if (await DeletesAsync(batch.Rows.Rows[i])) await changes.DeleteAsync(batch.Keys[i]);
+                await changes.ApplyAsync();
+            }
+            else await RewriteAsync();
 
             if (stmt.Output != null)
             {

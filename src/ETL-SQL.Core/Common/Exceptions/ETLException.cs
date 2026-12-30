@@ -118,4 +118,4 @@ public sealed class DestinationChangedException(string table) : ExecutionExcepti
 
 /// <summary>#341: writing a whole table back would remove or change something that the statement does not name. Nothing was changed.</summary>
 public sealed class RewriteLosesDataException(string table, string loss, string instead) : ExecutionException(
-    $"[REWRITE_LOSES_DATA] UPDATE, DELETE and MERGE write all of {table} back, and that would lose data: {loss}. No changes were made. {instead}");
+    $"[REWRITE_LOSES_DATA] This statement writes all of {table} back, and that would lose data: {loss}. No changes were made. {instead}");

@@ -104,8 +104,16 @@ internal static class DestinationReplacement
     public static bool RequiresSingleWrite(IDataSource destination) =>
         ContractOf(destination).Replace is ReplaceMethod.Transaction or ReplaceMethod.Staged;
 
-    /// <summary>Whether a rewrite is checked against the rows that the statement read, so that it must remember them.</summary>
-    public static bool ChecksRewrites(IDataSource destination) => ContractOf(destination).Change == ChangeMethod.CheckedRewrite;
+    /// <summary>
+    /// Whether a rewrite is checked against the rows that the statement read, so that it must remember them. A TRANSFORM of
+    /// its own target rewrites the table even if the connector can change single rows.
+    /// </summary>
+    public static bool ChecksRewrites(IDataSource destination) =>
+        ContractOf(destination).Change is var change && (change == ChangeMethod.CheckedRewrite || change == ChangeMethod.ByRow && destination is ICheckedReplacement);
+
+    /// <summary>The destination, if UPDATE, DELETE and MERGE change only the matching rows there (#342). Null if they rewrite the table.</summary>
+    public static IRowChanges? ByRow(IDataSource destination) =>
+        ContractOf(destination).Change == ChangeMethod.ByRow ? (IRowChanges)destination : null;
 
     /// <summary>
     /// Writes the whole new result in one <c>append: false</c> call, for a destination that

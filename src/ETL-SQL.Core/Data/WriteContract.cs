@@ -41,6 +41,9 @@ public enum ChangeMethod
     /// <summary>All rows are written back, after a check that nobody changed them (<see cref="ICheckedReplacement"/>).</summary>
     CheckedRewrite,
 
+    /// <summary>Only the matching rows are written, and of those only what the statement sets (<see cref="IRowChanges"/>).</summary>
+    ByRow,
+
     /// <summary>All rows are written back. Another session's change in between is not noticed.</summary>
     Rewrite
 }

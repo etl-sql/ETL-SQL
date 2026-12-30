@@ -160,6 +160,26 @@ public static partial class MutationGuard
         }
     }
 
+    /// <summary>Changes single rows of a table (#342). A protected value is refused, and each change must be confirmed.</summary>
+    public static Task ApplyChanges(IRowChanges destination, IAsyncEnumerable<RowChange> changes, CancellationToken cancellationToken)
+    {
+        return RunRecorded(destination, async () =>
+        {
+            long sent = 0;
+            (await destination.ApplyAsync(Checked(), cancellationToken)).RequireAll(destination.ConnectorType, sent);
+
+            async IAsyncEnumerable<RowChange> Checked([EnumeratorCancellation] CancellationToken token = default)
+            {
+                await foreach (var change in changes.WithCancellation(token))
+                {
+                    foreach (var value in change.Values.Values) ProtectionBoundary.ForDestination(value);
+                    sent++;
+                    yield return change;
+                }
+            }
+        });
+    }
+
     /// <summary>Replaces a table with a result computed from its own rows, once <paramref name="check"/> has accepted the current ones.</summary>
     public static Task ReplaceChecked(ICheckedReplacement destination, IAsyncEnumerable<DataTable> batches, CurrentRowsCheck check,
         CancellationToken cancellationToken)

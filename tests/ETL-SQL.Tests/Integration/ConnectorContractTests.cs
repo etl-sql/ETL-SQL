@@ -166,6 +166,40 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
     }
 
     [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public virtual async Task ARowChange_StopsOnlyIfAnotherSessionChangedTheSameRow()
+    {
+        if (Contract().Change != ChangeMethod.ByRow) return;
+        await using var ev = Evaluator();
+        await RowChangeTest.StopsOnlyForItsOwnRowsAsync(Target, () => fixture.Connect(ev), fixture.SeedAsync, fixture.RowsAsync, fixture.OtherSessionAsync);
+    }
+
+    /// <summary>All of a statement's changes are made, or none: here the system refuses the last one.</summary>
+    [Fact]
+    public virtual async Task RowChangesThatFailPartWay_LeaveEveryRow()
+    {
+        if (Contract().Change != ChangeMethod.ByRow || !fixture.RefusesDuplicates) return;
+        await fixture.SeedAsync();
+        Assert.NotNull(await Run(
+            $"CREATE TABLE #s (a VARCHAR(20), b VARCHAR(20)); INSERT INTO #s VALUES ('8', 'x'), ('1', 'x'), ('2', 'x');\n"
+            + $"MERGE INTO {Target} AS t USING #s AS s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 'new' WHEN NOT MATCHED THEN INSERT (a, b) VALUES ('1', s.b);"));
+        Assert.Equal(Kept, await fixture.RowsAsync());
+    }
+
+    /// <summary>One MERGE that updates, deletes and inserts, also a row with the key that it deletes.</summary>
+    [Fact]
+    public virtual async Task AMerge_UpdatesDeletesAndInserts()
+    {
+        if (Contract().Change is not (ChangeMethod.ByRow or ChangeMethod.CheckedRewrite)) return;
+        await fixture.SeedAsync();
+        Assert.Null(await Run(
+            $"CREATE TABLE #s (k VARCHAR(20), a VARCHAR(20)); INSERT INTO #s VALUES ('7', '7'), ('none', '8');\n"
+            + $"MERGE INTO {Target} AS t USING #s AS s ON t.a = s.k WHEN MATCHED THEN UPDATE SET b = 'new' "
+            + "WHEN NOT MATCHED THEN INSERT (a, b) VALUES (s.a, 'added') WHEN NOT MATCHED BY SOURCE THEN DELETE;"));
+        Assert.Equal("7:new,8:added", await fixture.RowsAsync());
+    }
+
+    [Fact]
     public virtual async Task AConnectionLostWhileTheRowsArePublished_ReportsAnUnknownOutcome_AndIsNotRetried()
     {
         if (fixture is not ICommitTarget server) return;

@@ -52,7 +52,8 @@ public class WriteContractTests
         if (name == "FTP_CONN") (options["USER"], options["ALLOW_PLAINTEXT_AUTH"]) = ("u", "ON");
         await using var source = connector.CreateDataSource(services.GetRequiredService<Evaluator>(), Targets.GetValueOrDefault(name, "x.dat"), options);
         Assert.Equivalent(contract, source.Writes, strict: true);
-        Assert.Equal(contract.Change == ChangeMethod.CheckedRewrite, source is ICheckedReplacement);
+        Assert.Equal(contract.Change == ChangeMethod.ByRow, source is IRowChanges);
+        Assert.Equal(contract.Change is ChangeMethod.CheckedRewrite or ChangeMethod.ByRow, source is ICheckedReplacement); // TRANSFORM still rewrites
     }
 
     /// <summary>
