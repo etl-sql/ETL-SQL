@@ -599,26 +599,28 @@ ETL-SQL makes no FIPS 140-3 or CNSA 2.0 claim.
 
 ## 14. Supply-Chain and Dependency Security
 
-Every CI run gates on known-vulnerable third-party packages; a finding fails the build.
+Known advisories in third-party packages are checked every day and at every release. They do not stop
+builds or tests, because a new advisory is published without any change in our code.
 
-- **NuGet:** `scripts/Test-VulnerablePackages.ps1` runs `dotnet list package --vulnerable --include-transitive` across the solution via the shared helpers in `scripts/lib/DependencyAudit.ps1` (solution-level audit with a per-project fallback for the .NET 10.0.300 SDK + CPM bug). It fails on any vulnerable package — direct or transitive — and also fails when no authoritative audit could run, so an unknown dependency posture is never certified silently.
-- **npm (VS Code extension):** `npm audit` runs in `src/etl-sql-vscode` and `src/etl-sql-vscode/ui` and fails on any reported vulnerability.
+- **Every build:** NuGet advisories (NU1901 to NU1904) are shown as warnings.
+- **Every day:** the `Library Advisories` workflow checks `main` and each unreleased release branch, and opens one issue per advisory. It covers all NuGet packages, direct and transitive, and every npm lock file in the repository.
+- **Every release:** `Tag Release` stops on any known advisory that is not accepted in `scripts/accepted-advisories.json`. An acceptance needs a reason, the person who accepted it, and an end date. After that date the release stops again. A check that could not run also stops the release.
 - The pre-release gate (`scripts/Test-PreRelease.ps1`) additionally blocks on non-Legacy deprecated packages and reports outdated ones.
 - Dependabot monitors NuGet, npm, and GitHub Actions dependencies. CodeQL analyzes C# and JavaScript/TypeScript on `main` pushes and on its scheduled workflow.
 - A repository hygiene ratchet (`scripts/check-repo-hygiene.mjs`) runs in CI. It fails on committed run output, unreferenced top-level folders or scripts, untracked large files, and any rise in dead-code counts.
 - The pre-release flow scans for committed secrets, generates a CycloneDX SBOM, checks third-party inventory drift, and publishes SHA-256 checksums. Release automation also creates keyless build-provenance attestations for published artifacts.
 
-Reproduce locally with `dotnet restore ETL-SQL.slnx` followed by `./scripts/Test-VulnerablePackages.ps1`, and `npm audit` in the two extension roots.
+Reproduce locally with `dotnet restore ETL-SQL.slnx`, then `node scripts/library-advisories.mjs audit . artifacts/library-advisories.json`.
 
-### 14.1 Response Procedure When the Gate Blocks a Build
+### 14.1 Response Procedure for a Library Advisory
 
-1. Read the advisory URL printed in the failure. Identify the affected package, the fixed version, and whether the reference is direct or transitive (the finding is labeled `top-level` or `transitive`).
+1. Read the advisory linked in the issue. Identify the affected package, the fixed version, and whether we reference it directly (`Directory.Packages.props`, `package.json`) or only through another package. If it is serious and reachable in ETL-SQL, plan a patch release.
 2. **Direct NuGet package:** update its version in `Directory.Packages.props` (central package management) to a fixed release.
 3. **Transitive NuGet package:** prefer updating the direct parent to a release that no longer pulls the vulnerable version; otherwise pin the transitive package centrally with a `PackageVersion` entry in `Directory.Packages.props` at a fixed version.
 4. **npm package:** run `npm audit fix` in the affected root, or update the offending dependency in `package.json`; commit the updated `package-lock.json`.
 5. After any dependency change, regenerate the inventory (`node scripts/generate-third-party-inventory.js`) and review `THIRD-PARTY-NOTICES.md` so license compliance moves with the version change.
-6. Re-run the gates locally and commit the dependency, lockfile, and inventory updates together.
-7. **No fixed release exists:** the gate has no suppression list by design. Either replace or remove the dependency, or make an explicit, reviewed risk-acceptance decision — record the advisory ID, affected component, exploitability assessment, and a re-check date in `TODO.md`, and adjust the gate deliberately in that same change. Never leave the gate red or bypass it silently.
+6. Run the check again and commit the dependency, lockfile, and inventory updates together.
+7. **No fixed release exists, or the affected code is not reachable:** replace or remove the dependency, or have the Product Owner accept the advisory. Add it to `scripts/accepted-advisories.json` with `id`, `packages`, `reason`, `acceptedBy`, `accepted` and `until`. Keep details of an exploitable problem out of that file and out of the issue.
 
 ---
 

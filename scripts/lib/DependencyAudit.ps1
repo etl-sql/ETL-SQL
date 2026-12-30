@@ -260,7 +260,8 @@ function Format-NuGetFinding {
 function Invoke-NuGetDependencyAudit {
     <#
         Runs the full three-mode audit, prints a human-readable summary, and throws when blocking
-        deprecated (non-Legacy) or vulnerable packages are found — or when the audit could not run.
+        deprecated (non-Legacy) packages are found — or when the audit could not run. Vulnerable packages
+        are only listed: scripts/library-advisories.mjs decides, because it knows the accepted ones.
         Returns a summary object so callers/tests can assert on the findings.
     #>
     param(
@@ -312,8 +313,8 @@ function Invoke-NuGetDependencyAudit {
         $nonLegacy.Count -gt 0
     })
 
-    if ($blockingDeprecated.Count -gt 0 -or $vulnerableFindings.Count -gt 0) {
-        throw "NuGet audit found deprecated or vulnerable packages. Update or replace them before shipping."
+    if ($blockingDeprecated.Count -gt 0) {
+        throw "NuGet audit found deprecated packages. Update or replace them before shipping."
     }
 
     return [PSCustomObject]@{
