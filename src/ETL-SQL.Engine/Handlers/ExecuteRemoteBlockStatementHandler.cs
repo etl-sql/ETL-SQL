@@ -91,7 +91,7 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
                         currentKey = batch.ResultSetIndex;
                     }
 
-                    if (currentSet!.ColumnNames.Count == 0) currentSet.SetColumns(batch.ColumnNames);
+                    if (currentSet!.ColumnNames.Count == 0) currentSet.SetColumnsOf(batch);
                     foreach (var row in batch.Rows) await currentSet.AddRowAsync(row);
                 }
                 if (currentSet != null) context.LastResultSets.Add(currentSet);

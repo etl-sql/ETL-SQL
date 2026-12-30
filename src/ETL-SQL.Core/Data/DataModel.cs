@@ -29,6 +29,8 @@ public class TableSchema
 {
     private readonly Dictionary<string, int> _columnToIndex = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _columnNames = new();
+    // Null until a column has a declared type, because most schemas of small steps have none.
+    private List<DeclaredType?>? _types;
     public List<TableConstraintInfo> Constraints { get; } = new();
 
     public TableSchema(IEnumerable<string> columns, IEnumerable<TableConstraintInfo>? constraints = null)
@@ -77,8 +79,43 @@ public class TableSchema
     {
         int index = _columnNames.Count;
         _columnNames.Add(name);
+        _types?.Add(null);
         _columnToIndex.TryAdd(name, index);
         return index;
+    }
+
+    /// <summary>The type that the column was declared with (#634). Null when nobody declared one.</summary>
+    public DeclaredType? TypeAt(int index) => _types != null && index >= 0 && index < _types.Count ? _types[index] : null;
+
+    /// <inheritdoc cref="TypeAt"/>
+    public DeclaredType? TypeOf(string name) => TypeAt(GetIndex(name));
+
+    public void SetType(int index, DeclaredType? type)
+    {
+        if (index < 0 || index >= _columnNames.Count) throw new ArgumentOutOfRangeException(nameof(index));
+        if (_types == null)
+        {
+            if (type == null) return;
+            _types = [.. new DeclaredType?[_columnNames.Count]];
+        }
+        _types[index] = type;
+    }
+
+    /// <summary>Sets the type of every column, by position.</summary>
+    public void SetTypes(IReadOnlyList<DeclaredType?> types)
+    {
+        if (types.Count != _columnNames.Count)
+            throw new ArgumentException($"The table has {_columnNames.Count} columns, not {types.Count}.", nameof(types));
+        for (int i = 0; i < types.Count; i++) SetType(i, types[i]);
+    }
+
+    /// <summary>A copy of the names, aliases and types, without the constraints.</summary>
+    public TableSchema CopyColumns()
+    {
+        var copy = new TableSchema(_columnNames);
+        CopyAliasesTo(copy);
+        for (int i = 0; i < _columnNames.Count; i++) copy.SetType(i, TypeAt(i));
+        return copy;
     }
 
     public int GetIndex(string name) => _columnToIndex.TryGetValue(name, out var index) ? index : -1;
@@ -93,6 +130,7 @@ public class TableSchema
     {
         if (!_columnToIndex.Remove(name, out var removedAt)) return;
         _columnNames.RemoveAt(removedAt);
+        _types?.RemoveAt(removedAt);
         // Only update indices for columns that came after the removed one — avoids full clear+rebuild.
         foreach (var key in _columnToIndex.Keys.ToList())
         {
@@ -110,6 +148,7 @@ public class TableSchema
         if (names.Count == 0) return;
         var nameSet = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
         foreach (var n in nameSet) _columnToIndex.Remove(n);
+        if (_types != null) _types = _types.Where((_, i) => !nameSet.Contains(_columnNames[i])).ToList();
         _columnNames.RemoveAll(n => nameSet.Contains(n));
         for (int i = 0; i < _columnNames.Count; i++) _columnToIndex[_columnNames[i]] = i;
     }
@@ -656,6 +695,7 @@ public class DataTable
             IsRowCount = IsRowCount,
             IsCapped = IsCapped
         };
+        for (int i = 0; i < names.Count; i++) renamed.Schema.SetType(i, Schema.TypeAt(i));
         foreach (var row in Rows)
         {
             var values = new object?[names.Count];
@@ -676,6 +716,13 @@ public class DataTable
     {
         Schema = new TableSchema(columns, constraints);
         _constraintCaches.Clear();
+    }
+
+    /// <summary>Takes the column names and the declared types of another table.</summary>
+    public void SetColumnsOf(DataTable source)
+    {
+        SetColumns(source.ColumnNames);
+        for (int i = 0; i < Schema.ColumnCount; i++) Schema.SetType(i, source.Schema.TypeAt(i));
     }
 
     public void Clear()

@@ -157,8 +157,10 @@ namespace ETL_SQL.Connectors.SqlServer
                     columns.Add(reader.GetName(i));
                 }
 
+                var types = DeclaredColumns.Of(reader, SqlServerTypeName);
                 var currentBatch = new DataTable();
                 currentBatch.SetColumns(columns);
+                currentBatch.Schema.SetTypes(types);
                 long targetBytes = _context?.EffectiveBatchTargetBytes ?? ETL_SQL.Core.Spill.SpillFanOut.DefaultTargetBatchBytes;
                 long currentBatchBytes = 0;
 
@@ -179,6 +181,7 @@ namespace ETL_SQL.Connectors.SqlServer
                         yield return currentBatch;
                         currentBatch = new DataTable();
                         currentBatch.SetColumns(columns);
+                        currentBatch.Schema.SetTypes(types);
                         currentBatchBytes = 0;
                     }
                 }
@@ -562,8 +565,10 @@ namespace ETL_SQL.Connectors.SqlServer
                         columns.Add(reader.GetName(i));
                     }
 
+                    var types = DeclaredColumns.Of(reader, SqlServerTypeName);
                     var currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                     currentBatch.SetColumns(columns);
+                    currentBatch.Schema.SetTypes(types);
                     bool emitted = false;
 
                     while (await reader.ReadAsync(effectiveCancellationToken))
@@ -581,6 +586,7 @@ namespace ETL_SQL.Connectors.SqlServer
                             yield return currentBatch;
                             currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                             currentBatch.SetColumns(columns);
+                            currentBatch.Schema.SetTypes(types);
                         }
                     }
 
@@ -1090,6 +1096,10 @@ namespace ETL_SQL.Connectors.SqlServer
 
         private CancellationToken EffectiveCancellationToken(CancellationToken cancellationToken) =>
             cancellationToken.CanBeCanceled ? cancellationToken : (_context?.CancellationToken ?? CancellationToken.None);
+
+        // SQL Server's TIMESTAMP is a row version, not a time.
+        private static string? SqlServerTypeName(string name, System.Data.DataRow? column) =>
+            name.Equals("timestamp", StringComparison.OrdinalIgnoreCase) ? "BINARY(8)" : null;
 
         private static bool ShouldWrapProviderException(Exception ex) =>
             ex is SqlException or InvalidOperationException;

@@ -181,7 +181,7 @@ public class ExecStatementHandler : IStatementHandler
         {
             var first = group.First();
             var resultSet = new DataTable { ResultSetIndex = first.ResultSetIndex, RowsAffected = first.RowsAffected, IsRowCount = first.IsRowCount };
-            resultSet.SetColumns(first.ColumnNames);
+            resultSet.SetColumnsOf(first);
             foreach (var batch in group)
                 foreach (var row in batch.Rows)
                     await resultSet.AddRowAsync(row);

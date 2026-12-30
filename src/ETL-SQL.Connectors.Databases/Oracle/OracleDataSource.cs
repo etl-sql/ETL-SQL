@@ -125,8 +125,10 @@ namespace ETL_SQL.Connectors.Oracle
                 columns.Add(reader.GetName(i));
             }
 
+            var types = DeclaredColumns.Of(reader, OracleTypeName);
             var currentBatch = new DataTable();
             currentBatch.SetColumns(columns);
+            currentBatch.Schema.SetTypes(types);
 
             var noRows = true;
             while (await reader.ReadAsync(effectiveCancellationToken))
@@ -144,6 +146,7 @@ namespace ETL_SQL.Connectors.Oracle
                     yield return currentBatch;
                     currentBatch = new DataTable();
                     currentBatch.SetColumns(columns);
+                    currentBatch.Schema.SetTypes(types);
                 }
             }
 
@@ -263,8 +266,10 @@ namespace ETL_SQL.Connectors.Oracle
                 for (int i = 0; i < reader.FieldCount; i++)
                     columns.Add(reader.GetName(i));
 
+                var types = DeclaredColumns.Of(reader, OracleTypeName);
                 var resultBatch = new DataTable { ResultSetIndex = resultSetIndex++ };
                 resultBatch.SetColumns(columns);
+                resultBatch.Schema.SetTypes(types);
                 while (await reader.ReadAsync(effectiveCancellationToken))
                 {
                     var row = new Row();
@@ -535,6 +540,10 @@ namespace ETL_SQL.Connectors.Oracle
             if (value is OracleIntervalDS intervalDs) return intervalDs.Value;
             return value;
         }
+
+        // Oracle's DATE has a time of day.
+        private static string? OracleTypeName(string name, System.Data.DataRow? column) =>
+            name.Equals("Date", StringComparison.OrdinalIgnoreCase) ? "DATETIME" : null;
 
         private static bool ShouldWrapProviderException(Exception ex) =>
             ex is OracleException or InvalidOperationException;

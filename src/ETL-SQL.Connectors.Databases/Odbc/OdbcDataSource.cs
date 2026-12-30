@@ -134,8 +134,10 @@ namespace ETL_SQL.Connectors.Odbc
                 columns.Add(reader.GetName(i));
             }
 
+            var types = DeclaredColumns.Of(reader, OdbcTypeName);
             var currentBatch = new DataTable();
             currentBatch.SetColumns(columns);
+            currentBatch.Schema.SetTypes(types);
 
             var noRows = true;
             while (await reader.ReadAsync(effectiveCancellationToken))
@@ -153,6 +155,7 @@ namespace ETL_SQL.Connectors.Odbc
                     yield return currentBatch;
                     currentBatch = new DataTable();
                     currentBatch.SetColumns(columns);
+                    currentBatch.Schema.SetTypes(types);
                 }
             }
 
@@ -321,8 +324,10 @@ namespace ETL_SQL.Connectors.Odbc
                         columns.Add(reader.GetName(i));
                     }
 
+                    var types = DeclaredColumns.Of(reader, OdbcTypeName);
                     var currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                     currentBatch.SetColumns(columns);
+                    currentBatch.Schema.SetTypes(types);
                     bool emitted = false;
 
                     while (await reader.ReadAsync(effectiveCancellationToken))
@@ -340,6 +345,7 @@ namespace ETL_SQL.Connectors.Odbc
                             yield return currentBatch;
                             currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                             currentBatch.SetColumns(columns);
+                            currentBatch.Schema.SetTypes(types);
                         }
                     }
 
@@ -684,6 +690,20 @@ namespace ETL_SQL.Connectors.Odbc
                 }
             }
         }
+
+        /// <summary>DATE has a time of day in Oracle and none elsewhere, so the type that the driver reports decides.</summary>
+        private static string? OdbcTypeName(string name, System.Data.DataRow? column) => name.ToUpperInvariant() switch
+        {
+            // Driver 17 for SQL Server can't say which .NET type it returns. ReadValue makes it a TimeSpan.
+            "TIME" => "TIME",
+            "DATE" => column?["ProviderType"] switch
+            {
+                (int)OdbcType.Date => "DATE",
+                null => DeclaredColumns.None,
+                _ => "DATETIME"
+            },
+            _ => null
+        };
 
         private static ExecutionException MustRollBackError() => new(
             "ODBC: a table replacement failed inside this transaction, and nothing in the transaction can be saved. Use ROLLBACK before you continue.");

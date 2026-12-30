@@ -105,6 +105,7 @@ namespace ETL_SQL.Connectors.Parquet
                 await using var reader = await ParquetReader.CreateAsync(stream, readOptions, cancellationToken: effectiveCancellationToken);
                 var dataFields = ValidateSupportedReadSchema(reader.Schema);
                 var colNames = dataFields.Select(f => f.Name).ToList();
+                var types = dataFields.Select(DeclaredTypeOf).ToList();
                 long targetBytes = _context?.EffectiveBatchTargetBytes ?? ETL_SQL.Core.Spill.SpillFanOut.DefaultTargetBatchBytes;
                 var yieldedAny = false;
 
@@ -130,6 +131,7 @@ namespace ETL_SQL.Connectors.Parquet
                         {
                             currentBatch = new DataTable();
                             currentBatch.SetColumns(colNames);
+                            currentBatch.Schema.SetTypes(types);
                         }
 
                         var etlRow = currentBatch.NewRow();
@@ -161,6 +163,7 @@ namespace ETL_SQL.Connectors.Parquet
                 {
                     var empty = new DataTable();
                     empty.SetColumns(colNames);
+                    empty.Schema.SetTypes(types);
                     yield return empty;
                 }
             }
@@ -462,6 +465,22 @@ namespace ETL_SQL.Connectors.Parquet
                 nonNullable[i] = NormalizeParquetValue(nonNullable[i], field);
             }
             return nonNullable;
+        }
+
+        /// <summary>The type of the values that <see cref="NormalizeParquetValue"/> returns for a column.</summary>
+        private static DeclaredType? DeclaredTypeOf(DataField field)
+        {
+            if (field is DecimalDataField { Precision: <= 38 } number && number.Scale <= number.Precision)
+                return DeclaredType.Of($"DECIMAL({number.Precision},{number.Scale})");
+            var stored = Nullable.GetUnderlyingType(field.ClrType) ?? field.ClrType;
+            var returned = stored == typeof(sbyte) ? typeof(short)
+                : stored == typeof(ushort) ? typeof(int)
+                : stored == typeof(uint) ? typeof(long)
+                : stored == typeof(ulong) || stored == typeof(BigDecimal) ? typeof(decimal)
+                : stored == typeof(Half) ? typeof(double)
+                : stored == typeof(TimeOnly) ? typeof(TimeSpan)
+                : stored;
+            return DeclaredType.Of(TypeCatalog.OfClass(returned)?.Name);
         }
 
         /// <summary>

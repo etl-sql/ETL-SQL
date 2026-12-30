@@ -160,6 +160,9 @@ public interface IDataSource : IAsyncDisposable
     /// <summary>#343: how this source replaces and changes what it holds. It must match <see cref="IConnector.DescribeWrites"/>.</summary>
     WriteContract Writes => WriteContract.Undeclared;
 
+    /// <summary>The columns and their declared types (#634), if the source knows them without reading. Null otherwise.</summary>
+    TableSchema? DeclaredSchema => null;
+
     /// <summary>
     /// Credential-free server/database pair used to label this connection in lineage
     /// (<c>localhost:EDW.dbo.Patient</c>). Connectors that can parse their own connection string
@@ -464,11 +467,17 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         {
             copy.SetSchema(Schema.Values, TableConstraints);
         }
+        foreach (var (column, type) in _carriedTypes) copy._carriedTypes[column] = type;
+        copy._carriedTypesKnown = _carriedTypesKnown;
         foreach (var columns in _index.IndexedColumnSets)
             copy.CreateIndex(columns, _index.IsUnique(_index.GetIndexKey(columns)));
         return copy;
     }
     private readonly List<string> _columnOrder = new();
+    // The declared types of the columns whose definition has none, such as those of SELECT INTO (#634). They come with
+    // the first batch. The definition must not name them, because its type converts values.
+    private readonly Dictionary<string, DeclaredType> _carriedTypes = new(StringComparer.OrdinalIgnoreCase);
+    private bool _carriedTypesKnown;
     public Dictionary<string, ColumnDefinition> Schema { get; } = new(StringComparer.OrdinalIgnoreCase);
     private readonly InMemoryTableIndex _index = new();
     public List<TableConstraint> TableConstraints { get; private set; } = new();
@@ -900,6 +909,8 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         IdentityColumn = null;
         Schema.Clear();
         _columnOrder.Clear();
+        _carriedTypes.Clear();
+        _carriedTypesKnown = false;
         _index.Clear();
         TableConstraints.Clear();
 
@@ -944,6 +955,66 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         }
     }
 
+    /// <summary>The declared type of a column: the one in its definition, or the one that came with its rows.</summary>
+    public DeclaredType? DeclaredTypeOf(string column) =>
+        HasGuessedTypes ? null
+            : Schema.TryGetValue(column, out var definition) && DeclaredType.Of(definition.DataType) is { } declared
+            ? declared
+            : _carriedTypes.GetValueOrDefault(column);
+
+    /// <summary>The engine chose the types in the definition by looking at values, so they declare nothing.</summary>
+    public bool HasGuessedTypes { get; init; }
+
+    public TableSchema? DeclaredSchema => _columnOrder.Count == 0 ? null : NewBatch().Schema;
+
+    private DataTable NewBatch()
+    {
+        var batch = new DataTable();
+        batch.SetColumns(_columnOrder);
+        for (var i = 0; i < _columnOrder.Count; i++) batch.Schema.SetType(i, DeclaredTypeOf(_columnOrder[i]));
+        SourceAliases?.CopyAliasesTo(batch.Schema);
+        return batch;
+    }
+
+    /// <summary>The types that came with the rows, by column, as a session saves them.</summary>
+    public Dictionary<string, string> CarriedTypes => _carriedTypes.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.Text);
+
+    /// <summary>
+    /// Restores <see cref="CarriedTypes"/> together with the rows. Null in a session of an older version: its rows have no
+    /// known type, so rows that are added later can't give the column one.
+    /// </summary>
+    public void RestoreCarriedTypes(IReadOnlyDictionary<string, string>? types)
+    {
+        _carriedTypesKnown = true;
+        foreach (var (column, name) in types ?? new Dictionary<string, string>())
+            if (DeclaredType.Of(name) is { } type) _carriedTypes[column] = type;
+    }
+
+    private void CarryTypes(TableSchema source)
+    {
+        if (_carriedTypesKnown) return;
+        _carriedTypesKnown = true;
+        foreach (var column in _columnOrder)
+            if (source.TypeOf(column) is { } type && Schema.TryGetValue(column, out var definition) && TypeCatalog.IsUntyped(definition.DataType))
+                _carriedTypes[column] = type;
+    }
+
+    /// <summary>Drops the carried type of each column that gets a value the type does not have, such as by UPDATE.</summary>
+    private void DropUntrueTypes(Row row, DataTable current)
+    {
+        if (_carriedTypes.Count == 0) return;
+        List<string>? untrue = null;
+        foreach (var (column, type) in _carriedTypes)
+            if (row.HasColumn(column) && !type.Holds(row[column])) (untrue ??= []).Add(column);
+        if (untrue == null) return;
+        foreach (var column in untrue)
+        {
+            _carriedTypes.Remove(column);
+            foreach (var schema in _batches.Append(current).Select(batch => batch.Schema))
+                if (schema.GetIndex(column) is >= 0 and var index) schema.SetType(index, null);
+        }
+    }
+
     public void AddColumn(ColumnDefinition col)
     {
         if (Schema.ContainsKey(col.ColumnName))
@@ -954,6 +1025,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         foreach (var batch in _batches)
         {
             batch.AddColumn(col.ColumnName);
+            batch.Schema.SetType(batch.Schema.ColumnCount - 1, DeclaredType.Of(col.DataType));
             // Note: The rows themselves already handle missing keys as null, 
             // but we could explicitly add them here if we wanted to evaluate defaults for existing data.
         }
@@ -980,6 +1052,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         TableConstraints.RemoveAll(rule => rule is TablePrimaryKeyConstraint key && Has(key.Columns)
             || rule is TableUniqueConstraint unique && Has(unique.Columns) || rule is TableForeignKeyConstraint foreign && Has(foreign.Columns));
         Schema.Remove(columnName);
+        _carriedTypes.Remove(columnName);
         _columnOrder.RemoveAll(c => c.Equals(columnName, StringComparison.OrdinalIgnoreCase));
         if (IdentityColumn?.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase) == true) IdentityColumn = null;
         _index.Remove(columnName);
@@ -1021,6 +1094,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         }
         Schema.Remove(oldName);
         Schema[newName] = newColDef;
+        if (_carriedTypes.Remove(oldName, out var carried)) _carriedTypes[newName] = carried;
 
         for (int i = 0; i < _columnOrder.Count; i++)
         {
@@ -1240,9 +1314,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                     throw new ExecutionException("Spill-to-disk operation failed: IExecutionContext.SpillStore is null but spilled data exists.");
 
                 await using var reader = await ExecutionContext.SpillStore.CreateReaderAsync(spillName);
-                var batch = new DataTable();
-                batch.SetColumns(_columnOrder);
-                SourceAliases?.CopyAliasesTo(batch.Schema);
+                var batch = NewBatch();
                 long batchBytes = 0;
 
                 await foreach (var row in reader.AsEnumerableAsync().WithCancellation(cancellationToken))
@@ -1252,9 +1324,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                     if (batch.Rows.Count >= batchSize || (targetBytes > 0 && batchBytes >= targetBytes))
                     {
                         yield return batch;
-                        batch = new DataTable();
-                        batch.SetColumns(_columnOrder);
-                        SourceAliases?.CopyAliasesTo(batch.Schema);
+                        batch = NewBatch();
                         batchBytes = 0;
                     }
                 }
@@ -1358,7 +1428,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
         await foreach (var batch in ReadBatches().WithCancellation(cancellationToken))
         {
             var keptBatch = new DataTable();
-            keptBatch.SetColumns(batch.ColumnNames);
+            keptBatch.SetColumnsOf(batch);
             foreach (var row in batch.Rows)
             {
                 if (uniqueKeys.Any(keys => incomingRows.Any(newRow => KeyConflicts(row, newRow, keys))))
@@ -1427,6 +1497,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                             Schema[col] = new ColumnDefinition(col, "UNKNOWN", false);
                     }
                 }
+                CarryTypes(b.Schema);
 
                 IMemoryGrantLease? batchLease = null;
                 await _lock.WaitAsync();
@@ -1480,9 +1551,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                         }
                     }
 
-                    var processedBatch = new DataTable();
-                    processedBatch.SetColumns(_columnOrder);
-                    SourceAliases?.CopyAliasesTo(processedBatch.Schema);
+                    var processedBatch = NewBatch();
                     unfinishedBatch = processedBatch;
 
                     // Loop-invariant and lazy: hoisted so the wrapper array + Concat iterator are not
@@ -1498,6 +1567,7 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                         {
                             var rowClone = takeOwnership ? row : row.Clone();
                             await ValidateRow(rowClone, activeBatches);
+                            DropUntrueTypes(rowClone, processedBatch);
                             if (_index.AddUniqueKeys(rowClone) is { } columns)
                             {
                                 var reason = $"Unique index violation on columns ({string.Join(",", columns)})";

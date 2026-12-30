@@ -130,8 +130,10 @@ namespace ETL_SQL.Connectors.MySql
                     columns.Add(reader.GetName(i));
                 }
 
+                var types = DeclaredColumns.Of(reader);
                 var currentBatch = new DataTable();
                 currentBatch.SetColumns(columns);
+                currentBatch.Schema.SetTypes(types);
 
                 var noRows = true;
                 while (await reader.ReadAsync(effectiveCancellationToken))
@@ -149,6 +151,7 @@ namespace ETL_SQL.Connectors.MySql
                         yield return currentBatch;
                         currentBatch = new DataTable();
                         currentBatch.SetColumns(columns);
+                        currentBatch.Schema.SetTypes(types);
                     }
                 }
 
@@ -250,8 +253,10 @@ namespace ETL_SQL.Connectors.MySql
                         columns.Add(reader.GetName(i));
                     }
 
+                    var types = DeclaredColumns.Of(reader);
                     var currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                     currentBatch.SetColumns(columns);
+                    currentBatch.Schema.SetTypes(types);
 
                     while (await reader.ReadAsync(effectiveCancellationToken))
                     {
@@ -267,6 +272,7 @@ namespace ETL_SQL.Connectors.MySql
                             yield return currentBatch;
                             currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                             currentBatch.SetColumns(columns);
+                            currentBatch.Schema.SetTypes(types);
                         }
                     }
 

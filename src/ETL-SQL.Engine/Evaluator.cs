@@ -2115,6 +2115,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     public Task<IDataSource> ResolveDataSourceAsync(TableReference table) => _dataSourceManager.ResolveDataSourceAsync(table, _connections, _transactionManager);
     public Task<IDataSource> ResolveReadSourceAsync(TableReference table) => _dataSourceManager.ResolveDataSourceAsync(table, _connections, _transactionManager, forRead: true);
     public IReadOnlyList<string>? ReturnedColumns(TableReference table) => _dataSourceManager.ReturnedColumns(table);
+    public TableSchema? ReturnedSchema(TableReference table) => _dataSourceManager.ReturnedSchema(table);
+    public void ForgetReturnedSchema(TableReference table) => _dataSourceManager.ForgetReturnedSchema(table);
     public IAsyncEnumerable<DataTable> ResolveAndApplyOperators(TableReference table) => _dataSourceManager.ResolveAndApplyOperators(table, _connections, _transactionManager, BatchSize);
 
 

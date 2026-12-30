@@ -351,7 +351,12 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         };
         var output = new SelectExecutionEngine(context, logger).ExecuteHeavyPipeline(
             statement, new StreamingQueryEngine(context, logger).ReplayBatches(first, enumerator), columns, names, names);
-        await foreach (var batch in output) yield return batch;
+        var types = Enumerable.Range(0, names.Count).Select(first.Schema.TypeAt).ToList();
+        await foreach (var batch in output)
+        {
+            if (batch.Schema.ColumnCount == types.Count) batch.Schema.SetTypes(types);
+            yield return batch;
+        }
 
         Expression ColumnAt(Expression item)
         {
@@ -452,6 +457,14 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         if (stmt.IntoTable == null)
             RecordSqlPushdownFallbackIfRemote(context, "select.stream.sql-pushdown", stmt);
 
+        await foreach (var batch in ResultTypes.StampAsync(stmt, EvaluateLocally(stmt, aggregateEngine, windowEngine, metadataHelper, streamingEngine, context), context))
+            yield return batch;
+    }
+
+    private async IAsyncEnumerable<DataTable> EvaluateLocally(
+        SelectStatement stmt, AggregateEngine aggregateEngine, WindowEngine windowEngine, QueryMetadataHelper metadataHelper,
+        StreamingQueryEngine streamingEngine, IExecutionContext context)
+    {
         // A database reports such a name itself, so this comes after the pushdown.
         await AmbiguousColumns.RefuseAsync(stmt, context);
 
@@ -1243,7 +1256,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             await foreach (var batch in source)
             {
                 var outB = new DataTable();
-                outB.SetColumns(batch.ColumnNames.ToList());
+                outB.SetColumnsOf(batch);
                 foreach (var r in batch.Rows) if (rng.NextDouble() < p) await outB.AddRowAsync(r);
                 if (outB.Rows.Count > 0) yield return outB;
             }
@@ -1252,11 +1265,11 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         {
             int n = (int)sample.Count;
             var reservoir = new List<Row>(Math.Max(0, n));
-            List<string>? cols = null;
+            var outB = new DataTable();
             int seen = 0;
             await foreach (var batch in source)
             {
-                cols ??= batch.ColumnNames.ToList();
+                if (outB.Schema.ColumnCount == 0) outB.SetColumnsOf(batch);
                 foreach (var r in batch.Rows)
                 {
                     seen++;
@@ -1264,8 +1277,6 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                     else { int j = rng.Next(seen); if (j < n) reservoir[j] = r; }
                 }
             }
-            var outB = new DataTable();
-            outB.SetColumns(cols ?? new List<string>());
             foreach (var r in reservoir) await outB.AddRowAsync(r);
             yield return outB;
         }

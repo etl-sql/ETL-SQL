@@ -99,7 +99,7 @@ public class CteManager(ILogger logger)
                     depth++;
 
                     // Register currentStep as the CTE source for this iteration
-                    var mem = new InMemoryDataSource();
+                    var mem = new InMemoryDataSource { HasGuessedTypes = true };
                     mem.Validator = context as IDataValidator;
                     mem.ExecutionContext = context;
                     mem.MaxInMemoryBatches = context.MaxInMemoryBatches;
@@ -185,7 +185,7 @@ public class CteManager(ILogger logger)
                 context.CurrentRecursiveDepth = previousRecursiveDepth;
             }
 
-            var finalMem = new InMemoryDataSource();
+            var finalMem = new InMemoryDataSource { HasGuessedTypes = true };
             finalMem.Validator = context as IDataValidator;
             finalMem.ExecutionContext = context;
             finalMem.MaxInMemoryBatches = context.MaxInMemoryBatches;
@@ -218,7 +218,7 @@ public class CteManager(ILogger logger)
                 batch = batch.WithColumnNames(cte.ColumnNames);
             }
 
-            if (cteResult.Schema.ColumnCount == 0) cteResult.SetColumns(batch.ColumnNames);
+            if (cteResult.Schema.ColumnCount == 0) cteResult.SetColumnsOf(batch);
             foreach (var r in batch.Rows) await cteResult.AddRowAsync(r);
         }
         var mem = new InMemoryDataSource();

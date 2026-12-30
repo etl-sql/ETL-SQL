@@ -87,6 +87,10 @@ public interface IQueryContext
     /// could repeat a side effect, and a dynamic pivot's names depend on the rows it read.
     /// </summary>
     IReadOnlyList<string>? ReturnedColumns(TableReference table) => null;
+
+    /// <summary>The columns and declared types that this table reference returned when it was last read (#634). Null if it was not.</summary>
+    TableSchema? ReturnedSchema(TableReference table) => null;
+    void ForgetReturnedSchema(TableReference table) { }
     IAsyncEnumerable<DataTable> ResolveAndApplyOperators(TableReference table);
     IAsyncEnumerable<DataTable> EvaluateForClause(IAsyncEnumerable<DataTable> batches, ForClause forClause);
     IAsyncEnumerable<DataTable> InterceptProgress(IAsyncEnumerable<DataTable> chunks);

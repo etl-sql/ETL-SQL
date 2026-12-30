@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
 using Google.Apis.Auth.OAuth2;
@@ -129,8 +130,10 @@ namespace ETL_SQL.Connectors.BigQuery
             }
 
             var fieldNames = results.Schema?.Fields?.Select(f => f.Name).ToList() ?? new List<string>();
+            var types = DeclaredTypes(results);
             var batch = new DataTable();
             batch.SetColumns(fieldNames);
+            batch.Schema.SetTypes(types);
 
             foreach (BigQueryRow row in results)
             {
@@ -145,6 +148,7 @@ namespace ETL_SQL.Connectors.BigQuery
                     yield return batch;
                     batch = new DataTable();
                     batch.SetColumns(fieldNames);
+                    batch.Schema.SetTypes(types);
                 }
             }
             if (batch.Rows.Count > 0) yield return batch;
@@ -249,8 +253,10 @@ namespace ETL_SQL.Connectors.BigQuery
             }
 
             var fieldNames = results.Schema?.Fields?.Select(f => f.Name).ToList() ?? new List<string>();
+            var types = DeclaredTypes(results);
             var batch = new DataTable { ResultSetIndex = 0 };
             batch.SetColumns(fieldNames);
+            batch.Schema.SetTypes(types);
 
             foreach (BigQueryRow row in results)
             {
@@ -265,6 +271,7 @@ namespace ETL_SQL.Connectors.BigQuery
                     yield return batch;
                     batch = new DataTable { ResultSetIndex = 0 };
                     batch.SetColumns(fieldNames);
+                    batch.Schema.SetTypes(types);
                 }
             }
 
@@ -536,6 +543,21 @@ namespace ETL_SQL.Connectors.BigQuery
                 return new BigQueryParameter($"p{i}", type, value);
             }).ToList());
         }
+
+        /// <summary>NUMERIC has no type here, because the client returns its own number class for it.</summary>
+        private static DeclaredType?[] DeclaredTypes(BigQueryResults results) =>
+            results.Schema?.Fields?.Select(field => DeclaredType.Of(field.Mode == "REPEATED" ? null : field.Type switch
+            {
+                "INTEGER" or "INT64" => "BIGINT",
+                "FLOAT" or "FLOAT64" => "FLOAT",
+                "BOOLEAN" or "BOOL" => "BIT",
+                "STRING" => field.MaxLength is { } length ? $"VARCHAR({length})" : "VARCHAR",
+                "BYTES" => field.MaxLength is { } size ? $"VARBINARY({size})" : "VARBINARY",
+                "DATE" => "DATE",
+                "DATETIME" or "TIMESTAMP" => "DATETIME",
+                "TIME" => "TIME",
+                _ => null
+            })).ToArray() ?? [];
 
         private static bool IsProviderException(Exception ex) =>
             ex is Google.GoogleApiException or HttpRequestException or InvalidOperationException;

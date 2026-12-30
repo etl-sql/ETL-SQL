@@ -123,7 +123,7 @@ public class DeleteStatementHandler(ILogger logger) : IStatementHandler
                     }
 
                     var filteredBatch = new DataTable();
-                    filteredBatch.SetColumns(batch.ColumnNames);
+                    filteredBatch.SetColumnsOf(batch);
                     foreach (var row in survivingRows) await filteredBatch.AddRowAsync(row);
                     yield return filteredBatch;
                 }

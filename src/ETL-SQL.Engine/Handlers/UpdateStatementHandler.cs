@@ -160,6 +160,10 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
                 {
                     // The rows of a temp table are read in place. A subquery on it must see them unchanged.
                     var result = connection is InMemoryDataSource ? batch.Clone() : batch;
+                    // A new value need not have the type that the old one was read with. A temp table checks that itself.
+                    if (connection is not InMemoryDataSource)
+                        foreach (var name in stmt.Assignments.Select(assignment => assignment.ColumnName))
+                            if (result.Schema.GetIndex(name) is >= 0 and var index) result.Schema.SetType(index, null);
                     foreach (var row in result.Rows)
                     {
                         if (stmt.WhereClause == null || await context.EvaluateCondition(stmt.WhereClause, row))

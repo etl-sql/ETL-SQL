@@ -131,7 +131,7 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
                         if (!attemptResults.TryGetValue(batch.ResultSetIndex, out var resultTable))
                         {
                             resultTable = new DataTable { ResultSetIndex = batch.ResultSetIndex, IsRowCount = batch.IsRowCount, RowsAffected = batch.RowsAffected };
-                            resultTable.SetColumns(batch.ColumnNames);
+                            resultTable.SetColumnsOf(batch);
                             attemptResults[batch.ResultSetIndex] = resultTable;
                         }
 

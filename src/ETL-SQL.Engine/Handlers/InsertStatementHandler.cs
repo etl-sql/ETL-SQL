@@ -290,6 +290,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
             var positions = names.Select(name => given.FindIndex(g => g.Equals(name, StringComparison.OrdinalIgnoreCase))).ToArray();
             var complete = new DataTable();
             complete.SetColumns(names);
+            complete.Schema.SetTypes(positions.Select(batch.Schema.TypeAt).ToList());
             var omitted = OmittedColumns.Of(destination, given);
             foreach (var row in batch.Rows)
             {

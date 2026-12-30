@@ -24,6 +24,26 @@ internal static class SltRuntimeTypes
         return names;
     }
 
+    private static long s_declaredColumns;
+
+    /// <summary>How many result columns had a declared type, so that a run can show that it checked some.</summary>
+    internal static long DeclaredColumns => Interlocked.Read(ref s_declaredColumns);
+
+    /// <summary>A declared type must be true for every value of its column (#634).</summary>
+    internal static void VerifyDeclared(DataTable? table, int line)
+    {
+        if (table == null) return;
+        for (int i = 0; i < table.Schema.ColumnCount; i++)
+        {
+            if (table.Schema.TypeAt(i) is not { } type) continue;
+            Interlocked.Increment(ref s_declaredColumns);
+            foreach (var row in table.Rows)
+                if (!type.Holds(row[i]))
+                    throw new InvalidDataException(
+                        $"Line {line}: column '{table.Schema.GetName(i)}' is declared {type}, but has the {row[i]!.GetType().Name} value '{row[i]}'.");
+        }
+    }
+
     internal static void Verify(string[] names, DataTable? table, int line)
     {
         if (table == null || names.Length != table.ColumnNames.Count)

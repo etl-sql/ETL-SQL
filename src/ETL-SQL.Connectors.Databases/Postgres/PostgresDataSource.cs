@@ -145,8 +145,10 @@ namespace ETL_SQL.Connectors.Postgres
                     columns.Add(reader.GetName(i));
                 }
 
+                var types = DeclaredColumns.Of(reader, (name, _) => PostgresTypeName(name), sizesInName: true);
                 var currentBatch = new DataTable();
                 currentBatch.SetColumns(columns);
+                currentBatch.Schema.SetTypes(types);
 
                 var noRows = true;
                 while (await reader.ReadAsync(effectiveCancellationToken))
@@ -164,6 +166,7 @@ namespace ETL_SQL.Connectors.Postgres
                         yield return currentBatch;
                         currentBatch = new DataTable();
                         currentBatch.SetColumns(columns);
+                        currentBatch.Schema.SetTypes(types);
                     }
                 }
 
@@ -503,8 +506,10 @@ namespace ETL_SQL.Connectors.Postgres
                         columns.Add(reader.GetName(i));
                     }
 
+                    var types = DeclaredColumns.Of(reader, (name, _) => PostgresTypeName(name), sizesInName: true);
                     var currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                     currentBatch.SetColumns(columns);
+                    currentBatch.Schema.SetTypes(types);
 
                     while (await reader.ReadAsync(effectiveCancellationToken))
                     {
@@ -520,6 +525,7 @@ namespace ETL_SQL.Connectors.Postgres
                             yield return currentBatch;
                             currentBatch = new DataTable { ResultSetIndex = resultSetIndex };
                             currentBatch.SetColumns(columns);
+                            currentBatch.Schema.SetTypes(types);
                         }
                     }
 
@@ -570,6 +576,26 @@ namespace ETL_SQL.Connectors.Postgres
 
         [GeneratedRegex("[\"\u00AB\u00BB\u201C\u201D\u201E].*[\"\u00AB\u00BB\u201C\u201D\u201E]|[\"\u00AB\u00BB\u201C\u201D\u201E].*$|(?<=: )0x.*$", RegexOptions.Singleline)]
         private static partial Regex QuotedValue();
+
+        /// <summary>The declaration for a PostgreSQL type name, which has its sizes inside: <c>timestamp(3) without time zone</c>.</summary>
+        internal static string? PostgresTypeName(string name)
+        {
+            var open = name.IndexOf('(');
+            var close = name.IndexOf(')', open + 1);
+            var size = open >= 0 && close > open ? name[open..(close + 1)] : "";
+            return (size.Length == 0 ? name : name.Remove(open, size.Length)) switch
+            {
+                "character varying" => "VARCHAR" + size,
+                "character" => "CHAR" + size,
+                // Without a precision, or with a scale below zero, the column holds more than DECIMAL(p,s) can say.
+                "numeric" => size.Contains('-') ? "DECIMAL" : "DECIMAL" + size,
+                "timestamp without time zone" => "DATETIME",
+                "timestamp with time zone" => "DATETIMEOFFSET",
+                "time without time zone" => "TIME",
+                "time with time zone" or "interval" => DeclaredColumns.None,
+                _ => null
+            };
+        }
 
         internal static object MapPostgresValue(System.Data.Common.DbDataReader reader, int ordinal)
         {

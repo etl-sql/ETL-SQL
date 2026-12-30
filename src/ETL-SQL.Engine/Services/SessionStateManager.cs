@@ -249,6 +249,7 @@ public class SessionStateManager : ISessionStateManager
                     Rules = saved.Rules,
                     RowCount = saved.RowCount,
                     LastIdentity = saved.LastIdentity,
+                    CarriedTypes = saved.CarriedTypes,
                     Indexes = saved.Indexes ?? []
                 });
             }

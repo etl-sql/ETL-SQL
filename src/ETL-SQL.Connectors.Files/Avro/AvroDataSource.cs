@@ -103,9 +103,11 @@ namespace ETL_SQL.Connectors.Avro
 
                 var schema = (RecordSchema)reader.GetSchema();
                 var colNames = schema.Fields.Select(f => f.Name).ToList();
+                var types = schema.Fields.Select(f => DeclaredTypeOf(f.Schema)).ToList();
 
                 var currentBatch = new DataTable();
                 currentBatch.SetColumns(colNames);
+                currentBatch.Schema.SetTypes(types);
 
                 // The Avro reader is synchronous. One background task decodes a whole batch; a task per
                 // row cost more in scheduling than the decode itself.
@@ -138,6 +140,7 @@ namespace ETL_SQL.Connectors.Avro
                     yielded = true;
                     currentBatch = new DataTable();
                     currentBatch.SetColumns(colNames);
+                    currentBatch.Schema.SetTypes(types);
                 }
 
                 // #181: a file with no records still has the schema in its header. Yield it as an
@@ -251,6 +254,29 @@ namespace ETL_SQL.Connectors.Avro
         /// The existing file's record schema, when every incoming column is one of its fields.
         /// A column the file does not have is refused rather than silently dropped.
         /// </summary>
+        /// <summary>The type of the values that the Avro reader returns for a field. A field of several types has none.</summary>
+        private static DeclaredType? DeclaredTypeOf(Schema schema)
+        {
+            if (schema is UnionSchema union)
+            {
+                var kinds = union.Schemas.Where(s => s.Tag != Schema.Type.Null).ToList();
+                return kinds.Count == 1 ? DeclaredTypeOf(kinds[0]) : null;
+            }
+            return DeclaredType.Of(schema.Tag switch
+            {
+                Schema.Type.Boolean => "BIT",
+                Schema.Type.Int => "INT",
+                Schema.Type.Long => "BIGINT",
+                Schema.Type.Float => "REAL",
+                Schema.Type.Double => "FLOAT",
+                Schema.Type.String => "VARCHAR",
+                Schema.Type.Bytes => "VARBINARY",
+                Schema.Type.Logical when schema is LogicalSchema { LogicalType: var logical } =>
+                    logical.Name == "date" ? "DATE" : TypeCatalog.OfClass(logical.GetCSharpType(false))?.Name,
+                _ => null
+            });
+        }
+
         private static RecordSchema ReadAppendableSchema(string path, IReadOnlyCollection<string> incomingColumns)
         {
             using var reader = DataFileReader<GenericRecord>.OpenReader(path);

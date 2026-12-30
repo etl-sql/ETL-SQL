@@ -228,8 +228,10 @@ namespace ETL_SQL.Connectors.Snowflake
 
                 using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
                 var columns = Enumerable.Range(0, reader.FieldCount).Select(i => reader.GetName(i)).ToList();
+                var types = DeclaredColumns.Of(reader);
                 var batch = new DataTable();
                 batch.SetColumns(columns);
+                batch.Schema.SetTypes(types);
 
                 var noRows = true;
                 while (await reader.ReadAsync(effectiveCancellationToken))
@@ -245,6 +247,7 @@ namespace ETL_SQL.Connectors.Snowflake
                         yield return batch;
                         batch = new DataTable();
                         batch.SetColumns(columns);
+                        batch.Schema.SetTypes(types);
                     }
                 }
                 // An empty result still names its columns, so an outer join can name an empty side.
@@ -377,8 +380,10 @@ namespace ETL_SQL.Connectors.Snowflake
                 do
                 {
                     var columns = Enumerable.Range(0, reader.FieldCount).Select(i => reader.GetName(i)).ToList();
+                    var types = DeclaredColumns.Of(reader);
                     var batch = new DataTable { ResultSetIndex = resultSetIndex };
                     batch.SetColumns(columns);
+                    batch.Schema.SetTypes(types);
 
                     while (await reader.ReadAsync(effectiveCancellationToken))
                     {
@@ -392,6 +397,7 @@ namespace ETL_SQL.Connectors.Snowflake
                             yield return batch;
                             batch = new DataTable { ResultSetIndex = resultSetIndex };
                             batch.SetColumns(columns);
+                            batch.Schema.SetTypes(types);
                         }
                     }
 

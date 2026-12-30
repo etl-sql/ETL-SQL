@@ -386,6 +386,7 @@ SET TELEMETRY = OFF;";
         {
             if (record.ExpectedClrTypes != null)
                 SltRuntimeTypes.Verify(record.ExpectedClrTypes, actual, record.LineNumber);
+            SltRuntimeTypes.VerifyDeclared(actual, record.LineNumber);
             var expectedTrimmed = (record.ExpectedResult ?? "").Trim('\r', '\n');
 
             if (actual == null)

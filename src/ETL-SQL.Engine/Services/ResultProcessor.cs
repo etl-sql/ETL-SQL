@@ -22,7 +22,7 @@ public class ResultProcessor(ILogger logger)
 
         await foreach (var batch in batches)
         {
-            if (result.ColumnNames.Count == 0) result.SetColumns(batch.ColumnNames);
+            if (result.ColumnNames.Count == 0) result.SetColumnsOf(batch);
 
             DataTable? displayBatch = null;
             if (!context.RedirectOutput)

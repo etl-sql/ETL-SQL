@@ -249,6 +249,9 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                         }
                     }
 
+                    foreach (var (target, sourceColumn) in pairing)
+                        if (mappedBatch.Schema.GetIndex(target) is >= 0 and var index) mappedBatch.Schema.SetType(index, batch.Schema.TypeOf(sourceColumn));
+
                     var omitted = OmittedColumns.Of(destination, pairing.Select(pair => pair.Target).ToList());
                     foreach (var sourceRow in batch.Rows)
                     {
@@ -343,10 +346,10 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
                         // vs. O(N) for the old row-by-row loop (M = number of bad rows).
                         var mid = mappedBatch.Rows.Count / 2;
                         var (w1, e1) = await WriteBisect(
-                            mappedBatch.Rows.Take(mid).ToList(), destColumns, destination, context, stmt,
+                            mappedBatch.Rows.Take(mid).ToList(), mappedBatch, destination, context, stmt,
                             batchIndex, stmt.TargetTable.TableName, maxErrors, errorCount);
                         var (w2, e2) = await WriteBisect(
-                            mappedBatch.Rows.Skip(mid).ToList(), destColumns, destination, context, stmt,
+                            mappedBatch.Rows.Skip(mid).ToList(), mappedBatch, destination, context, stmt,
                             batchIndex, stmt.TargetTable.TableName, maxErrors, currentErrors: errorCount + e1);
                         count += w1 + w2;
                         errorCount += e1 + e2;
@@ -455,7 +458,7 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
     }
 
     private async Task<(int written, int errors)> WriteBisect(
-        IReadOnlyList<Row> rows, IReadOnlyList<string> destColumns, IDataSource destination,
+        IReadOnlyList<Row> rows, DataTable shape, IDataSource destination,
         IExecutionContext context, BulkInsertStatement stmt,
         int batchIndex, string targetTable, int maxErrors, int currentErrors)
     {
@@ -463,7 +466,7 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
         if (rows.Count == 0) return (0, 0);
 
         var batch = new DataTable();
-        batch.SetColumns(destColumns.ToList());
+        batch.SetColumnsOf(shape);
         foreach (var row in rows) await batch.AddRowAsync(row);
 
         // Each bisection resend is tracked as its own attempt; a failure leaves the target unknown (V-14).
@@ -489,10 +492,10 @@ public class BulkInsertStatementHandler(IConnectorRegistry connectorRegistry, IL
             bisectScope.Fail(rows.Count, ex.Message);
             var mid = rows.Count / 2;
             var (w1, e1) = await WriteBisect(
-                rows.Take(mid).ToList(), destColumns, destination, context, stmt,
+                rows.Take(mid).ToList(), shape, destination, context, stmt,
                 batchIndex, targetTable, maxErrors, currentErrors);
             var (w2, e2) = await WriteBisect(
-                rows.Skip(mid).ToList(), destColumns, destination, context, stmt,
+                rows.Skip(mid).ToList(), shape, destination, context, stmt,
                 batchIndex, targetTable, maxErrors, currentErrors + e1);
             return (w1 + w2, e1 + e2);
         }

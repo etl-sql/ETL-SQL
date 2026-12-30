@@ -162,6 +162,7 @@ public class MergeStatementHandler : IStatementHandler
         using var mergeLease = context.MemoryArbiter.AcquireLease();
         var operatorBudget = (long)context.EffectiveOperatorMemoryGrantMB * 1024 * 1024;
         long retainedBytes = 0;
+        TableSchema? targetSchema = null;
         var sourceRows = await ReadBoundedRows(source, "source");
         var baseline = new RewriteBaseline();
         var targetRows = await ReadBoundedRows(target, "target", DestinationReplacement.ChecksRewrites(target) && !context.IsWhatIf ? baseline : null);
@@ -300,6 +301,10 @@ public class MergeStatementHandler : IStatementHandler
 
             _logger.Debug("Finalizing MERGE by overwriting {TargetType}", target.GetType().Name);
             var finalBatch = await CreateDataTable(finalRows, await target.GetColumnsAsync(context.CancellationToken));
+            // MERGE sets any value, so a column keeps its declared type only if all its values still have it.
+            for (var i = 0; i < finalBatch.Schema.ColumnCount; i++)
+                if (targetSchema?.TypeOf(finalBatch.Schema.GetName(i)) is { } type && finalBatch.Rows.All(row => type.Holds(row[i])))
+                    finalBatch.Schema.SetType(i, type);
             // PO D-4: initial ROWS_WRITTEN counts inserted rows only (rowsToAdd.Count), not updates or deletes.
             using var writeScope = WriteOutcomeTracker.BeginTargetWrite(context, stmt.TargetTable, target, stmt);
             try
@@ -328,6 +333,7 @@ public class MergeStatementHandler : IStatementHandler
             await foreach (var batch in dataSource.ReadBatches(context.EffectiveBatchSize))
             {
                 observer?.Add(batch);
+                if (side == "target" && batch.Schema.ColumnCount > 0) targetSchema ??= batch.Schema.CopyColumns();
                 foreach (var row in batch.Rows)
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();
