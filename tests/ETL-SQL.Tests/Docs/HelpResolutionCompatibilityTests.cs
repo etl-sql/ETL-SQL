@@ -26,6 +26,15 @@ public sealed class HelpResolutionCompatibilityTests
         Assert.Contains("TRIGGER JOB", l.Output, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task GotoHelpExplainsLabelsAndBatchScope()
+    {
+        var (h, l) = NewHarness();
+        await RunAsync(h, "HELP GOTO");
+        Assert.Contains("GOTO Cleanup;", l.Output, StringComparison.Ordinal);
+        Assert.Contains("same GO batch", l.Output, StringComparison.OrdinalIgnoreCase);
+    }
+
     // Words the handler treats as category/redirect selectors rather than topics.
     private static readonly HashSet<string> CategorySelectors = new(StringComparer.OrdinalIgnoreCase)
         { "CONNECTION", "FUNCTION", "SNIPPETS", "REPORT", "VISUAL", "STATEMENT" };
