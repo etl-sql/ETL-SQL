@@ -272,7 +272,7 @@ export function createReportViewer(options: ReportViewerOptions) {
 
     async function exportAs(format: 'csv' | 'xlsx' | 'pdf') {
         const current = report;
-        if (!current || exporting) return;
+        if (!current || exporting || (!current.perViewer && current.lastRefreshStatus === 'Failed')) return;
         exporting = true;
         box('exportModal').style.display = 'none';
         try {

@@ -33,6 +33,13 @@ for (const invalid of [null, {}, { jobId: 'run-2', status: 'Completed' }, { jobI
   { jobId: 'run-1', status: 'Failed', error: 5 }])
   assert.throws(() => readRunState(invalid, 'run-1'), /run status response is unavailable or incomplete/);
 
+const previousSnapshot = { builtAt: '2026-10-09T05:00:00Z', isStale: false };
+const failedSnapshot = renderSnapshotView(readViewerReport({ ...report, lastRefreshStatus: 'Failed' }, 7), previousSnapshot, false);
+assert.match(failedSnapshot, /Last run failed/);
+assert.doesNotMatch(failedSnapshot, /viewer-meta-ready|data-viewer-action="export"/);
+assert.match(failedSnapshot, /id="exportBtn" disabled/);
+assert.match(renderSnapshotView(readViewerReport({ ...report, lastRefreshStatus: 'Completed' }, 7), previousSnapshot, false),
+  /data-viewer-action="export"/);
 const hostile = { ...report, name: '<img src=x onerror=1>', description: '"><script>x</script>' };
 for (const markup of [renderSnapshotView(hostile, { builtAt: '2026-10-09T05:00:00Z', isStale: true }, true),
   renderFirstRunView(hostile, true, '<b>preflight</b>', false), renderRunFailureView(hostile, '<i>reason</i>')])

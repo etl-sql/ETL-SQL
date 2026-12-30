@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Portal: Report export after a failed refresh (#680)
+- **What changed**: The viewer marks a failed refresh and disables Export until a successful run.
+- **Who is affected**: Readers opening a retained snapshot after a failed run.
+- **Migration**: Refresh the report successfully before exporting.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Portal: Job history and recovery (#686)
 - **What changed**: Refresh reloads open job history and Triage. A later successful run marks the job recovered without removing failed runs.
 - **Who is affected**: Operators using the Orchestrator page.

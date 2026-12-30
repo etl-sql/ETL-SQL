@@ -2,7 +2,7 @@ import { isObject } from './http-error.js';
 import { escapeHtml as esc, formatBuiltAt, timeAgo } from './report-format.js';
 
 /** Response readers and markup for the report viewer. Pure, so they can be checked without a browser. */
-export type ViewerReport = Pick<ReportDto, 'id' | 'name' | 'description' | 'hasSnapshot'> & {
+export type ViewerReport = Pick<ReportDto, 'id' | 'name' | 'description' | 'hasSnapshot' | 'lastRefreshStatus'> & {
     /** The report's rows depend on who is looking: it is shown live and never has a snapshot. */
     perViewer: boolean;
 };
@@ -13,7 +13,8 @@ export function readViewerReport(value: unknown, id: number): ViewerReport {
     if (!isObject(value) || value.id !== id || typeof value.name !== 'string' || !value.name
         || (value.description != null && typeof value.description !== 'string') || typeof value.hasSnapshot !== 'boolean')
         throw new TypeError('The report response is unavailable or incomplete.');
-    return { id, name: value.name, description: value.description, hasSnapshot: value.hasSnapshot, perViewer: value.perViewer === true };
+    return { id, name: value.name, description: value.description, hasSnapshot: value.hasSnapshot, perViewer: value.perViewer === true,
+        ...(typeof value.lastRefreshStatus === 'string' ? { lastRefreshStatus: value.lastRefreshStatus } : {}) };
 }
 
 export function readViewerSnapshot(value: unknown): ViewerSnapshot {
@@ -63,12 +64,17 @@ export function renderLiveView(report: ViewerReport, canDesign: boolean): string
 }
 
 export function renderSnapshotView(report: ViewerReport, snapshot: ViewerSnapshot, canDesign: boolean): string {
+    // COMPAT_BREAK: 0.25 — a retained snapshot can outlive a failed refresh.
+    const failed = report.lastRefreshStatus === 'Failed';
+    const exportAction = failed
+        ? '<button class="btn btn-outline btn-sm" type="button" id="exportBtn" disabled title="Refresh successfully before exporting">Export</button>'
+        : action('export', 'Export');
     const built = formatBuiltAt(snapshot.builtAt), age = timeAgo(snapshot.builtAt);
     return frame('Report', report, report.description || 'No description provided.',
         `<div class="viewer-meta"><span class="viewer-meta-pill">Built ${esc(age)}</span><span class="viewer-meta-pill">${esc(built)}</span>
-          ${snapshot.isStale ? '<span class="viewer-meta-pill viewer-meta-warning">Stale</span>' : '<span class="viewer-meta-pill viewer-meta-ready">Ready</span>'}</div>`,
+          ${failed ? '<span class="viewer-meta-pill viewer-meta-warning">Last run failed</span>' : snapshot.isStale ? '<span class="viewer-meta-pill viewer-meta-warning">Stale</span>' : '<span class="viewer-meta-pill viewer-meta-ready">Ready</span>'}</div>`,
         action('refresh', 'Refresh', true) + design(canDesign) + action('structure', 'Structure') + action('dependencies', 'Dependencies')
-            + action('history', 'History') + action('export', 'Export') + action('sub', 'Subscribe'),
+            + action('history', 'History') + exportAction + action('sub', 'Subscribe'),
         '<div class="viewer-body viewer-frame-shell" id="reportFrame"><div class="loading-state"><span class="spinner"></span><span>Rendering report…</span></div></div>',
         snapshot.isStale ? `<div class="status-banner status-banner-warning"><span class="status-dot" aria-hidden="true"></span>
           <span><b>Needs refresh.</b> This snapshot was built ${esc(age)} (${esc(built)}).</span>
