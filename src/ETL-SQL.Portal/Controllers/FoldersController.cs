@@ -56,6 +56,9 @@ public class FoldersController(
     [Authorize(Roles = "Admin,Publisher")]
     public async Task<IActionResult> Create([FromBody] CreateFolderRequest req)
     {
+        // COMPAT_BREAK: 0.25 — a folder name contributes one component to its catalog path.
+        req = req with { Name = req.Name.Trim('/') };
+        if (string.IsNullOrWhiteSpace(req.Name)) return BadRequest(new { error = "Enter a folder name." });
         string path;
         if (req.ParentId.HasValue)
         {

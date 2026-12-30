@@ -19,6 +19,21 @@ public sealed class CatalogPipelineDocumentTests
 {
     private const string Script = "CREATE TABLE #staged (Id INT);\nINSERT INTO #staged VALUES (1);\n";
 
+    [Fact]
+    public async Task FolderNamesUseOneSeparatorAtTheRootAndBelowIt()
+    {
+        using var factory = new PortalWebFactory();
+        using var client = factory.CreateClient();
+        var admin = await AdminTokenAsync(client);
+        var root = await Json<JsonObject>(await Send(client, HttpMethod.Post, admin, "/api/folders", new { name = "/QA/" }));
+        Assert.Equal("QA", root["name"]!.GetValue<string>());
+        Assert.Equal("/QA", root["path"]!.GetValue<string>());
+        var child = await Json<JsonObject>(await Send(client, HttpMethod.Post, admin, "/api/folders",
+            new { name = "/Checks/", parentId = root["id"]!.GetValue<int>() }));
+        Assert.Equal("/QA/Checks", child["path"]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(client, HttpMethod.Post, admin, "/api/folders", new { name = "QA" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(client, HttpMethod.Post, admin, "/api/folders", new { name = "///" })).StatusCode);
+    }
     [Theory]
     [InlineData(null, "Quarterly revenue")]
     [InlineData("Catalog title", "Catalog title")]

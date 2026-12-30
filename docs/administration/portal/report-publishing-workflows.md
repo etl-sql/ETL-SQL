@@ -12,7 +12,7 @@ Publish a `.rptsql` script as a named, versioned report in a Portal folder — v
 ## Publishing via the Portal GUI
 
 1. Upload or copy the `.rptsql` file into the Portal's `ScriptRootPath` directory.
-2. Open **Admin → Folders**, select the destination folder.
+2. Open **Admin → Folders**, select the destination folder. Portal removes surrounding slashes from new folder names, so `/QA/` creates `QA` under the selected parent.
 3. Click **Publish Report** and fill in:
    - **Name** — the display name shown in the Portal catalog
    - **Description** — optional summary

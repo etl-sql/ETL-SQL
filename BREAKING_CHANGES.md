@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Portal: Folder creation and scheduled revisions (#669)
+- **What changed**: Portal trims surrounding slashes from new folder names. Studio identifies the saved revision and offers a separate publish action for an outdated schedule.
+- **Who is affected**: Folder creators and pipeline authors.
+- **Migration**: Review the schedule before publishing a saved revision. Existing folder paths are unchanged.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Portal: Report export after a failed refresh (#680)
 - **What changed**: The viewer marks a failed refresh and disables Export until a successful run.
 - **Who is affected**: Readers opening a retained snapshot after a failed run.

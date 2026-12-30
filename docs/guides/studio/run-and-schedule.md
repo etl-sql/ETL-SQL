@@ -100,7 +100,8 @@ to confirm the outcome; retain its support run ID.
    02:00 UTC. An empty time zone uses the server default; use an explicit zone for predictable intent.
 3. Choose **Schedule saved version …**. Verify the returned cadence, zone, and next-run information.
 4. Saving later edits does not update the pinned scheduled script. If Studio says the scheduled
-   revision differs from the saved version, review and schedule the newer version explicitly.
+   revision differs, check the cadence and time zone, then choose **Publish saved version …**.
+   Confirm that **Using saved version** shows the version you intended.
 5. Use **Remove schedule** to remove the recurrence. This does not itself stop an already active run.
 
 Desktop's schedule helper writes scheduling statements into the script; it does not install a
