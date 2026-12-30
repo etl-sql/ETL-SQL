@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Runtime: SCD2 diagnostics (#579)
+- **What changed**: SCD2 reports the count of distinct duplicate keys and identifies invalid KEY_COLS and TRACK_COLS at the statement location.
+- **Who is affected**: Scripts and tools that inspect SCD2 errors.
+- **Migration**: Use literal column lists or identifiers and resolve repeated business keys before loading.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Runtime: SQLite script coordinates (#676)
 - **What changed**: SQLite native SQL errors without coordinates now point to the enclosing EXECUTE statement.
 - **Who is affected**: Users and tools reading execution diagnostics.

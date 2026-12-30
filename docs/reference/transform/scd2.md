@@ -24,6 +24,13 @@ USING SCD2 (
 - **EFFECTIVE_DATE** — Date for newly opened and closed versions (defaults to current UTC date). A time is kept if the target's date columns can hold one, such as `DATETIME`. For `DATE` columns, which a new target gets, a time is refused: use `CAST(... AS DATE)`.
 - **EFFECTIVE_FROM_COL / EFFECTIVE_TO_COL / IS_CURRENT_COL** — Optional custom SCD2 metadata column names (defaults: `EffectiveFrom`, `EffectiveTo`, `IsCurrent`).
 
+## Before the first load
+
+- **Temporary table** — SCD2 can create a new temporary dimension.
+- **File or database** — Provide a readable target before the first load. For PostgreSQL, create the table with the snapshot columns, two effective date columns (the end date must allow NULL) and a current flag. A surrogate key or audit column absent from the snapshot prevents a safe rewrite.
+- **Existing history** — Match custom column names with `EFFECTIVE_FROM_COL`, `EFFECTIVE_TO_COL` and `IS_CURRENT_COL`. New open versions use NULL even when older rows use a sentinel date.
+- **Column lists** — Supply KEY_COLS and TRACK_COLS as string literals or identifiers. EFFECTIVE_DATE can use a variable.
+
 ## Rules
 
 The target is the only copy of its history, so a load that can't keep it exact fails and changes nothing.
@@ -39,7 +46,7 @@ The target is the only copy of its history, so a load that can't keep it exact f
 
 ## Find the rows behind an error
 
-Errors name the table and the key columns, but not the key, because logs and the job history keep the text. These queries find the rows:
+The duplicate count is the number of distinct business keys with multiple incoming rows. Errors name the table and the key columns, but not the key, because logs and the job history keep the text. These queries find the rows:
 
 ```sql
 -- "more than one row for a key" in the snapshot

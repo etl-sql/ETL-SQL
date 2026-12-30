@@ -2966,6 +2966,12 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             throw new ExecutionException($"{algoName} FROM source table must be distinct from target table '{stmt.TargetTable.TableName}'.");
         }
 
+        foreach (var option in new[] { "KEY_COLS", "TRACK_COLS" })
+        {
+            if (stmt.Options.TryGetValue(option, out var value) && value is not (LiteralExpression { Value: string } or IdentifierExpression))
+                throw new ExecutionException($"{algoName} {option} must be a string literal or identifier.", null, stmt.Line, stmt.Column);
+        }
+
         var keyCols = GetOptionalColumnList(stmt.Options, "KEY_COLS");
         if (keyCols.Count == 0)
             throw new ExecutionException($"{algoName} requires KEY_COLS specifying at least one business key column.");
@@ -3031,6 +3037,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         // Verify incoming snapshot has unique business keys before touching the target.
         var incomingByKey = new Dictionary<string, Row>(StringComparer.Ordinal);
+        HashSet<string>? duplicateKeys = null;
         var incomingOrder = new List<string>(stagedSource.Rows.Count);
         var convertsHere = existingTarget != null && DestinationReplacement.IsTempTable(existingTarget);
         foreach (var srcRow in stagedSource.Rows)
@@ -3039,12 +3046,18 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             // conversion rounds would look changed on every load.
             if (convertsHere) ConvertScd2Row(srcRow, targetColumnDefs, stmt);
             var key = BuildGroupKey(srcRow, keyCols, context.CaseSensitiveComparison);
-            if (!incomingByKey.TryAdd(key, srcRow))
-                throw new ExecutionException(
-                    $"{algoName} incoming source '{stagedSource.SourceName}' contains more than one row for a key ({string.Join(", ", keyCols)}).",
-                    null, stmt.Line, stmt.Column);
-            incomingOrder.Add(key);
+            if (incomingByKey.TryAdd(key, srcRow))
+                incomingOrder.Add(key);
+            else
+                (duplicateKeys ??= new(StringComparer.Ordinal)).Add(key);
         }
+
+        // COMPAT_BREAK: 0.25
+        if (duplicateKeys != null)
+            throw new ExecutionException(
+                $"{algoName} incoming source '{stagedSource.SourceName}' contains more than one row for a key ({string.Join(", ", keyCols)}). " +
+                $"Found {duplicateKeys.Count} duplicate {(duplicateKeys.Count == 1 ? "key" : "keys")}.",
+                null, stmt.Line, stmt.Column);
 
         // The latest date that each key of the snapshot has in the history. A new version may not start before it.
         var historyEnds = new Dictionary<string, DateTime>(StringComparer.Ordinal);

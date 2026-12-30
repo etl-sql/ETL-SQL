@@ -19,6 +19,24 @@ public sealed class TransformErrorTextTests
     private const string Bad = "CREATE TABLE #src (g INT, c VARCHAR(20), v INT); INSERT INTO #src VALUES (1,'" + Marker + "',1),(1,'2',2); ";
 
     [Theory]
+    [Trait("CompatBreak", "0.25")]
+    [InlineData(true, "2 duplicate keys")]
+    [InlineData(false, "KEY_COLS")]
+    public async Task Scd2ErrorsLocateTheStatementWithoutExposingKeyValues(bool duplicates, string expected)
+    {
+        await using var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+        var rows = $"INSERT INTO #src VALUES ('{Marker}','A','1'),('{Marker}','B','2'),('{Marker}','C','3'),('2','D','4'),('2','E','5');";
+        var sql = Snap + rows + "\n" + (duplicates ? Scd2 : Scd2.Replace("KEY_COLS='id'", "KEY_COLS=@key"));
+        var script = new Parser(new Lexer(sql).Tokenize(), sql).Parse();
+        Assert.Empty(script.Diagnostics);
+        var error = await Assert.ThrowsAsync<ExecutionException>(() => evaluator.Evaluate(script));
+        Assert.Contains(expected, error.Message);
+        if (duplicates) Assert.Contains("id", error.Message);
+        Assert.DoesNotContain(Marker, error.ToString());
+        Assert.Equal((2, 1), (error.Line, error.Column));
+    }
+
+    [Theory]
     [InlineData("c", Bad + "TRANSFORM #out FROM #src USING FILL_DATES (DATE_COL='c', INTERVAL='DAY', GAPS_FILL=0);")]
     [InlineData("c", Bad + "TRANSFORM #out FROM #src USING PERIOD_COMPARISON (DATE_COL='c', VALUE_COL='v', PERIOD='MONTH');")]
     [InlineData("c", Bad + "TRANSFORM #out FROM #src USING INTERPOLATE (ORDER_COL='c', VALUE_COL='v');")]
