@@ -18,6 +18,7 @@ namespace ETL_SQL.Connectors.Sqlite
         IPushdownSemanticsCapability
     {
         private readonly string _connectionString;
+        private readonly bool _inMemory;
         private readonly string? _tableName;
         private readonly Dictionary<string, string>? _options;
         private readonly IExecutionContext? _context;
@@ -60,6 +61,11 @@ namespace ETL_SQL.Connectors.Sqlite
         {
             public SqliteConnection? Connection;
             public SqliteTransaction? Transaction;
+
+            /// <summary>The name of an in-memory database that belongs to this connection only.</summary>
+            public string MemoryName { get; } = "etlsql-" + Guid.NewGuid().ToString("N");
+            /// <summary>Held open for as long as the ETL-SQL connection: SQLite drops an in-memory database with its last connection (#733).</summary>
+            public SqliteConnection? KeepsMemory;
         }
 
         public SqliteDataSource(IExecutionContext context, string connectionString, string? tableName = null, Dictionary<string, string>? options = null)
@@ -108,10 +114,22 @@ namespace ETL_SQL.Connectors.Sqlite
                 if (builder.Mode != SqliteOpenMode.ReadOnly)
                     context.SecurityService.ValidateWriteAccess(dbPath);
             }
+            ConnectionString = builder.ConnectionString;
+
+            _inMemory = builder.Mode == SqliteOpenMode.Memory || dbPath == ":memory:";
+            if (_inMemory && (dbPath == ":memory:" || builder.Cache != SqliteCacheMode.Shared))
+            {
+                builder.DataSource = transactionState.MemoryName;
+                builder.Mode = SqliteOpenMode.Memory;
+                builder.Cache = SqliteCacheMode.Shared;
+            }
             _connectionString = builder.ConnectionString;
         }
 
-        public string ConnectionString => _connectionString;
+        /// <summary>
+        /// As declared. A saved session keeps this text, so it must not name the in-memory database of a running one.
+        /// </summary>
+        public string ConnectionString { get; }
         public string Path => "SQLITE";
         public string Dialect => "SQLITE";
         public ETL_SQL.Core.Dialects.SqlDialect SqlDialect { get; } = new SqliteDialect();
@@ -136,7 +154,7 @@ namespace ETL_SQL.Connectors.Sqlite
 
         public IDataSource WithTable(string tableName)
         {
-            return new SqliteDataSource(_context!, _connectionString, tableName, _options,
+            return new SqliteDataSource(_context!, ConnectionString, tableName, _options,
                 _transactionState, ownsTransactionState: false);
         }
 
@@ -149,6 +167,7 @@ namespace ETL_SQL.Connectors.Sqlite
             var connection = new SqliteConnection(_connectionString);
             try
             {
+                KeepMemory();
                 var ct = EffectiveCancellationToken(cancellationToken);
                 await connection.OpenAsync(ct);
                 await ApplyConnectionPragmasAsync(connection, ct);
@@ -158,6 +177,18 @@ namespace ETL_SQL.Connectors.Sqlite
             {
                 await connection.DisposeAsync();
                 throw ConnectorExceptionWrapper.Wrap("SQLite", ex);
+            }
+        }
+
+        private void KeepMemory()
+        {
+            if (!_inMemory) return;
+            lock (_transactionState)
+            {
+                if (_transactionState.KeepsMemory != null) return;
+                var keeper = new SqliteConnection(_connectionString);
+                keeper.Open();
+                _transactionState.KeepsMemory = keeper;
             }
         }
 
@@ -794,6 +825,7 @@ namespace ETL_SQL.Connectors.Sqlite
                 if (_transactionState.Connection == null)
                 {
                     var ct = _context?.CancellationToken ?? CancellationToken.None;
+                    KeepMemory();
                     _transactionState.Connection = new SqliteConnection(_connectionString);
                     await _transactionState.Connection.OpenAsync(ct);
                     await ApplyConnectionPragmasAsync(_transactionState.Connection, ct);
@@ -846,8 +878,10 @@ namespace ETL_SQL.Connectors.Sqlite
 
         public async ValueTask DisposeAsync()
         {
-            if (_ownsTransactionState)
-                await CloseTransactionStateAsync(rollback: true, suppressErrors: true);
+            if (!_ownsTransactionState) return;
+            await CloseTransactionStateAsync(rollback: true, suppressErrors: true);
+            if (_transactionState.KeepsMemory is { } keeper) await keeper.DisposeAsync();
+            _transactionState.KeepsMemory = null;
         }
 
         private async Task CloseTransactionStateAsync(bool rollback, bool suppressErrors)

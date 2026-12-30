@@ -3,6 +3,7 @@ using ETL_SQL.Connectors.MySql;
 using ETL_SQL.Connectors.Oracle;
 using ETL_SQL.Connectors.Postgres;
 using ETL_SQL.Connectors.Snowflake;
+using ETL_SQL.Connectors.Sqlite;
 using ETL_SQL.Connectors.SqlServer;
 using ETL_SQL.Core.Dialects;
 
@@ -19,6 +20,7 @@ internal static class TestDialects
         "MYSQL" => new MySqlDialect(),
         "SNOWFLAKE" => new SnowflakeDialect(),
         "BIGQUERY" => new BigQueryDialect(),
+        "SQLITE" => new SqliteDialect(),
         _ => new StandardDialect(name),
     };
 }
