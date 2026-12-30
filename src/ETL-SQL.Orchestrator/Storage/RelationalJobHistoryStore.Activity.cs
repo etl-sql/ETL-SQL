@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -65,8 +66,42 @@ public partial class RelationalJobHistoryStore : IScheduledJobActivityStore
                 FailedToday = current.FailedToday || status is "FAILURE" or "BLOCKED"
             };
         }
+        await reader.DisposeAsync();
+
+        var labels = await ReadLinkedScheduleLabelsAsync(connection, tenantId, cancellationToken);
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (labels.TryGetValue(items[i].Job.Id, out var label))
+                items[i] = items[i] with { Job = items[i].Job with { ScheduleLabel = label } };
+        }
         return items;
     }
+
+    /// <summary>The linked cron schedules of a tenant's jobs, in schedule name order, as job listings show them.</summary>
+    private static async Task<Dictionary<JobId, string>> ReadLinkedScheduleLabelsAsync(
+        DbConnection connection, string? tenantId, CancellationToken cancellationToken)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT js.job_id, s.cron, s.time_zone
+              FROM job_schedules js
+              JOIN schedules s ON s.id = js.schedule_id
+             WHERE s.tenant_id = @tenant
+             ORDER BY js.job_id, s.name;
+            """;
+        command.AddParam("@tenant", TenantKey(tenantId));
+        var labels = new Dictionary<JobId, string>();
+        using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var id = JobId.From(reader.GetString(0));
+            var label = LinkedScheduleLabel(reader.GetString(1), reader.GetString(2));
+            labels[id] = labels.TryGetValue(id, out var earlier) ? $"{earlier}, {label}" : label;
+        }
+        return labels;
+    }
+
+    private static string LinkedScheduleLabel(string cron, string? timeZone) => $"{cron} {timeZone}";
 
     public async Task<bool> TrySetScheduledJobRunStateAsync(
         JobId jobId, string owner, long fenceToken, ScheduledJobRunState state,

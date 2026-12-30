@@ -3,7 +3,7 @@ import type { ApiRequestOptions } from './portal-http.js';
 import { escHtml, fmtDt, renderJobAuditTrail, renderRunWaterfallHtml, renderWatermarksTable } from './orchestrator-admin-ui.js';
 import { handleObjectAccessClick, loadObjectAccessPanel, ownerLabel } from './orchestrator-acl-ui.js';
 import { jobVersion, requireMutationStatus } from './orchestrator-job-actions.js';
-import { parsePipelineJobId, studioDocumentHref, targetKindLabel } from './orchestrator-job-table.js';
+import { jobSchedule, parsePipelineJobId, studioDocumentHref, targetKindLabel } from './orchestrator-job-table.js';
 import { readCatalogJson, readNotifications, readSchedules } from './orchestrator-catalog-responses.js';
 import { readAudit, readDependencyChain, readHistory, readJobStates, readNotificationLinks,
     readQualityFailures, readQualityStatuses, readScheduleLinks } from './orchestrator-detail-responses.js';
@@ -20,7 +20,7 @@ import type { HistoryRun } from './orchestrator-detail-responses.js';
 
 type Job = Pick<JobDefinition, 'name' | 'script' | 'interval' | 'unit' | 'atTime' | 'lastRun' | 'nextRun'
     | 'version' | 'jobType' | 'targetPath' | 'displayName' | 'description' | 'options' | 'createdBy'
-    | 'maxRetries' | 'retryDelaySeconds' | 'hashPolicy'>;
+    | 'maxRetries' | 'retryDelaySeconds' | 'hashPolicy'> & { scheduleLabel?: string | null };
 type Tab = 'details' | 'flow' | 'deps' | 'quality' | 'audit';
 interface Chart { setOption(option: unknown, replace?: boolean): void; dispose(): void }
 interface Editor { getValue(): string; dispose(): void }
@@ -50,13 +50,6 @@ export interface JobDetailOptions {
 
 const TABS: Tab[] = ['details', 'flow', 'deps', 'quality', 'audit'];
 const job = (name: string) => `/api/orchestrator/jobs/${encodeURIComponent(name)}`;
-
-function scheduleText(value: Job): string {
-    if (!value.interval) return 'Manual';
-    const unit = (value.unit || 'HOUR').toLowerCase();
-    const plural = value.interval === 1 ? unit.replace(/s$/, '') : unit.endsWith('s') ? unit : unit + 's';
-    return `Every ${value.interval} ${plural}${value.atTime ? ` at ${value.atTime}` : ''}`;
-}
 
 function sandboxProfile(options: Job['options']): string {
     if (!options) return 'Default';
@@ -702,7 +695,7 @@ export function createJobDetail(options: JobDetailOptions) {
         box('metaOwner').textContent = ownerLabel(value.createdBy);
         box('detailDescSection').style.display = value.description ? '' : 'none';
         box('detailDescription').textContent = value.description ?? '';
-        box('detailSchedule').textContent = scheduleText(value);
+        box('detailSchedule').textContent = jobSchedule(value);
         box('detailLastRun').textContent = value.lastRun ? fmtDt(value.lastRun) : 'Never';
         box('detailNextRun').textContent = value.nextRun ? fmtDt(value.nextRun) : '—';
         if (catalogNotice) {

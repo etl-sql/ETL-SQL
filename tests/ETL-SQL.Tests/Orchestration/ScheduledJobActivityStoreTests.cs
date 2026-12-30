@@ -46,6 +46,27 @@ public sealed class ScheduledJobActivityStoreTests : IDisposable
         Assert.Single(await store.GetScheduledJobActivityAsync(null, AsOf));
     }
 
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task ActivityShowsLinkedSchedulesOfTheSameTenantInNameOrder()
+    {
+        var linked = await AddJobAsync("linked", "tenant-a");
+        await AddOutcomeAsync(linked, "SUCCESS", "2026-10-07T01:00:00Z");
+        await AddOutcomeAsync(linked, "FAILURE", "2026-10-07T02:00:00Z");
+        var plain = await AddJobAsync("plain", "tenant-a");
+        foreach (var (name, cron) in new[] { ("Nightly", "0 2 * * *"), ("Morning", "0 7 * * *") })
+        {
+            await store.SaveScheduleAsync(new ScheduleDefinition(name, cron, "UTC", TenantId: "tenant-a"));
+            var schedule = (await store.GetScheduleAsync("tenant-a", name))!;
+            await store.AddJobScheduleAsync(linked.Id, schedule.Id, DateTime.UtcNow);
+        }
+
+        var result = await store.GetScheduledJobActivityAsync("tenant-a", AsOf);
+        Assert.Equal(2, result.Count);
+        Assert.Equal("0 7 * * * UTC, 0 2 * * * UTC", result.Single(a => a.Job.Id == linked.Id).Job.ScheduleLabel);
+        Assert.Equal(plain.ScheduleLabel, result.Single(a => a.Job.Id == plain.Id).Job.ScheduleLabel);
+    }
+
     [Theory]
     [InlineData("2026-10-06T20:00:00-04:00", true)]
     [InlineData("2026-10-07T14:00:00+14:00", true)]

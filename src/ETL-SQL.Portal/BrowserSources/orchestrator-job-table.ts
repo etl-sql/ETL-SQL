@@ -27,8 +27,11 @@ export function targetKindLabel(jobType: 0 | 1 | number, targetPath?: string | n
     return 'Script';
 }
 
-export function jobSchedule(job: JobDefinition): string {
-    if (!job.interval) return 'Manual';
+/** What a person reads as the job's schedule: its linked cron schedules, or else its interval in words. */
+export function jobSchedule(job: Pick<JobDefinition, 'interval' | 'unit' | 'atTime'> & { scheduleLabel?: string | null }): string {
+    const label = job.scheduleLabel ?? '';
+    if (label && label !== 'MANUAL' && !label.startsWith('EVERY ')) return label;
+    if (label === 'MANUAL' || !job.interval) return 'Manual';
     const unit = (job.unit || 'HOUR').toLowerCase();
     const plural = job.interval === 1 ? unit.replace(/s$/, '') : unit.endsWith('s') ? unit : unit + 's';
     return `Every ${job.interval} ${plural}${job.atTime ? ` at ${job.atTime}` : ''}`;
