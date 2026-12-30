@@ -87,6 +87,7 @@ public partial class MySqlDataSource
                 Quote = name => $"`{name.Replace("`", "``")}`",
                 Command = sql => WriteCommand(connection, sql),
                 Parameter = (_, value) => new MySqlParameter { Value = BindValue(value) },
+                Prepare = (command, token) => PrepareAsync((MySqlCommand)command, token),
                 Read = (reader, i) => reader.IsDBNull(i) ? null : reader.GetValue(i),
                 Insert = rows => WriteRowsAsync(rows, null, atomic: true, cancellationToken),
                 CountsEveryUpdatedRow = !new MySqlConnectionStringBuilder(_connectionString).UseAffectedRows,

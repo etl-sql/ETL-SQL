@@ -17,6 +17,20 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Connector: MongoDB keeps the clock time of a DATETIME, and refuses a time that it would change (#636)
+- **What changed**: A `DATETIME` was moved from the time zone of the ETL-SQL computer to UTC, so 10:00 could come back as 16:00. It now keeps its clock time. MongoDB stores whole milliseconds and no offset. A time with parts of a millisecond, or a `DATETIMEOFFSET` with an offset other than `+00:00`, was changed without a message. It now stops the statement. `UNIQUEIDENTIFIER` and `TIME` values, which failed, can be written.
+- **Who is affected**: Scripts that load dates and times into MongoDB, above all `GETDATE()`. Dates that an earlier version wrote on a computer outside UTC are shifted by its offset.
+- **Migration**: Use `CAST(GETDATE() AS DATETIME2(3))`. For a moment with an offset, use `at_time AT TIME ZONE 'UTC'`, or `CAST(at_time AS VARCHAR)` to keep the offset. If you load a collection in several runs, load it again completely, so that old and new dates mean the same.
+- **Diagnostic**: `VALUE_NOT_STORABLE`, and the notice `VALUES_CHECKED`
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: MySQL FLOAT columns and times through ODBC keep all their digits (#636)
+- **What changed**: A MySQL `FLOAT` was read with six digits, so 16777215 became 16777200. It is now read with all its digits. Through ODBC, a `DATETIME` with a fraction, a `DATE`, a `DATETIMEOFFSET` and a NULL for a binary column failed, and a `TIME` lost its fraction. They now arrive as they are.
+- **Who is affected**: Scripts that compare or join MySQL `FLOAT` values with numbers that were rounded to six digits.
+- **Migration**: Use `ROUND` where the script needs fewer digits.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Connector: Neo4j stores dates, times and bytes as its own types (#636)
 - **What changed**: Dates and times were stored as text, and bytes as quoted Base64 text. They are now Neo4j's `DATE`, `LOCAL TIME`, `LOCAL DATETIME`, `ZONED DATETIME` and `BYTES`. When they are read, they are ETL-SQL dates and times, not the driver's own objects. In the JSON that `EXECUTE` returns for a node, a map or a list, a date is ISO text and a point has `srid`, `x` and `y`. A decimal that a Neo4j `FLOAT` would round, and a time outside one day, stop the statement.
 - **Who is affected**: Scripts that load dates, times, bytes or decimals with more than about 15 digits into Neo4j, and Cypher that treats such a property as text. With a date in `KEY_COLUMNS`, a load no longer finds nodes that hold the date as text, and creates new ones.

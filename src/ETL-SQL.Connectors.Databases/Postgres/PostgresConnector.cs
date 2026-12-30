@@ -14,7 +14,24 @@ namespace ETL_SQL.Connectors.Postgres
     /// </summary>
     public class PostgresConnector : IConnector, IConnectionDiagnosticAuthProbe
     {
-        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.ByRow) { Native = NativeChanges.UpdateAndDelete, ExactColumnNames = true };
+        private static readonly IReadOnlyDictionary<string, TypeAnswer> Types = TypeAnswers.Of(
+            ("BIT", new(TypeFit.Exact, "boolean")),
+            ("TINYINT", new(TypeFit.Converted, "smallint")),
+            ("SMALLINT", new(TypeFit.Exact, "smallint")),
+            ("INT", new(TypeFit.Exact, "integer")),
+            ("BIGINT", new(TypeFit.Exact, "bigint")),
+            ("DECIMAL", new(TypeFit.Exact, "numeric")),
+            ("REAL", new(TypeFit.Exact, "real")),
+            ("FLOAT", new(TypeFit.Exact, "double precision")),
+            ("DATE", new(TypeFit.Exact, "date")),
+            ("TIME", new(TypeFit.Exact, "time", Keeps: "to the microsecond")),
+            ("DATETIME", new(TypeFit.Exact, "timestamp", Keeps: "to the microsecond")),
+            ("DATETIMEOFFSET", new(TypeFit.Converted, "timestamptz", Keeps: "as the moment in UTC, to the microsecond")),
+            ("UNIQUEIDENTIFIER", new(TypeFit.Exact, "uuid")),
+            ("VARCHAR", new(TypeFit.Exact, "text")),
+            ("VARBINARY", new(TypeFit.Exact, "bytea")));
+
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.ByRow) { Native = NativeChanges.UpdateAndDelete, ExactColumnNames = true, Types = Types };
         public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
 
         public string Name => "POSTGRES";

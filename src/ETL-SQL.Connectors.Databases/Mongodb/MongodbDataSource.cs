@@ -350,7 +350,7 @@ namespace ETL_SQL.Connectors.Mongodb
                         foreach (var element in doc)
                         {
                             if (seen.Add(element.Name)) columns.Add(element.Name);
-                            values[element.Name] = ConvertBsonValue(element.Value);
+                            values[element.Name] = MongodbValues.FromField(element.Value);
                         }
                         rows.Add(values);
                     }
@@ -453,7 +453,7 @@ namespace ETL_SQL.Connectors.Mongodb
                         {
                             if (doc.TryGetValue(col, out var val))
                             {
-                                row[col] = ConvertBsonValue(val);
+                                row[col] = MongodbValues.FromField(val);
                             }
                             else
                             {
@@ -627,23 +627,23 @@ namespace ETL_SQL.Connectors.Mongodb
         {
             try
             {
-                var back = ConvertToBsonValue(ConvertBsonValue(value));
+                var back = ConvertToBsonValue(MongodbValues.FromField(value), "", row: 1);
                 // As bytes, because the driver calls a 32-bit and a 64-bit integer with the same number equal.
                 return new BsonDocument("v", back).ToBson().AsSpan().SequenceEqual(new BsonDocument("v", value).ToBson());
             }
-            catch (ArgumentException)
+            catch (Exception ex) when (ex is ArgumentException or ExecutionException)
             {
-                return false; // the driver cannot turn it back into BSON
+                return false; // it cannot be turned back into BSON
             }
         }
 
         /// <summary>A null _id is left out, so that MongoDB generates one. Two documents cannot both have a null _id.</summary>
-        private BsonDocument ToDocument(DataTable batch, Row row)
+        private BsonDocument ToDocument(DataTable batch, Row row, long number)
         {
             var doc = new BsonDocument();
             foreach (var col in batch.ColumnNames)
             {
-                var value = ConvertToBsonValue(row[col]);
+                var value = ConvertToBsonValue(row[col], col, number);
                 if (col != "_id" || !value.IsBsonNull) doc[col] = value;
             }
             return doc;
@@ -675,8 +675,7 @@ namespace ETL_SQL.Connectors.Mongodb
                     var docs = new List<BsonDocument>(batch.Rows.Count);
                     foreach (var row in batch.Rows)
                     {
-                        var doc = ToDocument(batch, row);
-                        docs.Add(doc);
+                        docs.Add(ToDocument(batch, row, ++rowOrdinal));
                     }
 
                     // The driver throws if the server refuses any document.
@@ -699,10 +698,10 @@ namespace ETL_SQL.Connectors.Mongodb
                             if (keyVal == null || keyVal == DBNull.Value)
                                 throw new ExecutionException($"MongoDB upsert failed at row {rowOrdinal}: key column '{keyCol}' is NULL.");
 
-                            filter[keyCol] = ConvertToBsonValue(keyVal);
+                            filter[keyCol] = ConvertToBsonValue(keyVal, keyCol, rowOrdinal);
                         }
 
-                        var doc = ToDocument(batch, row);
+                        var doc = ToDocument(batch, row, rowOrdinal);
 
                         writes.Add(new ReplaceOneModel<BsonDocument>(filter, doc) { IsUpsert = true });
                     }
@@ -779,47 +778,23 @@ namespace ETL_SQL.Connectors.Mongodb
             return ValueTask.CompletedTask;
         }
 
-        private object? ConvertBsonValue(BsonValue val)
+        internal BsonValue ConvertToBsonValue(object? value, string column, long row)
         {
-            if (val == null || val.IsBsonNull) return null;
-            if (val.IsBsonDocument || val.IsBsonArray)
+            if (_parseJsonStrings && value is string text
+                && ((text.StartsWith('{') && text.EndsWith('}')) || (text.StartsWith('[') && text.EndsWith(']'))))
             {
-                return val.ToJson();
-            }
-            try
-            {
-                return BsonTypeMapper.MapToDotNetValue(val);
-            }
-            catch
-            {
-                return val.ToString();
-            }
-        }
-
-        internal BsonValue ConvertToBsonValue(object? val)
-        {
-            if (val == null || val == DBNull.Value) return BsonNull.Value;
-            if (val is decimal dec) return new BsonDecimal128(dec);
-            if (val is string strVal)
-            {
-                if (_parseJsonStrings
-                    && ((strVal.StartsWith('{') && strVal.EndsWith('}'))
-                        || (strVal.StartsWith('[') && strVal.EndsWith(']'))))
+                try
                 {
-                    try
-                    {
-                        return strVal[0] == '{'
-                            ? BsonDocument.Parse(strVal)
-                            : MongoDB.Bson.Serialization.BsonSerializer.Deserialize<BsonArray>(strVal);
-                    }
-                    catch (Exception)
-                    {
-                        return new BsonString(strVal); // it only looks like JSON
-                    }
+                    return text[0] == '{'
+                        ? BsonDocument.Parse(text)
+                        : MongoDB.Bson.Serialization.BsonSerializer.Deserialize<BsonArray>(text);
                 }
-                return new BsonString(strVal);
+                catch (Exception)
+                {
+                    return new BsonString(text); // it only looks like JSON
+                }
             }
-            return BsonValue.Create(val);
+            return MongodbValues.ToField(value, column, row);
         }
 
         private static IReadOnlyList<string> ResolveBatchKeyColumns(IReadOnlyList<string> batchColumns, IReadOnlyList<string> configuredKeys)

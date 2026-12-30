@@ -26,7 +26,7 @@ public sealed class TypeTableTests
     /// <summary>These don't answer yet. Remove a name when its connector does.</summary>
     private static readonly string[] NoAnswerYet =
     [
-        "AVRO", "BIGQUERY", "EXCEL", "FLATFILE", "JSON", "MOCKDB", "MONGODB", "MSSQL", "MYSQL", "ODBC", "ORACLE", "PARQUET", "POSTGRES", "SNOWFLAKE", "SQLITE", "XML"
+        "AVRO", "BIGQUERY", "EXCEL", "FLATFILE", "JSON", "MOCKDB", "PARQUET", "SNOWFLAKE", "XML"
     ];
 
     [Fact]
@@ -58,12 +58,13 @@ public sealed class TypeTableTests
             foreach (var type in TypeCatalog.All)
             {
                 var answer = contract.Types[type.Name];
-                var instead = answer.Instead is { } other ? $" To store every value, use `CAST(... AS {other})`." : "";
+                var instead = answer.Instead is { } other ? $" To avoid that, use `CAST(... AS {other})`." : "";
+                var keeps = answer.Keeps is { } kept ? ", " + kept : "";
                 text.Append($"| `{type.Name}` | {(answer.Fit == TypeFit.Refused ? "Not stored" : $"`{answer.StoredAs}`")} | ").Append(answer.Fit switch
                 {
-                    TypeFit.Exact => "The same value and type",
-                    TypeFit.Converted => $"The same value, after `CAST(... AS {type.Name})`",
-                    TypeFit.Checked => $"The same value, after `CAST(... AS {type.Name})`. A value that would change stops the statement.{instead}",
+                    TypeFit.Exact => "The same value and type" + keeps,
+                    TypeFit.Converted => $"The {(keeps == "" ? "same value" : "value")}{keeps}. Read it with `{answer.Back ?? $"CAST(... AS {type.Name})"}`",
+                    TypeFit.Checked => $"The same value. Read it with `CAST(... AS {type.Name})`. A value that would change stops the statement.{instead}",
                     _ => $"The statement stops before it changes anything.{instead}"
                 }).Append(" |\n");
             }

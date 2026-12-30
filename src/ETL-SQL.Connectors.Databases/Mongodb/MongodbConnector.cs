@@ -18,6 +18,7 @@ namespace ETL_SQL.Connectors.Mongodb
         internal static WriteContract Describe(bool parsesJsonStrings) => new(ReplaceMethod.Staged, ChangeMethod.ByRow)
         {
             KeepsQueryColumns = true,
+            Types = MongodbValues.Types,
             Notices =
             [
                 new(WriteAction.Change, NoticeLevel.Notice, "REWRITE_LOSES_DATA",

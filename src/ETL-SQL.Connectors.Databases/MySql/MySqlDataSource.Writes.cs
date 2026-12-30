@@ -397,6 +397,8 @@ public partial class MySqlDataSource
     {
         DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         null => DBNull.Value,
+        // The short text of the largest REAL, 3.4028235E+38, is above the limit of a FLOAT column.
+        float number => (double)number,
         _ => value
     };
 

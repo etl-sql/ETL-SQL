@@ -249,6 +249,7 @@ namespace ETL_SQL.Connectors.Odbc
             IAsyncEnumerable<DataTable> batches, OdbcConnection conn, OdbcTransaction? transaction, CancellationToken cancellationToken)
         {
             OdbcCommand? insert = null;
+            var kinds = WriteColumns.Unknown;
             var written = new RowByRowCount(ConnectorType);
             try
             {
@@ -262,12 +263,13 @@ namespace ETL_SQL.Connectors.Odbc
                         var markers = string.Join(", ", batch.ColumnNames.Select(_ => "?"));
                         insert = CreateCommand($"INSERT INTO {OdbcSyntax.QuoteIdentifier(_tableName!)} ({cols}) VALUES ({markers})", conn);
                         insert.Transaction ??= transaction;
-                        foreach (var col in batch.ColumnNames) insert.Parameters.Add(new OdbcParameter(col, null));
+                        kinds = await ReadWriteColumnsAsync(conn, transaction, cancellationToken);
                     }
 
                     foreach (var row in batch.Rows)
                     {
-                        for (int i = 0; i < batch.ColumnNames.Count; i++) insert.Parameters[i].Value = row[batch.ColumnNames[i]] ?? DBNull.Value;
+                        insert.Parameters.Clear();
+                        foreach (var column in batch.ColumnNames) insert.Parameters.Add(ParameterFor(row[column], column, kinds));
                         written.Add(await insert.ExecuteNonQueryAsync(cancellationToken));
                     }
                 }
@@ -316,9 +318,10 @@ namespace ETL_SQL.Connectors.Odbc
                 using var cmd = CreateCommand(commandText, conn);
                 if (timeoutSeconds.HasValue) cmd.CommandTimeout = timeoutSeconds.Value;
 
+                var isSqlServer = ordered.Count > 0 && ProductName(conn).Equals("Microsoft SQL Server", StringComparison.OrdinalIgnoreCase);
                 for (int paramCount = 0; paramCount < ordered.Count; paramCount++)
                 {
-                    cmd.Parameters.Add(new OdbcParameter($"p{paramCount}", ordered[paramCount] ?? DBNull.Value));
+                    cmd.Parameters.Add(ParameterFor(ordered[paramCount], column: null, WriteColumns.Unknown with { IsSqlServer = isSqlServer }));
                 }
 
                 using var reader = await cmd.ExecuteReaderAsync(effectiveCancellationToken);
@@ -693,28 +696,89 @@ namespace ETL_SQL.Connectors.Odbc
             return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) == 1;
         }
 
+        /// <summary>What a value needs from its column: a NULL for bytes has another type, and SQL Server's old DATETIME takes only milliseconds.</summary>
+        private sealed record WriteColumns(bool IsSqlServer, HashSet<string> Binary, HashSet<string> Milliseconds)
+        {
+            public static readonly WriteColumns Unknown = new(false, [], []);
+        }
+
+        private async Task<WriteColumns> ReadWriteColumnsAsync(OdbcConnection conn, OdbcTransaction? transaction, CancellationToken cancellationToken)
+        {
+            using var command = CreateCommand($"SELECT * FROM {OdbcSyntax.QuoteIdentifier(_tableName!)} WHERE 1 = 0", conn);
+            command.Transaction ??= transaction;
+            using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            var columns = new WriteColumns(ProductName(conn).Equals("Microsoft SQL Server", StringComparison.OrdinalIgnoreCase),
+                new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase));
+            for (var i = 0; i < reader.FieldCount; i++)
+            {
+                var type = reader.GetDataTypeName(i);
+                if (type.Contains("binary", StringComparison.OrdinalIgnoreCase) || type.Equals("image", StringComparison.OrdinalIgnoreCase)) columns.Binary.Add(reader.GetName(i));
+                if (type.Equals("datetime", StringComparison.OrdinalIgnoreCase) || type.Equals("smalldatetime", StringComparison.OrdinalIgnoreCase)) columns.Milliseconds.Add(reader.GetName(i));
+            }
+            return columns;
+        }
+
+        // COMPAT_BREAK: 0.25 — a DATE or DATETIMEOFFSET failed, and a time lost its fraction (#636)
+        /// <summary>
+        /// .NET has no ODBC type for some values, and always sends a time with three digits after the second. The system
+        /// reads the text form as its column's type.
+        /// </summary>
+        private static OdbcParameter ParameterFor(object? value, string? column, WriteColumns columns)
+        {
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            return value switch
+            {
+                null or DBNull when column != null && columns.Binary.Contains(column) => new OdbcParameter { OdbcType = OdbcType.VarBinary, Size = 1, Value = DBNull.Value },
+                null => new OdbcParameter { Value = DBNull.Value },
+                DateOnly date => new OdbcParameter { OdbcType = OdbcType.Date, Value = date.ToDateTime(TimeOnly.MinValue) },
+                DateTime moment when columns.IsSqlServer && moment.Ticks % TimeSpan.TicksPerMillisecond != 0 =>
+                    column != null && columns.Milliseconds.Contains(column)
+                        ? ParameterFor(moment.AddTicks(-(moment.Ticks % TimeSpan.TicksPerMillisecond)), column, columns)
+                        : new OdbcParameter { Value = moment.ToString("yyyy-MM-dd HH:mm:ss.fffffff", culture) },
+                // Without a scale, the driver refuses a value that has a fraction.
+                DateTime moment when moment.Ticks % TimeSpan.TicksPerSecond != 0 =>
+                    new OdbcParameter { Value = moment, Scale = (byte)Math.Max(3, moment.ToString("FFFFFFF", culture).Length) },
+                DateTimeOffset moment => new OdbcParameter { Value = moment.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF zzz", culture) },
+                TimeOnly time => ParameterFor(time.ToTimeSpan(), column, columns),
+                TimeSpan time when time.Ticks % TimeSpan.TicksPerSecond != 0 => new OdbcParameter { Value = time.ToString("c", culture) },
+                sbyte or ushort or uint => new OdbcParameter { Value = Convert.ToInt64(value, culture) },
+                ulong number => new OdbcParameter { Value = (decimal)number },
+                _ => new OdbcParameter { Value = value }
+            };
+        }
+
         private static object? ReadValue(System.Data.Common.DbDataReader reader, int ordinal)
         {
             try
             {
                 return reader.IsDBNull(ordinal) ? null : reader.GetValue(ordinal);
             }
+            // .NET does not know these two types of SQL Server, but the driver also gives them as text, with every digit.
+            // COMPAT_BREAK: 0.25 — a TIME lost its fraction, and a DATETIMEOFFSET could not be read
             catch (ArgumentException ex) when (ex.Message.Contains("SS_TIME_EX", StringComparison.Ordinal))
             {
-                // COMPAT_BREAK: 0.25 — SQL Server can return the full fractional time as text even when GetValue lacks a type mapping.
-                try
-                {
-                    return TimeOnly.ParseExact(reader.GetString(ordinal), ["HH:mm:ss", "HH:mm:ss.FFFFFFF"],
-                        System.Globalization.CultureInfo.InvariantCulture).ToTimeSpan();
-                }
-                catch (InvalidCastException) when (reader.IsDBNull(ordinal))
-                {
-                    return null;
-                }
-                catch (Exception error) when (error is FormatException or ArgumentException or OdbcException or InvalidCastException)
-                {
-                    throw new ExecutionException($"Cannot read SQL Server TIME column '{reader.GetName(ordinal)}' through ODBC. CAST it to varchar(16) or use the SQL Server connector.");
-                }
+                return ReadText(reader, ordinal, "TIME", text => TimeOnly.ParseExact(text, ["HH:mm:ss", "HH:mm:ss.FFFFFFF"],
+                    System.Globalization.CultureInfo.InvariantCulture).ToTimeSpan());
+            }
+            catch (ArgumentException ex) when (ex.Message.Contains("-155", StringComparison.Ordinal))
+            {
+                return ReadText(reader, ordinal, "DATETIMEOFFSET", text => DateTimeOffset.Parse(text, System.Globalization.CultureInfo.InvariantCulture));
+            }
+        }
+
+        private static object? ReadText(System.Data.Common.DbDataReader reader, int ordinal, string type, Func<string, object> parse)
+        {
+            try
+            {
+                return parse(reader.GetString(ordinal));
+            }
+            catch (InvalidCastException) when (reader.IsDBNull(ordinal))
+            {
+                return null;
+            }
+            catch (Exception error) when (error is FormatException or ArgumentException or OdbcException or InvalidCastException)
+            {
+                throw new ExecutionException($"Cannot read SQL Server {type} column '{reader.GetName(ordinal)}' through ODBC. CAST it to varchar(40) or use the SQL Server connector.");
             }
         }
 

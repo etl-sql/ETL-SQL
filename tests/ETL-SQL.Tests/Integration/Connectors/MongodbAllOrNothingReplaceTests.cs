@@ -31,6 +31,8 @@ public sealed class MongodbAllOrNothingReplaceTests(MongodbAllOrNothingReplaceTe
             await Documents.InsertManyAsync([new BsonDocument { ["a"] = "7", ["b"] = "keep" }, new BsonDocument { ["a"] = "8", ["b"] = "keep" }]);
         }
 
+        public Task CreateTypeTableAsync(string storedAs) => Database.DropCollectionAsync("d");
+
         public async Task<string> RowsAsync() =>
             string.Join(",", (await Documents.Find(new BsonDocument()).ToListAsync()).Select(d => $"{d["a"]}:{d["b"]}").Order());
 

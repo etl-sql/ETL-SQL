@@ -102,7 +102,7 @@ namespace ETL_SQL.Connectors.Mongodb
                 long confirmed = 0;
                 await foreach (var part in RowChange.InPartsAsync(changes, ChangesPerRequest, token))
                 {
-                    var writes = part[0].Kind == RowChangeKind.Insert ? part.Select(InsertOf).ToList() : await ChangesOfAsync(session, documents, part, token);
+                    var writes = part[0].Kind == RowChangeKind.Insert ? part.Select((change, i) => InsertOf(change, confirmed + i + 1)).ToList() : await ChangesOfAsync(session, documents, part, confirmed, token);
                     var done = await MutationGuard.SendAsync(MutationGuard.CallEffect, this, () => documents.BulkWriteAsync(session, writes, options: null, token));
                     confirmed += done.InsertedCount + done.MatchedCount + done.DeletedCount;
                 }
@@ -144,24 +144,24 @@ namespace ETL_SQL.Connectors.Mongodb
             _ => false
         };
 
-        private WriteModel<BsonDocument> InsertOf(RowChange change)
+        private WriteModel<BsonDocument> InsertOf(RowChange change, long number)
         {
             var document = new BsonDocument();
-            foreach (var (name, value) in change.Values) SetField(document, name, value);
+            foreach (var (name, value) in change.Values) SetField(document, name, value, number);
             return new InsertOneModel<BsonDocument>(document);
         }
 
         /// <summary>A null _id is left out, so that MongoDB generates one.</summary>
-        private void SetField(BsonDocument document, string name, object? value)
+        private void SetField(BsonDocument document, string name, object? value, long number)
         {
-            var stored = ConvertToBsonValue(value);
+            var stored = ConvertToBsonValue(value, name, number);
             if (name != "_id" || !stored.IsBsonNull) document[name] = stored;
         }
 
         private async Task<List<WriteModel<BsonDocument>>> ChangesOfAsync(
-            IClientSessionHandle session, IMongoCollection<BsonDocument> documents, List<RowChange> part, CancellationToken cancellationToken)
+            IClientSessionHandle session, IMongoCollection<BsonDocument> documents, List<RowChange> part, long before, CancellationToken cancellationToken)
         {
-            var expected = part.ToDictionary(change => (string)change.Key!.Id, StringComparer.Ordinal);
+            var expected = part.Select((change, i) => (Change: change, Number: before + i + 1)).ToDictionary(row => (string)row.Change.Key!.Id, StringComparer.Ordinal);
             var ids = new BsonArray(expected.Keys.Select(id => MongoDB.Bson.Serialization.BsonSerializer.Deserialize<BsonDocument>(Convert.FromHexString(id))["_id"]));
             var writes = new List<WriteModel<BsonDocument>>(part.Count);
             using var current = await documents.FindAsync(session, new BsonDocument("_id", new BsonDocument("$in", ids)), options: null, cancellationToken);
@@ -169,16 +169,16 @@ namespace ETL_SQL.Connectors.Mongodb
             {
                 foreach (var document in current.Current)
                 {
-                    if (!expected.TryGetValue(IdOf(document), out var change) || KeyOf(document).Version != change.Key!.Version)
+                    if (!expected.TryGetValue(IdOf(document), out var row) || KeyOf(document).Version != row.Change.Key!.Version)
                         throw new DestinationChangedException(_tableName!);
                     var filter = new BsonDocument("_id", document["_id"]);
-                    if (change.Kind == RowChangeKind.Delete)
+                    if (row.Change.Kind == RowChangeKind.Delete)
                     {
                         writes.Add(new DeleteOneModel<BsonDocument>(filter));
                         continue;
                     }
                     // The document that was just read, with the new values in it. $set would take a dot in a name for a path.
-                    foreach (var (name, value) in change.Values) SetField(document, name, value);
+                    foreach (var (name, value) in row.Change.Values) SetField(document, name, value, row.Number);
                     writes.Add(new ReplaceOneModel<BsonDocument>(filter, document));
                 }
             }

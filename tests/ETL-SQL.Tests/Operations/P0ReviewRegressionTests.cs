@@ -422,15 +422,15 @@ public sealed class P0ReviewRegressionTests
         var defaultDs = new ETL_SQL.Connectors.Mongodb.MongodbDataSource(
             eval, "mongodb://localhost:27017", "test", "items");
 
-        var arrStr = defaultDs.ConvertToBsonValue("[123]");
+        var arrStr = defaultDs.ConvertToBsonValue("[123]", "v", 1);
         Assert.IsType<MongoDB.Bson.BsonString>(arrStr);
         Assert.Equal("[123]", arrStr.AsString);
 
-        var objStr = defaultDs.ConvertToBsonValue("{\"a\": 1}");
+        var objStr = defaultDs.ConvertToBsonValue("{\"a\": 1}", "v", 1);
         Assert.IsType<MongoDB.Bson.BsonString>(objStr);
         Assert.Equal("{\"a\": 1}", objStr.AsString);
 
-        var decVal = defaultDs.ConvertToBsonValue(12.34m);
+        var decVal = defaultDs.ConvertToBsonValue(12.34m, "v", 1);
         Assert.IsType<MongoDB.Bson.BsonDecimal128>(decVal);
         Assert.Equal(12.34m, decVal.AsDecimal);
 
@@ -441,16 +441,16 @@ public sealed class P0ReviewRegressionTests
             "items",
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["PARSE_JSON_STRINGS"] = "ON" });
 
-        var parsedObj = optInDs.ConvertToBsonValue("{\"a\": 1}");
+        var parsedObj = optInDs.ConvertToBsonValue("{\"a\": 1}", "v", 1);
         Assert.IsType<MongoDB.Bson.BsonDocument>(parsedObj);
         Assert.Equal(1, parsedObj.AsBsonDocument["a"].AsInt32);
 
-        var parsedArr = optInDs.ConvertToBsonValue("[123]");
+        var parsedArr = optInDs.ConvertToBsonValue("[123]", "v", 1);
         Assert.IsType<MongoDB.Bson.BsonArray>(parsedArr);
         Assert.Equal(123, parsedArr.AsBsonArray[0].AsInt32);
 
         // Text that only looks like JSON stays text.
         foreach (var text in new[] { "{not json}", "[1, 2", "[1,,2]", "{\"a\": }", "{}{}", "[a b]" })
-            Assert.Equal(text, Assert.IsType<MongoDB.Bson.BsonString>(optInDs.ConvertToBsonValue(text)).AsString);
+            Assert.Equal(text, Assert.IsType<MongoDB.Bson.BsonString>(optInDs.ConvertToBsonValue(text, "v", 1)).AsString);
     }
 }

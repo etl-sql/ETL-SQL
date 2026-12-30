@@ -154,6 +154,46 @@ public sealed class MongodbRowChangeTests(MongodbRowChangeTests.ReplicaSet serve
     }
 
     /// <summary>With w=0 the driver does not read the answers, unless the transaction asks for them.</summary>
+    /// <summary>#636: a DATETIME was moved from the time zone of this computer to UTC, so it came back as another time.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task ADateTime_KeepsItsClockTime_WhateverItsKind()
+    {
+        foreach (var kind in new[] { DateTimeKind.Unspecified, DateTimeKind.Local, DateTimeKind.Utc })
+        {
+            await server.SeedAsync();
+            await using var ev = Evaluator();
+            var table = new DataTable();
+            table.SetColumns(["a", "at"]);
+            table.Rows.Add(new Row(table.Schema, ["x", new DateTime(2026, 7, 1, 10, 0, 0, kind)]));
+            await server.Connect(ev).WithTable("d").WriteBatches(new[] { table }.ToAsyncEnumerable(), append: true);
+            Assert.Equal(1, await D.CountDocumentsAsync(new BsonDocument("at", new BsonDateTime(new DateTime(2026, 7, 1, 10, 0, 0, DateTimeKind.Utc)))));
+        }
+    }
+
+    [Theory]
+    [Trait("CompatBreak", "0.25")]
+    [InlineData("CAST('2026-12-23 01:02:03.1234567' AS DATETIME2(7))", "DATETIME2(3)")]
+    [InlineData("CAST('2026-12-23T01:02:03-06:00' AS DATETIMEOFFSET)", "VARCHAR")]
+    public async Task AValueThatMongoDbWouldChange_IsRefused(string value, string instead)
+    {
+        foreach (var statement in new[]
+        {
+            $"INSERT INTO db.d (a, b) SELECT '9', {value};",
+            $"SELECT '9' AS a, {value} AS b INTO db.d;",
+            $"UPDATE db.d SET b = {value} WHERE a = '7';",
+            $"MERGE INTO db.d AS t USING scripted AS s ON t.a = s.a WHEN NOT MATCHED THEN INSERT (a, b) VALUES (s.a, {value});"
+        })
+        {
+            await server.SeedAsync();
+            var error = await Run(statement, "9");
+            Assert.True($"{error}".Contains($"MONGODB [VALUE_NOT_STORABLE]: the column 'b' has a value in row 1 ") && error!.Message.Contains($"CAST(b AS {instead})"), $"{statement}: {error}");
+            Assert.DoesNotContain("2026", error!.Message);
+            Assert.Equal(Kept7And8, await server.RowsAsync());
+        }
+        Assert.Null(await Run($"UPDATE db.d SET b = CAST({value} AS {instead}) WHERE a = '7';", "9"));
+    }
+
     [Fact]
     public async Task WithoutAcknowledgedWrites_TheChangesAreStillConfirmed()
     {

@@ -688,6 +688,9 @@ namespace ETL_SQL.Connectors.Postgres
                 "yyyy-MM-dd HH:mm:ss.ffffff+00", System.Globalization.CultureInfo.InvariantCulture),
             DateOnly dateOnly => dateOnly.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
             TimeOnly time => time.ToString("HH:mm:ss.ffffff", System.Globalization.CultureInfo.InvariantCulture),
+            // PostgreSQL rounds a seventh digit, so the last moment of a day became 24:00. Over a day, only an INTERVAL holds it.
+            TimeSpan time => (time.Days == 0 ? "" : $"{time.Days} days ") + (time < TimeSpan.Zero ? "-" : "")
+                + time.ToString(@"hh\:mm\:ss\.ffffff", System.Globalization.CultureInfo.InvariantCulture),
             DateTime dateTime => dateTime.ToString("yyyy-MM-dd HH:mm:ss.ffffff",
                 System.Globalization.CultureInfo.InvariantCulture),
             IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),

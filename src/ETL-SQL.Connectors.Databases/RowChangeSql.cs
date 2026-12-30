@@ -100,6 +100,9 @@ internal sealed class RowChangeSql(string connector, string tableName, KeyedTabl
     public string LockHint { get; init; } = "";
     public string LockSuffix { get; init; } = " FOR UPDATE";
 
+    /// <summary>Runs before the rows are read again, if the connector reads a table that way too. Both must give the same values.</summary>
+    public Func<DbCommand, CancellationToken, Task>? Prepare { get; init; }
+
     /// <summary>False if the database reports 0 for a row that already had the new values.</summary>
     public bool CountsEveryUpdatedRow { get; init; } = true;
 
@@ -143,6 +146,7 @@ internal sealed class RowChangeSql(string connector, string tableName, KeyedTabl
     private async Task LockAsync(IReadOnlyList<Dictionary<string, object?>> keys, Dictionary<string, string> expected, CancellationToken cancellationToken)
     {
         await using var command = ForKeys($"SELECT * FROM {Table}{LockHint}", keys, LockSuffix);
+        if (Prepare != null) await Prepare(command, cancellationToken);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).SequenceEqual(table.Columns)) throw new DestinationChangedException(tableName);
         while (await reader.ReadAsync(cancellationToken))

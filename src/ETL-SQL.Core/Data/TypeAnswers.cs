@@ -26,7 +26,9 @@ public enum TypeFit
 /// <summary>What a connector does with one ETL-SQL type.</summary>
 /// <param name="StoredAs">The system's own name for the type that the value gets.</param>
 /// <param name="Instead">The type to use in a CAST if the script wants a form that holds every value.</param>
-public sealed record TypeAnswer(TypeFit Fit, string StoredAs, string? Instead = null);
+/// <param name="Keeps">What is kept if the column's own type decides that, such as whole microseconds. Null for everything.</param>
+/// <param name="Back">The expression that gives the value back, with ... for the column. Null for a CAST to the type.</param>
+public sealed record TypeAnswer(TypeFit Fit, string StoredAs, string? Instead = null, string? Keeps = null, string? Back = null);
 
 public static class TypeAnswers
 {

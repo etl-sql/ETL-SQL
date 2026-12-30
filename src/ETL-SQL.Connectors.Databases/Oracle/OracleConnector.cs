@@ -13,7 +13,24 @@ namespace ETL_SQL.Connectors.Oracle
     /// </summary>
     public class OracleConnector : IConnector
     {
-        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.ByRow) { Native = NativeChanges.UpdateAndDelete };
+        private static readonly IReadOnlyDictionary<string, TypeAnswer> Types = TypeAnswers.Of(
+            ("BIT", new(TypeFit.Converted, "NUMBER(1)")),
+            ("TINYINT", new(TypeFit.Converted, "NUMBER(3)")),
+            ("SMALLINT", new(TypeFit.Converted, "NUMBER(5)")),
+            ("INT", new(TypeFit.Converted, "NUMBER(10)")),
+            ("BIGINT", new(TypeFit.Converted, "NUMBER(19)")),
+            ("DECIMAL", new(TypeFit.Exact, "NUMBER")),
+            ("REAL", new(TypeFit.Exact, "BINARY_FLOAT")),
+            ("FLOAT", new(TypeFit.Exact, "BINARY_DOUBLE")),
+            ("DATE", new(TypeFit.Converted, "DATE")),
+            ("TIME", new(TypeFit.Exact, "INTERVAL DAY TO SECOND(7)")),
+            ("DATETIME", new(TypeFit.Exact, "TIMESTAMP(7)")),
+            ("DATETIMEOFFSET", new(TypeFit.Exact, "TIMESTAMP(7) WITH TIME ZONE")),
+            ("UNIQUEIDENTIFIER", new(TypeFit.Converted, "VARCHAR2(36)")),
+            ("VARCHAR", new(TypeFit.Exact, "CLOB", Keeps: "but Oracle has no empty text: it becomes NULL")),
+            ("VARBINARY", new(TypeFit.Exact, "BLOB")));
+
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.ByRow) { Native = NativeChanges.UpdateAndDelete, Types = Types };
         public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
 
         public string Name => "ORACLE";

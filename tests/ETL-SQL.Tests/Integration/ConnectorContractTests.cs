@@ -1,6 +1,7 @@
 using System.Reflection;
 using ETL_SQL.App;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
 using ETL_SQL.Engine;
@@ -33,6 +34,9 @@ public interface IContractFixture
 
     /// <summary>Leaves an empty table with the text column a and a column v of a type that <see cref="TypeAnswer.StoredAs"/> names.</summary>
     Task CreateTypeTableAsync(string storedAs) => SeedAsync();
+
+    /// <summary>What the column keeps of a value, where <see cref="TypeAnswer.Keeps"/> says that it isn't everything.</summary>
+    object? WhatIsKept(object? value) => value;
 
     private static readonly Lazy<IConnectorRegistry> Registry = new(() =>
         DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<IConnectorRegistry>());
@@ -101,8 +105,10 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
         var wrong = new List<string>();
         foreach (var (name, answer) in Contract().Types)
         {
-            var values = TypeLimits.Of(name);
-            await fixture.CreateTypeTableAsync(answer.StoredAs);
+            // DECIMAL(p, s) has the size that the table's owner chose.
+            var column = answer.StoredAs.Replace("(p, s)", "(28, 10)");
+            var values = TypeLimits.Of(name).Where(value => column == answer.StoredAs || DeclaredType.Of(column)!.Holds(value)).ToArray();
+            await fixture.CreateTypeTableAsync(column);
             // A type that is checked can refuse a value, so each one gets its own statement.
             var loads = answer.Fit is TypeFit.Exact or TypeFit.Converted ? [values] : values.Select(value => new[] { value }).ToArray();
             var number = 100;
@@ -119,14 +125,19 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
                 if (answer.Fit == TypeFit.Refused) wrong.Add($"{name}: declared as refused, but it was written");
 
                 await using var ev = Evaluator();
-                var v = answer.Fit == TypeFit.Exact ? "v" : $"CAST(v AS {name})";
-                await ev.Evaluate(new Parser(new Lexer($"SELECT a, {v} AS v FROM {Target};").Tokenize(), "").Parse());
+                var v = answer.Fit == TypeFit.Exact ? "v" : (answer.Back ?? $"CAST(... AS {name})").Replace("...", "v");
+                var sql = $"SELECT a, v INTO #back FROM {Target};\nSELECT a, {v} AS v FROM #back;"; // the engine makes the CAST, not the database
+                if (await ReplaceTestRun.RunAsync(ev, sql) is { } unreadable)
+                {
+                    wrong.Add($"{name}: could not be read: {unreadable.Message}");
+                    continue;
+                }
                 var found = ev.LastResult!.Rows.ToDictionary(row => $"{row["a"]}", row => row["v"]);
                 for (var i = 0; i < load.Length; i++)
                 {
                     var key = $"{first + i}";
                     if (!found.TryGetValue(key, out var value)) wrong.Add($"{name}: the row for {TypeLimits.Text(load[i])} is missing");
-                    else if (!TypeLimits.Same(load[i], value)) wrong.Add($"{name}: {TypeLimits.Text(load[i])} came back as {TypeLimits.Text(value)}");
+                    else if (!TypeLimits.Same(answer.Keeps == null ? load[i] : fixture.WhatIsKept(load[i]), value)) wrong.Add($"{name}: {TypeLimits.Text(load[i])} came back as {TypeLimits.Text(value)}");
                 }
             }
         }
@@ -383,6 +394,7 @@ public sealed class SqliteContractFixture : IContractFixture, IDisposable
     public string? Table => "d";
     public IDataSource Connect(IExecutionContext context, int? port = null) => IContractFixture.Create("SQLITE", context, $"Data Source={_file}");
     public Task SeedAsync() => Query("DROP TABLE IF EXISTS d; CREATE TABLE d (a TEXT PRIMARY KEY, b TEXT); INSERT INTO d VALUES ('7','keep'),('8','keep')");
+    public Task CreateTypeTableAsync(string storedAs) => Query($"DROP TABLE IF EXISTS d; CREATE TABLE d (a TEXT, v {storedAs})");
     public Task<string> RowsAsync() => Query("SELECT COALESCE(GROUP_CONCAT(a || ':' || b), '') FROM (SELECT a, b FROM d ORDER BY a)");
     public Task OtherSessionAsync(string change) => throw new NotSupportedException();
 
