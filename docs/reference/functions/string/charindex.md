@@ -1,23 +1,21 @@
 # CHARINDEX
 
-Returns the 1-based position of the first occurrence of a substring within a string.
+Returns the 1-based position of the first occurrence of a substring within a string. The engine accepts exactly two arguments and always searches from the beginning.
 
 ## Syntax
 
 ```sql
 CHARINDEX(find, string)
-CHARINDEX(find, string, start)
 ```
 
 ## Parameters
 
 - **find** - Substring to search for.
 - **string** - String to search within.
-- **start** - Optional 1-based position to begin searching. Defaults to `1`.
 
 ## Returns
 
-Returns the 1-based position of the first match, or `0` when no match is found.
+Returns the 1-based integer position of the first match, or `0` when no match is found.
 
 ## Null Behavior
 
