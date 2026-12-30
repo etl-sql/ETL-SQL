@@ -155,7 +155,7 @@ function mountOrchestratorPage(): void {
                 await requireMutationStatus(await apiFetch(`${job(name)}/kill`, { method: 'POST', signal: lifetime.signal }), 200);
                 if (!lifetime.signal.aborted) {
                     notify(`Kill signal sent to '${name}'.`);
-                    await activity.refresh();
+                    await Promise.all([activity.refresh(), triage.reload()]);
                 }
             } catch (failure) {
                 if (!lifetime.signal.aborted) notify(`Error: ${asError(failure).message}`, true);
@@ -215,12 +215,13 @@ function mountOrchestratorPage(): void {
             if (action === 'delete' && detail.selectedName === target.name) detail.close();
             await activity.refresh();
             if (signal.aborted) return;
+            if (action === 'kill') { void detail.refreshHistory(); void triage.reload(); }
             const current = action === 'toggle' && detail.selectedName === target.name ? findJob(target.name) : null;
             if (current) detail.refresh(current);
         },
         notify
     });
-    const runDialog = createJobRunDialog({ root: document, notify, refresh: () => activity.refresh(),
+    const runDialog = createJobRunDialog({ root: document, notify, refresh: async () => { await Promise.all([activity.refresh(), detail.refreshHistory(), triage.reload()]); },
         trigger: (name, variables, signal) => apiFetch(`${job(name)}/trigger`, { method: 'POST', body: { variables }, signal }) });
 
     jobsWrap.addEventListener('click', event => {
@@ -262,6 +263,12 @@ function mountOrchestratorPage(): void {
     }, { signal: lifetime.signal });
     box('refreshJobsBtn').addEventListener('click', () => {
         void loadPipelineCatalog();
+        void detail.refreshHistory();
+        void triage.reload();
+        void loadFleet();
+        void schedules.load();
+        void notifications.load();
+        if (isAdmin) void unowned.refreshCount();
         void activity.refresh();
     }, { signal: lifetime.signal });
 

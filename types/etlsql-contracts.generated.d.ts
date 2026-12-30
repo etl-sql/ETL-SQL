@@ -2787,6 +2787,7 @@ interface TriageIncidentDto {
     firstSeen: string;
     lastSeen: string;
     runs: TriageRunDto[];
+    recoveredJobNames: string[];
 }
 
 interface TriageMissedJobDto {

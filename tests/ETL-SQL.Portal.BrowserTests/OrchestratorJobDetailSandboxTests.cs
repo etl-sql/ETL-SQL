@@ -48,6 +48,20 @@ public sealed class OrchestratorJobDetailSandboxTests(SandboxStoryFixture fixtur
     }
 
     [Fact]
+    public async Task RefreshReloadsTriageAndOpenHistory()
+    {
+        await using var session = await fixture.NewSessionAsync();
+        var page = session.Page;
+        await OpenJobAsync(page, "daily_sales");
+        await Expect(page.Locator("#historyTableWrap tbody tr")).ToHaveCountAsync(2);
+        await page.EvaluateAsync("() => { window.__orchestratorMock.calls.length = 0; }");
+        await page.Locator("#refreshJobsBtn").ClickAsync();
+        await page.WaitForFunctionAsync("""
+            () => ['/api/orchestrator/triage', '/api/orchestrator/jobs/daily_sales/history']
+                .every(path => window.__orchestratorMock.calls.some(call => call.path === path))
+            """, null, new() { Timeout = 5000 });
+    }
+    [Fact]
     public async Task OpeningAJobShowsItsAttachmentsStateHistoryAndAccess()
     {
         await using var session = await fixture.NewSessionAsync();
@@ -455,8 +469,6 @@ public sealed class OrchestratorJobDetailSandboxTests(SandboxStoryFixture fixtur
         await WaitForMessageAsync(page, "Job 'hourly_orders' triggered.");
         await Expect(page.Locator("#runJobModal")).ToBeHiddenAsync();
 
-        // Reload detail to observe the active run #43, inspect it, and cancel it via /runs/{id}/cancel.
-        await page.Locator("tr.job-row[data-name='hourly_orders'] td").First.ClickAsync();
         await Expect(page.Locator("#historyTableWrap [data-cancel-run-id='43']")).ToBeVisibleAsync();
         await page.Locator("#historyTableWrap [data-inspect-run-id='43']").ClickAsync();
         await Expect(page.Locator("#runWaterfallModal")).ToBeVisibleAsync();

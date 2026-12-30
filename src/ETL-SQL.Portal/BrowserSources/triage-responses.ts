@@ -24,6 +24,8 @@ function isIncident(value: unknown): value is TriageIncidentDto {
     || !value.runs.every(isTriageRun) || value.runs.length !== value.failureCount
     || !Array.isArray(value.jobNames) || !value.jobNames.every(name) || !uniqueNames(value.jobNames)) return false;
   const jobs = new Set(value.jobNames.map(key));
+  if (value.recoveredJobNames !== undefined && (!Array.isArray(value.recoveredJobNames)
+    || !value.recoveredJobNames.every(job => name(job) && jobs.has(key(job))) || !uniqueNames(value.recoveredJobNames))) return false;
   return value.runs.every(run => jobs.has(key(run.jobName)) && key(run.status) !== 'SUCCESS'
     && !(key(run.status) === 'RUNNING' && run.endTime == null))
     && new Set(value.runs.map(run => key(run.jobName))).size === jobs.size;

@@ -340,6 +340,11 @@ Navigate to the Orchestrator tab in the portal after logging in with an eligible
 
 ## Operations Triage and Run Evidence
 
+Use **Refresh** to update the jobs, open run history, Triage, schedules, notifications and fleet.
+A later successful run marks the affected job **Recovered** in Triage. An incident shows
+**Recovered** once every affected job has succeeded since its last failure in that incident.
+Earlier failures stay visible during the selected lookback period.
+
 The job **Change Log** shows audit times in your local time zone. It treats stored timestamps without an offset as UTC when calculating elapsed time.
 
 The Orchestrator tab groups recent failed runs by normalized error signature and separately calls out

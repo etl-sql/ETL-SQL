@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Portal: Job history and recovery (#686)
+- **What changed**: Refresh reloads open job history and Triage. A later successful run marks the job recovered without removing failed runs.
+- **Who is affected**: Operators using the Orchestrator page.
+- **Migration**: No action required.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Portal: Studio report descriptions and first runs (#677)
 - **What changed**: Studio fills blank report descriptions from header tags and the viewer skips missing snapshots before the first run.
 - **Who is affected**: Report authors and readers.

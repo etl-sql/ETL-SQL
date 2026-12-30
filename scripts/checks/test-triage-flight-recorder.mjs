@@ -4,6 +4,9 @@ import { readTriageBoard, readTriageRunDetail, readTriageRerunResponse } from '.
 import { _fixtures } from '../../tools/ui-sandbox/stories/triage-board.story.js';
 
 const board = structuredClone(_fixtures.board);
+const recovered = structuredClone(board);
+recovered.incidents[0].recoveredJobNames = [...recovered.incidents[0].jobNames];
+assert.match(renderTriageBoard(recovered), /Recovered · /);
 const detail = structuredClone(_fixtures.runDetails.get(14355));
 detail.run.scriptHashAtRunTime = '<hash>';
 detail.run.hashMatched = false;

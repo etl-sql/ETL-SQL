@@ -169,9 +169,10 @@ export function renderIncident(incident: TriageIncidentDto, {
   expanded = false, selected = false, index = 0, openRuns = new Set<number>(), details = new Map<number, TriageEvidenceState>(), pending = false
 }: IncidentOptions = {}) {
   const jobs = incident.jobNames || [];
+  const recovered = new Set((incident.recoveredJobNames ?? []).map(name => name.toUpperCase()));
   const shown = jobs.slice(0, 6).map(j => `
     <span class="triage-job-chip">
-      <span>${esc(j)}</span>
+      <span>${esc(j)}${recovered.has(j.toUpperCase()) ? ' · Recovered' : ''}</span>
       <button class="triage-chip-play triage-rerun-one" type="button" data-job="${esc(j)}"
               title="Run '${esc(j)}' individually" aria-label="Run '${esc(j)}' individually" ${pending ? 'disabled' : ''}>▶</button>
     </span>`).join(' ');
@@ -190,7 +191,7 @@ export function renderIncident(incident: TriageIncidentDto, {
         <button class="triage-incident-toggle" type="button" data-incident="${index}"
                 data-signature="${esc(incident.signature)}" aria-expanded="${expanded ? 'true' : 'false'}">
           <span class="triage-incident-count badge badge-error">${Number(incident.failureCount) || 0}×</span>
-          <span class="triage-incident-error">${renderRunError(incident.sampleError)}</span>
+          <span class="triage-incident-error">${recovered.size && recovered.size === jobs.length ? 'Recovered · ' : ''}${renderRunError(incident.sampleError)}</span>
           <span class="triage-incident-chevron" aria-hidden="true">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="9 18 15 12 9 6"></polyline>

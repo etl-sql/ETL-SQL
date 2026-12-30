@@ -26,7 +26,7 @@ interface ActionOptions {
     deleteJob(target: JobActionTarget, signal: AbortSignal): Promise<Response>;
     kill(target: JobActionTarget, signal: AbortSignal): Promise<Response>;
     confirmDelete(name: string): Promise<boolean>;
-    changed(action: 'toggle' | 'delete', target: JobActionTarget, signal: AbortSignal): Promise<void>;
+    changed(action: 'toggle' | 'delete' | 'kill', target: JobActionTarget, signal: AbortSignal): Promise<void>;
     notify(message: string, failed: boolean): void;
 }
 
@@ -57,8 +57,8 @@ export function createJobActionController(options: ActionOptions) {
                     options.notify(`Job '${name}' deleted.`, false);
                 } else {
                     await requireMutationStatus(await options.kill(target, lifetime.signal), 200);
-                    if (!lifetime.signal.aborted) options.notify(`Kill signal sent to '${name}'.`, false);
-                    return;
+                    if (lifetime.signal.aborted) return;
+                    options.notify(`Kill signal sent to '${name}'.`, false);
                 }
                 await options.changed(action, target, lifetime.signal);
             } catch (error) {

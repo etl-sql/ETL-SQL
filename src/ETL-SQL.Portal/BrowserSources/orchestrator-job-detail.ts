@@ -791,6 +791,9 @@ export function createJobDetail(options: JobDetailOptions) {
 
     return {
         open, close,
+        refreshHistory() {
+            if (selected && !lifetime.signal.aborted) return loadHistory(selected.name);
+        },
         get selectedName() { return selected?.name ?? null; },
         /** Adopts a freshly loaded copy of the open job without discarding an unsaved script draft. */
         refresh(value: Job) {
