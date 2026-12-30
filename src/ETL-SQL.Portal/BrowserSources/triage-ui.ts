@@ -113,6 +113,7 @@ export function renderRunEvidence(detailState: unknown, expected?: Pick<TriageRu
     : '<p class="triage-evidence-empty">No statement timeline was retained for this run.</p>';
 
   return `<div class="triage-evidence-grid">
+    ${run.errorMessage ? `<section class="triage-evidence-rail"><h4>Output / Error</h4><p>${renderRunError(run.errorMessage)}</p></section>` : ''}
     <section class="triage-evidence-rail integrity">
       <h4>Script integrity</h4>
       <p><span class="badge ${integrity.badge}">${integrity.label}</span> ${esc(integrity.text)}</p>

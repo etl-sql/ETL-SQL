@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Portal: Triage groups by the failure after linter warnings (#671)
+- **What changed**: Different failures with the same warning prefix can now appear as separate incidents.
+- **Who is affected**: Operators reviewing Triage and clients reading incident signatures.
+- **Migration**: Refresh Triage and use the new signatures. Run IDs are unchanged.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Portal: Run actions follow scheduler status (#670)
 - **What changed**: Portal recognizes FAILURE for resume and hides cancellation for terminal runs, even without a finish time.
 - **Who is affected**: Operators viewing run history or inspecting a run.

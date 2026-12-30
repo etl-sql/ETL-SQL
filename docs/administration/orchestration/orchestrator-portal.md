@@ -342,7 +342,9 @@ Navigate to the Orchestrator tab in the portal after logging in with an eligible
 
 The Orchestrator tab groups recent failed runs by normalized error signature and separately calls out
 running work and enabled jobs whose scheduled occurrence passed without being claimed. Expanding an
-incident shows its individual runs. Use **Evidence** on a run to join three durable sources in one
+incident shows its individual runs. When linter warnings precede a fatal, execution or syntax error,
+the error determines the incident title and grouping. Open **Evidence** to read the warnings and error
+together under **Output / Error**. The same panel combines three durable sources in one
 view:
 
 - **Script integrity** — the runtime script hash and whether it matched the registered hash.

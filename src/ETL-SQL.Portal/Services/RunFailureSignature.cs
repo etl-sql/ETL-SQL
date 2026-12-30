@@ -25,7 +25,7 @@ public static partial class RunFailureSignature
     {
         if (string.IsNullOrWhiteSpace(error)) return NoMessage;
 
-        var text = error.Trim();
+        var text = FailureText(error);
 
         // Order matters: the more specific shapes must be replaced before the general ones, or
         // digits inside a GUID or timestamp get rewritten first and the shape stops matching.
@@ -49,12 +49,23 @@ public static partial class RunFailureSignature
     {
         var best = errors
             .Where(e => !string.IsNullOrWhiteSpace(e))
-            .Select(e => e!.Trim())
+            .Select(e => FailureText(e!))
             .OrderByDescending(e => e.Length)
             .FirstOrDefault();
         return best ?? NoMessage;
     }
 
+    // COMPAT_BREAK: 0.25 — group and title the incident by the failure before shortening the text.
+    private static string FailureText(string error)
+    {
+        var text = error.Trim();
+        if (!text.Contains("Linter Warning:", StringComparison.Ordinal)) return text;
+        var failure = FailureMarker().Match(text);
+        return failure.Success ? text[failure.Index..] : text;
+    }
+
+    [GeneratedRegex(@"Fatal Error:|Execution Error(?::| \()|Syntax Error at line \d+")]
+    private static partial Regex FailureMarker();
     [GeneratedRegex(@"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")]
     private static partial Regex GuidPattern();
 

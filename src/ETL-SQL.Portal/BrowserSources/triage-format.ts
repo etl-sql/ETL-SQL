@@ -43,5 +43,5 @@ export function fmtBytes(value: number): string {
 }
 
 export function renderRunError(value: unknown): string {
-  return esc(value).split(/\r?\n|(?<!^)(?<!\n)(?=Syntax Error at line \d+)/).join('<br>');
+  return esc(value).split(/\r?\n|(?<!^)(?<!\n)(?=Syntax Error at line \d+|Fatal Error:|Execution Error[: ]|- Linter Warning:)/).join('<br>');
 }
