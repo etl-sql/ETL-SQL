@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Lineage: Dataset storage lineage (#679)
+- **What changed**: Dataset storage writes stay in lineage history and no longer count as separate governed assets.
+- **Who is affected**: Stewards and clients reading lineage operations.
+- **Migration**: Expect DATASET_STORAGE_WRITE for new internal dataset storage inserts. Unmarked history remains visible.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Portal: Orchestrator owners and footer (#668)
 - **What changed**: Orchestrator shows matching catalog owner names and reserves space for third-party notices.
 - **Who is affected**: Operators viewing catalog jobs.

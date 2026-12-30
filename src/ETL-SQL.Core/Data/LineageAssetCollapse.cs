@@ -24,6 +24,8 @@ public static class LineageAssetCollapse
     /// <summary>The lineage operation that removes tags rather than setting them.</summary>
     private const string TagDeleteOperation = "TABLE_TAG_DELETE";
 
+    public const string DatasetStorageWrite = "DATASET_STORAGE_WRITE";
+
     /// <summary>
     /// Separates the table from the column in a grouping key. A character no identifier can contain,
     /// because plain concatenation reads <c>a</c>.<c>bc</c> and <c>ab</c>.<c>c</c> as one asset.
@@ -40,6 +42,8 @@ public static class LineageAssetCollapse
     /// </summary>
     public static IEnumerable<LineageHistoryEntry> LatestPerAsset(IEnumerable<LineageHistoryEntry> entries) =>
         entries
+            // COMPAT_BREAK: 0.25 — keep physical writes in history without scoring them as user assets.
+            .Where(entry => entry.Operation != DatasetStorageWrite)
             .GroupBy(GroupingKey, StringComparer.OrdinalIgnoreCase)
             .Select(Collapse);
 

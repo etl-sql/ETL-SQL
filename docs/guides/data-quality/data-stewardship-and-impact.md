@@ -106,6 +106,11 @@ The response lists affected assets it can resolve from recorded catalog dependen
 
 ## Portal Workqueue and glossary coverage
 
+A scan reads recent lineage from the tenant catalog. Creating or refreshing a dataset can record
+an internal file write alongside the dataset. From v0.25.0, lineage marks these writes
+`DATASET_STORAGE_WRITE`. They stay in history and are excluded from asset scores and the workqueue.
+Earlier unmarked records remain visible because a generated-looking name alone cannot prove origin.
+
 The Portal looks for `etlsql-policy.json` starting in its content root and walking up the parent directories. Workqueue and governance scans apply its required tags by table or column scope, including exclusions. Without a file, they use the standard tags. A policy file with an empty required-tag list requests no tags.
 
 Enable **Glossary coverage** to deduct the configured points once per unmatched target column. The Portal compares column names with active terms and their comma-separated aliases in the current tenant, ignoring case. Tables and tenants with no active terms receive no glossary deduction. Run a scan after editing terms to update findings.

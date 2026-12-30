@@ -828,6 +828,9 @@ public sealed record InsertStatement : Statement
     public OutputClause? Output { get; set; }
     public bool IsReplace { get; set; } = false;
 
+    /// <summary>Only the engine's dataset materialization statements set this marker.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsDatasetStorageWrite { get; init; }
     public InsertStatement(TableReference targetTable, Statement query)
     {
         TargetTable = targetTable;
