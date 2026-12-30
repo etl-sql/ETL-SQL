@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Runtime: SQLite script coordinates (#676)
+- **What changed**: SQLite native SQL errors without coordinates now point to the enclosing EXECUTE statement.
+- **Who is affected**: Users and tools reading execution diagnostics.
+- **Migration**: Treat the reported location as the start of the native block when no inner position is available.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Syntax: Bookmark creation modes (#552)
 - **What changed**: CREATE BOOKMARK rejects OR ALTER and OR REPLACE instead of discarding them. Completion omits these modifiers and retired CREATE TAG and CREATE LINEAGE forms.
 - **Who is affected**: Scripts with unsupported bookmark modifiers.

@@ -851,6 +851,7 @@ public class ExtensionParser : ParserComponent
 
     public Statement ParseExecute()
     {
+        var executeToken = _parser.Previous;
         var startToken = _parser.Current;
         if (Match(TokenType.TOOL))
         {
@@ -994,7 +995,7 @@ public class ExtensionParser : ParserComponent
             catch (SyntaxException) { unbalanced = true; }
             if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
             return new ExecutePushdownStatement(identifierExpr, sqlText, remoteIntoTable, remoteParameters, remoteNamedParameters, remoteOptions)
-            { Line = startToken.Line, Column = startToken.Column, IntoTables = remoteSlots, HasUnbalancedBlocks = unbalanced };
+            { Line = executeToken.Line, Column = executeToken.Column, IntoTables = remoteSlots, HasUnbalancedBlocks = unbalanced };
         }
 
         if (_parser.Current.Type == TokenType.LPAREN)
