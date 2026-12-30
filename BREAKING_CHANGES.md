@@ -108,6 +108,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.25.0 — Portal: Audit searches and subscription times (#682)
+- **What changed**: Audit searches and CSV exports match partial action names without case sensitivity. Active subscriptions show their next planned run when the stored time is missing or past.
+- **Who is affected**: Portal users and audit API clients.
+- **Migration**: Compare returned action names exactly if required. Treat the next run as a schedule estimate.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Lineage: Dataset storage lineage (#679)
 - **What changed**: Dataset storage writes stay in lineage history and no longer count as separate governed assets.
 - **Who is affected**: Stewards and clients reading lineage operations.

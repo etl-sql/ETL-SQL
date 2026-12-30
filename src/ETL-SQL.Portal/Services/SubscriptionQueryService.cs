@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Engine.Scheduling;
 using ETL_SQL.Portal.Data;
 using ETL_SQL.Portal.Models;
 using Microsoft.EntityFrameworkCore;
@@ -85,8 +86,26 @@ public sealed class SubscriptionQueryService(
         return new SubscriptionDto(
             s.Id, s.ReportId, s.Report?.Name ?? "",
             s.Name, s.Schedule, s.AtTime, s.DeliverOnRefresh, s.Format.ToString(),
-            s.SmtpAlias, s.Recipients, s.LastSentAt, s.NextRunAt, s.FailCount, s.IsActive,
+            s.SmtpAlias, s.Recipients, s.LastSentAt, NextDelivery(s), s.FailCount, s.IsActive,
             parameters, summary, s.Version);
+    }
+
+    // COMPAT_BREAK: 0.25
+    private static DateTime? NextDelivery(Subscription subscription)
+    {
+        if (!subscription.IsActive) return null;
+        var now = DateTimeOffset.UtcNow;
+        if (subscription.NextRunAt is DateTime next && next > now.UtcDateTime) return next;
+        try
+        {
+            var schedule = SubscriptionOrchestration.BuildScheduleDefinition(subscription);
+            return CronSchedule.GetNextOccurrence(schedule.Cron, schedule.TimeZone, now);
+        }
+        catch (ArgumentException)
+        {
+            // A legacy schedule may be invalid. Keep the subscription available for editing.
+            return null;
+        }
     }
 
     public static string? SerializeParams(Dictionary<string, string>? parameters) =>

@@ -1860,7 +1860,12 @@ public class AdminController(
         var cancellationToken = HttpContext.RequestAborted;
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var query = db.AuditLogs.AsNoTracking().Where(a => a.TenantId == TenantId);
-        if (action is not null) query = query.Where(a => a.Action == action);
+        // COMPAT_BREAK: 0.25
+        if (!string.IsNullOrEmpty(action))
+        {
+            var fragment = action.ToUpperInvariant();
+            query = query.Where(a => a.Action.ToUpper().Contains(fragment));
+        }
         if (userId.HasValue) query = query.Where(a => a.UserId == userId);
         if (!string.IsNullOrWhiteSpace(resourceType)) query = query.Where(a => a.ResourceType == resourceType);
         if (!string.IsNullOrWhiteSpace(resourceId)) query = query.Where(a => a.ResourceId == resourceId);
@@ -1896,7 +1901,12 @@ public class AdminController(
         await db.SaveChangesAsync(cancellationToken);
 
         var query = db.AuditLogs.AsNoTracking().Where(a => a.TenantId == TenantId);
-        if (action is not null) query = query.Where(a => a.Action == action);
+        // COMPAT_BREAK: 0.25
+        if (!string.IsNullOrEmpty(action))
+        {
+            var fragment = action.ToUpperInvariant();
+            query = query.Where(a => a.Action.ToUpper().Contains(fragment));
+        }
         if (userId.HasValue) query = query.Where(a => a.UserId == userId);
 
         var exportQuery = query
