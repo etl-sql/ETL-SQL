@@ -19,6 +19,35 @@ namespace ETL_SQL.Tests.Analysis.Lineage
             return parser.Parse();
         }
 
+        [Theory]
+        [Trait("CompatBreak", "0.25")]
+        [InlineData("CASE WHEN LEN(code) IN (1, 2) THEN 1 END", "LEN")]
+        [InlineData("CASE WHEN UPPER(code) IS NULL THEN 1 WHEN LEN(code) BETWEEN 1 AND 2 THEN 2 END", "UPPER,LEN")]
+        [InlineData("CASE WHEN LOWER(code) LIKE UPPER(code) THEN LEN(code) END", "LOWER,UPPER,LEN")]
+        [InlineData("CASE WHEN EXISTS (SELECT MAX(id) FROM Other) THEN LOWER(code) END", "LOWER")]
+        public void FunctionsWithinPredicatesStayInTheirQuery(string expression, string expected)
+        {
+            var script = Parse($"SELECT {expression} AS computed INTO #T FROM Src;");
+            Assert.Empty(script.Diagnostics);
+            var select = Assert.IsType<SelectStatement>(Assert.Single(script.Statements));
+            Assert.Equal(expected.Split(','), LineageAnalyzer.CollectFunctions(select.Columns[0].Expression));
+        }
+
+        [Fact]
+        public void FunctionTraversalAccountsForEveryExpressionKind()
+        {
+            Type[] handled =
+            [
+                typeof(UnaryExpression), typeof(BinaryExpression), typeof(LiteralExpression), typeof(IdentifierExpression),
+                typeof(MemberAccessExpression), typeof(SubqueryExpression), typeof(VariableExpression), typeof(ParameterExpression),
+                typeof(FunctionCallExpression), typeof(ListExpression), typeof(StarExpression), typeof(IsNullExpression),
+                typeof(IsDistinctFromExpression), typeof(InExpression), typeof(BetweenExpression), typeof(LikeExpression),
+                typeof(ExistsExpression), typeof(CaseExpression), typeof(AtTimeZoneExpression)
+            ];
+            var kinds = typeof(Expression).Assembly.GetTypes().Where(t => t.BaseType == typeof(Expression));
+            Assert.Empty(kinds.Except(handled));
+        }
+
         [Fact]
         public void Analyze_SimpleSelectInto_RecordsLineage()
         {

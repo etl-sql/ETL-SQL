@@ -340,9 +340,21 @@ Navigate to the Orchestrator tab in the portal after logging in with an eligible
 
 ## Operations Triage and Run Evidence
 
+Scheduled Jobs and job details show a catalog owner name when the recorded user key matches
+the pipeline owner. Otherwise the recorded principal remains visible.
+
+Use **Refresh** to update the jobs, open run history, Triage, schedules, notifications and fleet.
+A later successful run marks the affected job **Recovered** in Triage. An incident shows
+**Recovered** once every affected job has succeeded since its last failure in that incident.
+Earlier failures stay visible during the selected lookback period.
+
+The job **Change Log** shows audit times in your local time zone. It treats stored timestamps without an offset as UTC when calculating elapsed time. Admins see the current username for matching user IDs when the account is available. Other viewers see the recorded actor ID.
+
 The Orchestrator tab groups recent failed runs by normalized error signature and separately calls out
 running work and enabled jobs whose scheduled occurrence passed without being claimed. Expanding an
-incident shows its individual runs. Use **Evidence** on a run to join three durable sources in one
+incident shows its individual runs. When linter warnings precede a fatal, execution or syntax error,
+the error determines the incident title and grouping. Open **Evidence** to read the warnings and error
+together under **Output / Error**. The same panel combines three durable sources in one
 view:
 
 - **Script integrity** — the runtime script hash and whether it matched the registered hash.
@@ -365,6 +377,8 @@ If the same job is already running, the trigger returns `409 Conflict`; retry af
 finishes so the requested override set cannot be silently coalesced or discarded.
 
 ### Resume from a named checkpoint
+
+Run history and Run Inspection offer **Cancel Run** only for active running or queued runs. A failed run without a saved checkpoint explains why Resume is unavailable. Triage and Output / Error display successive syntax errors on separate lines.
 
 Run history shows **Resume · `<label>`** only for a failed or cancelled run whose persistent session
 reached an author-declared top-level label. Selecting it restores that run's opaque session state and

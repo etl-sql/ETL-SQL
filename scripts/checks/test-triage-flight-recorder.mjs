@@ -4,6 +4,9 @@ import { readTriageBoard, readTriageRunDetail, readTriageRerunResponse } from '.
 import { _fixtures } from '../../tools/ui-sandbox/stories/triage-board.story.js';
 
 const board = structuredClone(_fixtures.board);
+const recovered = structuredClone(board);
+recovered.incidents[0].recoveredJobNames = [...recovered.incidents[0].jobNames];
+assert.match(renderTriageBoard(recovered), /Recovered · /);
 const detail = structuredClone(_fixtures.runDetails.get(14355));
 detail.run.scriptHashAtRunTime = '<hash>';
 detail.run.hashMatched = false;
@@ -12,7 +15,9 @@ detail.qualityFailures[0].columnName = '<email>';
 detail.qualityFailures[0].owner = '<owner>';
 assert.equal(readTriageBoard(board, 24), board);
 assert.equal(readTriageRunDetail(detail, { id: 14355, jobName: 'nightly_sales' }), detail);
+detail.run.errorMessage = '- Linter Warning: <warning> (Line 2, Col 4)Fatal Error: stopped';
 const evidence = renderRunEvidence(detail);
+assert.match(evidence, /Linter Warning: &lt;warning&gt;.*<br>Fatal Error: stopped/);
 assert.match(evidence, /MISMATCH/);
 assert.match(evidence, /Statement timeline \(2\)/);
 assert.match(evidence, /Quality failures \(2\)/);

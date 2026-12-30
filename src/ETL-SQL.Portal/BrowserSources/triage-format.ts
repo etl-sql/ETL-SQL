@@ -41,3 +41,7 @@ export function fmtBytes(value: number): string {
   while (bytes >= 1024 && unit < units.length - 1) { bytes /= 1024; unit += 1; }
   return `${bytes.toFixed(unit === 0 || bytes >= 10 ? 0 : 1)} ${units[unit]}`;
 }
+
+export function renderRunError(value: unknown): string {
+  return esc(value).split(/\r?\n|(?<!^)(?<!\n)(?=Syntax Error at line \d+|Fatal Error:|Execution Error[: ]|- Linter Warning:)/).join('<br>');
+}

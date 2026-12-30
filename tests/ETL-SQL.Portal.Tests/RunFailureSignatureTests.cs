@@ -9,8 +9,22 @@ namespace ETL_SQL.Portal.Tests;
 /// cover both directions, weighted toward proving distinct failures stay distinct.
 /// </summary>
 [Trait("Category", "Portal")]
+[Trait("CompatBreak", "0.25")]
 public sealed class RunFailureSignatureTests
 {
+    [Theory]
+    [InlineData("")]
+    [InlineData("\n")]
+    public void WarningPrefixDoesNotHideDifferentFailures(string separator)
+    {
+        var prefix = string.Concat(Enumerable.Repeat("- Linter Warning: unused variable (Line 5, Col 2)" + separator, 10));
+        const string first = "Fatal Error: path refused";
+        const string second = "Execution Error (location unavailable): SELECT INTO was not run";
+        Assert.NotEqual(RunFailureSignature.Normalize(prefix + first), RunFailureSignature.Normalize(prefix + second));
+        Assert.Equal(first, RunFailureSignature.SampleFor([prefix + first]));
+        Assert.Equal(second, RunFailureSignature.SampleFor([prefix + second]));
+        Assert.Equal(prefix.Trim(), RunFailureSignature.SampleFor([prefix]));
+    }
     [Fact]
     public void SameOutageAcrossJobsCollapsesToOneSignature()
     {

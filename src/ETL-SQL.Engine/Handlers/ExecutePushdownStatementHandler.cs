@@ -110,34 +110,48 @@ public class ExecutePushdownStatementHandler(ILogger logger) : IStatementHandler
 
         await NativeTransaction.JoinAsync(context, databaseSource, connectionName, sqlToExecute);
 
-        var (resultMap, affectedRows) = await NativeBlockOptionResolver.ExecuteWithRetryAsync(
-            resolvedOptions.RetryCount,
-            connectionName,
-            context,
-            async markRowReceived =>
-            {
-                var attemptResults = new Dictionary<int, DataTable>();
-                long attemptAffected = 0;
-                var rawBatches = MutationGuard.Statement(databaseSource, () => databaseSource.ExecuteRawSql(
-                    sqlToExecute, parameters, resolvedOptions.RawOptions, context.CancellationToken));
-                await foreach (var batch in rawBatches.WithCancellation(context.CancellationToken))
+        Dictionary<int, DataTable> resultMap;
+        long affectedRows;
+        try
+        {
+            (resultMap, affectedRows) = await NativeBlockOptionResolver.ExecuteWithRetryAsync(
+                resolvedOptions.RetryCount,
+                connectionName,
+                context,
+                async markRowReceived =>
                 {
-                    if (batch.Rows.Count > 0) markRowReceived();
-                    attemptAffected = Math.Max(attemptAffected, ResultCapture.AffectedRows([batch]));
-                    if (!attemptResults.TryGetValue(batch.ResultSetIndex, out var resultTable))
+                    var attemptResults = new Dictionary<int, DataTable>();
+                    long attemptAffected = 0;
+                    var rawBatches = MutationGuard.Statement(databaseSource, () => databaseSource.ExecuteRawSql(
+                        sqlToExecute, parameters, resolvedOptions.RawOptions, context.CancellationToken));
+                    await foreach (var batch in rawBatches.WithCancellation(context.CancellationToken))
                     {
-                        resultTable = new DataTable { ResultSetIndex = batch.ResultSetIndex, IsRowCount = batch.IsRowCount, RowsAffected = batch.RowsAffected };
-                        resultTable.SetColumns(batch.ColumnNames);
-                        attemptResults[batch.ResultSetIndex] = resultTable;
-                    }
+                        if (batch.Rows.Count > 0) markRowReceived();
+                        attemptAffected = Math.Max(attemptAffected, ResultCapture.AffectedRows([batch]));
+                        if (!attemptResults.TryGetValue(batch.ResultSetIndex, out var resultTable))
+                        {
+                            resultTable = new DataTable { ResultSetIndex = batch.ResultSetIndex, IsRowCount = batch.IsRowCount, RowsAffected = batch.RowsAffected };
+                            resultTable.SetColumns(batch.ColumnNames);
+                            attemptResults[batch.ResultSetIndex] = resultTable;
+                        }
 
-                    foreach (var row in batch.Rows)
-                    {
-                        await resultTable.AddRowAsync(row);
+                        foreach (var row in batch.Rows)
+                        {
+                            await resultTable.AddRowAsync(row);
+                        }
                     }
-                }
-                return (attemptResults, attemptAffected);
-            });
+                    return (attemptResults, attemptAffected);
+                });
+        }
+        // COMPAT_BREAK: 0.25
+        catch (ExecutionException ex) when (dialect == SqlParameterDialect.Sqlite &&
+            ex.GetType() == typeof(ExecutionException) && ex.Line == 0 && ex.Column == 0 &&
+            stmt.Line > 0 && stmt.Column > 0)
+        {
+            throw new ExecutionException(ex.Message, ex, ex.StatementContext, stmt.Line, stmt.Column,
+                ex.ErrorNumber, ex.Severity, ex.State)
+            { TransientKind = ex.TransientKind };
+        }
 
         // @@ROWCOUNT: with INTO, LoadIntoTable counts the rows it loads; without, the rows the
         // database changed.

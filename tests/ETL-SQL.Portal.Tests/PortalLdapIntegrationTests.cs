@@ -18,6 +18,21 @@ using Xunit;
 
 namespace ETL_SQL.Portal.Tests
 {
+    public class PortalLdapReadinessTests
+    {
+        [Fact]
+        public void SetupBindCannotSignalReadiness()
+        {
+            const string setup = "Starting OpenLDAP...\nslapd starting";
+            Assert.False(PortalLdapIntegrationTests.OpenLdapPortalWebFactory.IsReady(setup, () => true));
+            const string final = setup + "\nRunning /container/run/process/slapd/run...";
+            Assert.False(PortalLdapIntegrationTests.OpenLdapPortalWebFactory.IsReady(final, () => false));
+            Assert.True(PortalLdapIntegrationTests.OpenLdapPortalWebFactory.IsReady(final, () => true));
+        }
+
+
+    }
+
     // Real Testcontainers/Docker LDAP integration — tagged Integration so the
     // non-Docker fast/portal/full lanes (and CI on windows-latest, which has no
     // Linux Docker daemon) skip it; it runs in the Docker-backed integration lane.
@@ -71,6 +86,9 @@ namespace ETL_SQL.Portal.Tests
                 connection.SendRequest(new System.DirectoryServices.Protocols.DeleteRequest(JohnDn));
             }
 
+            internal static bool IsReady(string logs, Func<bool> bind) =>
+                logs.Contains("Running /container/run/process/slapd/run", StringComparison.Ordinal) && bind();
+
             private bool CanBind()
             {
                 try
@@ -102,10 +120,14 @@ namespace ETL_SQL.Portal.Tests
                 await _ldapContainer.StartAsync();
                 LdapPort = _ldapContainer.GetMappedPublicPort(389);
 
-                // The port opens before slapd accepts binds: retry an admin bind until it succeeds.
+                // Setup can accept binds before the image stops its temporary server.
                 await ETL_SQL.TestSupport.LoadAwareWait.UntilAsync(
                     "LDAP container accepts an admin bind",
-                    _ => Task.FromResult(CanBind()),
+                    async ct =>
+                    {
+                        var (stdout, stderr) = await _ldapContainer.GetLogsAsync(ct: ct);
+                        return IsReady(stdout + "\n" + stderr, CanBind);
+                    },
                     ready => ready,
                     TimeSpan.FromSeconds(30),
                     TimeSpan.FromMilliseconds(250));

@@ -2,6 +2,8 @@
 <!-- description: **▶ Runs as-is.** Track changes in a dimension table by expiring old records and inserting new ones with effective dating. -->
 Tracks changes in a dimension table by expiring old records and inserting new ones with effective dating.
 
+This recipe shows the individual steps. To manage the history with [TRANSFORM USING SCD2](../../reference/transform/scd2.md), map `EFFECTIVE_FROM_COL` to `StartDate` and `EFFECTIVE_TO_COL` to `EndDate`. The default flag is `IsCurrent`.
+
 ## Try It Now (No Database Needed)
 
 Paste into a `.etlsql` file and press **F5**. The built-in `MOCKDB()` users seed the dimension, and `#Inbound` is the next feed: two users changed email, one did not, and one is new.

@@ -78,6 +78,29 @@ namespace ETL_SQL.Tests.Core
         };
 
         [Theory]
+        [InlineData("COPY FILE 'a.csv' TO 'b.csv'", "OVERWRITE")]
+        [InlineData("COPY DIRECTORY 'a' TO 'b'", "OVERWRITE")]
+        [InlineData("DELETE DIRECTORY IF EXISTS 'a'", "RECURSIVE")]
+        [InlineData("CREATE DIRECTORY 'a'", "OVERWRITE")]
+        public void FileClausesPreserveExplicitFalseAndConnection(string operation, string option)
+        {
+            var canonical = $"{operation} WITH({option}=OFF) AT remoteStore;";
+            var input = operation.StartsWith("DELETE") ? "SET WHAT_IF ON; " : "";
+            var expected = SerializeScript(input + canonical);
+            Assert.Empty(Parse(input + canonical).Diagnostics);
+            Assert.Empty(Parse(expected).Diagnostics);
+            Assert.Contains(operation, expected);
+            Assert.Contains("AT remoteStore", expected);
+            Assert.Matches(option + @"\s*=\s*(OFF|FALSE)", expected);
+            if (!operation.StartsWith("CREATE"))
+            {
+                var alternate = $"{input}{operation} AT remoteStore WITH({option}=OFF);";
+                Assert.Empty(Parse(alternate).Diagnostics);
+                Assert.Equal(expected, SerializeScript(alternate));
+            }
+        }
+
+        [Theory]
         [MemberData(nameof(Statements))]
         public void SerializingAStatement_KeepsEveryKeyword(string name, string sql)
         {

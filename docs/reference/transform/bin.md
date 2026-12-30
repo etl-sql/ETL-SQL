@@ -27,6 +27,8 @@ USING BIN (
 - **BY_GROUP** — Optional comma-separated grouping columns; bin edges are computed per group.
 - **BIN_START_COL / BIN_END_COL / BIN_LABEL_COL** — Optional output column names (defaults: `Bin_Start`, `Bin_End`, `Bin_Label`). `NULL` inputs emit `NULL` in all three columns. They can't be names of source columns.
 
+QUANTILE can produce fewer occupied bins than BINS when repeated values share a boundary.
+
 ## Examples
 
 ```sql

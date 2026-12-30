@@ -28,6 +28,8 @@ USING OUTLIERS (
 - **FLAG_COL** — Output flag column name when `ACTION = 'FLAG'` (default: `<VALUE_COL>_IsOutlier`). It can't be the name of a source column.
 - **BY_GROUP** — Optional comma-separated grouping columns; bounds are computed independently per group.
 
+LOWER_PCT and UPPER_PCT apply only to PERCENTILE. Other methods warn and ignore those bounds. With Z_SCORE and the default threshold of 3, a group of ten or fewer non-null values cannot exceed the threshold because each value contributes to the population standard deviation. For example, 100 stays unflagged in 10, 12, 11, 13, 100. With IQR, equal quartiles collapse both bounds to the same value. Clipping 5, 5, 5, 5, 5, 6 then changes 6 to 5.
+
 ## Examples
 
 ```sql

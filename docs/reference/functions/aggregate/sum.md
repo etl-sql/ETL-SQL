@@ -21,6 +21,14 @@ Returns the total of all non-NULL input values. The total has the type of the in
 
 Ignores `NULL` inputs. Returns `NULL` when all input values are `NULL`.
 
+## TOTAL
+
+`TOTAL(expression)` returns a numeric sum. Empty input produces zero, while `SUM` returns `NULL`.
+
+```sql
+SELECT TOTAL(amount) AS amount_total FROM #sales;
+```
+
 ## Examples
 
 ```sql

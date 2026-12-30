@@ -77,6 +77,8 @@ interface AdminReportDto {
     createdAt: string;
     updatedAt: string;
     version: number;
+    lastRefreshStatus?: string | null;
+    lastRefreshError?: string | null;
 }
 
 interface AdminRoleOptionDto {
@@ -2788,6 +2790,7 @@ interface TriageIncidentDto {
     firstSeen: string;
     lastSeen: string;
     runs: TriageRunDto[];
+    recoveredJobNames: string[];
 }
 
 interface TriageMissedJobDto {

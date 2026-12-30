@@ -1,3 +1,4 @@
+import { renderRunError } from './triage-format.js';
 // Renderers support camelCase API records and PascalCase projections used by older host fixtures.
 export type LegacyProjection<T> = Partial<T> & {
   [Key in keyof T as Capitalize<Key & string>]?: T[Key];
@@ -312,7 +313,10 @@ export function renderJobAuditTrail(auditEntries: AuditView[] | null | undefined
     <div class="orch-audit-timeline" style="display:flex;flex-direction:column;gap:12px;padding:8px 0;">
       ${auditEntries.map(entry => {
         const action = entry.Action ?? entry.action ?? 'Action';
-        const timestamp = entry.Timestamp ?? entry.timestamp ?? entry.OccurredAt ?? entry.occurredAt;
+        // COMPAT_BREAK: 0.25 — stored audit times are UTC even when the provider omits the offset.
+        const raw = entry.Timestamp ?? entry.timestamp ?? entry.OccurredAt ?? entry.occurredAt;
+        const timestamp = typeof raw === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?$/.test(raw)
+          ? raw + 'Z' : raw;
         const actor = entry.ActorId ?? entry.actorId ?? (entry.UserId ? `User #${entry.UserId}` : 'System');
         const detail = entry.Detail ?? entry.detail ?? '';
         const cap = entry.StudioCapability ?? entry.studioCapability;
@@ -405,7 +409,7 @@ export function renderRunWaterfallHtml(run: JobRunDetailResponseDto) {
   const maxDuration = statements.reduce((max, item) => Math.max(max, item.durationMs || 0), 1);
 
   const errorBlock = run.errorMessage
-    ? `<div class="orch-run-error" role="status"><strong>Output / Error</strong><div>${escHtml(run.errorMessage)}</div></div>`
+    ? `<div class="orch-run-error" role="status"><strong>Output / Error</strong><div>${renderRunError(run.errorMessage)}</div></div>`
     : '';
 
   const rows = statements.length

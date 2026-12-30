@@ -40,6 +40,8 @@ namespace ETL_SQL.Tests.Analysis
         // Complete, valid statements across the main authoring workflows.
         public static IEnumerable<object[]> ValidStatements() => new[]
         {
+            new object[] { "CREATE BUTTON JumpBtn AS (ACTIONS (ON_CLICK = (NAVIGATE_PAGE('Overview'), HIDE_MODAL(DetailsBox), REFRESH_REPORT)));" },
+            new object[] { "CREATE VISUAL SalesByRegion AS BAR (SOURCE = #sales, EMIT_FILTER (TARGETS = (Detail, Totals)));" },
             // SELECT shapes
             new object[] { "SELECT * FROM src.Users;" },
             new object[] { "SELECT UserID, UserName FROM src.Users WHERE UserID > 5;" },
@@ -111,10 +113,85 @@ namespace ETL_SQL.Tests.Analysis
         // wildcard tail. The built grammar rejects them through the parser's final check.
         public static IEnumerable<object[]> InvalidStatementsTheParserRejects() => new[]
         {
+            new object[] { "CREATE BUTTON JumpBtn AS (ACTIONS (ON_CLICK = EMIT_FILTER (TARGETS = (Detail))));" },
             new object[] { "COMPRESS 'C:\\raw.csv';" },                  // legacy short form: no TO
             new object[] { "ALTER TABLE #t RENAME COLUMN a b;" },        // RENAME needs TO
             new object[] { "SELECT ;" },                                 // empty select list
         };
+
+        [Theory]
+        [InlineData("ALTER")]
+        [InlineData("REPLACE")]
+        [Trait("CompatBreak", "0.25")]
+        public void BookmarkDoesNotSilentlyDiscardCreationMode(string modifier)
+        {
+            const string plain = "CREATE BOOKMARK NorthView AS (PAGE = Main);";
+            Grammar_Accepts_EverythingTheParserAccepts(plain);
+            var sql = plain.Replace("CREATE ", $"CREATE OR {modifier} ");
+            var error = Assert.Throws<ETL_SQL.Core.Common.Exceptions.SyntaxException>(() => new Parser(Tokenize(sql), sql).ParseStatement());
+            Assert.Contains("not supported for BOOKMARK", error.Message);
+            Assert.False(StateTransitionsAccept(sql, out _));
+        }
+
+        [Theory]
+        [InlineData("CREATE TAG Item;")]
+        [InlineData("CREATE LINEAGE Item;")]
+        public void RetiredCreateKindsAreNotSuggested(string sql)
+        {
+            Assert.False(ParserAccepts(sql));
+            Assert.False(StateTransitionsAccept(sql, out _));
+        }
+
+        [Theory]
+        [InlineData("CREATE TABLE IF NOT EXISTS #stage (id INT);")]
+        [InlineData("CREATE OR ALTER BUTTON JumpBtn AS (ACTIONS (ON_CLICK = BACK));")]
+        [InlineData("CREATE OR REPLACE BUTTON JumpBtn AS (ACTIONS (ON_CLICK = BACK));")]
+        [InlineData("DROP TOOL IF EXISTS MyTool;")]
+        public void LifecycleSyntaxSurvivesFormatting(string sql)
+        {
+            var statement = new Parser(Tokenize(sql), sql).ParseStatement();
+            var formatted = statement.ToSql();
+            Assert.True(ParserAccepts(formatted), formatted);
+            Assert.Equal(sql, formatted);
+        }
+
+        [Theory]
+        [InlineData("ON", true)]
+        [InlineData("OFF", false)]
+        [Trait("CompatBreak", "0.25")]
+        public void PersistenceRoundTripsThroughBothFormatters(string value, bool enabled)
+        {
+            var sql = $"SET PERSIST {value};";
+            var statement = new Parser(Tokenize(sql), sql).ParseStatement();
+            foreach (var text in new[] { ETL_SQL.Core.Formatting.SqlFormatter.Format(sql), statement.ToSql() })
+            {
+                Assert.True(ParserAccepts(text), text);
+                Assert.Equal(enabled, Assert.IsType<ETL_SQL.Core.SetPersistStatement>(new Parser(Tokenize(text), text).ParseStatement()).Enabled);
+            }
+            Assert.Equal(sql, statement.ToSql());
+        }
+
+        [Theory]
+        [InlineData("PROFILE", false)]
+        [InlineData("PROFILING", false)]
+        [InlineData("PERSIST", false)]
+        [InlineData("WHAT_IF", false)]
+        [InlineData("SPILL_ENCRYPTION", false)]
+        [InlineData("SPILL_COMPRESSION", false)]
+        [InlineData("NO_SAVE_CONNECTION", true)]
+        [InlineData("NO_SAVE_SENSITIVE", true)]
+        [InlineData("CONNECTION_ENCRYPTION", true)]
+        [InlineData("ALLOW_PLAINTEXT_SECRETS", true)]
+        public void BooleanSettingGrammarMatchesParser(string setting, bool allowsEquals)
+        {
+            foreach (var value in new[] { "ON", "OFF" })
+            {
+                Grammar_Accepts_EverythingTheParserAccepts($"SET {setting} {value};");
+                var assignment = $"SET {setting} = {value};";
+                Assert.Equal(allowsEquals, ParserAccepts(assignment));
+                Assert.Equal(allowsEquals, StateTransitionsAccept(assignment, out _));
+            }
+        }
 
         [Theory]
         [MemberData(nameof(ValidStatements))]

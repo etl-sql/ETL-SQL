@@ -108,7 +108,8 @@ public class RefreshDatasetStatementHandler(ILogger logger) : IStatementHandler
                 null,
                 new TableReference(stmt.DatasetName),
                 new List<JoinClause>(),
-                null));
+                null))
+        { IsDatasetStorageWrite = true };
 
         await context.EvaluateStatement(connStmt);
         await context.EvaluateStatement(insertStmt);

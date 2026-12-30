@@ -17,6 +17,167 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Semantic: Column lineage function coverage (#530)
+- **What changed**: Column lineage includes functions nested in predicates and other expression children within the same query.
+- **Who is affected**: Consumers of functions_applied.
+- **Migration**: Allow additional function names in new lineage records.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Runtime: Transform warnings (#585)
+- **What changed**: IMPUTE, OUTLIERS and CLEAN warn about ineffective options while preserving execution.
+- **Who is affected**: Users who collect transform warnings.
+- **Migration**: Use VALUE with CONSTANT, percentile bounds with PERCENTILE and case conversion on text.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Runtime: SCD2 diagnostics (#579)
+- **What changed**: SCD2 reports the count of distinct duplicate keys and identifies invalid KEY_COLS and TRACK_COLS at the statement location.
+- **Who is affected**: Scripts and tools that inspect SCD2 errors.
+- **Migration**: Use literal column lists or identifiers and resolve repeated business keys before loading.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Runtime: SQLite script coordinates (#676)
+- **What changed**: SQLite native SQL errors without coordinates now point to the enclosing EXECUTE statement.
+- **Who is affected**: Users and tools reading execution diagnostics.
+- **Migration**: Treat the reported location as the start of the native block when no inner position is available.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Syntax: Bookmark creation modes (#552)
+- **What changed**: CREATE BOOKMARK rejects OR ALTER and OR REPLACE instead of discarding them. Completion omits these modifiers and retired CREATE TAG and CREATE LINEAGE forms.
+- **Who is affected**: Scripts with unsupported bookmark modifiers.
+- **Migration**: Use plain CREATE BOOKMARK with a new name.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Syntax: Boolean SET formatting (#551)
+- **What changed**: The AST formatter preserves SET PERSIST ON and OFF. Completion omits unsupported equals signs for persistence, profiling, WHAT_IF and spill switches.
+- **Who is affected**: Clients that format parsed scripts or use completion.
+- **Migration**: Use ON or OFF directly after these setting names.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Syntax: Report actions (#545)
+- **What changed**: Formatted report actions preserve REFRESH_REPORT. Grammar and diagnostics distinguish button actions from visual EMIT_FILTER clauses.
+- **Who is affected**: Report authors and formatter clients.
+- **Migration**: Use REFRESH_REPORT in authored scripts.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Semantic: Temporary table lint checks (#531)
+- **What changed**: INSERT and UPDATE lint checks follow temporary column additions, drops and renames in statement order.
+- **Who is affected**: Scripts that alter temporary tables before writing to them.
+- **Migration**: Use the current column name after each change.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Semantic: Unused connection warnings (#591)
+- **What changed**: The linter counts TRANSFORM sources and destinations as connection uses.
+- **Who is affected**: Scripts that use a connection only in TRANSFORM.
+- **Migration**: Remove suppressions for these false warnings.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Portal: Report failure actions (#687)
+- **What changed**: The report viewer retains History, Structure, Dependencies and authorized Design actions after a failed run. Admin Reports shows refresh status, sanitized errors and a Failed only filter.
+- **Who is affected**: Report readers and designers.
+- **Migration**: Use the viewer toolbar to investigate or retry.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Lineage: Dataset storage lineage (#679)
+- **What changed**: Dataset storage writes stay in lineage history and no longer count as separate governed assets.
+- **Who is affected**: Stewards and clients reading lineage operations.
+- **Migration**: Expect DATASET_STORAGE_WRITE for new internal dataset storage inserts. Unmarked history remains visible.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Portal: Orchestrator owners and footer (#668)
+- **What changed**: Orchestrator shows matching catalog owner names and reserves space for third-party notices.
+- **Who is affected**: Operators viewing catalog jobs.
+- **Migration**: No action required.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Portal: Folder creation and scheduled revisions (#669)
+- **What changed**: Authorized lookups of absent recovery drafts return 204. Portal trims surrounding slashes from new folder names. Studio identifies the saved revision and offers a separate publish action for an outdated schedule.
+- **Who is affected**: Folder creators, pipeline authors and Studio recovery clients.
+- **Migration**: Review the schedule before publishing a saved revision. Existing folder paths are unchanged. Handle HTTP 204 without parsing JSON when an authorized recovery lookup finds no draft.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Portal: Report export after a failed refresh (#680)
+- **What changed**: The viewer marks a failed refresh and disables Export until a successful run.
+- **Who is affected**: Readers opening a retained snapshot after a failed run.
+- **Migration**: Refresh the report successfully before exporting.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Portal: Job history and recovery (#686)
+- **What changed**: Refresh reloads open job history and Triage. A later successful run marks the job recovered without removing failed runs.
+- **Who is affected**: Operators using the Orchestrator page.
+- **Migration**: No action required.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Portal: Studio report descriptions and first runs (#677)
+- **What changed**: Studio fills blank report descriptions from header tags and the viewer skips missing snapshots before the first run.
+- **Who is affected**: Report authors and readers.
+- **Migration**: Save a report again to fill an empty description from its header.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — PostgreSQL: TRANSFORM target columns (#588)
+- **What changed**: PostgreSQL TRANSFORM writes use exact or unique case-insensitive target column names and check them in WHAT_IF.
+- **Who is affected**: PostgreSQL users with mixed-case or generated column names.
+- **Migration**: Specify exact names for ambiguous columns.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Portal: Job Change Log times and users (#688)
+- **What changed**: The job Change Log reads stored timestamps without offsets as UTC. Admins can see usernames for recorded user IDs.
+- **Who is affected**: Operators outside UTC and Portal administrators.
+- **Migration**: No action required.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Portal: Triage groups by the failure after linter warnings (#671)
+- **What changed**: Different failures with the same warning prefix can now appear as separate incidents.
+- **Who is affected**: Operators reviewing Triage and clients reading incident signatures.
+- **Migration**: Refresh Triage and use the new signatures. Run IDs are unchanged.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Portal: Run actions follow scheduler status (#670)
+- **What changed**: Portal recognizes FAILURE for resume and hides cancellation for terminal runs, even without a finish time.
+- **Who is affected**: Operators viewing run history or inspecting a run.
+- **Migration**: No configuration change required.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — PostgreSQL: Expressions in remote queries (#534)
+- **What changed**: PostgreSQL can execute previously rejected remainder, date, position and trim expressions. Variables inside BETWEEN, LIKE and CASE are bound as parameters.
+- **Who is affected**: Scripts sending these expressions to PostgreSQL.
+- **Migration**: No edits required. Check code that handles a failed query because the query can now succeed.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Portal: Missing ScriptRun permission (#678)
+- **What changed**: The Studio ScriptRun capability check returns an error message in the HTTP 403 response.
+- **Who is affected**: Clients receiving a ScriptRun denial.
+- **Migration**: Continue checking the status code and allow a JSON error body.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Runtime: SQL Server TIME reads through ODBC (#616)
+- **What changed**: Queries and table reads that failed with SS_TIME_EX now return time values with fractional seconds and preserve nulls.
+- **Who is affected**: SQL Server users reading TIME through ODBC Driver 17.
+- **Migration**: No change required. Keep explicit text casts if downstream steps expect strings.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Runtime: Local state keeps the script extension (#556)
 
 - **Change** Scripts such as `job.sql` and `job.etlsql` now keep separate state, so one no longer skips rows loaded by the other.

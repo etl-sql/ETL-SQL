@@ -144,7 +144,7 @@ namespace ETL_SQL.Connectors.Odbc
                 var row = currentBatch.NewRow();
                 for (int i = 0; i < reader.FieldCount; i++)
                 {
-                    row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                    row[i] = ReadValue(reader, i);
                 }
                 await currentBatch.AddRowAsync(row);
 
@@ -330,7 +330,7 @@ namespace ETL_SQL.Connectors.Odbc
                         var row = currentBatch.NewRow();
                         for (int i = 0; i < reader.FieldCount; i++)
                         {
-                            row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                            row[i] = ReadValue(reader, i);
                         }
                         await currentBatch.AddRowAsync(row);
 
@@ -658,6 +658,31 @@ namespace ETL_SQL.Connectors.Odbc
                 + "(SELECT 1 FROM pg_inherits i JOIN pg_class k ON k.oid = i.inhrelid WHERE i.inhparent = c.oid AND k.relkind <> 'r')", conn);
             command.Parameters.Add(new OdbcParameter("name", OdbcSyntax.QuoteIdentifier(_tableName!)[1..^1].Replace("\"\"", "\"")));
             return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) == 1;
+        }
+
+        private static object? ReadValue(System.Data.Common.DbDataReader reader, int ordinal)
+        {
+            try
+            {
+                return reader.IsDBNull(ordinal) ? null : reader.GetValue(ordinal);
+            }
+            catch (ArgumentException ex) when (ex.Message.Contains("SS_TIME_EX", StringComparison.Ordinal))
+            {
+                // COMPAT_BREAK: 0.25 — SQL Server can return the full fractional time as text even when GetValue lacks a type mapping.
+                try
+                {
+                    return TimeOnly.ParseExact(reader.GetString(ordinal), ["HH:mm:ss", "HH:mm:ss.FFFFFFF"],
+                        System.Globalization.CultureInfo.InvariantCulture);
+                }
+                catch (InvalidCastException) when (reader.IsDBNull(ordinal))
+                {
+                    return null;
+                }
+                catch (Exception error) when (error is FormatException or ArgumentException or OdbcException or InvalidCastException)
+                {
+                    throw new ExecutionException($"Cannot read SQL Server TIME column '{reader.GetName(ordinal)}' through ODBC. CAST it to varchar(16) or use the SQL Server connector.");
+                }
+            }
         }
 
         private static ExecutionException MustRollBackError() => new(

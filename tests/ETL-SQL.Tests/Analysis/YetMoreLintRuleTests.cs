@@ -148,6 +148,18 @@ namespace ETL_SQL.Tests.Analysis
 
         // ── UnusedConnectionRule ──────────────────────────────────────────────
 
+        [Theory]
+        [Trait("CompatBreak", "0.25")]
+        [InlineData("INSERT INTO pg.zz SELECT id FROM #m;")]
+        [InlineData("TRANSFORM pg.dim FROM #m USING SCD2 (KEY_COLS='id');")]
+        [InlineData("SELECT id INTO pg.zz FROM #m;")]
+        public async Task UnusedConnection_WriteTargetCountsAsUse(string write)
+        {
+            var results = await Lint(new UnusedConnectionRule(),
+                "CREATE CONNECTION pg AS POSTGRES(HOST = 'localhost'); CREATE TABLE #m (id INT); " + write);
+            Assert.Empty(results);
+        }
+
         [Fact]
         public async Task UnusedConnection_NoConnections_Empty()
         {

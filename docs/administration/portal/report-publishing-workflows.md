@@ -12,7 +12,7 @@ Publish a `.rptsql` script as a named, versioned report in a Portal folder — v
 ## Publishing via the Portal GUI
 
 1. Upload or copy the `.rptsql` file into the Portal's `ScriptRootPath` directory.
-2. Open **Admin → Folders**, select the destination folder.
+2. Open **Admin → Folders**, select the destination folder. Portal removes surrounding slashes from new folder names, so `/QA/` creates `QA` under the selected parent.
 3. Click **Publish Report** and fill in:
    - **Name** — the display name shown in the Portal catalog
    - **Description** — optional summary
@@ -41,6 +41,16 @@ END;
 ---
 
 ## Report Metadata Tags
+
+When you create or save a report in Studio, a blank catalog description takes its value from
+`@description` or `@d` in the script header. An existing description takes precedence.
+Before the first snapshot, the viewer opens the run form directly.
+In **Admin → Reports**, select **Failed only** to see reports whose last refresh failed. The table shows the last status and sanitized error message.
+
+If the first run fails, use **History**, **Structure** or **Dependencies** to investigate. Authors with design access can open **Design** directly from the failure view.
+
+After a failed refresh, the viewer labels the previous snapshot **Last run failed** and disables
+**Export** until the report runs successfully.
 
 The Portal reads metadata from script header comments. These tags populate catalog fields automatically on publish:
 

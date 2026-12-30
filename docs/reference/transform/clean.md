@@ -17,6 +17,8 @@ USING CLEAN (
 
 PHONE in CLEAN and STANDARDIZE preserves unrecognized text, including extensions and multiple numbers. CLEAN reports how many values it could not format. Review unchanged values before loading them into phone fields.
 
+An explicit UPPER or LOWER rule on an integer column produces a warning and processing continues.
+
 ## Examples
 
 Clean all string columns in a staging table:

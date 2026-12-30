@@ -15,6 +15,7 @@ namespace ETL_SQL.Portal.BrowserTests;
 /// </summary>
 [Trait("Category", "Browser")]
 [Collection(SandboxStoryCollection.Name)]
+[Trait("CompatBreak", "0.25")]
 public sealed class OrchestratorJobDetailSandboxTests(SandboxStoryFixture fixture) : IAsyncLifetime
 {
     private WebApplication? host;
@@ -47,6 +48,45 @@ public sealed class OrchestratorJobDetailSandboxTests(SandboxStoryFixture fixtur
     }
 
     [Fact]
+    public async Task LegalLinkDoesNotOverlayTheOrchestratorWorkspace()
+    {
+        await using var session = await fixture.NewSessionAsync();
+        var page = session.Page;
+        await page.SetViewportSizeAsync(1440, 960);
+        await OpenAsync(page);
+        await Expect(page.Locator(".portal-legal-link")).ToBeVisibleAsync();
+        Assert.True(await page.EvaluateAsync<bool>("""
+            () => document.querySelector('.portal-legal-link').getBoundingClientRect().top >=
+                  document.querySelector('.app-body').getBoundingClientRect().bottom
+            """));
+    }
+    [Fact]
+    public async Task NonAdminAuditRetainsActorIdWithoutLookingUpUsers()
+    {
+        await using var session = await fixture.NewSessionAsync();
+        var page = session.Page;
+        await OpenAsync(page, "healthy&role=OrchestratorManager");
+        await page.Locator("tr.job-row[data-name='daily_sales'] td").First.ClickAsync();
+        await page.Locator("#detailTabAudit").ClickAsync();
+        await Expect(page.Locator("#auditLogWrap strong")).ToHaveTextAsync("7");
+        Assert.False(await page.EvaluateAsync<bool>(
+            "() => window.__orchestratorMock.calls.some(call => call.path.startsWith('/api/admin/users/'))"));
+    }
+    [Fact]
+    public async Task RefreshReloadsTriageAndOpenHistory()
+    {
+        await using var session = await fixture.NewSessionAsync();
+        var page = session.Page;
+        await OpenJobAsync(page, "daily_sales");
+        await Expect(page.Locator("#historyTableWrap tbody tr")).ToHaveCountAsync(2);
+        await page.EvaluateAsync("() => { window.__orchestratorMock.calls.length = 0; }");
+        await page.Locator("#refreshJobsBtn").ClickAsync();
+        await page.WaitForFunctionAsync("""
+            () => ['/api/orchestrator/triage', '/api/orchestrator/jobs/daily_sales/history']
+                .every(path => window.__orchestratorMock.calls.some(call => call.path === path))
+            """, null, new() { Timeout = 5000 });
+    }
+    [Fact]
     public async Task OpeningAJobShowsItsAttachmentsStateHistoryAndAccess()
     {
         await using var session = await fixture.NewSessionAsync();
@@ -59,6 +99,7 @@ public sealed class OrchestratorJobDetailSandboxTests(SandboxStoryFixture fixtur
         await Expect(page.Locator("#detailLinkedNotificationsWrap .badge")).ToHaveTextAsync("Failure");
         await Expect(page.Locator("#watermarksWrap")).ToContainTextAsync("last_order_id");
         await Expect(page.Locator("#historyTableWrap tbody tr")).ToHaveCountAsync(2);
+        await Expect(page.Locator("[data-cancel-run-id='42']")).ToHaveCountAsync(0);
         await Expect(page.Locator("[data-resume-id='42']")).ToHaveTextAsync("Resume · load_orders");
         await Expect(page.Locator("#historyTableWrap")).ToContainTextAsync("Only failed or cancelled runs can resume.");
         // The access panel renders its grants and its controls; it used to render an exception message.
@@ -357,6 +398,7 @@ public sealed class OrchestratorJobDetailSandboxTests(SandboxStoryFixture fixtur
         await Expect(page.Locator("#dependencyDetailsWrap")).ToContainTextAsync("hourly_orders");
         await page.Locator("#detailTabAudit").ClickAsync();
         await Expect(page.Locator("#auditLogWrap")).ToContainTextAsync("JobScriptEdited");
+        await Expect(page.Locator("#auditLogWrap")).ToContainTextAsync("audit_operator");
         await Expect(page.Locator("#auditLogWrap")).ToContainTextAsync("edited daily_sales");
         await Expect(page.Locator("#detailTabAudit")).ToHaveAttributeAsync("aria-selected", "true");
         await page.Locator("#closeDetailBtn").ClickAsync();
@@ -402,11 +444,13 @@ public sealed class OrchestratorJobDetailSandboxTests(SandboxStoryFixture fixtur
         var row = page.Locator("tr.job-row[data-name='PIPELINE:42']");
         await Expect(row).ToContainTextAsync("Nightly Customer Sync");
         await Expect(row).ToContainTextAsync("/Finance/Daily");
+        await Expect(row.Locator(".orch-owner-cell")).ToHaveTextAsync("Sandbox Administrator");
         await Expect(row.Locator("a[href='/studio.html?reportId=42']")).ToHaveTextAsync("Open in Studio ↗");
 
         // Opening PIPELINE:42 shows catalog metadata and replaces editable CodeMirror + Save with Studio preview.
         await row.Locator("td").First.ClickAsync();
         await Expect(page.Locator("#detailPanel")).ToHaveClassAsync(new System.Text.RegularExpressions.Regex("\\bopen\\b"));
+        await Expect(page.Locator("#metaOwner")).ToHaveTextAsync("Sandbox Administrator");
         await Expect(page.Locator("#detailCatalogNotice")).ToContainTextAsync("Studio Catalog Pipeline");
         await Expect(page.Locator("#detailCatalogNotice a[href='/studio.html?reportId=42']")).ToBeVisibleAsync();
         await Expect(page.Locator("#detailScriptEditor [data-catalog-managed='true']")).ToBeVisibleAsync();
@@ -453,8 +497,6 @@ public sealed class OrchestratorJobDetailSandboxTests(SandboxStoryFixture fixtur
         await WaitForMessageAsync(page, "Job 'hourly_orders' triggered.");
         await Expect(page.Locator("#runJobModal")).ToBeHiddenAsync();
 
-        // Reload detail to observe the active run #43, inspect it, and cancel it via /runs/{id}/cancel.
-        await page.Locator("tr.job-row[data-name='hourly_orders'] td").First.ClickAsync();
         await Expect(page.Locator("#historyTableWrap [data-cancel-run-id='43']")).ToBeVisibleAsync();
         await page.Locator("#historyTableWrap [data-inspect-run-id='43']").ClickAsync();
         await Expect(page.Locator("#runWaterfallModal")).ToBeVisibleAsync();

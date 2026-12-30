@@ -1037,6 +1037,10 @@ The draft's version is an EF concurrency token, and `(draft_id, version)` is uni
 saves, so two saves racing from the same version cannot both succeed. Expiry is applied when a draft
 is read and, tenant-wide, when any caller lists or creates drafts; there is no background sweep.
 
+For catalog documents, `GET /api/studio/drafts/{reportId}` checks author access before reading the
+current user's recovery draft. An absent draft returns 204 with no body. An inaccessible report
+or a draft removed on expiry returns 404. Studio treats both as no recovery copy.
+
 Unsaved edits are two columns on the draft, not a version. They follow the recovery-draft policy
 (`DraftRecovery`, `DraftRetentionDays`), are refused with `DRAFT_RECOVERY_OFF` when it is off, and
 are written with a set-based update so they never move the draft's version or its retention clock.

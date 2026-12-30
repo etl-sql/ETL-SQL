@@ -307,7 +307,8 @@ public class CreateDatasetStatementHandler(ILogger logger) : IStatementHandler
                 null,
                 new TableReference(tempTableName),
                 new List<JoinClause>(),
-                null));
+                null))
+        { IsDatasetStorageWrite = true };
 
         await context.EvaluateStatement(connStmt);
         await context.EvaluateStatement(insertStmt);

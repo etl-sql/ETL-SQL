@@ -7,6 +7,8 @@
   <link rel="stylesheet" href="/css/portal.css?v=0.25.0">
   <link rel="stylesheet" href="/designer/designer.css?v=0.25.0">
   <style>
+    .app-shell.orch-shell { grid-template-rows: auto minmax(0, 1fr) auto; }
+    .orch-shell .portal-corner-links { position: static; flex-direction: row; align-items: center; max-width: 100%; padding: 4px 14px; }
     /* ── Top navigation / view switcher ────────────────────────── */
     .orch-view-nav {
       display: flex;
@@ -327,7 +329,7 @@
   </style>
 </head>
 <body>
-<div class="app-shell">
+<div class="app-shell orch-shell">
 
   <!-- ── Top bar ─────────────────────────────────────────────────────────── -->
   <header data-portal-header data-active="orchestrator"></header>
@@ -765,12 +767,13 @@
     </aside>
 
   </div><!-- /app-body -->
-</div><!-- /app-shell -->
+
 
 <div class="portal-corner-links">
   <span class="portal-brand-footer"></span>
   <a class="portal-legal-link" href="/third-party-notices" target="_blank" rel="noopener">Third-party notices</a>
 </div>
+</div><!-- /app-shell -->
 
 <!-- ═══════════════════════════════════════════════════════════════════════════ -->
 <!-- MODALS                                                                      -->

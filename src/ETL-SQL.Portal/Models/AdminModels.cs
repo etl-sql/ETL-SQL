@@ -16,7 +16,7 @@ public record AdminRoleOptionDto(string Name);
 public record AdminReportDto(
     int Id, string Name, string? Description, string ScriptPath,
     int FolderId, string FolderName, string FolderPath,
-    DateTime CreatedAt, DateTime UpdatedAt, long Version);
+    DateTime CreatedAt, DateTime UpdatedAt, long Version, string? LastRefreshStatus, string? LastRefreshError);
 
 public record UserDto(
     int Id,

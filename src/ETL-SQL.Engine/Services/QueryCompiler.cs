@@ -79,11 +79,31 @@ public class QueryCompiler(Evaluator evaluator)
                 TokenType.MINUS => "-",
                 TokenType.STAR => "*",
                 TokenType.SLASH => "/",
+                TokenType.MODULO when dialect is PostgresDialect => "%",
                 TokenType.LSHIFT => "<<",
                 TokenType.RSHIFT => ">>",
                 _ => bin.Operator.ToString()
             };
             return $"({CompileExpressionInternal(bin.Left, dialect)} {op} {CompileExpressionInternal(bin.Right, dialect)})";
+        }
+        // COMPAT_BREAK: 0.25 — bind nested values instead of sending ETL-SQL variable names to PostgreSQL.
+        if (dialect is PostgresDialect)
+        {
+            string Sql(Expression part) => CompileExpressionInternal(part, dialect);
+            if (e is BetweenExpression range)
+                return $"({Sql(range.Left)} {(range.IsNot ? "NOT " : "")}BETWEEN {Sql(range.Start)} AND {Sql(range.End)})";
+            if (e is LikeExpression like)
+            {
+                var escape = like.EscapeChar == null ? "" : $" ESCAPE {Sql(like.EscapeChar)}";
+                return $"({Sql(like.Left)} {(like.IsNot ? "NOT " : "")}{(like.IsCaseInsensitive ? "ILIKE" : "LIKE")} {Sql(like.Pattern)}{escape})";
+            }
+            if (e is CaseExpression choice)
+            {
+                var input = choice.InputExpression == null ? "" : " " + Sql(choice.InputExpression);
+                var branches = string.Concat(choice.WhenClauses.Select(c => $" WHEN {Sql(c.Condition)} THEN {Sql(c.Result)}"));
+                var fallback = choice.ElseResult == null ? "" : " ELSE " + Sql(choice.ElseResult);
+                return $"CASE{input}{branches}{fallback} END";
+            }
         }
         if (e is FunctionCallExpression f) return CompileFunction(f, dialect);
         if (e is VariableExpression v)
@@ -119,6 +139,24 @@ public class QueryCompiler(Evaluator evaluator)
         // Every database has DISTINCT for these. The engine runs its other aggregates. An unknown one is the database's own.
         if (f.IsDistinct && AggregateEngine.IsAggregateFunction(f) && f.FunctionName.ToUpperInvariant() is not ("COUNT" or "SUM" or "AVG" or "MIN" or "MAX"))
             throw CannotSend($"{f.FunctionName.ToUpperInvariant()} with DISTINCT");
+
+        if (dialect is PostgresDialect && !f.IsDistinct && f.Filter == null)
+        {
+            string Sql(Expression part) => CompileExpressionInternal(part, dialect);
+            if (f is PositionExpression position)
+                return $"POSITION({Sql(position.Substring)} IN {Sql(position.String)})";
+            if (f is TrimExpression trim)
+            {
+                var characters = trim.Characters == null ? "" : " " + Sql(trim.Characters);
+                return $"TRIM({trim.Type}{characters} FROM {Sql(trim.String)})";
+            }
+            if (f is ExtractExpression extract && extract.Field.Equals("YEAR", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"EXTRACT(YEAR FROM {Sql(extract.Source)})";
+            }
+            if (f.Arguments.Count == 0 && f.FunctionName.Equals("CURRENT_DATE", StringComparison.OrdinalIgnoreCase))
+                return "CURRENT_DATE";
+        }
 
         var sql = dialect.RewriteFunctionCall(f.FunctionName, f.Arguments, argument =>
             (f.IsDistinct && ReferenceEquals(argument, f.Arguments[0]) ? "DISTINCT " : "") + CompileExpressionInternal(argument, dialect));

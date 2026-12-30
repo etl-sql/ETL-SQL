@@ -163,6 +163,7 @@ export function createReportViewer(options: ReportViewerOptions) {
             if (!live(opened)) return;
             report = current;
             if (current.perViewer) { showLive(current); return; }
+            if (!current.hasSnapshot) { await showFirstRun(current, opened); return; }
             const response = await apiFetch(`/api/reports/${id}/snapshot?includeManifest=false`, { signal: opened.signal, cache: 'no-store' });
             if (!live(opened)) return;
             if (response.status === 404) { await showFirstRun(current, opened); return; }
@@ -177,7 +178,7 @@ export function createReportViewer(options: ReportViewerOptions) {
     async function run(current: ViewerReport, parameters: Record<string, string>) {
         const opened = enter();
         report = current; runInputs = null;
-        const failed = (message: string) => { if (live(opened)) main.innerHTML = renderRunFailureView(current, message); };
+        const failed = (message: string) => { if (live(opened)) main.innerHTML = renderRunFailureView(current, message, options.canDesign()); };
         main.innerHTML = renderRunningView(current);
         let jobId: string;
         try {
@@ -271,7 +272,7 @@ export function createReportViewer(options: ReportViewerOptions) {
 
     async function exportAs(format: 'csv' | 'xlsx' | 'pdf') {
         const current = report;
-        if (!current || exporting) return;
+        if (!current || exporting || (!current.perViewer && current.lastRefreshStatus === 'Failed')) return;
         exporting = true;
         box('exportModal').style.display = 'none';
         try {

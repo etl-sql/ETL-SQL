@@ -25,7 +25,8 @@ public sealed partial class StudioController
 
         var draft = await CatalogScope.StudioRecoveryDrafts
             .FirstOrDefaultAsync(item => item.ReportId == reportId && item.UserId == CurrentUserId, ct);
-        if (draft is null) return NotFound();
+        // COMPAT_BREAK: 0.25 — an authorized author with no draft has no recovery payload.
+        if (draft is null) return NoContent();
         if (draft.UpdatedAt < DraftExpiry())
         {
             db.StudioRecoveryDrafts.Remove(draft);

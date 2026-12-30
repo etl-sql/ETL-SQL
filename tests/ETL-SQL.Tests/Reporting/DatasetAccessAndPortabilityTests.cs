@@ -930,6 +930,9 @@ namespace ETL_SQL.Tests.Reporting
                 producer.DatasetAtRestKey = atRestKey;
                 await producer.Evaluate(Parse("CREATE DATASET &stable AS (SELECT 1 AS v);"));
 
+                Assert.Contains(producer.LineageTracker.GetFullLineage(), entry =>
+                    entry.TargetTable.StartsWith("__ds_write_", StringComparison.Ordinal)
+                    && entry.Operation == "DATASET_STORAGE_WRITE");
                 registry.Stored("&stable").SourceQuery = "SELECT 2 AS v";
                 registry.FailNextRegister = true;
 
@@ -939,6 +942,9 @@ namespace ETL_SQL.Tests.Reporting
                 refresh.DatasetAtRestKey = atRestKey;
                 await Assert.ThrowsAnyAsync<Exception>(
                     () => refresh.Evaluate(Parse("REFRESH DATASET &stable;")));
+                Assert.Contains(refresh.LineageTracker.GetFullLineage(), entry =>
+                    entry.TargetTable.StartsWith("__ds_write_", StringComparison.Ordinal)
+                    && entry.Operation == "DATASET_STORAGE_WRITE");
 
                 var cachePath = registry.Stored("&stable").ParquetFilePath.Replace('\\', '/');
                 var reader = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();

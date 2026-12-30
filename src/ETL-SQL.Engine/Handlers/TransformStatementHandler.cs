@@ -1830,6 +1830,11 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             {
                 if (!knownCols.Contains(col))
                     throw new ExecutionException($"CLEAN column '{col}' does not exist in source table '{staged.SourceName}'.");
+                // COMPAT_BREAK: 0.25
+                if (sourceSchema.TryGetValue(col, out var definition) &&
+                    definition.DataType.ToUpperInvariant() is "INT" or "INTEGER" or "BIGINT" or "SMALLINT" or "TINYINT" &&
+                    rulesSpec?.Trim().ToUpperInvariant() is "UPPER" or "LOWER")
+                    _logger.Warning("CLEAN case conversion has no effect on integer column {Column}.", col);
                 targetCols.Add(col);
             }
         }
@@ -2015,6 +2020,13 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             : defaultThreshold;
         if (threshold <= 0)
             throw new ExecutionException($"{algoName} THRESHOLD must be positive, got {threshold}.");
+
+        if (method != "PERCENTILE")
+        {
+            foreach (var option in new[] { "LOWER_PCT", "UPPER_PCT" })
+                if (stmt.Options.ContainsKey(option))
+                    _logger.Warning("OUTLIERS {Option} has no effect with METHOD {Method}.", option, method);
+        }
 
         double lowerPct = stmt.Options.ContainsKey("LOWER_PCT")
             ? await EvaluateDoubleOption(stmt.Options, "LOWER_PCT", algoName, threshold, context)
@@ -2290,6 +2302,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             throw new ExecutionException($"{algoName} METHOD must be MEAN, MEDIAN, MODE, or CONSTANT, got '{method}'.");
 
         object? constantValue = null;
+        if (method != "CONSTANT" && stmt.Options.ContainsKey("VALUE"))
+            _logger.Warning("IMPUTE VALUE has no effect with METHOD {Method}.", method);
         if (method == "CONSTANT")
         {
             if (!stmt.Options.TryGetValue("VALUE", out var valExpr))
@@ -2966,6 +2980,12 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             throw new ExecutionException($"{algoName} FROM source table must be distinct from target table '{stmt.TargetTable.TableName}'.");
         }
 
+        foreach (var option in new[] { "KEY_COLS", "TRACK_COLS" })
+        {
+            if (stmt.Options.TryGetValue(option, out var value) && value is not (LiteralExpression { Value: string } or IdentifierExpression))
+                throw new ExecutionException($"{algoName} {option} must be a string literal or identifier.", null, stmt.Line, stmt.Column);
+        }
+
         var keyCols = GetOptionalColumnList(stmt.Options, "KEY_COLS");
         if (keyCols.Count == 0)
             throw new ExecutionException($"{algoName} requires KEY_COLS specifying at least one business key column.");
@@ -3031,6 +3051,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
         // Verify incoming snapshot has unique business keys before touching the target.
         var incomingByKey = new Dictionary<string, Row>(StringComparer.Ordinal);
+        HashSet<string>? duplicateKeys = null;
         var incomingOrder = new List<string>(stagedSource.Rows.Count);
         var convertsHere = existingTarget != null && DestinationReplacement.IsTempTable(existingTarget);
         foreach (var srcRow in stagedSource.Rows)
@@ -3039,12 +3060,18 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             // conversion rounds would look changed on every load.
             if (convertsHere) ConvertScd2Row(srcRow, targetColumnDefs, stmt);
             var key = BuildGroupKey(srcRow, keyCols, context.CaseSensitiveComparison);
-            if (!incomingByKey.TryAdd(key, srcRow))
-                throw new ExecutionException(
-                    $"{algoName} incoming source '{stagedSource.SourceName}' contains more than one row for a key ({string.Join(", ", keyCols)}).",
-                    null, stmt.Line, stmt.Column);
-            incomingOrder.Add(key);
+            if (incomingByKey.TryAdd(key, srcRow))
+                incomingOrder.Add(key);
+            else
+                (duplicateKeys ??= new(StringComparer.Ordinal)).Add(key);
         }
+
+        // COMPAT_BREAK: 0.25
+        if (duplicateKeys != null)
+            throw new ExecutionException(
+                $"{algoName} incoming source '{stagedSource.SourceName}' contains more than one row for a key ({string.Join(", ", keyCols)}). " +
+                $"Found {duplicateKeys.Count} duplicate {(duplicateKeys.Count == 1 ? "key" : "keys")}.",
+                null, stmt.Line, stmt.Column);
 
         // The latest date that each key of the snapshot has in the history. A new version may not start before it.
         var historyEnds = new Dictionary<string, DateTime>(StringComparer.Ordinal);
@@ -3317,14 +3344,14 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
         {
             var targetColumns = targetColumnDefs.Select(c => c.ColumnName).ToList();
             var initialBatch = new DataTable();
-            initialBatch.SetColumns(targetColumns);
 
             if (context.IsWhatIf)
             {
                 if (!targetTable.TableName.StartsWith("#", StringComparison.Ordinal))
                 {
-                    _ = await ETL_SQL.Engine.Services.DestinationReplacement.ResolveTargetAsync(context, targetTable)
+                    var previewTarget = await ETL_SQL.Engine.Services.DestinationReplacement.ResolveTargetAsync(context, targetTable)
                         ?? throw new ExecutionException($"Could not resolve target dataset: {targetTable.TableName}");
+                    await MatchPostgresColumnsAsync(previewTarget, targetColumns, context);
                 }
                 return new TransformOutputSink(targetTable, context, algorithm, targetColumns, logger, target: null, initialBatch);
             }
@@ -3349,6 +3376,8 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
             ETL_SQL.Engine.Services.DestinationReplacement.EnsureAllowed(target, WriteAction.Replace);
 
+            await MatchPostgresColumnsAsync(target, targetColumns, context);
+            initialBatch.SetColumns(targetColumns);
             var isTempTarget = targetTable.TableName.StartsWith("#", StringComparison.Ordinal)
                 && ETL_SQL.Engine.Services.DestinationReplacement.IsTempTable(target);
 
@@ -3416,6 +3445,24 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             return false;
         }
 
+        // COMPAT_BREAK: 0.25 — PostgreSQL quotes output names, including generated columns.
+        private static async Task MatchPostgresColumnsAsync(IDataSource target, List<string> columns, IExecutionContext context)
+        {
+            if (target is not IDatabaseSource { ConnectorType: "POSTGRES" }) return;
+            var matches = (await target.GetColumnsAsync(context.CancellationToken))
+                .ToLookup(name => name, StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < columns.Count; i++)
+            {
+                var name = columns[i];
+                var candidates = matches[name];
+                if (candidates.Contains(name, StringComparer.Ordinal)) continue;
+                if (!candidates.Any())
+                    throw new ExecutionException($"PostgreSQL target has no column '{name}'.");
+                if (candidates.Skip(1).Any())
+                    throw new ExecutionException($"PostgreSQL target has multiple matches for '{name}'. Specify the exact column name.");
+                columns[i] = candidates.Single();
+            }
+        }
         public async Task WriteRowAsync(Row row)
         {
             _context.CancellationToken.ThrowIfCancellationRequested();

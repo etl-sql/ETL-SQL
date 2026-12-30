@@ -70,8 +70,15 @@ function extractStewardshipTags(source) {
   return tags;
 }
 
+const functionContexts = new Map([
+  ['STRPOS', 'Connector SQL, for example [PostgreSQL](reference/connectors/databases/postgres.md)'],
+  ['SEQUENCE', '[GENERATE rule](reference/statements/session-control/generate.md)'],
+  ['SOURCE_MIN', '[Date picker minimum](reference/visuals-reporting/visuals/datepicker.md)'],
+  ['SOURCE_MAX', '[Date picker maximum](reference/visuals-reporting/visuals/datepicker.md)']
+]);
+
 function renderRows(tokens, family, notePrefix) {
-  return tokens.map(token => `| \`${token}\` | ${family} | ${notePrefix} |`).join('\n');
+  return tokens.map(token => `| \`${token}\` | ${family} | ${family === 'Function' ? functionContexts.get(token) ?? notePrefix : notePrefix} |`).join('\n');
 }
 
 function renderGeneratedSection(data) {

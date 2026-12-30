@@ -387,7 +387,7 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `DATEDIFF(datepart, start_date, end_date)` | Date | [DATEDIFF.md](reference/functions/datetime/datediff.md) | Difference between dates |
 | `DATENAME(datepart, date)` | Date | [DATENAME.md](reference/functions/datetime/datename.md) | Returns name of date part |
 | `DATEPART(datepart, date)` | Date | [DATEPART.md](reference/functions/datetime/datepart.md) | Returns integer date part |
-| `DATE_PART(datepart, date)` | Date | [DATE_PART.md](reference/functions/datetime/datepart.md) | Postgres-style datepart extractor |
+| `DATE_PART(datepart, date)` | Date | [DATE_PART.md](reference/functions/datetime/date_part.md) | Postgres-style datepart extractor |
 | `EXTRACT(datepart FROM date)` | Date | [EXTRACT.md](reference/functions/datetime/extract.md) | SQL-standard datepart extractor |
 | `EOMONTH(date)` | Date | [EOMONTH.md](reference/functions/datetime/eomonth.md) | Last day of the month |
 | `ISDATE(string)` | Date | [ISDATE.md](reference/functions/datetime/isdate.md) | 1 if parseable as date |
@@ -467,7 +467,7 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `IFNULL(value, default)` | Logic | [IFNULL.md](reference/functions/null-handler/ifnull.md) | Alias for ISNULL |
 | `NVL2(value, not_null_result, null_result)` | Logic | [NVL2.md](reference/functions/null-handler/nvl2.md) | Oracle-style null conditional |
 | `NULLIF(value1, value2)` | Logic | [NULLIF.md](reference/functions/null-handler/nullif.md) | NULL if value1 = value2 |
-| `IS_NULL(value)` | Logic | [IS_NULL.md](reference/functions/null-handler/isnull.md) | 1 if value is null |
+| `IS_NULL(value)` | Logic | [IS_NULL.md](reference/functions/null-handler/is_null.md) | 1 if value is null |
 | `IS_NOT_NULL(value)` | Logic | [IS_NOT_NULL.md](reference/functions/null-handler/is_not_null.md) | 1 if value is not null |
 | `DECODE(value, search1, result1, ..., [default])` | Logic | [DECODE.md](reference/functions/conversion/decode.md) | Oracle-style CASE shorthand |
 | `CAST(value AS type)` | System | [CAST.md](reference/functions/conversion/cast.md) | Converts value to type |
@@ -537,6 +537,7 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `PATH_CHANGE_EXTENSION(path, extension)` | File | [PATH_CHANGE_EXTENSION.md](reference/functions/file-path/path_change_extension.md) | Replaces or removes the file extension in a path |
 | `PATH_ROOT(path)` | File | [PATH_ROOT.md](reference/functions/file-path/path_root.md) | Extracts the root directory portion of a path |
 | `PATH_IS_ABSOLUTE(path)` | File | [PATH_IS_ABSOLUTE.md](reference/functions/file-path/path_is_absolute.md) | Returns 1 if a path is fully qualified (absolute), 0 otherwise |
+| `TOTAL(expression)` | Aggregate | [TOTAL and SUM](reference/functions/aggregate/sum.md) | Numeric sum, zero on empty input |
 | `SUM(expression)` | Aggregate | [SUM.md](reference/functions/aggregate/sum.md) | Sum of values |
 | `COUNT(expression)` | Aggregate | [COUNT.md](reference/functions/aggregate/count.md) | Count of non-null values |
 | `AVG(expression)` | Aggregate | [AVG.md](reference/functions/aggregate/avg.md) | Average of values |
@@ -552,6 +553,7 @@ Functions used within `SELECT`, `WHERE`, `SET`, and other expressions.
 | `COVAR_SAMP(expr1, expr2)` | Aggregate | [COVAR_SAMP.md](reference/functions/aggregate/covar_samp.md) | Sample covariance |
 | `COVAR_POP(expr1, expr2)` | Aggregate | [COVAR_POP.md](reference/functions/aggregate/covar_pop.md) | Population covariance |
 | `CORR(expr1, expr2)` | Aggregate | [CORR.md](reference/functions/aggregate/corr.md) | Pearson correlation |
+| `LIST_AGG(expression, separator)` / `GROUP_CONCAT(expression [, separator])` | Aggregate | [String collection](reference/functions/aggregate/listagg.md) | Join non-null values into a string |
 | `LISTAGG(expression, separator)` | Aggregate | [LISTAGG.md](reference/functions/aggregate/listagg.md) | Concatenates values with separator |
 | `STRING_AGG(expression, separator)` | Aggregate | [STRING_AGG.md](reference/functions/aggregate/string_agg.md) | Concatenates strings with separator |
 | `ROW_NUMBER()` | Window | [ROW_NUMBER.md](reference/functions/window/row_number.md) | Sequential row number |
@@ -892,16 +894,33 @@ ALTER JOB name ADD SCHEDULE schedule_name
 | `DISPLAY_NAME` | Job name | Operator-facing label |
 
 ### 7.4 CREATE SSH_KEY_PAIR / PGP_KEY_PAIR
+
+[CREATE SSH_KEY_PAIR](reference/file-operations/create-ssh-key-pair.md) writes to a folder.
+
 ```sql
-CREATE SSH_KEY_PAIR name WITH ( ... )
+CREATE SSH_KEY_PAIR 'keys/deploy' WITH (ALGORITHM = 'ECDSA', BITS = 256, OVERWRITE = OFF);
 ```
-| Option | Default | Description |
+
+| SSH option | Default | Description |
 | :--- | :--- | :--- |
-| `BITS` | 2048 / 4096 | Key strength |
-| `ALGORITHM` | 'RSA' | Key algorithm (RSA, ED25519) |
-| `PASSPHRASE` | NULL | Key protection password |
-| `IDENTITY` | NULL | PGP User ID |
-| `COMMENT` | NULL | Metadata comment |
+| `ALGORITHM` | `'RSA'` | RSA or ECDSA |
+| `BITS` | RSA 4096, ECDSA 256 | RSA requires at least 3072. ECDSA accepts 256, 384 or 521. |
+| `COMMENT` | None | Accepted but omitted from the PEM files. |
+
+[CREATE PGP_KEY_PAIR](reference/file-operations/create-pgp-key-pair.md) writes an RSA pair to a folder.
+
+```sql
+CREATE PGP_KEY_PAIR 'keys/exchange' WITH (IDENTITY = 'Data team <data@example.org>', OVERWRITE = OFF);
+```
+
+| PGP option | Default | Description |
+| :--- | :--- | :--- |
+| `BITS` | 4096 | At least 3072 |
+| `IDENTITY` | `ETL-SQL User <user@etl-sql.local>` | OpenPGP user ID |
+
+Both commands accept an optional `PASSPHRASE`. Omitting it leaves the private key unprotected and logs a warning.
+Both default to `OVERWRITE = OFF` and refuse to replace either existing file. Explicit `ON` replaces the pair.
+Keep the old private key for earlier encrypted files and update partners who trust the old public key.
 
 ### 7.5 CREATE DATASET
 ```sql
@@ -1245,14 +1264,19 @@ Used inside `ACTIONS ( ... )` blocks for interactive reports.
 | `DRILL_REPORT` | `DRILL_REPORT ( FILE = 'Path', ... )` | Opens another report with parameters |
 | `CLEAR_FILTERS` | `CLEAR_FILTERS` | Resets all active filters on the page |
 | `APPLY_PARAMETERS`| `APPLY_PARAMETERS` | Forces a data refresh with current params |
+| `APPLY_BOOKMARK` | `APPLY_BOOKMARK(SavedView)` | Restore a saved bookmark |
+| `HIDE_MODAL` | `HIDE_MODAL('DetailsBox')` | Close a named modal |
+| `SHOW_MODAL` | `SHOW_MODAL('DetailsBox')` | Open a named modal |
+| `OPEN_URL` | `OPEN_URL('https://example.org')` | Open a web address |
+| `RESET_PARAMETERS` | `RESET_PARAMETERS(@region)` | Restore selected parameters or omit the list to reset all |
 | `NAVIGATE_PAGE` | `NAVIGATE_PAGE ( 'PageName' )` | Switch to a specific report page |
 | `REFRESH_VISUALS` | `REFRESH_VISUALS ( V1, V2, ... )` | Force data refresh for specific visuals |
 | `SET_UI_STATE` | `SET_UI_STATE ( Target, Key, Value )` | Dynamically change UI props (VISIBLE, etc.) |
 | `BACK` | `BACK` | Return to previous page/report |
 | `REFRESH_REPORT` | `REFRESH_REPORT` | Reload the entire report |
-| `EXPORT_CSV` | `EXPORT_CSV` | Download current data as CSV |
-| `EXPORT_EXCEL` | `EXPORT_EXCEL` | Download current data as Excel |
-| `EXPORT_PDF` | `EXPORT_PDF` | Download current page as PDF |
+| `EXPORT_CSV` | `EXPORT_CSV` | Download CSV from the required target visual |
+| `EXPORT_EXCEL` | `EXPORT_EXCEL` | Download Excel from the required target visual |
+| `EXPORT_PDF` | `EXPORT_PDF` | Open the browser print dialog to print or save as PDF |
 
 ---
 
@@ -1320,6 +1344,7 @@ Used in the `FROM` clause to combine rows from multiple sources.
 | `JOIN LATERAL` / `, LATERAL` | Type | ANSI alias for `CROSS APPLY` (correlated subquery) |
 | `LEFT JOIN LATERAL` | Type | ANSI alias for `OUTER APPLY` |
 | `ASOF [LEFT] JOIN` | Type | Nearest-match join on one inequality + optional equality keys |
+| `USER_GROUPS()` / `USER_ROLES()` | Table function | Viewer identity helpers. Each returns a table with one `Value` column. |
 | `UNNEST(list)` / `FLATTEN(list)` | Table function | Expands a list/array into rows (use in FROM / CROSS APPLY) |
 | `HASH JOIN` | Hint | Forces hash-based join algorithm |
 | `LOOP JOIN` | Hint | Forces nested-loop join algorithm |
@@ -2628,14 +2653,14 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `RTRIM` | Function | Canonical built-in function |
 | `SAFE_DIVIDE` | Function | Canonical built-in function |
 | `SAME_PERIOD_LAST_YEAR` | Function | Canonical built-in function |
-| `SEQUENCE` | Function | Canonical built-in function |
+| `SEQUENCE` | Function | [GENERATE rule](reference/statements/session-control/generate.md) |
 | `SIGN` | Function | Canonical built-in function |
 | `SIMILARITY` | Function | Canonical built-in function |
 | `SIN` | Function | Canonical built-in function |
 | `SORT_LIST` | Function | Canonical built-in function |
 | `SOUNDEX` | Function | Canonical built-in function |
-| `SOURCE_MAX` | Function | Canonical built-in function |
-| `SOURCE_MIN` | Function | Canonical built-in function |
+| `SOURCE_MAX` | Function | [Date picker maximum](reference/visuals-reporting/visuals/datepicker.md) |
+| `SOURCE_MIN` | Function | [Date picker minimum](reference/visuals-reporting/visuals/datepicker.md) |
 | `SQRT` | Function | Canonical built-in function |
 | `STANDARDIZE` | Function | Canonical built-in function |
 | `START_OF_MONTH` | Function | Canonical built-in function |
@@ -2650,7 +2675,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `STRING_AGG` | Function | Canonical built-in function |
 | `STRING_ESCAPE` | Function | Canonical built-in function |
 | `STRING_SPLIT` | Function | Canonical built-in function |
-| `STRPOS` | Function | Canonical built-in function |
+| `STRPOS` | Function | Connector SQL, for example [PostgreSQL](reference/connectors/databases/postgres.md) |
 | `STUFF` | Function | Canonical built-in function |
 | `SUBSTR` | Function | Canonical built-in function |
 | `SUBSTRING` | Function | Canonical built-in function |

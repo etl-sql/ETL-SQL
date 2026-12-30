@@ -89,8 +89,11 @@ export function splitPrincipal(value: string | null | undefined) {
  * administrator until someone adopts it. Saying so plainly is the difference between an operator
  * understanding why they cannot edit a job and assuming the UI is broken.
  */
-export function ownerLabel(createdBy: JobDefinitionDto["createdBy"]) {
+export function ownerLabel(createdBy: JobDefinitionDto["createdBy"], link?: CatalogPipelineLinkDto | null) {
     const principal = splitPrincipal(createdBy);
+    // COMPAT_BREAK: 0.25 — a pipeline author and its job owner can be different users.
+    if (principal?.kind === 'USER' && principal.key && principal.key === link?.ownerPrincipalKey
+        && typeof link.ownerDisplayName === 'string' && link.ownerDisplayName.trim()) return link.ownerDisplayName;
     if (!principal) return 'No recorded owner — administrators only, until it is adopted.';
     return `${principal.kind.charAt(0)}${principal.kind.slice(1).toLowerCase()} ${principal.key}`;
 }

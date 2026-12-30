@@ -1619,6 +1619,9 @@ public static class DefaultGrammar
                 optNode.AddTransitionTo("ON", tree.Root, SuggestionType.Keyword);
                 optNode.AddTransitionTo("OFF", tree.Root, SuggestionType.Keyword);
 
+                if (opt is "PROFILE" or "PROFILING" or "WHAT_IF" or "PERSIST" or "SPILL_ENCRYPTION" or "SPILL_COMPRESSION")
+                    continue;
+
                 // Allow option name -> = -> ON/OFF
                 var optEqualsNode = new StateNode("SET_" + opt + "_EQUALS");
                 optNode.AddTokenTransition(TokenType.EQUALS, optEqualsNode, "=");
@@ -1743,7 +1746,7 @@ public static class DefaultGrammar
         var createKeywords = new[] {
             "TABLE", "VIEW", "VISUAL", "PAGE", "DATASET", "STYLE", "CONTAINER",
             "NAVIGATION", "JOB", "SCHEDULE", "NOTIFICATION", "DIRECTORY", "PROCEDURE", "FUNCTION",
-            "INDEX", "TAG", "LINEAGE", "FOLDER", "USER", "GROUP", "REFRESH", "SUBSCRIPTION",
+            "INDEX", "FOLDER", "USER", "GROUP", "REFRESH", "SUBSCRIPTION",
             "SHARE", "EMBED", "SAVED", "ALERT", "BUTTON", "BOOKMARK", "TEMPLATE", "THEME", "SSH_KEYPAIR",
             "PGP_KEYPAIR", "SSH_KEY_PAIR", "PGP_KEY_PAIR", "UNIQUE", "TOOL", "BINDING"
         };
@@ -1756,7 +1759,7 @@ public static class DefaultGrammar
 
         var createOrReplaceKeywords = new[] {
             "CONNECTION", "TABLE", "PROCEDURE", "FUNCTION", "VIEW", "JOB", "SCHEDULE", "NOTIFICATION",
-            "VISUAL", "PAGE", "DATASET", "CONTAINER", "BUTTON", "BOOKMARK", "STYLE", "NAVIGATION", "TEMPLATE",
+            "VISUAL", "PAGE", "DATASET", "CONTAINER", "BUTTON", "STYLE", "NAVIGATION", "TEMPLATE",
             "THEME", "ALERT", "TOOL", "BINDING"
         };
 

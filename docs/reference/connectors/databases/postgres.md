@@ -49,6 +49,8 @@ CREATE CONNECTION pg_legacy AS POSTGRES('Host=localhost;Database=mydb;Username=e
 
 ## PostgreSQL SQL dialect notes
 
+- **Query pushdown** — When PostgreSQL runs a query, the engine binds variables inside `BETWEEN`, `LIKE` and `CASE`. It translates `%`, `CURRENT_DATE()`, `EXTRACT(YEAR FROM ...)`, `POSITION` and `TRIM` to PostgreSQL syntax.
+
 | Feature | Notes |
 | :--- | :--- |
 | Row capping | Uses `LIMIT` and `OFFSET` |
@@ -83,6 +85,8 @@ See [Verified Viewer Context](../../../architecture/decisions/verified-viewer-co
 assurance boundary, envelope, reserved keys, audit contract, and resource setup.
 
 ## Write Path & Transactions
+
+- **TRANSFORM** — Output columns use the exact target name when available. Otherwise, a single case-insensitive match uses the spelling stored by PostgreSQL. A missing or ambiguous match stops the write. The same check runs in `WHAT_IF` for connected tables.
 
 - **Bulk / write path** — Cross-source `INSERT INTO` streams rows through Npgsql's text-mode `COPY ... FROM STDIN` (`BeginTextImportAsync`, tab-delimited, `\N` for nulls; backslashes, tabs and line breaks inside values are escaped, so they arrive unchanged; `bytea` values are sent in hex format). PostgreSQL's own input functions parse each value, so enum, `inet`, array and domain columns load from their text form. If the source or a value fails partway, the `COPY` is cancelled and none of its rows are committed; a rejected row's error names the rule, the `COPY` line and, if PostgreSQL gives it, the column. Same-connection `INSERT INTO ... SELECT` pushes down as native PostgreSQL SQL. When the engine replaces a table's contents instead of appending, it saves the new rows first, then runs `TRUNCATE TABLE` and the `COPY` in one transaction, so a failure keeps the previous rows. ETL-SQL has no `COPY INTO` statement: to reload a table, run `TRUNCATE TABLE` and then `INSERT INTO`.
 - **`MERGE` behavior** — Engine-emulated. `MERGE` against a `POSTGRES` target reads both sides into bounded engine memory and rewrites the target via `TRUNCATE TABLE` + `COPY ... FROM STDIN`. For large tables, stage `#delta` into a PostgreSQL staging table and run native `INSERT ... ON CONFLICT DO UPDATE` (or PostgreSQL 15+ `MERGE`) inside `EXECUTE pg_db BEGIN ... END`.

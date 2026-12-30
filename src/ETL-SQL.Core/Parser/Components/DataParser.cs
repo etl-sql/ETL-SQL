@@ -348,6 +348,8 @@ public class DataParser : ParserComponent
         }
         if (Match(TokenType.BOOKMARK))
         {
+            // COMPAT_BREAK: 0.25
+            RejectUnsupportedCreateMode(mode, "BOOKMARK");
             RejectUnsupportedCreateIfNotExists("BOOKMARK");
             return _parent.ReportParser.ParseCreateBookmark(startToken);
         }

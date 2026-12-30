@@ -88,7 +88,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                 context.LineageTracker.Record(
                     lineageTarget,
                     resolvedSources,
-                    "INSERT",
+                    stmt.IsDatasetStorageWrite ? LineageAssetCollapse.DatasetStorageWrite : "INSERT",
                     targetColumn: targetCol,
                     sourceColumns: sourceCols,
                     metadata: inherited,

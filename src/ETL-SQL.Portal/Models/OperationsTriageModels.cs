@@ -36,7 +36,8 @@ public sealed record TriageIncidentDto(
     IReadOnlyList<string> JobNames,
     DateTime FirstSeen,
     DateTime LastSeen,
-    IReadOnlyList<TriageRunDto> Runs);
+    IReadOnlyList<TriageRunDto> Runs,
+    IReadOnlyList<string> RecoveredJobNames);
 
 /// <summary>
 /// An enabled job whose scheduled occurrence has passed without the scheduler claiming it. A missed

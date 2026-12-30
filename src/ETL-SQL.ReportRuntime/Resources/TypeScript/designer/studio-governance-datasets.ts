@@ -225,10 +225,10 @@ export function createStudioGovernanceDatasets(hostContext: StudioGovernanceData
         const status = !state.loaded ? 'Reading the schedule from the Orchestrator…'
             : !current ? 'The schedule could not be read.'
             : current.scheduled
-                ? `Runs on ${current.cron} (${current.timeZone || 'server time zone'}). Next run: ${when(current.nextRun)}.`
+                ? `Runs on ${current.cron} (${current.timeZone || 'server time zone'}). Next run: ${when(current.nextRun)}.${current.scheduledRevisionIsSaved ? ` Using saved version ${current.savedVersion}.` : ''}`
                 : 'Not scheduled. This pipeline runs only when someone runs it.';
         const stale = current?.scheduled && !current.scheduledRevisionIsSaved
-            ? `<div class="etlsql-studio-empty-compact" data-gov-hosted-schedule-stale>The schedule still runs the revision it was set from, not saved version ${current.savedVersion}. Schedule again to pin the newer one.</div>`
+            ? `<div class="etlsql-studio-empty-compact" data-gov-hosted-schedule-stale>The schedule runs an earlier revision. Review the cadence and time zone, then publish saved version ${current.savedVersion} to update it.</div>`
             : '';
         return `
             <section class="etlsql-studio-library-section" data-gov-schedule data-gov-hosted-schedule>
@@ -242,11 +242,11 @@ export function createStudioGovernanceDatasets(hostContext: StudioGovernanceData
                     <datalist id="gov-hosted-cadences">${((governance.schedule?.cadences || []) as StudioDynamic[]).map(cadence => `<option value="${_escapeHtml(cadence.cron)}">${_escapeHtml(cadence.label)}</option>`).join('')}</datalist>
                     <label class="etlsql-studio-field-label" for="gov-hosted-zone">Time zone</label>
                     <input type="text" id="gov-hosted-zone" data-gov-hosted-schedule-zone value="${_escapeHtml(current?.timeZone || '')}" placeholder="UTC — empty uses the server default">
-                    <button type="button" class="etlsql-studio-btn is-primary" data-gov-hosted-schedule-apply ${state.busy || doc.isDirty ? 'disabled' : ''}>Schedule saved version ${_escapeHtml(String(doc.version ?? ''))}</button>
+                    <button type="button" class="etlsql-studio-btn is-primary" data-gov-hosted-schedule-apply ${state.busy || doc.isDirty ? 'disabled' : ''}>${stale ? 'Publish' : 'Schedule'} saved version ${_escapeHtml(String(doc.version ?? ''))}</button>
                     ${current?.scheduled ? `<button type="button" class="etlsql-studio-btn" data-gov-hosted-schedule-remove ${state.busy ? 'disabled' : ''}>Remove schedule</button>` : ''}
                     <p class="etlsql-studio-outline-note">${doc.isDirty
                         ? 'Save first. A schedule pins the saved revision, and this pipeline has unsaved edits.'
-                        : 'This pins the saved revision in the Orchestrator and attaches a schedule to it. Saving later does not change what runs unattended until you schedule again. It needs a MANAGE grant on the pipeline&apos;s Orchestrator job.'}</p>
+                        : 'This pins the saved revision in the Orchestrator and attaches a schedule to it. Saving later does not change what runs unattended until you publish the new version to the schedule. It needs a MANAGE grant on the pipeline&apos;s Orchestrator job.'}</p>
                 </div>
             </section>`;
     }

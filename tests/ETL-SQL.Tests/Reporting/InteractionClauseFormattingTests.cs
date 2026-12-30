@@ -17,6 +17,29 @@ namespace ETL_SQL.Tests.Reporting
         private static CreateVisualStatement ParseVisual(string script) =>
             (CreateVisualStatement)new Parser(new Lexer(script).Tokenize(), script).ParseStatement();
 
+        [Theory]
+        [InlineData("NAVIGATE_PAGE('Overview')")]
+        [InlineData("HIDE_MODAL(DetailsBox)")]
+        [InlineData("SHOW_MODAL('DetailsBox')")]
+        [InlineData("REFRESH_REPORT")]
+        public void ReportActionSurvivesFormatting(string action)
+        {
+            var sql = $"CREATE BUTTON JumpBtn AS (ACTIONS (ON_CLICK = {action}));";
+            var formatted = AstSerializer.Format(new Parser(new Lexer(sql).Tokenize(), sql).ParseStatement());
+            Assert.Contains(action.Split('(')[0], formatted);
+            Assert.Equal(formatted, AstSerializer.Format(new Parser(new Lexer(formatted).Tokenize(), formatted).ParseStatement()));
+        }
+
+        [Fact]
+        [Trait("CompatBreak", "0.25")]
+        public void InvalidActionListsScriptAndReportAlternatives()
+        {
+            const string sql = "CREATE BUTTON JumpBtn AS (ACTIONS (ON_CLICK = EMIT_FILTER (TARGETS = (Detail))));";
+            var error = Assert.Throws<ETL_SQL.Core.Common.Exceptions.SyntaxException>(() => new Parser(new Lexer(sql).Tokenize(), sql).ParseStatement());
+            Assert.Contains("RUN_SCRIPT", error.Message);
+            Assert.Contains("DRILL_REPORT", error.Message);
+        }
+
         [Fact]
         public void FormattingAVisual_KeepsWhoItsSelectionFilters()
         {

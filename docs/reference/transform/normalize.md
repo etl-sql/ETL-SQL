@@ -20,6 +20,8 @@ USING NORMALIZE (
 - **BY_GROUP = 'group_column[, ...]'** — Optional comma-separated list of columns to partition/group by. Scaling statistics are computed independently within each group.
 - **NORM_COL = 'normalized_column_name[, ...]'** — Output column name(s), matching the count of `VALUE_COL`/`VALUE_COLS`. Defaults to `'{col}_Normalized'` for each input column. They can't be names of source columns.
 
+Z_SCORE divides by the population standard deviation. STDDEV uses the sample standard deviation. When the group has one distinct non-null value, normalized non-null values are zero.
+
 ## Examples
 
 Normalizes player scores between 0 and 1:

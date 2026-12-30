@@ -12,6 +12,7 @@ namespace ETL_SQL.Tests.Core;
 /// replaying the run. The author saw five tags in their script, the steward saw one, and nothing
 /// reported a difference.</para>
 /// </summary>
+[Trait("CompatBreak", "0.25")]
 public sealed class LineageAssetCollapseTests
 {
     private static readonly DateTime Run1 = new(2026, 9, 1, 10, 0, 0, DateTimeKind.Utc);
@@ -28,6 +29,22 @@ public sealed class LineageAssetCollapseTests
             tags.ToDictionary(t => t.Key, t => t.Value, StringComparer.OrdinalIgnoreCase),
             "script.etlsql", 1);
 
+    [Fact]
+    public void OnlyMarkedDatasetStorageWritesAreExcludedFromAssetScoring()
+    {
+        const string target = "__ds_write_123456789012345678901234567890ab__.FILE";
+        var history = new[]
+        {
+            Entry(1, Run1, target, "*", "INSERT"),
+            Entry(2, Run2, target, "*", "DATASET_STORAGE_WRITE"),
+            Entry(3, Run2, "dataset:&sales", operation: "CREATE_DATASET")
+        };
+        var assets = LineageAssetCollapse.LatestPerAsset(history).ToList();
+        Assert.Equal(2, assets.Count);
+        Assert.Contains(assets, row => row.Id == 1);
+        Assert.Contains(assets, row => row.Id == 3);
+        Assert.Empty(LineageAssetCollapse.LatestPerAsset(history.Skip(1).Take(1)));
+    }
     /// <summary>The defect itself: five statements, five rows, and all five tags have to survive.</summary>
     [Fact]
     public void EveryTagStatementInARunReachesTheAsset()

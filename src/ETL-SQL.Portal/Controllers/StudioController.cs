@@ -260,6 +260,7 @@ public sealed partial class StudioController(
             UpdatedAt = now
         };
 
+        ReportScriptSaveService.FillDescription(report, scriptText);
         await artifacts.WriteAllTextAsync(ArtifactArea.Scripts, scriptKey, scriptText,
             overwrite: false, ct: ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);

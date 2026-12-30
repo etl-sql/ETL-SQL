@@ -1,4 +1,4 @@
-﻿# ETL-SQL Engine Architecture
+# ETL-SQL Engine Architecture
 
 Engineering reference for contributors. Covers the full project dependency graph, what each project owns, the Evaluator statement dispatch loop, `#temp` table scoping, pushdown decision logic, Orchestrator job scheduling, the Connector interface contract, and the Linting pipeline.
 
@@ -486,7 +486,7 @@ Currently 39 rules:
 | `SpillSecurityRule` | Temporary SpillStore configurations with disabled encryption or unsafe paths |
 | `UndeclaredVariableRule` | Attempting to read/write a variable before its `DECLARE` statement |
 | `UnknownTagLintRule` | Inline tag comments (`/* @tag: ... */`) using unrecognized keys or tags |
-| `UnusedConnectionRule` | Stale connection definitions that are never referenced in script queries, commands, or another connection's options (such as `PATH = target_dir + '/file.csv'`) |
+| `UnusedConnectionRule` | Stale connection definitions that are never referenced in script queries, write targets, TRANSFORM sources, commands, or another connection's options (such as `PATH = target_dir + '/file.csv'`) |
 | `UseBeforeCreateRule` | Statements referencing a connection or dataset before its creation statement |
 | `UseDatasetRedundantRule` | Unnecessary or duplicate `USE DATASET` statements in the script |
 | `VisualMappingColumnExistsRule` | Visual component mappings referring to fields not produced by the underlying dataset |

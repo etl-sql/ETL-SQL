@@ -17,6 +17,8 @@ EXECUTE MyDB.dbo.usp_RefreshStaging @Since = '2025-01-01';
 ```
 
 ## Notes
+
+- **SQLite diagnostics** — When a native SQL failure has no script coordinates, the line and column point to the enclosing `EXECUTE` statement. Use the SQLite message to locate the problem inside the block.
 - The body between `BEGIN` and `END` is forwarded as written, comments included. ETL-SQL reads it only to find the closing `END`; it does not validate the native SQL.
 - Use for DDL, admin commands, or vendor-specific SQL that ETL-SQL does not natively support.
 - `EXECUTE MyDB INTO #t WITH (...) BEGIN ... END` binds parameter markers and captures the last rowset; see [Execution Blocks](../statements/execution-blocks.md#parameters).

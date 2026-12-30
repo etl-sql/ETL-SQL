@@ -12,6 +12,18 @@ public class GroupedItemTests
         "DECLARE @x INT = 5; CREATE TABLE #t (id INT, s STRING); INSERT INTO #t VALUES (1, 'a'), (2, 'b'), (2, 'b'); ";
 
     [Theory]
+    [InlineData("STRPOS('abc', 'b')", "STRPOS")]
+    [InlineData("SEQUENCE(1, 1)", "SEQUENCE")]
+    [InlineData("SOURCE_MIN(1)", "SOURCE_MIN")]
+    [InlineData("SOURCE_MAX(1)", "SOURCE_MAX")]
+    public async Task ContextualNamesAreNotLocalScalars(string expression, string name)
+    {
+        Assert.Contains("Unknown function: " + name, await QueryResultText.ErrorAsync($"SELECT {expression} AS x"));
+    }
+
+    [Theory]
+    [InlineData("SELECT TOTAL(id), LIST_AGG(s, '/'), GROUP_CONCAT(s) FROM #t", "5,a/b/b,a,b,b")]
+    [InlineData("SELECT TOTAL(id), SUM(id) FROM #t WHERE id = 0", "0,null")]
     [InlineData("SELECT UPPER(s) AS u, COUNT(*) AS n FROM #t GROUP BY s ORDER BY u", "A,1 | B,2")]
     [InlineData("SELECT id + 1 AS k, COUNT(*) AS n FROM #t GROUP BY id ORDER BY k", "2,1 | 3,2")]
     [InlineData("SELECT (id + 1) * 2 AS k FROM #t GROUP BY id + 1 ORDER BY k", "4 | 6")]

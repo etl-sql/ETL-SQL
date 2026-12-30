@@ -38,6 +38,26 @@ public sealed class ReportScriptSaveService(
     // Saving is an authoring path: it serves pipelines as well as reports.
     private IQueryable<Report> Reports => catalogScope?.Documents ?? db.Reports;
 
+    // COMPAT_BREAK: 0.25 — use the same description fallback as report publishing.
+    internal static void FillDescription(Report report, string scriptText)
+    {
+        if (report.Kind != CatalogDocumentKind.Report || !string.IsNullOrWhiteSpace(report.Description)) return;
+        try
+        {
+            var tokens = new ETL_SQL.Core.Parser.Lexer(scriptText).Tokenize();
+            var metadata = new ETL_SQL.Core.Parser.Parser(tokens, scriptText).Parse().Metadata;
+            foreach (var key in new[] { "description", "d" })
+            {
+                if (!metadata.TryGetValue(key, out var value) || string.IsNullOrWhiteSpace(value)) continue;
+                report.Description = value.Trim();
+                return;
+            }
+        }
+        catch (ETL_SQL.Core.Common.Exceptions.SyntaxException)
+        {
+            // An unfinished script can still be saved in Studio.
+        }
+    }
     public async Task<ReportScriptSaveResult> SaveAsync(
         int id,
         string scriptText,
@@ -100,6 +120,7 @@ public sealed class ReportScriptSaveService(
             await artifacts.WriteAllTextAsync(ArtifactArea.Scripts, scriptKey, scriptText, ct: ct);
             wroteScript = true;
 
+            FillDescription(report, scriptText);
             report.PublishedScriptHash = hash;
             report.ScriptLastModified = DateTime.UtcNow;
             report.UpdatedAt = DateTime.UtcNow;

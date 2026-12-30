@@ -24,6 +24,8 @@ USING PERIOD_COMPARISON (
 
 PERIOD_COMPARISON stops when a group contains multiple rows for one calendar date. Earlier versions compared each row with a combined prior total. Aggregate to one row per date and group before comparing.
 
+The shifted date must match exactly. With a one-month lag, February 4 needs January 4. A row for January 5 gives no match and the comparison is NULL. Month shifts clamp to the last valid day, so March 28 through 31 all look up February 28 in a non-leap year.
+
 ## Examples
 
 Calculates month-over-month sales difference and growth percentage:

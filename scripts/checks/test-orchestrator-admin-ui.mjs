@@ -123,6 +123,22 @@ assert(watermarksHtml.includes('data-state-action="reset"'), 'renders reset butt
 assert(watermarksHtml.includes('data-state-action="edit"'), 'renders edit button');
 
 // ── 7. Change Log (Audit) Rendering tests ─────────────────────────────────────
+const originalZone = process.env.TZ;
+const originalNow = Date.now;
+try {
+    Date.now = () => Date.parse('2026-01-05T12:00:09Z');
+    for (const zone of ['America/Chicago', 'Asia/Tokyo', 'UTC']) {
+        process.env.TZ = zone;
+        for (const timestamp of ['2026-01-05T12:00:00', '2026-01-05T12:00:00Z', '2026-01-05T13:00:00+01:00']) {
+            const card = renderJobAuditTrail([{ action: 'JobEdit', timestamp }]);
+            assert(card.includes('(9s ago)'), 'reads UTC audit timestamps in ' + zone + ': ' + timestamp);
+        }
+    }
+} finally {
+    Date.now = originalNow;
+    if (originalZone === undefined) delete process.env.TZ;
+    else process.env.TZ = originalZone;
+}
 const emptyAuditHtml = renderJobAuditTrail([]);
 assert(emptyAuditHtml.includes('empty-state'), 'empty audit trail renders empty state');
 
@@ -155,6 +171,12 @@ const waterfallHtml = renderRunWaterfallHtml({
 assert(waterfallHtml.includes('Timeout waiting for warehouse'), 'renders run error output');
 assert(waterfallHtml.includes('MERGE INTO target;'), 'renders statement SQL in waterfall');
 assert(waterfallHtml.includes('4,000 ms') || waterfallHtml.includes('4000 ms'), 'renders statement duration');
+
+const { renderIncident } = await import('../../src/ETL-SQL.Portal/wwwroot/js/triage-ui.js');
+const errors = 'Syntax Error at line 3, col 26Syntax Error at line 6: <bad>';
+for (const html of [renderRunWaterfallHtml({ errorMessage: errors, rowsProcessed: 0, statements: [] }), renderIncident({ sampleError: errors })]) {
+    assert(html.includes('col 26<br>Syntax Error at line 6: &lt;bad&gt;'), 'separates and escapes syntax errors');
+}
 
 const nodesHtml = renderFleetNodesHtml([{
     nodeId: 'orch-1:100', role: 'Orchestrator', isLive: true,

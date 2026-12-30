@@ -22,6 +22,22 @@ public sealed class OperationsTriageTests
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task LaterSuccessMarksOnlyTheRecoveredJobAndKeepsBothFailures()
+    {
+        using var factory = new PortalWebFactory();
+        using var client = factory.CreateClient();
+        var token = await GetAdminTokenAsync(client);
+        var suffix = Suffix();
+        await RecordRunAsync(factory, $"first_{suffix}", "FAILURE", "Timeout");
+        await RecordRunAsync(factory, $"other_{suffix}", "FAILURE", "Timeout");
+        await RecordRunAsync(factory, $"first_{suffix}", "SUCCESS", null);
+        var board = await TriageAsync(client, token);
+        var incident = Assert.Single(board["incidents"]!.AsArray())!;
+        Assert.Equal(2, incident["failureCount"]!.GetValue<int>());
+        Assert.Equal($"first_{suffix}", Assert.Single(incident["recoveredJobNames"]!.AsArray())!.GetValue<string>());
+    }
+    [Fact]
     public async Task OneOutageAcrossManyJobsIsOneIncidentNamingEveryAffectedJob()
     {
         using var factory = new PortalWebFactory();

@@ -8,7 +8,7 @@ export type HistoryRun = Pick<JobHistoryEntryDto, 'id' | 'startTime' | 'endTime'
     & { hasResumeSession: boolean };
 export type Grant = Pick<ObjectGrantResponse, 'principalKind' | 'principalId' | 'permission'>;
 export type DependencyChain = Pick<JobDependencyChainDto, 'jobName' | 'nodes' | 'edges' | 'upstream' | 'downstream'>;
-export type AuditEntry = Pick<AuditLog, 'action' | 'timestamp' | 'actorId' | 'userId' | 'detail' | 'studioCapability'>;
+export type AuditEntry = Pick<AuditLog, 'action' | 'timestamp' | 'actorType' | 'actorId' | 'userId' | 'detail' | 'studioCapability'>;
 export type QualityFailure = Pick<JobDataQualityFailure,
     'runId' | 'jobName' | 'startTime' | 'targetTable' | 'columnName' | 'rule' | 'action' | 'failureCount'>;
 export type QualityStatus = Pick<JobDataQualityStatus,
@@ -80,9 +80,9 @@ export function readDependencyChain(value: unknown, jobName: string): Dependency
 }
 
 export function readAudit(value: unknown): AuditEntry[] {
-    return list(value, 'audit trail', item => text(item.action) && date(item.timestamp) && optionalText(item.actorId)
+    return list(value, 'audit trail', item => text(item.action) && date(item.timestamp) && optionalText(item.actorId) && optionalText(item.actorType)
         && (item.userId == null || count(item.userId)) && optionalText(item.detail) && optionalText(item.studioCapability)
-        ? { action: item.action, timestamp: item.timestamp, actorId: item.actorId, userId: item.userId,
+        ? { action: item.action, timestamp: item.timestamp, actorType: item.actorType ?? '', actorId: item.actorId, userId: item.userId,
             detail: item.detail, studioCapability: item.studioCapability } : null);
 }
 

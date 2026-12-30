@@ -11,6 +11,7 @@ namespace ETL_SQL.Portal.BrowserTests;
 public sealed class AdminReportsPageTests(AdminUsersFixture fixture)
 {
     [Fact]
+    [Trait("CompatBreak", "0.25")]
     public async Task Reports_PublishEditConflictAndCascadeDeletePersistThroughTheNativePage()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
@@ -68,7 +69,15 @@ public sealed class AdminReportsPageTests(AdminUsersFixture fixture)
             Assert.Equal(folderName, report.Folder.Name);
             Assert.Equal(scriptName, Path.GetFileName(report.ScriptPath));
             Assert.Equal(1, report.Version);
+            report.LastRefreshStatus = "Failed";
+            report.LastRefreshError = "Bad <b>input</b>";
+            await scope.ServiceProvider.GetRequiredService<PortalDbContext>().SaveChangesAsync();
         }
+        await page.Locator("#reportsRefreshBtn").ClickAsync();
+        await Expect(page.Locator("#reportsTableWrap")).ToContainTextAsync("Bad <b>input</b>");
+        await page.GetByLabel("Failed only").CheckAsync();
+        await Expect(page.Locator("#reportsTableWrap")).ToContainTextAsync(reportName);
+        await page.GetByLabel("Failed only").UncheckAsync();
         await page.Locator($"[data-action='edit-report'][data-id='{reportId}']").ClickAsync();
         await Expect(page.Locator("#pr-saveBtn")).ToBeEnabledAsync();
         await page.Locator("#pr-desc").FillAsync("Updated description");

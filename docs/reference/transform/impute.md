@@ -21,6 +21,8 @@ USING IMPUTE (
 - **VALUE** — Replacement value when `METHOD = 'CONSTANT'` (required for `CONSTANT`).
 - **BY_GROUP** — Optional comma-separated grouping columns; fill statistics are computed independently per group. If every value in a group is `NULL`, `NULL` is preserved.
 
+VALUE has an effect only with CONSTANT. Other methods warn and continue using their own estimate.
+
 ## Examples
 
 ```sql

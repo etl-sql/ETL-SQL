@@ -374,7 +374,7 @@ export function createJobDetail(options: JobDetailOptions) {
             const current = await options.reloadJob(target.name);
             if (!live(opened) || !current) return;
             selected = current;
-            box('metaOwner').textContent = ownerLabel(current.createdBy);
+            box('metaOwner').textContent = ownerLabel(current.createdBy, options.findCatalogPipeline?.(current.name));
         }
     };
 
@@ -424,9 +424,10 @@ export function createJobDetail(options: JobDetailOptions) {
     box('sparklineMetricRowsBtn').addEventListener('click', () => trendMetric('rows'), { signal: lifetime.signal });
 
     function historyRow(run: HistoryRun): string {
-        const succeeded = run.status === 'Success' || run.status === 'Completed';
-        const eligible = run.status === 'Failed' || run.status === 'Cancelled';
-        const isActive = !run.endTime || /^(running|queued)$/i.test(run.status);
+        // COMPAT_BREAK: 0.25 — match the scheduler's terminal statuses even without a finish timestamp.
+        const succeeded = /^(success|completed)$/i.test(run.status);
+        const eligible = /^(failure|failed|cancelled)$/i.test(run.status);
+        const isActive = !run.endTime && /^(running|queued)$/i.test(run.status);
         const duration = seconds(run);
         // Recovery needs three facts; when one is missing the reader is told which, not shown a dash.
         const resumeAction = eligible && run.hasResumeSession && run.checkpointLabel
@@ -496,7 +497,7 @@ export function createJobDetail(options: JobDetailOptions) {
             if (waterfallTitle) waterfallTitle.textContent = `Run #${detail.runId} — ${detail.jobName}`;
             if (waterfallSubtitle) waterfallSubtitle.textContent = `${detail.status} · Started ${fmtDt(detail.startTime)}`;
             if (waterfallCancel instanceof HTMLButtonElement) {
-                waterfallCancel.style.display = detail.completed ? 'none' : '';
+                waterfallCancel.style.display = !detail.completed && !detail.endTime && /^(running|queued)$/i.test(detail.status) ? '' : 'none';
             }
             waterfallBody.innerHTML = renderRunWaterfallHtml(detail);
         } catch (failure) {
@@ -583,7 +584,23 @@ export function createJobDetail(options: JobDetailOptions) {
         } else if (tab === 'audit') {
             const host = box('auditLogWrap');
             host.innerHTML = loading('Loading audit trail…');
-            void section(host, 'The audit trail', async opened => readAudit(await read(`${job(name)}/audit`, opened)),
+            void section(host, 'The audit trail', async opened => {
+                const entries = readAudit(await read(`${job(name)}/audit`, opened));
+                if (!options.isAdmin) return entries;
+                // COMPAT_BREAK: 0.25 — resolve only matching user actors through the existing Admin API.
+                const ids = new Set(entries.flatMap(entry => entry.actorType === 'User' && entry.userId
+                    && entry.actorId === String(entry.userId) ? [entry.userId] : []));
+                const names = new Map<number, string>();
+                await Promise.all([...ids].map(async id => {
+                    try {
+                        const user = await read(`/api/admin/users/${id}`, opened);
+                        if (isObject(user) && user.id === id && typeof user.username === 'string' && user.username.trim())
+                            names.set(id, user.username);
+                    } catch { /* Keep the recorded ID when the account cannot be read. */ }
+                }));
+                return entries.map(entry => entry.actorType === 'User' && entry.userId && entry.actorId === String(entry.userId)
+                    ? { ...entry, actorId: names.get(entry.userId) ?? entry.actorId } : entry);
+            },
                 entries => { host.innerHTML = renderJobAuditTrail(entries); });
         } else if (tab === 'deps') {
             const host = box('dependencyDetailsWrap'), container = box('dependencyGraphContainer');
@@ -692,7 +709,7 @@ export function createJobDetail(options: JobDetailOptions) {
         box('metaTargetKind').textContent = targetKindLabel(value.jobType, value.targetPath, value.name);
         box('metaSandboxProfile').textContent = sandboxProfile(value.options);
         box('metaVersion').textContent = `v${value.version}`;
-        box('metaOwner').textContent = ownerLabel(value.createdBy);
+        box('metaOwner').textContent = ownerLabel(value.createdBy, link);
         box('detailDescSection').style.display = value.description ? '' : 'none';
         box('detailDescription').textContent = value.description ?? '';
         box('detailSchedule').textContent = jobSchedule(value);
@@ -783,6 +800,9 @@ export function createJobDetail(options: JobDetailOptions) {
 
     return {
         open, close,
+        refreshHistory() {
+            if (selected && !lifetime.signal.aborted) return loadHistory(selected.name);
+        },
         get selectedName() { return selected?.name ?? null; },
         /** Adopts a freshly loaded copy of the open job without discarding an unsaved script draft. */
         refresh(value: Job) {

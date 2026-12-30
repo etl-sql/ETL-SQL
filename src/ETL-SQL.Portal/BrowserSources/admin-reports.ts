@@ -104,12 +104,18 @@ export function createAdminReports(doc: Document = document) {
       if (!alive() || sequence !== reportRead) return false;
       reports = result; reportsReady = true;
       const external = session?.mode === 'SourceControlled', studio = !!session?.capabilities.includes('StudioAccess');
-      wrap.innerHTML = `<table class="data-table"><thead><tr><th>Report Name</th><th>Folder</th>${external ? '<th>Script Path</th>' : ''}<th>Created</th><th>Actions</th></tr></thead><tbody>
-        ${reports.map(report => `<tr><td>${escape(report.name)}</td><td class="text-sm text-muted">${escape(report.folderPath)}</td>
+      wrap.innerHTML = `<label><input type="checkbox" id="failedReportsOnly"> Failed only</label>
+        <table class="data-table"><thead><tr><th>Report Name</th><th>Folder</th>${external ? '<th>Script Path</th>' : ''}<th>Created</th><th>Last status</th><th>Last error</th><th>Actions</th></tr></thead><tbody>
+        ${reports.map(report => `<tr data-failed="${report.lastRefreshStatus === 'Failed'}"><td>${escape(report.name)}</td><td class="text-sm text-muted">${escape(report.folderPath)}</td>
           ${external ? `<td class="text-sm text-muted"><code>${escape(report.scriptPath)}</code></td>` : ''}<td class="text-sm">${new Date(report.createdAt).toLocaleDateString()}</td>
+          <td>${escape(report.lastRefreshStatus || 'No run')}</td><td>${escape(report.lastRefreshError || '')}</td>
           <td><div class="table-actions">${studio ? `<button class="btn btn-outline btn-sm" data-action="edit-report" data-id="${report.id}">${sourcePublication() ? 'Edit' : 'Open in Studio'}</button>` : ''}
           <button class="btn btn-danger btn-sm" data-action="delete-report" data-id="${report.id}">Delete</button></div></td></tr>`).join('')
-          || `<tr><td colspan="${external ? 5 : 4}" class="empty-state">No reports published.</td></tr>`}</tbody></table>`;
+          || `<tr><td colspan="${external ? 7 : 6}" class="empty-state">No reports published.</td></tr>`}</tbody></table>`;
+      const failedOnly = element(doc, 'failedReportsOnly', HTMLInputElement);
+      failedOnly.addEventListener('change', () => {
+        for (const row of wrap.querySelectorAll<HTMLTableRowElement>('tr[data-failed="false"]')) row.hidden = failedOnly.checked;
+      });
       wrap.dataset.reportsState = 'ready'; updateControls(); return true;
     } catch (error) {
       if (!alive() || sequence !== reportRead) return false;

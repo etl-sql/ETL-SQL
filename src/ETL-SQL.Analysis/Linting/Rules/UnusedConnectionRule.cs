@@ -97,6 +97,12 @@ public class UnusedConnectionRule : ILintRule
             if (setOp.Left != null) names.AddRange(CollectConnectionRefs(setOp.Left));
             if (setOp.Right != null) names.AddRange(CollectConnectionRefs(setOp.Right));
         }
+        // COMPAT_BREAK: 0.25
+        else if (stmt is TransformStatement transform)
+        {
+            AddTableRef(transform.TargetTable, names);
+            AddTableRef(transform.SourceTable, names);
+        }
         else if (stmt is InsertStatement ins)
         {
             AddTableRef(ins.TargetTable, names);

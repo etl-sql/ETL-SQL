@@ -220,6 +220,12 @@ public sealed class StudioPipelineRunJourneyTests(PortalJourneyFixture fixture)
         await Expect(page.Locator("[data-gov-hosted-schedule-stale]")).ToBeVisibleAsync(new() { Timeout = 15_000 });
         Assert.Equal(Passing, (await StoredJobAsync(job))!.Script.Replace("\r\n", "\n"));
 
+        var publish = page.Locator("[data-gov-hosted-schedule-apply]");
+        await Expect(publish).ToContainTextAsync("Publish saved version");
+        await publish.ClickAsync();
+        await Expect(status).ToContainTextAsync("Using saved version", new() { Timeout = 15_000 });
+        Assert.Equal(Failing, (await StoredJobAsync(job))!.Script.Replace("\r\n", "\n"));
+        Assert.Equal(schedule.Cron, (await StoredScheduleAsync(job))!.Cron);
         await page.Locator("[data-gov-hosted-schedule-remove]").ClickAsync();
         await Expect(status).ToContainTextAsync("Not scheduled", new() { Timeout = 15_000 });
         Assert.Null(await StoredScheduleAsync(job));

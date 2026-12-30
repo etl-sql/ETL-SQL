@@ -59,6 +59,11 @@ public sealed class OperationsTriageService(
 
         var failures = inWindow.Where(IsFailure).ToList();
 
+        // COMPAT_BREAK: 0.25 — retain failed runs and report subsequent successes per job.
+        var latestSuccess = inWindow
+            .Where(h => string.Equals(h.Status, "SUCCESS", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(h => h.JobName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Max(h => h.StartTime), StringComparer.OrdinalIgnoreCase);
         var incidents = failures
             .GroupBy(h => RunFailureSignature.Normalize(h.ErrorMessage), StringComparer.Ordinal)
             .Select(group =>
@@ -74,7 +79,10 @@ public sealed class OperationsTriageService(
                          .ToList(),
                     group.Min(h => h.StartTime),
                     group.Max(h => h.StartTime),
-                    runs);
+                    runs,
+                    group.GroupBy(h => h.JobName, StringComparer.OrdinalIgnoreCase)
+                        .Where(g => latestSuccess.TryGetValue(g.Key, out var success) && success > g.Max(h => h.StartTime))
+                        .Select(g => g.Key).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToList());
             })
             // Most recent incident first: triage starts from what is breaking now, not from
             // whatever happens to have the largest count.

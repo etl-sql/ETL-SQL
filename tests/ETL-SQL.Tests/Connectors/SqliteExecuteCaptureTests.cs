@@ -14,6 +14,20 @@ namespace ETL_SQL.Tests.Connectors;
 /// </summary>
 public sealed class SqliteExecuteCaptureTests
 {
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task NativeSyntaxErrorPointsToExecute()
+    {
+        var provider = DependencyInjectionSetup.BuildServiceProvider();
+        await using var lifetime = provider as IAsyncDisposable;
+        provider.GetRequiredService<ILogger>().SuppressConsole = true;
+        var evaluator = provider.GetRequiredService<Evaluator>();
+        var script = Parse("CREATE CONNECTION demo AS SQLITE(DATABASE = ':memory:');\n  EXECUTE demo BEGIN SELECT TOP 1 1; END;");
+        var error = await Assert.ThrowsAsync<ETL_SQL.Core.Common.Exceptions.ExecutionException>(() => evaluator.Evaluate(script));
+        Assert.Contains("syntax", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal((2, 3), (error.Line, error.Column));
+    }
+
     private static Script Parse(string sql) => new Parser(new Lexer(sql).Tokenize(), sql).Parse();
 
     private static async Task WithSqlite(Func<Evaluator, string, Task> test)

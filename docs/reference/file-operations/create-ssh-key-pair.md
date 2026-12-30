@@ -1,21 +1,26 @@
-﻿# SSH_KEY_PAIR
+# SSH_KEY_PAIR
 Generates an RSA or ECDSA SSH key pair and writes the private and public key files to the specified path.
 
-Syntax:
+## Syntax
+
+```sql
   CREATE SSH_KEY_PAIR 'output_path'
     WITH (
-      BITS       = 3072 | 4096,
+      BITS       = 3072 | 4096 | 256 | 384 | 521,
       ALGORITHM  = 'RSA' | 'ECDSA',
+      COMMENT    = 'Deployment',
       PASSPHRASE = '<passphrase>',
       OVERWRITE  = ON | OFF
     );
+```
 
 `output_path` is a folder. RSA writes `id_rsa` (private) and `id_rsa.pub` (public) into it; ECDSA
 writes `id_ecdsa_<bits>` and `id_ecdsa_<bits>.pub`. Both files are PEM.
 
-Options:
+## Options
 - **BITS** — for RSA, the key size in bits: 4096 by default, at least 3072. For ECDSA, the curve: 256 (default), 384 or 521.
 - **ALGORITHM** — RSA (default) or ECDSA. Ed25519 isn't supported.
+- **COMMENT** — Optional text. The generator does not include it in the PEM files.
 - **PASSPHRASE** — passphrase to protect the private key. Optional, but without one a warning is logged, since anyone who can read the file can use the key.
 - **OVERWRITE** — `ON` replaces an existing key pair in the folder. Default `OFF`: an existing key is an error, because replacing it makes anything encrypted to the old key unreadable.
 
@@ -39,5 +44,5 @@ CREATE CONNECTION DeployServer AS SFTP(
 );
 ```
 
-References:
+## References
 - [Specialized Operations](../../administration/platform/README.md)

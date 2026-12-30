@@ -12,6 +12,22 @@ namespace ETL_SQL.Tests.Docs
         private static readonly string RepoRoot = FindRepositoryRoot();
 
         [Theory]
+        [InlineData("DATE_PART", "datetime")]
+        [InlineData("IS_NULL", "null-handler")]
+        public void IndexDistinguishesFunctionsWithAndWithoutUnderscores(string name, string category)
+        {
+            var index = File.ReadAllLines(RepoFile("docs/syntax-index.md"));
+            foreach (var function in new[] { name, name.Replace("_", "") })
+            {
+                var page = $"reference/functions/{category}/{function.ToLowerInvariant()}.md";
+                var rows = index.Where(line => line.StartsWith($"| `{function}(") || line.StartsWith($"| `{function}` |") && line.Contains("reference/functions/")).ToArray();
+                Assert.Single(rows, line => line.StartsWith($"| `{function}("));
+                Assert.All(rows, row => Assert.Contains($"({page})", row));
+                Assert.Equal("# " + function, File.ReadLines(RepoFile("docs/" + page)).First());
+            }
+        }
+
+        [Theory]
         [InlineData("portal-commands/portal-permissions.md")]
         [InlineData("connectors/services/portal.md")]
         public void PortalFolderExamplesParse(string page)
