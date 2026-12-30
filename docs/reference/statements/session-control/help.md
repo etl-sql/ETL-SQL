@@ -10,6 +10,8 @@ HELP <topic>;
 HELP <category> <subtopic>;
 ```
 
+When a diagnostic lists examples of object kinds, use `HELP CREATE`, `HELP ALTER` or `HELP DROP` to check the statement syntax. Use `HELP SET` for options and variable assignments.
+
 ## Examples
 
 ```sql

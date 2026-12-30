@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Syntax: statement diagnostics (#564)
+- **What changed**: Object hints point to HELP, invalid SET targets explain assignment syntax and DECOMPRESS_DIRECTORY points to DECOMPRESS DIRECTORY.
+- **Who is affected**: Tools matching parser messages.
+- **Migration**: Use the diagnostic code and position. Write DECOMPRESS DIRECTORY as two words.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Syntax: DROP correction hints (#563)
 - **What changed**: DROP TABLE and DROP INDEX hints preserve qualified targets or explain guard placement without a replacement.
 - **Who is affected**: Tools matching trailing IF EXISTS diagnostics.

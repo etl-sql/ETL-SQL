@@ -340,7 +340,8 @@ public class StatementParser
         if (type == TokenType.CREATE_DIRECTORY || type == TokenType.DELETE_DIRECTORY ||
             type == TokenType.RENAME_DIRECTORY || type == TokenType.MOVE_DIRECTORY ||
             type == TokenType.COPY_DIRECTORY || type == TokenType.DELETE_DIRECTORY_CONTENTS ||
-            type == TokenType.COMPRESS_DIRECTORY || type == TokenType.ENCRYPT_DIRECTORY || type == TokenType.DECRYPT_DIRECTORY)
+            type == TokenType.COMPRESS_DIRECTORY || type == TokenType.DECOMPRESS_DIRECTORY ||
+            type == TokenType.ENCRYPT_DIRECTORY || type == TokenType.DECRYPT_DIRECTORY)
         {
             var token = _parser.Advance();
             throw new SyntaxException($"{token.Value} has been retired. Use {FormatDirectoryReplacement(token.Type)}.", token.Line, token.Column);

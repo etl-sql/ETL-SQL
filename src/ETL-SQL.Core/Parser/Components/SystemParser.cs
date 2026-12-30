@@ -96,7 +96,7 @@ public class SystemParser : ParserComponent
         }
 
         if (target is not VariableExpression && target is not MemberAccessExpression)
-            throw new SyntaxException("The left-hand side of a SET statement must be a variable or a variable property.", startToken.Line, startToken.Column);
+            throw new SyntaxException("Expected a SET option or an assignment to @variable or @variable.property. See HELP SET.", startToken.Line, startToken.Column);
 
         Consume(TokenType.EQUALS, "Expected '=' in SET statement");
         var expr = ParseExpression();

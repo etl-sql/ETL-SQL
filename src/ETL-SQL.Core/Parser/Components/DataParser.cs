@@ -428,7 +428,8 @@ public class DataParser : ParserComponent
             return _parent.PortalParser.ParseCreateSmtpConnection(startToken);
         }
 
-        throw new SyntaxException("Expected CONNECTION, TABLE, PROCEDURE, FUNCTION, VIEW, INDEX, SETS, SSH_KEY_PAIR, VISUAL, PAGE, DATASET, CONTAINER, NAVIGATION, STYLE, BUTTON, TEMPLATE, or THEME after CREATE", _parser.Current.Line, _parser.Current.Column);
+        // COMPAT_BREAK: 0.25
+        throw new SyntaxException("Expected an object kind after CREATE, for example VIEW, JOB or SCHEDULE. See HELP CREATE.", _parser.Current.Line, _parser.Current.Column);
     }
 
     private void RejectUnsupportedCreateMode(
@@ -511,7 +512,7 @@ public class DataParser : ParserComponent
         if (Match(TokenType.SUBSCRIPTION)) return _parent.PortalParser.ParseAlterSubscription(startToken);
         if (Match(TokenType.ALERT)) return _parent.PortalParser.ParseAlterAlert(startToken);
 
-        throw new SyntaxException("Expected CONNECTION, PROCEDURE, FUNCTION, VIEW, TABLE, JOB, or REPORT object after ALTER", _parser.Current.Line, _parser.Current.Column);
+        throw new SyntaxException("Expected an object kind after ALTER, for example TABLE, SCHEDULE or NOTIFICATION. See HELP ALTER.", _parser.Current.Line, _parser.Current.Column);
     }
 
 
@@ -880,7 +881,7 @@ public class DataParser : ParserComponent
             _parser.Current.Value.Equals("SNAPSHOT", StringComparison.OrdinalIgnoreCase))
             return _parent.PortalParser.ParseDropSnapshot(startToken);
 
-        throw new SyntaxException("Expected TABLE, CONNECTION, PROCEDURE, FUNCTION, INDEX, SETS, or REPORT object after DROP", _parser.Current.Line, _parser.Current.Column);
+        throw new SyntaxException("Expected an object kind after DROP, for example VIEW, JOB or SCHEDULE. See HELP DROP.", _parser.Current.Line, _parser.Current.Column);
     }
 
     public Statement ParseKillJob(Token startToken)
