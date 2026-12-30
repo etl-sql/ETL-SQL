@@ -31,6 +31,9 @@ public interface IContractFixture
 
     bool RefusesDuplicates => true;
 
+    /// <summary>Leaves an empty table with the text column a and a column v of a type that <see cref="TypeAnswer.StoredAs"/> names.</summary>
+    Task CreateTypeTableAsync(string storedAs) => SeedAsync();
+
     private static readonly Lazy<IConnectorRegistry> Registry = new(() =>
         DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<IConnectorRegistry>());
 
@@ -88,6 +91,46 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
         if (Contract().Replace == ReplaceMethod.NotSupported) return;
         Assert.Equal(new WriteResult(2), await Write(append: false));
         Assert.Equal("1:new,2:new", await fixture.RowsAsync());
+    }
+
+    /// <summary>#636: what a connector says about each type is true, also for the largest and smallest values.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public virtual async Task EveryTypeComesBackTheSame_OrIsRefused()
+    {
+        var wrong = new List<string>();
+        foreach (var (name, answer) in Contract().Types)
+        {
+            var values = TypeLimits.Of(name);
+            await fixture.CreateTypeTableAsync(answer.StoredAs);
+            // A type that is checked can refuse a value, so each one gets its own statement.
+            var loads = answer.Fit is TypeFit.Exact or TypeFit.Converted ? [values] : values.Select(value => new[] { value }).ToArray();
+            var number = 100;
+            foreach (var load in loads)
+            {
+                var first = number;
+                var error = await Run($"INSERT INTO {Target} SELECT a, v FROM scripted;", new TypedSource(name, load.Select(value => ($"{number++}", value)).ToList()));
+                if (error != null)
+                {
+                    var allowed = answer.Fit == TypeFit.Refused || answer.Fit == TypeFit.Checked && $"{error}".Contains("VALUE_NOT_STORABLE");
+                    if (!allowed) wrong.Add($"{name}: {error.Message}");
+                    continue;
+                }
+                if (answer.Fit == TypeFit.Refused) wrong.Add($"{name}: declared as refused, but it was written");
+
+                await using var ev = Evaluator();
+                var v = answer.Fit == TypeFit.Exact ? "v" : $"CAST(v AS {name})";
+                await ev.Evaluate(new Parser(new Lexer($"SELECT a, {v} AS v FROM {Target};").Tokenize(), "").Parse());
+                var found = ev.LastResult!.Rows.ToDictionary(row => $"{row["a"]}", row => row["v"]);
+                for (var i = 0; i < load.Length; i++)
+                {
+                    var key = $"{first + i}";
+                    if (!found.TryGetValue(key, out var value)) wrong.Add($"{name}: the row for {TypeLimits.Text(load[i])} is missing");
+                    else if (!TypeLimits.Same(load[i], value)) wrong.Add($"{name}: {TypeLimits.Text(load[i])} came back as {TypeLimits.Text(value)}");
+                }
+            }
+        }
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
     }
 
     /// <summary>#633: what the connector says before the write is true for an ordinary table: nothing stands in the way.</summary>
@@ -151,7 +194,7 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
         await fixture.SeedAsync();
         // COMMIT may be refused, but the previous rows stay either way.
         await Run($"BEGIN TRANSACTION;\nBEGIN TRY\nSELECT a, b INTO {Target} FROM scripted;\nEND TRY\nBEGIN CATCH\nPRINT 'caught';\nEND CATCH;\nCOMMIT;",
-            fixture.RefusesDuplicates ? new(3, fail: false, lastValue: "x", lastKey: "1") : new(3, fail: true));
+            fixture.RefusesDuplicates ? new ScriptedSource(3, fail: false, lastValue: "x", lastKey: "1") : new(3, fail: true));
         Assert.Equal(Kept, await fixture.RowsAsync());
     }
 
@@ -248,14 +291,14 @@ public abstract class ConnectorContractTests(IContractFixture fixture)
 
     private IDataSource Destination(Evaluator ev) => fixture.Table == null ? ev.Connections["db"] : ev.Connections["db"].WithTable(fixture.Table);
 
-    private Evaluator Evaluator(ScriptedSource? source = null, int? port = null)
+    protected Evaluator Evaluator(IDataSource? source = null, int? port = null)
     {
         var ev = ReplaceTestRun.Evaluator(source);
         ev.Connections["db"] = fixture.Connect(ev, port);
         return ev;
     }
 
-    private Task<Exception?> Run(string sql, ScriptedSource? source = null) => ReplaceTestRun.RunAsync(Evaluator(source), sql);
+    private Task<Exception?> Run(string sql, IDataSource? source = null) => ReplaceTestRun.RunAsync(Evaluator(source), sql);
 }
 
 /// <summary>Every connector that replaces or changes data takes part in the suite, or has a reason not to.</summary>

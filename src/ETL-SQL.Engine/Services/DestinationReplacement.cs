@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Core;
@@ -55,13 +56,7 @@ internal static class DestinationReplacement
         if (action != WriteAction.Add) EnsureAllowed(destination, action);
         if (destination is IEngineLocalDataSource) return;
 
-        var asked = false;
-        HashSet<string> shown = [];
-        if (context is Evaluator evaluator)
-        {
-            asked = evaluator.ShownWriteNotices.TryGetValue(statement, out var before);
-            shown = before ?? (evaluator.ShownWriteNotices[statement] = shown);
-        }
+        var (shown, asked) = ShownFor(context, statement);
         // An INSERT in a loop asks once. It never empties a table, and the connector still checks each write.
         if (asked && action == WriteAction.Add) return;
 
@@ -72,6 +67,46 @@ internal static class DestinationReplacement
             if (shown.Add(notice.Code))
                 context.Logger.Warning($"{destination.ConnectorType} [{notice.Code}]: {notice.Text} {notice.Instead}".TrimEnd());
         }
+    }
+
+    /// <summary>
+    /// Compares the declared types of the rows with what the connector says it can hold (#636), before the first row is
+    /// written. A type that it refuses stops the statement. A type of which it holds only some values gives a notice once.
+    /// </summary>
+    public static IAsyncEnumerable<DataTable> CheckTypesAsync(
+        IExecutionContext context, IDataSource destination, IAsyncEnumerable<DataTable> batches, AstNode statement) =>
+        destination is IEngineLocalDataSource || destination.Writes.Types is not { Count: > 0 } answers
+            ? batches : CheckTypesAsync(context, destination, answers, batches, statement);
+
+    private static async IAsyncEnumerable<DataTable> CheckTypesAsync(
+        IExecutionContext context, IDataSource destination, IReadOnlyDictionary<string, TypeAnswer> answers, IAsyncEnumerable<DataTable> batches,
+        AstNode statement, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var first = true;
+        await foreach (var batch in batches.WithCancellation(cancellationToken))
+        {
+            for (var i = 0; first && i < batch.Schema.ColumnCount; i++)
+            {
+                if (batch.Schema.TypeAt(i) is not { } type || !answers.TryGetValue(type.Type.Name, out var answer)) continue;
+                var column = batch.ColumnNames[i];
+                var instead = answer.Instead is { } other ? $" Use CAST({column} AS {other}) to choose another form." : "";
+                if (answer.Fit == TypeFit.Refused)
+                    throw new ExecutionException($"{destination.ConnectorType} [TYPE_NOT_STORABLE]: the column '{column}' has the type {type}, which can't be stored there without changing values. Nothing was changed.{instead}");
+                if (answer.Fit == TypeFit.Checked && ShownFor(context, statement).Shown.Add("VALUES_CHECKED " + column))
+                    context.Logger.Warning($"{destination.ConnectorType} [VALUES_CHECKED]: the column '{column}' has the type {type} and is stored as {answer.StoredAs}. A value that would change stops the statement.{instead}");
+            }
+            first = false;
+            yield return batch;
+        }
+    }
+
+    /// <summary>The notices that were already shown for a statement, and whether it ran before.</summary>
+    private static (HashSet<string> Shown, bool Before) ShownFor(IExecutionContext context, AstNode statement)
+    {
+        if (context is not Evaluator evaluator) return ([], false);
+        return evaluator.ShownWriteNotices.TryGetValue(statement, out var shown)
+            ? (shown, true)
+            : (evaluator.ShownWriteNotices[statement] = [], false);
     }
 
     /// <summary>

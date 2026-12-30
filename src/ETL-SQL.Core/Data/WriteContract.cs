@@ -136,6 +136,9 @@ public sealed record WriteContract(ReplaceMethod Replace, ChangeMethod Change)
 
     public NativeChanges Native { get; init; }
 
+    /// <summary>How the system holds each ETL-SQL type (#636). Empty for a connector that does not answer yet.</summary>
+    public IReadOnlyDictionary<string, TypeAnswer> Types { get; init; } = TypeAnswers.None;
+
     public IReadOnlyList<WriteNotice> Notices { get; init; } = [];
 
     /// <summary>The error for a statement that this connector never runs, or null if it does run <paramref name="action"/>.</summary>

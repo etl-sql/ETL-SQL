@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Connector: Neo4j stores dates, times and bytes as its own types (#636)
+- **What changed**: Dates and times were stored as text, and bytes as quoted Base64 text. They are now Neo4j's `DATE`, `LOCAL TIME`, `LOCAL DATETIME`, `ZONED DATETIME` and `BYTES`. When they are read, they are ETL-SQL dates and times, not the driver's own objects. In the JSON that `EXECUTE` returns for a node, a map or a list, a date is ISO text and a point has `srid`, `x` and `y`. A decimal that a Neo4j `FLOAT` would round, and a time outside one day, stop the statement.
+- **Who is affected**: Scripts that load dates, times, bytes or decimals with more than about 15 digits into Neo4j, and Cypher that treats such a property as text. With a date in `KEY_COLUMNS`, a load no longer finds nodes that hold the date as text, and creates new ones.
+- **Migration**: Convert the properties that earlier versions wrote, before the next load: `MATCH (n:SALE) SET n.day = date(n.day)`, or `localdatetime(n.at)` for a `DATETIME`. To keep text, use `CAST(day AS VARCHAR)` in the query. For decimals, use `CAST(amount AS VARCHAR)`, or `CAST(amount AS FLOAT)` to accept the nearest number.
+- **Diagnostic**: `VALUE_NOT_STORABLE`, and the notice `VALUES_CHECKED` for a decimal column
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Connector: UPDATE, DELETE and MERGE on SQL databases change only the matching rows (#635)
 - **What changed**: If ETL-SQL computes the changes itself, as for `MERGE` from a `#temp` table, it used to empty the table and write every row back. For a table with a primary key it now changes the matching rows in place, and only the columns that the statement sets. Tables with generated columns, or with foreign keys that point to them, now work. The database's `UPDATE` and `DELETE` triggers run for the changed rows. A change that another session makes to other rows no longer stops the statement.
 - **Who is affected**: Scripts that run such a statement on SQL Server, PostgreSQL, MySQL, Oracle or ODBC tables with a primary key. A statement that swaps keys or moves each key to the next one now fails and changes nothing. A misspelt column in `UPDATE SET` is an error. The login needs the `UPDATE` and `DELETE` privileges for what the statement does.

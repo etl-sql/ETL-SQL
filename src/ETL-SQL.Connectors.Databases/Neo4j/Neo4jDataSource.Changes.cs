@@ -64,8 +64,8 @@ namespace ETL_SQL.Connectors.Neo4j
                     {
                         confirmed += part[0].Kind switch
                         {
-                            RowChangeKind.Insert => (await AddRowsAsync(tx, table, RowChange.AsRowsAsync(part), exact: true, token)).Confirmed!.Value,
-                            var kind => await ChangeAsync(tx, table, kind, part, token)
+                            RowChangeKind.Insert => (await AddRowsAsync(tx, table, RowChange.AsRowsAsync(part), exact: true, token, confirmed)).Confirmed!.Value,
+                            var kind => await ChangeAsync(tx, table, kind, part, confirmed, token)
                         };
                     }
                 }, replacing: true, token);
@@ -77,7 +77,7 @@ namespace ETL_SQL.Connectors.Neo4j
             }
         }
 
-        private async Task<long> ChangeAsync(IAsyncQueryRunner tx, GraphTable table, RowChangeKind kind, List<RowChange> part, CancellationToken cancellationToken)
+        private async Task<long> ChangeAsync(IAsyncQueryRunner tx, GraphTable table, RowChangeKind kind, List<RowChange> part, long before, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var names = part[0].Values.Keys.ToList(); // the same in the whole part
@@ -112,10 +112,10 @@ namespace ETL_SQL.Connectors.Neo4j
             // Setting a property to null removes it, as it does in Cypher.
             var changed = await tx.RunAsync($"{find} SET n += row.properties RETURN count(n) AS changed", new
             {
-                rows = part.Select(change => new
+                rows = part.Select((change, i) => new
                 {
                     id = change.Key!.Id,
-                    properties = change.Values.ToDictionary(value => value.Key, value => NormalizePropertyValue(value.Value, value.Key))
+                    properties = change.Values.ToDictionary(value => value.Key, value => Neo4jValues.ToProperty(value.Value, value.Key, before + i + 1))
                 })
             });
             return (await changed.SingleAsync())["changed"].As<long>();

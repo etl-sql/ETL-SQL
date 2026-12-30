@@ -354,7 +354,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                 if (stmt.Columns != null || destination is InMemoryDataSource { IdentityColumn: not null }) batches = AddOmittedColumns(batches, destination, context);
             }
 
-            var boundBatches = context.InterceptProgress(batches);
+            var boundBatches = DestinationReplacement.CheckTypesAsync(context, destination, context.InterceptProgress(batches), stmt);
             int count = 0;
             var allInsertedRows = new List<Row>();
             async IAsyncEnumerable<DataTable> CountBatches(IAsyncEnumerable<DataTable> source)

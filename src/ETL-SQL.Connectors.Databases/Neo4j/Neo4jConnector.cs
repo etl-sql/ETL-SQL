@@ -10,7 +10,7 @@ namespace ETL_SQL.Connectors.Neo4j
 {
     public class Neo4jConnector : IConnector
     {
-        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.ByRow) { KeepsQueryColumns = true };
+        internal static readonly WriteContract Contract = new(ReplaceMethod.Transaction, ChangeMethod.ByRow) { KeepsQueryColumns = true, Types = Neo4jValues.Types };
         public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
 
         public string Name => "NEO4J";

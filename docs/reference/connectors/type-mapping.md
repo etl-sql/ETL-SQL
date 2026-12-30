@@ -21,6 +21,44 @@ these rules:
 - **Binary and identifiers**: `BINARY`, `VARBINARY`, `BLOB`, and `LOB` store as `byte[]`;
   `UNIQUEIDENTIFIER`, `GUID`, and `UUID` store as `Guid`.
 
+## How each connector stores a type
+
+A connector stores a value in its system's normal format, or refuses it. It never rounds, cuts or drops anything by
+itself.
+
+- **`VALUE_NOT_STORABLE`** stops a statement at a value that would change. The message has the column, the number of the
+  row in the write, and the type, but not the value.
+- **`VALUES_CHECKED`** is a notice, once for each statement. It says that a column has a type of which the system holds only
+  some values.
+- To choose another form yourself, use `CAST` in the query, for example `CAST(amount AS VARCHAR)`.
+
+These connectors declare what they do with each type, and their tests check it with the largest and smallest values.
+The others follow.
+
+<!-- BEGIN GENERATED: stored types (TypeTableTests) -->
+
+### `NEO4J`
+
+| ETL-SQL type | Stored as | Comes back as |
+| :--- | :--- | :--- |
+| `BIT` | `BOOLEAN` | The same value and type |
+| `TINYINT` | `INTEGER` | The same value, after `CAST(... AS TINYINT)` |
+| `SMALLINT` | `INTEGER` | The same value, after `CAST(... AS SMALLINT)` |
+| `INT` | `INTEGER` | The same value, after `CAST(... AS INT)` |
+| `BIGINT` | `INTEGER` | The same value and type |
+| `DECIMAL` | `INTEGER or FLOAT` | The same value, after `CAST(... AS DECIMAL)`. A value that would change stops the statement. To store every value, use `CAST(... AS VARCHAR)`. |
+| `REAL` | `FLOAT` | The same value, after `CAST(... AS REAL)` |
+| `FLOAT` | `FLOAT` | The same value and type |
+| `DATE` | `DATE` | The same value and type |
+| `TIME` | `LOCAL TIME` | The same value and type |
+| `DATETIME` | `LOCAL DATETIME` | The same value and type |
+| `DATETIMEOFFSET` | `ZONED DATETIME` | The same value and type |
+| `UNIQUEIDENTIFIER` | `STRING` | The same value, after `CAST(... AS UNIQUEIDENTIFIER)` |
+| `VARCHAR` | `STRING` | The same value and type |
+| `VARBINARY` | `BYTES` | The same value and type |
+
+<!-- END GENERATED: stored types -->
+
 ---
 
 ## SQL Server (`MSSQL`)
@@ -189,19 +227,24 @@ On write (`ConvertToBsonValue`), strings wrapped in `{...}` or `[...]` are parse
 
 ## Neo4j (`NEO4J`)
 
-Reads from `NODE_<LABEL>` / `EDGE_<TYPE>` return driver property values directly; `EXECUTE ... BEGIN ... END`
-passes values through `ConvertNeo4jValue`.
+For `NODE_<LABEL>`, `EDGE_<TYPE>` and `EXECUTE ... BEGIN ... END`:
 
-| Cypher / Driver Type | Engine CLR Type | Notes |
+| Cypher Type | Engine CLR Type | Notes |
 | :--- | :--- | :--- |
-| `Integer` | `long` | Arithmetic gives `decimal` |
-| `Float` | `double` | — |
-| `Boolean`, `String`, `Bytes` | `bool`, `string`, `byte[]` | — |
-| `INode`, `IRelationship`, maps, lists (in `EXECUTE`) | `string` (JSON) | Serialized via `JsonSerializer.Serialize` |
+| `INTEGER` | `long` | Arithmetic gives `decimal` |
+| `FLOAT` | `double` | — |
+| `BOOLEAN`, `STRING`, `BYTES` | `bool`, `string`, `byte[]` | — |
+| `DATE` | `DateOnly` | — |
+| `LOCAL TIME` | `TimeSpan` | — |
+| `LOCAL DATETIME` | `DateTime` | — |
+| `ZONED DATETIME` | `DateTimeOffset` | The moment and its offset. The name of a zone, such as `Europe/Paris`, is not kept |
+| `DURATION`, `ZONED TIME`, `POINT` | Neo4j's own value | ETL-SQL has no such type. The value can be copied to another node. For other uses, convert it in Cypher, for example with `toString(n.span)` |
+| A time with single nanoseconds, or a year outside 1 to 9999 | Neo4j's own value | ETL-SQL counts in steps of 100 nanoseconds. Use for example `datetime.truncate('microsecond', n.at)` in Cypher |
+| `INode`, `IRelationship`, maps, lists (in `EXECUTE`) | `string` (JSON) | Dates and durations are ISO text. A point has `srid`, `x`, `y` and, in 3D, `z` |
 | System columns (`_id`, `_labels`, `_from_id`, `_to_id`, `_from_label`, `_to_label`) | `string` | `_labels` is comma-separated |
 
-On write, `DBNull.Value` writes as `NULL`, dates/times and GUIDs write as strings, and nested maps
-or rows write as JSON text.
+[How each connector stores a type](#how-each-connector-stores-a-type) has the types that Neo4j gets on a write. A map or a
+row is written as JSON text.
 
 ## References
 

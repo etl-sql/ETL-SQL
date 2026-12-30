@@ -729,7 +729,7 @@ MATCH (n:VALUE_NORMALIZATION {customer_id: 'C001'})
 RETURN n.created_at AS created_at, n.metadata AS metadata, n.optional AS optional").ToListAsync();
 
             Assert.Single(result);
-            Assert.Equal(createdAt.ToString("O"), result[0].Rows[0]["created_at"]);
+            Assert.Equal(createdAt, result[0].Rows[0]["created_at"]); // a LOCAL DATETIME, not text (#636)
             Assert.Contains("\"tier\":\"gold\"", result[0].Rows[0]["metadata"]?.ToString());
             Assert.Null(result[0].Rows[0]["optional"]);
         }

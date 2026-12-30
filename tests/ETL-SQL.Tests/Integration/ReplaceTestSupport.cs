@@ -260,7 +260,7 @@ internal sealed class CommitCuttingProxy : IAsyncDisposable
 
 internal static class ReplaceTestRun
 {
-    public static Evaluator Evaluator(ScriptedSource? source)
+    public static Evaluator Evaluator(IDataSource? source)
     {
         var provider = DependencyInjectionSetup.BuildServiceProvider();
         provider.GetRequiredService<ILogger>().SuppressConsole = true;

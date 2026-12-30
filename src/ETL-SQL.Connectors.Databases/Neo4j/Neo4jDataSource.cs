@@ -409,7 +409,7 @@ namespace ETL_SQL.Connectors.Neo4j
                             if (NodeColumns.Contains(col)) continue;
                             if (node.Properties.TryGetValue(col, out var val))
                             {
-                                row[col] = val;
+                                row[col] = Neo4jValues.FromProperty(val);
                             }
                             else
                             {
@@ -460,7 +460,7 @@ namespace ETL_SQL.Connectors.Neo4j
                             if (EdgeColumns.Contains(col)) continue;
                             if (rel.Properties.TryGetValue(col, out var val))
                             {
-                                row[col] = val;
+                                row[col] = Neo4jValues.FromProperty(val);
                             }
                             else
                             {
@@ -580,7 +580,7 @@ namespace ETL_SQL.Connectors.Neo4j
         {
             try
             {
-                return SameValue(value, NormalizePropertyValue(value, name));
+                return SameValue(value, Neo4jValues.ToProperty(Neo4jValues.FromProperty(value), name, row: 1));
             }
             catch (ExecutionException)
             {
@@ -639,13 +639,13 @@ namespace ETL_SQL.Connectors.Neo4j
         /// SKIP_MISSING_ENDPOINTS, would merge or leave out rows of a MERGE or a rewrite.
         /// </param>
         private Task<WriteResult> AddRowsAsync(
-            IAsyncQueryRunner tx, GraphTable table, IAsyncEnumerable<DataTable> batches, bool exact, CancellationToken cancellationToken) =>
-            table.IsNode ? AddNodesAsync(tx, table.Identifier, batches, exact, cancellationToken) : AddRelationshipsAsync(tx, table.Identifier, batches, exact, cancellationToken);
+            IAsyncQueryRunner tx, GraphTable table, IAsyncEnumerable<DataTable> batches, bool exact, CancellationToken cancellationToken, long before = 0) =>
+            table.IsNode ? AddNodesAsync(tx, table.Identifier, batches, exact, before, cancellationToken) : AddRelationshipsAsync(tx, table.Identifier, batches, exact, before, cancellationToken);
 
         private async Task<WriteResult> AddNodesAsync(
-            IAsyncQueryRunner tx, string labelIdentifier, IAsyncEnumerable<DataTable> batches, bool exact, CancellationToken cancellationToken)
+            IAsyncQueryRunner tx, string labelIdentifier, IAsyncEnumerable<DataTable> batches, bool exact, long before, CancellationToken cancellationToken)
         {
-            long sent = 0, confirmed = 0;
+            long sent = 0, confirmed = 0, number = before;
             var keyColumns = GetOptionList("KEY_COLUMNS");
             var merges = keyColumns.Count > 0 && !exact;
             var writeCypher = merges
@@ -660,11 +660,12 @@ namespace ETL_SQL.Connectors.Neo4j
                 var rowsList = new List<Dictionary<string, object?>>();
                 foreach (var row in batch.Rows)
                 {
+                    number++;
                     var propDict = new Dictionary<string, object?>();
                     foreach (var col in batch.ColumnNames)
                     {
                         if (NodeColumns.Contains(col)) continue;
-                        propDict[col] = NormalizePropertyValue(row[col], col);
+                        propDict[col] = Neo4jValues.ToProperty(row[col], col, number);
                     }
                     foreach (var keyColumn in keyColumns)
                     {
@@ -689,9 +690,9 @@ namespace ETL_SQL.Connectors.Neo4j
         }
 
         private async Task<WriteResult> AddRelationshipsAsync(
-            IAsyncQueryRunner tx, string typeIdentifier, IAsyncEnumerable<DataTable> batches, bool exact, CancellationToken cancellationToken)
+            IAsyncQueryRunner tx, string typeIdentifier, IAsyncEnumerable<DataTable> batches, bool exact, long before, CancellationToken cancellationToken)
         {
-            long sent = 0, confirmed = 0;
+            long sent = 0, confirmed = 0, number = before;
             var edgeKeyColumns = GetOptionList("KEY_COLUMNS");
             var fromLabel = GetOption("FROM_LABEL");
             var toLabel = GetOption("TO_LABEL");
@@ -727,11 +728,12 @@ namespace ETL_SQL.Connectors.Neo4j
                         throw new ExecutionException("Neo4j EDGE write requires non-null _from_key and _to_key values when FROM_LABEL and TO_LABEL are set.");
                     }
 
+                    number++;
                     var propDict = new Dictionary<string, object?>();
                     foreach (var col in batch.ColumnNames)
                     {
                         if (EdgeColumns.Contains(col) || EdgeKeyColumns.Contains(col)) continue;
-                        propDict[col] = NormalizePropertyValue(row[col], col);
+                        propDict[col] = Neo4jValues.ToProperty(row[col], col, number);
                     }
                     foreach (var keyColumn in edgeKeyColumns)
                     {
@@ -860,6 +862,7 @@ namespace ETL_SQL.Connectors.Neo4j
 
             var paramDict = new Dictionary<string, object?>();
             string cypherQuery = RewritePositionalParameters(sql, parameters?.ToList(), paramDict);
+            foreach (var name in paramDict.Keys.ToList()) paramDict[name] = Neo4jValues.ToParameter(paramDict[name], $"${name}");
 
             if (_activeTransaction != null)
             {
@@ -924,29 +927,19 @@ namespace ETL_SQL.Connectors.Neo4j
             if (val == null) return null;
             if (val is INode node)
             {
-                var dict = new Dictionary<string, object?>(node.Properties);
-                dict["_id"] = node.ElementId;
-                dict["_labels"] = node.Labels;
-                return System.Text.Json.JsonSerializer.Serialize(dict);
+                return Neo4jValues.ToJson(new Dictionary<string, object?>(node.Properties) { ["_id"] = node.ElementId, ["_labels"] = node.Labels }, "_labels");
             }
             if (val is IRelationship rel)
             {
-                var dict = new Dictionary<string, object?>(rel.Properties);
-                dict["_id"] = rel.ElementId;
-                dict["_from_id"] = rel.StartNodeElementId;
-                dict["_to_id"] = rel.EndNodeElementId;
-                dict["_type"] = rel.Type;
-                return System.Text.Json.JsonSerializer.Serialize(dict);
+                return Neo4jValues.ToJson(new Dictionary<string, object?>(rel.Properties)
+                {
+                    ["_id"] = rel.ElementId,
+                    ["_from_id"] = rel.StartNodeElementId,
+                    ["_to_id"] = rel.EndNodeElementId,
+                    ["_type"] = rel.Type
+                }, "_type");
             }
-            if (val is IDictionary<string, object> dictVal)
-            {
-                return System.Text.Json.JsonSerializer.Serialize(dictVal);
-            }
-            if (val is IEnumerable<object> listVal)
-            {
-                return System.Text.Json.JsonSerializer.Serialize(listVal);
-            }
-            return val;
+            return val is IDictionary<string, object> or IEnumerable<object> ? Neo4jValues.ToJson(val, "") : Neo4jValues.FromProperty(val);
         }
 
         private static async Task<long> ConfirmedEdgesAsync(
@@ -981,75 +974,6 @@ namespace ETL_SQL.Connectors.Neo4j
             // COMPAT_BREAK: 0.24.0 — a marker without a value was null (#497).
             return ParameterUtility.ProcessParameters(
                 cypher, index => $"$p{index + 1}", SqlParameterDialect.Cypher, parameters.Count);
-        }
-
-        internal static object? NormalizePropertyValue(object? value, string columnName)
-        {
-            if (value == null || value == DBNull.Value) return null;
-            if (value is string or bool or int or long or float or double) return value;
-            if (value is TemporalValue or Point) return value; // a value that Neo4j returned goes back as it is
-            if (value is short or byte or sbyte or uint or ushort) return Convert.ToInt64(value);
-            if (value is ulong ulongValue)
-            {
-                if (ulongValue > long.MaxValue)
-                {
-                    throw new ExecutionException($"Neo4j property '{columnName}' contains an unsigned integer larger than Neo4j signed integer storage supports.");
-                }
-                return Convert.ToInt64(ulongValue);
-            }
-            // Engine integers are decimal at runtime. Store a whole value as a Neo4j INTEGER so ids keep
-            // their type and do not lose precision above 2^53; only a fractional value becomes FLOAT.
-            if (value is decimal decimalValue)
-            {
-                return decimalValue == decimal.Truncate(decimalValue)
-                       && decimalValue >= long.MinValue && decimalValue <= long.MaxValue
-                    ? (object)decimal.ToInt64(decimalValue)
-                    : (object)Convert.ToDouble(decimalValue);
-            }
-            if (value is char charValue) return charValue.ToString();
-            if (value is Guid guidValue) return guidValue.ToString();
-            if (value is DateOnly dateOnlyValue) return dateOnlyValue.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-            if (value is DateTime dateTimeValue) return dateTimeValue.ToString("O");
-            if (value is DateTimeOffset dateTimeOffsetValue) return dateTimeOffsetValue.ToString("O");
-            if (value is TimeSpan timeSpanValue) return timeSpanValue.ToString("c");
-            if (value is Row rowValue) return SerializePropertyValue(rowValue.Columns, columnName);
-            if (value is JsonElement jsonValue) return jsonValue.GetRawText();
-            if (value is IDictionary dictionaryValue) return SerializePropertyValue(DictionaryToObject(dictionaryValue), columnName);
-            if (value is IEnumerable enumerableValue && value is not byte[])
-            {
-                var list = new List<object?>();
-                foreach (var item in enumerableValue)
-                {
-                    list.Add(NormalizePropertyValue(item, columnName));
-                }
-                return new ETL_SQL.Core.Data.ListValue(list);
-            }
-            if (value.GetType().IsEnum) return value.ToString();
-
-            return SerializePropertyValue(value, columnName);
-        }
-
-        private static Dictionary<string, object?> DictionaryToObject(IDictionary dictionary)
-        {
-            var result = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-            foreach (DictionaryEntry entry in dictionary)
-            {
-                var key = entry.Key?.ToString() ?? "";
-                result[key] = NormalizePropertyValue(entry.Value, key);
-            }
-            return result;
-        }
-
-        private static string SerializePropertyValue(object value, string columnName)
-        {
-            try
-            {
-                return JsonSerializer.Serialize(value);
-            }
-            catch (Exception ex) when (ex is NotSupportedException or JsonException or ArgumentException) // ArgumentException: NaN, as in a 2D point
-            {
-                throw new ExecutionException($"Neo4j property '{columnName}' contains a value type that cannot be serialized for graph storage.");
-            }
         }
 
         private static string StripUserInfo(string connectionString, out string? user, out string? password)

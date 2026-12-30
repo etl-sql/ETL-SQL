@@ -37,7 +37,8 @@ public sealed class TypeListTests
             .Where(path => !path.Contains($"{separator}obj{separator}") && !path.Contains($"{separator}bin{separator}")
                            && !path.Contains($"{separator}node_modules{separator}"))
             .Where(path => Path.GetFileName(path) != "TypeCatalog.cs")
-            .Where(path => File.ReadAllText(path) is var text && text.Contains("\"BIGINT\"") && text.Contains("\"SMALLINT\""))
+            .Where(path => File.ReadAllText(path) is var text && text.Contains("\"BIGINT\"") && text.Contains("\"SMALLINT\"")
+                && !text.Contains("TypeAnswers.Of(")) // what a connector does with each type: the catalog checks that it is complete
             .Select(path => Path.GetRelativePath(root, path).Replace(separator, '/'))
             .Order(StringComparer.Ordinal);
 

@@ -83,6 +83,28 @@ public sealed class WriteConfirmationTests
         Assert.Null(error);
     }
 
+    /// <summary>#636: the author learns about a type that the system holds only in part, and one it can't hold stops the statement at once.</summary>
+    [Theory]
+    [InlineData("INSERT INTO db.t (id, name) SELECT id, name FROM #s;")]
+    [InlineData("DECLARE @i INT = 0; WHILE @i < 3 BEGIN INSERT INTO db.t (id, name) SELECT id, name FROM #s; SET @i = @i + 1; END")]
+    [InlineData("SELECT id, name INTO db.t FROM #s;")]
+    public async Task ADeclaredType_IsComparedWithWhatTheConnectorHolds(string statement)
+    {
+        var destination = new Destination { Text = new(TypeFit.Checked, "SHORT TEXT", "VARBINARY") };
+        var (error, messages, _) = await Run(destination, statement);
+        Assert.Null(error);
+        Assert.Single(messages, message => message.Contains("RECORDING [VALUES_CHECKED]: the column 'name' has the type VARCHAR(20) and is stored as SHORT TEXT. A value that would change stops the statement. Use CAST(name AS VARBINARY) to choose another form."));
+
+        destination = new Destination { Text = new(TypeFit.Refused, "") };
+        (error, messages, _) = await Run(destination, statement);
+        Assert.Contains("RECORDING [TYPE_NOT_STORABLE]: the column 'name' has the type VARCHAR(20), which can't be stored there without changing values. Nothing was changed.", error?.Message);
+        Assert.Equal(0, destination.Taken);
+
+        (error, messages, _) = await Run(new Destination { Text = new(TypeFit.Converted, "TEXT") }, statement);
+        Assert.Null(error);
+        Assert.DoesNotContain(messages, message => message.Contains("VALUES_CHECKED"));
+    }
+
     private static async Task<(Exception? Error, List<string> Messages, int RowsInSource)> Run(Destination destination, string script)
     {
         await using var provider = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
@@ -108,7 +130,13 @@ public sealed class WriteConfirmationTests
         public int Reads { get; private set; }
         public int Changes { get; private set; }
 
-        public WriteContract Writes => new(ReplaceMethod.Transaction, ChangeMethod.Rewrite);
+        public TypeAnswer? Text { get; init; }
+        public int Taken { get; private set; }
+
+        public WriteContract Writes => new(ReplaceMethod.Transaction, ChangeMethod.Rewrite)
+        {
+            Types = Text == null ? TypeAnswers.None : TypeAnswers.Of([.. TypeCatalog.All.Select(type => (type.Name, type.Name == "VARCHAR" ? Text : new TypeAnswer(TypeFit.Exact, type.Name)))])
+        };
 
         public Task<IReadOnlyList<WriteNotice>> CheckAsync(WritePlan plan, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<WriteNotice>>(Level is { } level
@@ -117,7 +145,8 @@ public sealed class WriteConfirmationTests
         public async Task<WriteResult> WriteAsync(IAsyncEnumerable<DataTable> batches, bool append, CancellationToken cancellationToken)
         {
             Changes++;
-            var sent = await batches.SumAsync(batch => batch.Rows.Count, cancellationToken);
+            var sent = 0;
+            await foreach (var batch in batches.WithCancellation(cancellationToken)) Taken = sent += batch.Rows.Count;
             return new WriteResult(sent - Loses, Skips ? Loses : 0);
         }
 

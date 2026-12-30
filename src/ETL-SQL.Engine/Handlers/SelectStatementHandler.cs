@@ -209,7 +209,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                 }
                 if (forClause != null) batches = context.EvaluateForClause(batches, forClause);
 
-                var boundBatches = context.InterceptProgress(batches);
+                var boundBatches = DestinationReplacement.CheckTypesAsync(context, destination, context.InterceptProgress(batches), intoTable);
                 long totalRows = 0;
                 async IAsyncEnumerable<DataTable> CountBatches(IAsyncEnumerable<DataTable> source)
                 {

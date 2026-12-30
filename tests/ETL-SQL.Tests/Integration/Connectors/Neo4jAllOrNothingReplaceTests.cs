@@ -213,9 +213,73 @@ public sealed class Neo4jAllOrNothingReplaceTests(Neo4jAllOrNothingReplaceTests.
             var error = await Run(settings + "TRANSFORM db.NODE_D USING DEDUPLICATE (KEY_COLS = 'a');");
             if (rewriteRefusal != null) Assert.Contains(rewriteRefusal, $"{error}");
             else if (settings.Length == 0) Assert.Null(error);
-            else Assert.Contains("SPILL_TYPE_NOT_SUPPORTED", $"{error}"); // #636: Neo4j's own types cannot be saved to disk yet
+            else Assert.Contains("SPILL_TYPE_NOT_SUPPORTED", $"{error}"); // a duration, a point or a nanosecond: ETL-SQL has no type for it
             Assert.True(before == await Everything(withIds: false), $"{settings} {error}\n{before}\n{await Everything(withIds: false)}");
         }
+    }
+
+    /// <summary>#636: a date was text, so Neo4j's own date functions and comparisons did not work on it.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task DatesAndTimes_AreNeo4jsOwnTypes()
+    {
+        await Seed();
+        Assert.Null(await Run("""
+            INSERT INTO db.NODE_D SELECT 'x' AS a, 'y' AS b, CAST('2026-12-23' AS DATE) AS d, CAST('2026-12-23 01:02:03' AS DATETIME) AS dt,
+                CAST('2026-12-23T01:02:03-06:00' AS DATETIMEOFFSET) AS dto, CAST('01:02:03' AS TIME) AS t, CAST(1.25 AS DECIMAL(10,2)) AS n;
+            """));
+        Assert.Equal("True", await Query("MATCH (n:D {a: 'x'}) RETURN n.d = date('2026-12-23') AND n.dt = localdatetime('2026-12-23T01:02:03') AND n.dto = datetime('2026-12-23T01:02:03-06:00') AND n.t = localtime('01:02:03') AND n.n = 1.25"));
+        Assert.Null(await Run("UPDATE db.NODE_D SET d = CAST('2027-01-01' AS DATE) WHERE d = CAST('2026-12-23' AS DATE);"));
+        Assert.Equal("2027-01-01", await Query("MATCH (n:D {a: 'x'}) RETURN toString(n.d)"));
+    }
+
+    /// <summary>#636: these can be read, compared and saved to disk like any date. The first is what datetime() gives with a zone.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task DatesThatNeo4jMade_AreETLSQLsDates()
+    {
+        await Seed();
+        await Query("CREATE (:D {a: 'x', z: datetime({year: 2026, month: 7, day: 1, timezone: 'Europe/Paris'}), days: [date('2026-12-23'), date('2026-12-24')], span: duration('P1M'), place: point({x: 1, y: 2})})");
+        await using var ev = Evaluator();
+        async Task<DataTable> Read(string sql)
+        {
+            await ev.Evaluate(new ETL_SQL.Core.Parser.Parser(new ETL_SQL.Core.Parser.Lexer(sql).Tokenize(), sql).Parse());
+            return ev.LastResult!;
+        }
+
+        var row = (await Read("SELECT z, days, span, place FROM db.NODE_D WHERE a = 'x';")).Rows[0];
+        Assert.True(new DateTimeOffset(2026, 7, 1, 0, 0, 0, TimeSpan.FromHours(2)).EqualsExact((DateTimeOffset)row["z"]!));
+        Assert.Equal([new DateOnly(2026, 12, 23), new DateOnly(2026, 12, 24)], ((System.Collections.IEnumerable)row["days"]!).Cast<object>());
+        Assert.IsType<Duration>(row["span"]); // copied to other nodes as it is
+        Assert.IsType<Point>(row["place"]);
+
+        var json = $"{(await Read("EXECUTE db BEGIN MATCH (n:D {a: 'x'}) RETURN n END;")).Rows[0]["n"]}";
+        Assert.Contains("\"days\":[\"2026-12-23\",\"2026-12-24\"]", json);
+        Assert.True(json.Contains("\"span\":\"P1M\"") && json.Contains("\"x\":1,\"y\":2}"), json);
+    }
+
+    /// <summary>#636: the message says where the value is, and never what it is.</summary>
+    [Fact]
+    [Trait("CompatBreak", "0.25")]
+    public async Task AValueThatNeo4jWouldChange_IsRefused_AndNothingIsWritten()
+    {
+        foreach (var statement in new[]
+        {
+            "INSERT INTO db.NODE_D SELECT a, a AS b, n FROM #s;",
+            "SELECT a, n INTO db.NODE_D FROM #s;",
+            "UPDATE db.NODE_D SET b = 0.1234567890123456789 WHERE a = '7';",
+            "MERGE INTO db.NODE_D AS t USING #s AS s ON t.a = s.a WHEN NOT MATCHED THEN INSERT (a, b) VALUES (s.a, s.n);"
+        })
+        {
+            await Seed();
+            var error = await Run("CREATE TABLE #s (a VARCHAR(5), n DECIMAL(28,19)); INSERT INTO #s VALUES ('1', 0.5), ('2', 0.1234567890123456789);\n" + statement);
+            var place = $"NEO4J [VALUE_NOT_STORABLE]: the column '{(statement[0] is 'U' or 'M' ? "b' has a value in row " + (statement[0] == 'U' ? 1 : 2) : "n' has a value in row 2")} ";
+            Assert.True($"{error}".Contains(place), $"{statement}: {error}");
+            Assert.DoesNotContain("0.1234", error!.Message);
+            Assert.Equal(Kept, await Rows());
+        }
+        Assert.Null(await Run("INSERT INTO db.NODE_D SELECT '9' AS a, 'x' AS b, CAST(CAST('0.1234567890123456789' AS DECIMAL(28,19)) AS VARCHAR) AS n;"));
+        Assert.Equal("0.1234567890123456789", await Query("MATCH (n:D {a: '9'}) RETURN n.n"));
     }
 
     [Fact]
