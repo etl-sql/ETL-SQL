@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — PostgreSQL: TRANSFORM target columns (#588)
+- **What changed**: PostgreSQL TRANSFORM writes use exact or unique case-insensitive target column names and check them in WHAT_IF.
+- **Who is affected**: PostgreSQL users with mixed-case or generated column names.
+- **Migration**: Specify exact names for ambiguous columns.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Portal: Job Change Log times (#688)
 - **What changed**: The job Change Log reads stored timestamps without offsets as UTC.
 - **Who is affected**: Operators outside UTC.
