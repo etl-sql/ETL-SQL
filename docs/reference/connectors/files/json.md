@@ -70,6 +70,10 @@ Both create the file when it does not exist. The whole result is staged beside t
 target and published with one rename, so a reader never sees a half-written file. A `SELECT … INTO` whose
 source fails leaves the existing file as it was.
 
+## Types
+
+Numbers and `BIT` are JSON numbers, `true` and `false`. Dates are ISO text and `VARBINARY` is base64. [Type mapping](../type-mapping.md#how-each-connector-stores-a-type) lists every type.
+
 ## Troubleshooting
 
 - **JSON Lines** — Read one object per line without `ROOT_PATH`. Use a `.json` file or enable the exact extension before creating the connection with `SET ALLOW_FILE_TYPE_ACCESS = '.ndjson';` or `SET ALLOW_FILE_TYPE_ACCESS = '.jsonl';`. Both extensions stay disabled by default.

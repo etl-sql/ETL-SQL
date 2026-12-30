@@ -115,7 +115,10 @@ public static class TypeConverter
     /// </summary>
     private static decimal ToInteger(object value, string type, decimal min, decimal max)
     {
-        var truncated = Math.Truncate(NumberText.ToDecimal(value));
+        // COMPAT_BREAK: 0.25 — a FLOAT becomes a decimal with 15 digits, so a whole number with 16 lost its last one (#636).
+        var truncated = value is double wide && Math.Abs(wide) is >= 1e15 and < 1e28
+            ? (decimal)(Int128)wide
+            : Math.Truncate(NumberText.ToDecimal(value));
         // COMPAT_BREAK: 0.24 — an out-of-range value used to pass through unchanged.
         if (truncated < min || truncated > max)
             throw new OverflowException(

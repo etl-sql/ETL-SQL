@@ -16,7 +16,27 @@ namespace ETL_SQL.Connectors.FlatFile
     /// </summary>
     public class FlatFileConnector : IConnector
     {
-        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.StagedFile;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
+        internal static readonly WriteContract Contract = WriteContract.StagedFile with
+        {
+            Types = TypeAnswers.Of(
+                ("BIT", new(TypeFit.Converted, "text")),
+                ("TINYINT", new(TypeFit.Converted, "text")),
+                ("SMALLINT", new(TypeFit.Converted, "text")),
+                ("INT", new(TypeFit.Converted, "text")),
+                ("BIGINT", new(TypeFit.Converted, "text")),
+                ("DECIMAL", new(TypeFit.Converted, "text")),
+                ("REAL", new(TypeFit.Converted, "text")),
+                ("FLOAT", new(TypeFit.Converted, "text")),
+                ("DATE", new(TypeFit.Converted, "text")),
+                ("TIME", new(TypeFit.Converted, "text")),
+                ("DATETIME", new(TypeFit.Converted, "text")),
+                ("DATETIMEOFFSET", new(TypeFit.Converted, "text")),
+                ("UNIQUEIDENTIFIER", new(TypeFit.Converted, "text")),
+                ("VARCHAR", new(TypeFit.Exact, "text", Keeps: "with `TRIM = OFF`. Without it, spaces at both ends are left out. A blank text is read as NULL")),
+                ("VARBINARY", new(TypeFit.Converted, "hexadecimal text")))
+        };
 
         public string Name => "FLATFILE";
         public IReadOnlyList<string> Aliases => new[] { "CSV" };

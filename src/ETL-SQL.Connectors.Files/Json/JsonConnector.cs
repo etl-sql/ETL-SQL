@@ -13,7 +13,27 @@ namespace ETL_SQL.Connectors.Json
     /// </summary>
     public class JsonConnector : IConnector
     {
-        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => WriteContract.StagedFile;
+        public WriteContract DescribeWrites(IReadOnlyDictionary<string, string> options) => Contract;
+
+        internal static readonly WriteContract Contract = WriteContract.StagedFile with
+        {
+            Types = TypeAnswers.Of(
+                ("BIT", new(TypeFit.Exact, "true or false")),
+                ("TINYINT", new(TypeFit.Converted, "number")),
+                ("SMALLINT", new(TypeFit.Converted, "number")),
+                ("INT", new(TypeFit.Converted, "number")),
+                ("BIGINT", new(TypeFit.Converted, "number")),
+                ("DECIMAL", new(TypeFit.Exact, "number")),
+                ("REAL", new(TypeFit.Converted, "number")),
+                ("FLOAT", new(TypeFit.Converted, "number")),
+                ("DATE", new(TypeFit.Converted, "string")),
+                ("TIME", new(TypeFit.Converted, "string")),
+                ("DATETIME", new(TypeFit.Converted, "string")),
+                ("DATETIMEOFFSET", new(TypeFit.Converted, "string")),
+                ("UNIQUEIDENTIFIER", new(TypeFit.Converted, "string")),
+                ("VARCHAR", new(TypeFit.Exact, "string", Keeps: "with `TRIM = OFF`. Without it, spaces at both ends are left out")),
+                ("VARBINARY", new(TypeFit.Converted, "base64 string")))
+        };
 
         public string Name => "JSON";
         public IReadOnlyList<string> Aliases => Array.Empty<string>();

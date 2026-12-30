@@ -66,7 +66,7 @@ namespace ETL_SQL.Connectors.Excel
             return new ExcelDataSource(_context!, _givenPath, derived, _templateSchema);
         }
         public string ConnectorType => "EXCEL";
-        public WriteContract Writes => WriteContract.StagedFile;
+        public WriteContract Writes => ExcelConnector.Contract;
         public object? Snapshot() => null;
         public void Restore(object? snapshot) { }
 
@@ -477,7 +477,7 @@ namespace ETL_SQL.Connectors.Excel
                     var mapped = new Dictionary<string, object?>(columns.Count);
                     foreach (var col in columns)
                     {
-                        mapped[col] = inBatch.Contains(col) ? CoerceValue(row[col]) : CoerceValue(null);
+                        mapped[col] = inBatch.Contains(col) ? ToCell(row[col], col, written.Rows + 1) : null;
                     }
                     written.Rows++;
                     yield return mapped;
@@ -1119,10 +1119,37 @@ namespace ETL_SQL.Connectors.Excel
         private static object? CoerceValue(object? raw)
         {
             if (raw is null || raw == DBNull.Value) return null;
-            if (raw is sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal or DateTime or DateTimeOffset or DateOnly)
+            if (raw is bool or sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal or DateTime or DateOnly)
                 return raw;
-            return NeutralizeFormula(raw.ToString());
+            return NeutralizeFormula(ETL_SQL.Core.Data.TypeConverter.ToInvariantText(raw));
         }
+
+        // Excel counts in 64-bit floating point, days from 1900, and has a longest text.
+        private const long LargestExactNumber = 1L << 53;
+        private const int LongestText = 32767;
+
+        /// <param name="row">The place of the row in this write, from 1.</param>
+        // COMPAT_BREAK: 0.25 — a large whole number lost its last digits, an offset was dropped, and bytes became "System.Byte[]" (#636)
+        private static object? ToCell(object? value, string column, long row)
+        {
+            var instead = value switch
+            {
+                long number when !IsExact(number) => "VARCHAR",
+                ulong number when !IsExact(number) => "VARCHAR",
+                decimal number when !IsExact(number) => "VARCHAR",
+                double number when !double.IsFinite(number) => "VARCHAR",
+                float number when !float.IsFinite(number) => "VARCHAR",
+                DateTime { Year: < 1900 } or DateOnly { Year: < 1900 } => "VARCHAR",
+                string { Length: > LongestText } => $"VARCHAR({LongestText})",
+                byte[] { Length: > LongestText / 2 - 1 } => null,
+                _ => ""
+            };
+            if (instead == null) throw new ExecutionException($"EXCEL [VALUE_NOT_STORABLE]: the column '{column}' has bytes in row {row} that are too long for a cell, which holds {LongestText} characters.");
+            return instead == "" ? CoerceValue(value) : throw TypeAnswers.NotStorable("EXCEL", column, row, value!, instead);
+        }
+
+        /// <summary>A fraction keeps the 15 digits that Excel has. A whole number, such as an id, keeps all or is refused.</summary>
+        private static bool IsExact(decimal number) => Math.Abs(number) <= LargestExactNumber;
 
         private static string? NeutralizeFormula(string? s) =>
             !string.IsNullOrEmpty(s) && s[0] is '=' or '+' or '-' or '@' or '\t' or '\r'

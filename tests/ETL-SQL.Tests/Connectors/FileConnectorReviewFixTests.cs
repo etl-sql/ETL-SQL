@@ -190,7 +190,7 @@ namespace ETL_SQL.Tests.Connectors
             var schema = AvroDataSource.GenerateSchemaJson(table);
 
             Assert.Contains("{\"name\": \"id\", \"type\": [\"null\", \"long\"]", schema);
-            Assert.Contains("{\"name\": \"score\", \"type\": [\"null\", \"double\"]", schema);
+            Assert.Contains("{\"name\": \"score\", \"type\": [\"null\", {\"type\": \"bytes\", \"logicalType\": \"decimal\"", schema);
         }
 
         [Fact]

@@ -14,7 +14,7 @@ internal static class TypeLimits
         ["TINYINT"] = [(byte)0, (byte)255],
         ["SMALLINT"] = [short.MinValue, short.MaxValue],
         ["INT"] = [int.MinValue, int.MaxValue],
-        ["BIGINT"] = [long.MinValue, long.MaxValue, 9007199254740993L],
+        ["BIGINT"] = [long.MinValue, long.MaxValue, 9007199254740993L, 9007199254740991L],
         ["DECIMAL"] = [0m, 5m, 0.1m, -12345678901.25m, 0.12345678901234567m, 12345678901234567890.123m, 0.0000000000000000000000000001m, decimal.MaxValue, decimal.MinValue],
         ["REAL"] = [0.1f, 16777215f, 1f / 3, float.MaxValue, float.MinValue, float.Epsilon],
         ["FLOAT"] = [0.1, 1d / 3, 5d, double.MaxValue, double.MinValue, double.Epsilon],

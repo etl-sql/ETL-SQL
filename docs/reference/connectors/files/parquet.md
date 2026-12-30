@@ -57,6 +57,8 @@ Reads normalize flat Parquet columns to engine-supported scalar types (`STRING`,
 
 - **High-precision `DECIMAL`**: Values that fit losslessly within .NET 96-bit `decimal` range and 28-digit fractional scale are read with exact precision. Values outside that range or with non-zero fractional digits beyond scale 28 fail with an explicit error rather than truncating.
 - **Integer columns on write**: a new file stores each integer column at the width the rows carry: `TINYINT` as an unsigned 8-bit, `SMALLINT` as a 16-bit, `INT` as a 32-bit and `BIGINT` as a 64-bit integer. So `CAST(x AS INT)` writes an `INT32` column. A column mixing widths is written at the widest of them; integers mixed with decimals are written as `DECIMAL`. Appending to an existing file keeps its schema, and a value outside a narrower integer column's range is an error, not a wrapped value.
+- **`DECIMAL` on write**: a new file stores 38 digits. 18 of them are after the point, or more if the column's type or its first rows need them. A number that doesn't fit stops the statement. Use `CAST(x AS DECIMAL(38,18))` to round it.
+- **Other types on write**: `VARBINARY` is stored as bytes. `TIME`, `DATETIMEOFFSET` and `UNIQUEIDENTIFIER` are stored as text. [Type mapping](../type-mapping.md#how-each-connector-stores-a-type) lists every type.
 - **Unsupported Parquet types**: `INTERVAL` columns and nested or repeated columns (`LIST`, `MAP`, `STRUCT`) fail with an explicit error on read.
 
 ## Troubleshooting

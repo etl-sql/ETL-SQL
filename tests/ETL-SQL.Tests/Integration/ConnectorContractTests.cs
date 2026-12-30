@@ -339,7 +339,7 @@ public class ConnectorContractCoverageTests
 }
 
 /// <summary>A file in its own folder. A file has no other sessions and no rule against duplicates.</summary>
-public abstract class FileContractFixture(string connector, string extension) : IContractFixture, IDisposable
+public abstract class FileContractFixture(string connector, string extension, bool trims = false) : IContractFixture, IDisposable
 {
     private readonly string _root = Directory.CreateDirectory(Path.GetFullPath($"xar_{Guid.NewGuid():N}")).FullName;
     private string File => Path.Combine(_root, "d." + extension);
@@ -350,7 +350,17 @@ public abstract class FileContractFixture(string connector, string extension) : 
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
     public IDataSource Connect(IExecutionContext context, int? port = null) =>
-        IContractFixture.Create(connector, context, File, new(StringComparer.OrdinalIgnoreCase) { ["PATH"] = File });
+        IContractFixture.Create(connector, context, File, trims
+            ? new(StringComparer.OrdinalIgnoreCase) { ["PATH"] = File, ["TRIM"] = "OFF" }
+            : new(StringComparer.OrdinalIgnoreCase) { ["PATH"] = File });
+
+    public virtual object? WhatIsKept(object? value) => value;
+
+    public Task CreateTypeTableAsync(string storedAs)
+    {
+        System.IO.File.Delete(File);
+        return Task.CompletedTask;
+    }
 
     public async Task SeedAsync()
     {
@@ -373,10 +383,25 @@ public abstract class FileContractFixture(string connector, string extension) : 
     }
 }
 
-public sealed class FlatFileContractFixture() : FileContractFixture("FLATFILE", "csv");
-public sealed class JsonContractFixture() : FileContractFixture("JSON", "json");
-public sealed class XmlContractFixture() : FileContractFixture("XML", "xml");
-public sealed class ExcelContractFixture() : FileContractFixture("EXCEL", "xlsx");
+public sealed class FlatFileContractFixture() : FileContractFixture("FLATFILE", "csv", trims: true)
+{
+    public override object? WhatIsKept(object? value) => value is string text && string.IsNullOrWhiteSpace(text) ? null : value;
+}
+
+public sealed class JsonContractFixture() : FileContractFixture("JSON", "json", trims: true);
+public sealed class XmlContractFixture() : FileContractFixture("XML", "xml", trims: true);
+public sealed class ExcelContractFixture() : FileContractFixture("EXCEL", "xlsx")
+{
+    public override object? WhatIsKept(object? value) => value switch
+    {
+        decimal number => (decimal)(double)number, // 15 digits
+        DateTime moment => moment.AddTicks(-(moment.Ticks % TimeSpan.TicksPerMillisecond)),
+        "" => null,
+        string text => text.Replace("\r\n", "\n"),
+        _ => value
+    };
+}
+
 public sealed class AvroContractFixture() : FileContractFixture("AVRO", "avro");
 public sealed class ParquetContractFixture() : FileContractFixture("PARQUET", "parquet");
 

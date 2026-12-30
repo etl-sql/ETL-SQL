@@ -17,6 +17,27 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Connector: Avro and Parquet files store decimals, dates and bytes with their own types (#636)
+- **What changed**: A new Avro file stored a `DECIMAL` as a `double`, which has fewer digits, and a `DATE` or `VARBINARY` as text. They are now Avro's `decimal`, `date` and `bytes`. Reading a file with an Avro `decimal` gives a `DECIMAL`. Parquet cut a decimal after 18 digits without a message. A new file now has room for more, and a number that still doesn't fit stops the statement. Parquet stores `VARBINARY` as bytes instead of text. A Parquet `DATE` column is read as a `DATE` instead of a `DATETIME`.
+- **Who is affected**: Programs that read these files and expect a `double` or text. Scripts that add decimals with more than 18 digits after the point to a Parquet file.
+- **Migration**: Use `CAST(amount AS FLOAT)` or `CAST(d AS VARCHAR)` to keep the old types, and `CAST(x AS DECIMAL(38,18))` to round. Adding rows to an old file keeps its types.
+- **Diagnostic**: `VALUE_NOT_STORABLE`, and the notice `VALUES_CHECKED`
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: Excel refuses numbers, dates and texts that it would change (#636)
+- **What changed**: A whole number over 9,007,199,254,740,992 lost its last digits, a date before 1900 became another date, and a text over 32,767 characters was written although Excel does not allow it. Each now stops the statement. A `DATETIMEOFFSET` lost its offset and is now text. `VARBINARY` was written as `System.Byte[]` and is now hexadecimal text. `BIT` is a real Excel `TRUE` or `FALSE` instead of text.
+- **Who is affected**: Scripts that write long ids, old dates or offsets to Excel.
+- **Migration**: Use `CAST(id AS VARCHAR)` for long ids and old dates, and `CAST(x AS DATETIME)` for an Excel date without its offset.
+- **Diagnostic**: `VALUE_NOT_STORABLE`, and the notice `VALUES_CHECKED`
+- **Earliest removal**: N/A
+
+### v0.25.0 — Connector: small corrections in XML, JSON and FLATFILE (#636)
+- **What changed**: XML writes `VARBINARY` as base64 instead of a row of digits that nobody could read back, a `TIME` as `10:11:12` instead of `PT10H11M12S`, and a carriage return so that it comes back. JSON reads a very small number, such as `1.5E-30`, as a `FLOAT` instead of 0. FLATFILE with `TRIM = OFF` keeps the spaces at the start of a field. `CAST` of a `FLOAT` with 16 digits to `BIGINT` gives the exact number.
+- **Who is affected**: Programs that read a `TIME` from these XML files, and scripts that use `TRIM = OFF` with FLATFILE.
+- **Migration**: Accept `10:11:12` for a time, and use `TRIM = ON` or `LTRIM` where leading spaces are not wanted.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Connector: MongoDB keeps the clock time of a DATETIME, and refuses a time that it would change (#636)
 - **What changed**: A `DATETIME` was moved from the time zone of the ETL-SQL computer to UTC, so 10:00 could come back as 16:00. It now keeps its clock time. MongoDB stores whole milliseconds and no offset. A time with parts of a millisecond, or a `DATETIMEOFFSET` with an offset other than `+00:00`, was changed without a message. It now stops the statement. `UNIQUEIDENTIFIER` and `TIME` values, which failed, can be written.
 - **Who is affected**: Scripts that load dates and times into MongoDB, above all `GETDATE()`. Dates that an earlier version wrote on a computer outside UTC are shifted by its offset.

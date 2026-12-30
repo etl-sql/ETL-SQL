@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -42,7 +41,7 @@ namespace ETL_SQL.Connectors.Parquet
 
         public IDataSource WithTable(string tableName) => this;
         public string ConnectorType => "PARQUET";
-        public WriteContract Writes => WriteContract.StagedFile;
+        public WriteContract Writes => ParquetConnector.Contract;
 
         public ParquetDataSource(IExecutionContext context, string filePath, Dictionary<string, string>? options = null)
         {
@@ -241,13 +240,15 @@ namespace ETL_SQL.Connectors.Parquet
                     schema = new ParquetSchema(colNames.Select(col =>
                     {
                         var inferred = InferValueType(firstBatch.Rows, col);
-                        var settled = SettleColumnType(inferred, previous.GetValueOrDefault(col));
+                        var settled = SettleColumnType(inferred, previous.GetValueOrDefault(col), DeclaredTypeOf(firstBatch, col));
                         if (settled == typeof(double) && inferred != typeof(double))
                         {
                             if (firstBatch.Rows.All(row => FitsDouble(row[col]))) inheritedDoubles.Add(col);
                             else settled = inferred!;
                         }
-                        return (Field)CreateField(col, settled);
+                        return (Field)(settled == typeof(decimal)
+                            ? new DecimalDataField(col, DecimalColumn.Precision, DecimalColumn.ScaleFor(DeclaredTypeOf(firstBatch, col), firstBatch.Rows.Select(row => row[col])), isNullable: true)
+                            : CreateField(col, settled));
                     }).ToList());
                 }
 
@@ -274,7 +275,7 @@ namespace ETL_SQL.Connectors.Parquet
                                     throw new ExecutionException(
                                         $"Parquet column '{dataFields[i].Name}' is DOUBLE in the file being replaced, and a new value can't be stored in it exactly. "
                                         + "The previous file was kept. CAST the column to DOUBLE to accept rounding, or delete the file first.");
-                                await WriteColumnToGroupAsync(rgWriter, dataFields[i], batch.Rows, effectiveCancellationToken);
+                                await WriteColumnToGroupAsync(rgWriter, dataFields[i], batch.Rows, written + 1, effectiveCancellationToken);
                             }
                         }
                         written += batch.Rows.Count;
@@ -371,8 +372,6 @@ namespace ETL_SQL.Connectors.Parquet
                 TempFileHelper.SafeDelete(stagedFile, _logger);
             }
         }
-
-        private static readonly BigInteger MaxDecimalMantissa = (BigInteger.One << 96) - 1;
 
         private static DataField[] ValidateSupportedReadSchema(ParquetSchema schema)
         {
@@ -473,13 +472,17 @@ namespace ETL_SQL.Connectors.Parquet
             return nonNullable;
         }
 
+        private static DeclaredType? DeclaredTypeOf(DataTable batch, string column) => batch.Schema.TypeAt(batch.Schema.GetIndex(column));
+
         /// <summary>The type of the values that <see cref="NormalizeParquetValue"/> returns for a column.</summary>
         private static DeclaredType? DeclaredTypeOf(DataField field)
         {
             if (field is DecimalDataField { Precision: <= 38 } number && number.Scale <= number.Precision)
                 return DeclaredType.Of($"DECIMAL({number.Precision},{number.Scale})");
             var stored = Nullable.GetUnderlyingType(field.ClrType) ?? field.ClrType;
-            var returned = stored == typeof(sbyte) ? typeof(short)
+            // COMPAT_BREAK: 0.25 — a DATE column was read as a DATETIME (#636)
+            var returned = IsDate(field) ? typeof(DateOnly)
+                : stored == typeof(sbyte) ? typeof(short)
                 : stored == typeof(ushort) ? typeof(int)
                 : stored == typeof(uint) ? typeof(long)
                 : stored == typeof(ulong) || stored == typeof(BigDecimal) ? typeof(decimal)
@@ -523,6 +526,7 @@ namespace ETL_SQL.Connectors.Parquet
                 decimal dec => dec,
                 BigDecimal bigDec => ConvertBigDecimalExact(bigDec, field.Name),
                 DateOnly dateOnly => dateOnly,
+                DateTime day when IsDate(field) => DateOnly.FromDateTime(day),
                 DateTime dateTime => dateTime,
                 DateTimeOffset dateTimeOffset => dateTimeOffset,
                 TimeSpan timeSpan => timeSpan,
@@ -533,61 +537,10 @@ namespace ETL_SQL.Connectors.Parquet
             };
         }
 
-        private static decimal ConvertBigDecimalExact(BigDecimal value, string columnName)
-        {
-            BigInteger unscaled = value.UnscaledValue;
-            int scale = value.Scale;
+        private static decimal ConvertBigDecimalExact(BigDecimal value, string columnName) =>
+            DecimalColumn.ToDecimal(value.UnscaledValue, value.Scale, $"Parquet decimal column '{columnName}' (DECIMAL({value.Precision},{value.Scale}))");
 
-            if (unscaled.IsZero)
-            {
-                int zeroScale = Math.Clamp(scale, 0, 28);
-                return new decimal(0, 0, 0, isNegative: false, (byte)zeroScale);
-            }
-
-            if (scale < 0)
-            {
-                unscaled *= BigInteger.Pow(10, -scale);
-                scale = 0;
-            }
-
-            // Strip only exact trailing fractional zeros when scale exceeds .NET decimal's 28-digit limit.
-            while (scale > 28)
-            {
-                var divRem = BigInteger.DivRem(unscaled, 10);
-                if (!divRem.Remainder.IsZero)
-                {
-                    throw new ExecutionException(
-                        $"Parquet decimal column '{columnName}' (DECIMAL({value.Precision},{value.Scale})) has fractional precision beyond the 28-digit decimal limit and cannot be represented without precision loss.");
-                }
-                unscaled = divRem.Quotient;
-                scale--;
-            }
-
-            bool isNegative = unscaled.Sign < 0;
-            BigInteger abs = BigInteger.Abs(unscaled);
-
-            // If a high-precision schema pads trailing fractional zeros beyond 96 bits, strip only exact zeros.
-            while (scale > 0 && abs > MaxDecimalMantissa)
-            {
-                var divRem = BigInteger.DivRem(abs, 10);
-                if (!divRem.Remainder.IsZero)
-                    break;
-                abs = divRem.Quotient;
-                scale--;
-            }
-
-            if (abs > MaxDecimalMantissa)
-            {
-                throw new ExecutionException(
-                    $"Parquet decimal column '{columnName}' (DECIMAL({value.Precision},{value.Scale})) exceeds the supported 96-bit decimal range and cannot be represented without precision loss.");
-            }
-
-            // The range check above guarantees an exact, unscaled 96-bit value.
-            // Extract its words without allocating shifted BigIntegers per row.
-            Span<int> bits = stackalloc int[4];
-            decimal.GetBits((decimal)abs, bits);
-            return new decimal(bits[0], bits[1], bits[2], isNegative, (byte)scale);
-        }
+        private static bool IsDate(DataField field) => field.ClrType == typeof(DateOnly) || field is DateTimeDataField { DateTimeFormat: DateTimeFormat.Date };
 
         /// <summary>
         /// The column type for a new file: every non-null value in the first batch is considered,
@@ -619,6 +572,7 @@ namespace ETL_SQL.Connectors.Parquet
                     bool => typeof(bool),
                     DateOnly => typeof(DateOnly),
                     DateTime => typeof(DateTime),
+                    byte[] => typeof(byte[]),
                     _ => typeof(string)
                 };
                 if (inferred is null || inferred == kind) { inferred = kind; continue; }
@@ -631,10 +585,10 @@ namespace ETL_SQL.Connectors.Parquet
         /// <summary>
         /// The type of a column in a file being replaced (#260). Later batches are not known yet, so the replaced
         /// file's type is used when the first batch has no value, and widens a related one: a column that held
-        /// decimals still does when the load now starts with a whole number.
+        /// decimals still does when the load now starts with a whole number. Without either, the declared type is used.
         /// </summary>
-        private static Type SettleColumnType(Type? inferred, Type? previous) =>
-            inferred is null ? previous ?? typeof(string)
+        private static Type SettleColumnType(Type? inferred, Type? previous, DeclaredType? declared) =>
+            inferred is null ? previous ?? (declared?.Type.ValueType is { } type && AppendableTypes.Contains(type) ? type : typeof(string))
             : previous is null ? inferred
             : CommonType(inferred, previous) ?? inferred;
 
@@ -676,7 +630,7 @@ namespace ETL_SQL.Connectors.Parquet
                 await using var existing = System.IO.File.OpenRead(plainCopy ?? ReadPath);
                 await using var reader = await ParquetReader.CreateAsync(existing, cancellationToken: cancellationToken);
                 foreach (var field in reader.Schema.Fields.OfType<DataField>().Where(f => !f.IsArray && AppendableTypes.Contains(f.ClrType)))
-                    types.TryAdd(field.Name, field.ClrType);
+                    types.TryAdd(field.Name, IsDate(field) ? typeof(DateOnly) : field.ClrType);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -696,15 +650,15 @@ namespace ETL_SQL.Connectors.Parquet
             : type == typeof(int) ? new DataField<int>(name, nullable: true)
             : type == typeof(short) ? new DataField<short>(name, nullable: true)
             : type == typeof(byte) ? new DataField<byte>(name, nullable: true)
-            : type == typeof(decimal) ? new DataField<decimal>(name, nullable: true)
             : type == typeof(double) ? new DataField<double>(name, nullable: true)
             : type == typeof(bool) ? new DataField<bool>(name, nullable: true)
             : type == typeof(DateOnly) ? new DataField<DateOnly>(name, nullable: true)
             : type == typeof(DateTime) ? new DataField<DateTime>(name, nullable: true)
+            : type == typeof(byte[]) ? new DataField<byte[]>(name, nullable: true)
             : new DataField<string>(name, nullable: true);
 
         private static readonly HashSet<Type> AppendableTypes =
-            [typeof(long), typeof(int), typeof(short), typeof(byte), typeof(decimal), typeof(double), typeof(bool), typeof(DateOnly), typeof(DateTime), typeof(string)];
+            [typeof(long), typeof(int), typeof(short), typeof(byte), typeof(decimal), typeof(double), typeof(bool), typeof(DateOnly), typeof(DateTime), typeof(string), typeof(byte[])];
 
         /// <summary>
         /// The existing file's schema, when this connector can add row groups to it: flat nullable
@@ -859,6 +813,7 @@ namespace ETL_SQL.Connectors.Parquet
             ParquetRowGroupWriter rgWriter,
             DataField field,
             List<Row> rows,
+            long firstRow,
             CancellationToken cancellationToken)
         {
             int count = rows.Count;
@@ -890,7 +845,7 @@ namespace ETL_SQL.Connectors.Parquet
             else if (clrType == typeof(decimal))
             {
                 var buf = new decimal?[count];
-                for (int r = 0; r < count; r++) { cancellationToken.ThrowIfCancellationRequested(); var v = rows[r][field.Name]; buf[r] = v != null ? NumberText.ToDecimal(v) : (decimal?)null; }
+                for (int r = 0; r < count; r++) { cancellationToken.ThrowIfCancellationRequested(); var v = rows[r][field.Name]; buf[r] = v != null ? ToStoredDecimal(v, field, firstRow + r) : null; }
                 await rgWriter.WriteAsync(field, new ReadOnlyMemory<decimal?>(buf), null, null, cancellationToken);
             }
             else if (clrType == typeof(double))
@@ -908,14 +863,24 @@ namespace ETL_SQL.Connectors.Parquet
             else if (clrType == typeof(DateOnly))
             {
                 var buf = new DateOnly?[count];
-                for (int r = 0; r < count; r++) { cancellationToken.ThrowIfCancellationRequested(); var v = rows[r][field.Name]; buf[r] = v != null ? (v is DateOnly d ? d : DateOnly.FromDateTime(CoerceDateTime(v))) : (DateOnly?)null; }
+                for (int r = 0; r < count; r++) { cancellationToken.ThrowIfCancellationRequested(); var v = rows[r][field.Name]; buf[r] = v != null ? (v is DateOnly d ? d : DateOnly.FromDateTime(CoerceDateTime(v, field, firstRow + r))) : (DateOnly?)null; }
                 await rgWriter.WriteAsync(field, new ReadOnlyMemory<DateOnly?>(buf), null, null, cancellationToken);
             }
             else if (clrType == typeof(DateTime))
             {
                 var buf = new DateTime?[count];
-                for (int r = 0; r < count; r++) { cancellationToken.ThrowIfCancellationRequested(); var v = rows[r][field.Name]; buf[r] = v != null ? CoerceDateTime(v) : (DateTime?)null; }
+                for (int r = 0; r < count; r++) { cancellationToken.ThrowIfCancellationRequested(); var v = rows[r][field.Name]; buf[r] = v != null ? CoerceDateTime(v, field, firstRow + r) : null; }
                 await rgWriter.WriteAsync(field, new ReadOnlyMemory<DateTime?>(buf), null, null, cancellationToken);
+            }
+            else if (clrType == typeof(byte[]))
+            {
+                var buf = rows.Select((r, i) => r[field.Name] switch
+                {
+                    null or DBNull => null,
+                    byte[] bytes => bytes,
+                    var other => throw TypeAnswers.NotStorable("PARQUET", field.Name, firstRow + i, other, "VARBINARY")
+                }).ToList();
+                await rgWriter.WriteAsync(field, buf, null);
             }
             else
             {
@@ -924,8 +889,18 @@ namespace ETL_SQL.Connectors.Parquet
             }
         }
 
-        private static DateTime CoerceDateTime(object value) => value switch
+        // COMPAT_BREAK: 0.25 — digits that a decimal column has no room for were cut (#636)
+        private static decimal ToStoredDecimal(object value, DataField field, long row)
         {
+            var number = NumberText.ToDecimal(value);
+            return field is not DecimalDataField column || DecimalColumn.Holds(column.Precision, column.Scale, number)
+                ? number
+                : throw TypeAnswers.NotStorable("PARQUET", field.Name, row, number, DecimalColumn.Instead(column.Precision, column.Scale, number));
+        }
+
+        private static DateTime CoerceDateTime(object value, DataField field, long row) => value switch
+        {
+            DateTime moment when IsDate(field) && moment.TimeOfDay != TimeSpan.Zero => throw TypeAnswers.NotStorable("PARQUET", field.Name, row, value, "DATE"),
             DateTime dt => dt,
             DateOnly d => d.ToDateTime(TimeOnly.MinValue),
             DateTimeOffset dto => dto.DateTime,
