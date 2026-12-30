@@ -171,7 +171,7 @@ internal static class ResultTypes
     private static TableSchema? ToSchema(List<(string? Name, DeclaredType? Type)>? columns)
     {
         if (columns == null) return null;
-        var schema = new TableSchema(TableSchema.MakeUnique(columns.Select((column, i) => column.Name ?? $"column{i + 1}").ToList()));
+        var schema = new TableSchema(TableSchema.MakeUnique(columns.Select((column, i) => column.Name ?? ETL_SQL.Data.GeneratedColumns.Name(i + 1)).ToList()));
         schema.SetTypes(columns.Select(column => column.Type).ToList());
         return schema;
     }

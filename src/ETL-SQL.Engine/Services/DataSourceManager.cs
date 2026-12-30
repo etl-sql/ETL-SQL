@@ -569,7 +569,7 @@ public class DataSourceManager(
 
         var columnNames = table.ColumnAliases != null && table.ColumnAliases.Count > 0
             ? table.ColumnAliases
-            : Enumerable.Range(1, columnCount).Select(i => $"column{i}").ToList();
+            : Enumerable.Range(1, columnCount).Select(i => ETL_SQL.Data.GeneratedColumns.Name(i)).ToList();
 
         if (columnNames.Count != columnCount)
         {
@@ -577,7 +577,9 @@ public class DataSourceManager(
         }
 
         var result = new DataTable();
-        result.SetColumns(columnNames);
+        if (table.ColumnAliases is { Count: > 0 }) result.SetColumns(columnNames);
+        else result.Schema = GeneratedColumns.Headerless(columnNames, "column");
+
         foreach (var valueRow in rows)
         {
             var dataRow = new Row(result.Schema);
@@ -589,7 +591,7 @@ public class DataSourceManager(
             await result.AddRowAsync(dataRow);
         }
 
-        var mem = new InMemoryDataSource();
+        var mem = new InMemoryDataSource { SourceAliases = result.Schema };
         mem.Validator = _evaluator;
         mem.ExecutionContext = _evaluator;
         mem.MaxInMemoryBatches = _evaluator.MaxInMemoryBatches;

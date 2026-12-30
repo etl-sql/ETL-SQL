@@ -13,6 +13,36 @@ namespace ETL_SQL.Tests.Statements
     public class StmtValuesConstructorTests
     {
         [Fact]
+        public async Task ExplicitOrdinalSpellingGetsNoLegacyAlias()
+        {
+            var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            await ev.Evaluate(Parse("SELECT 42 AS column_1 INTO #named;"));
+            var error = await Assert.ThrowsAsync<ExecutionException>(() => ev.Evaluate(Parse("SELECT column1 FROM #named;")));
+            Assert.Contains("Unknown column", error.Message);
+        }
+
+        [Fact]
+        [Trait("CompatBreak", "0.25")]
+        public async Task LegacyOrdinalsResolveWithoutRenamingUserColumns()
+        {
+            var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            var values = await ev.ExecuteQuery(Parse("SELECT v.column1 AS n FROM (VALUES (7)) AS v;").Statements[0]).FirstAsync();
+            Assert.Equal(7m, values.Rows[0]["n"]);
+            var named = await ev.ExecuteQuery(Parse("SELECT * FROM (VALUES (7,8)) AS v(FirstName, MiXeD);").Statements[0]).FirstAsync();
+            Assert.Equal(new[] { "FirstName", "MiXeD" }, named.ColumnNames);
+        }
+
+        [Fact]
+        public async Task UnnamedProjectionHasOneBasedOrdinals()
+        {
+            var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+            await ev.Evaluate(Parse("SELECT 42, 13 AS Given, 7 INTO #p;"));
+            Assert.Equal(new[] { "column_1", "Given", "column_3" }, await ev.Connections["#p"].GetColumnsAsync());
+            await ev.Evaluate(Parse("SELECT column1 AS n FROM #p;"));
+            Assert.Equal(42m, Assert.Single(ev.LastResult!.Rows)["n"]);
+        }
+
+        [Fact]
         public async Task ValuesConstructorProjectsNamedColumns()
         {
             var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
@@ -52,10 +82,10 @@ namespace ETL_SQL.Tests.Statements
         public async Task ValuesConstructorUsesStandardDefaultColumnNames()
         {
             var ev = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
-            var res = await ev.ExecuteQuery(Parse("SELECT column1 FROM (VALUES (7)) AS v;").Statements[0]).FirstAsync();
+            var res = await ev.ExecuteQuery(Parse("SELECT * FROM (VALUES (7)) AS v;").Statements[0]).FirstAsync();
 
-            Assert.Equal("column1", Assert.Single(res.ColumnNames));
-            Assert.Equal(7m, res.Rows[0]["column1"]);
+            Assert.Equal("column_1", Assert.Single(res.ColumnNames));
+            Assert.Equal(7m, res.Rows[0]["column_1"]);
         }
 
         [Fact]

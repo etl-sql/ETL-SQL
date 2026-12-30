@@ -3,8 +3,11 @@
 Reads and writes Microsoft Excel workbooks (`.xlsx`, `.xls`, `.xlsb`). Query or write the
 connection's configured sheet using `xl_conn.FILE`, or target any specific worksheet by name on a
 single connection using `xl_conn.<SheetName>` (for example, `SELECT * FROM xl_conn.Summary` or
-`INSERT INTO xl_conn.Detail`). Columns are named from the header row, or `Column1`, `Column2`, …
+`INSERT INTO xl_conn.Detail`). Columns are named from the header row, or `column_1`, `column_2`, …
 when there is no header.
+
+A blank header uses its one-based position. If a supplied header already uses `column_1`,
+a blank first header becomes `column_1_1`. Only generated names receive a suffix.
 
 Aliases: `XLSX`, `XLS`
 

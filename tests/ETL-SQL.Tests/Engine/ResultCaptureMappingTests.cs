@@ -33,7 +33,7 @@ public sealed class ResultCaptureMappingTests
         var first = EmptyRowset();
         var last = EmptyRowset();
         var update = new DataTable { IsRowCount = true };
-        update.SetColumns(["RowsAffected"]);
+        update.SetColumns(["rows_affected"]);
         var mapped = ResultCapture.Map([first, update, new DataTable(), last], 2, "#a, #b", Assert.Fail);
         Assert.Equal([first, last], mapped);
     }

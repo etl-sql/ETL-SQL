@@ -167,7 +167,7 @@ namespace ETL_SQL.Connectors.Excel
             {
                 for (int c = startCol; c <= endCol; c++)
                 {
-                    excelCols.Add(reader.GetValue(c)?.ToString()?.Trim() is string s && !string.IsNullOrEmpty(s) ? s : $"Column{c - startCol + 1}");
+                    excelCols.Add(reader.GetValue(c)?.ToString()?.Trim() ?? "");
                 }
                 dataStartRow++;
             }
@@ -175,10 +175,12 @@ namespace ETL_SQL.Connectors.Excel
             {
                 for (int c = startCol; c <= endCol; c++)
                 {
-                    excelCols.Add($"Column{c - startCol + 1}");
+                    excelCols.Add(GeneratedColumns.Name(c - startCol + 1));
                 }
             }
 
+            var inputSchema = _hasHeader ? GeneratedColumns.FillBlanks(excelCols, "Column")
+                : GeneratedColumns.Headerless(excelCols, "Column");
             var actualHeaders = new List<string>();
             var sourceMapping = new List<int>();
             var sourceColumnCount = excelCols.Count;
@@ -284,7 +286,9 @@ namespace ETL_SQL.Connectors.Excel
             }
 
             var etlBatch = new ETL_SQL.Data.DataTable();
-            etlBatch.SetColumns(actualHeaders);
+            var schema = _templateSchema == null
+                ? inputSchema : new TableSchema(actualHeaders);
+            etlBatch.Schema = schema.CopyColumns();
             var ignoredExtraColumnCount = Math.Max(0, sourceColumnCount - sourceMapping.Where(i => i >= 0).Distinct().Count());
             var nullFilledMissingColumnCount = sourceMapping.Count(i => i < 0);
             var emitResilienceDiagnostics = ignoredExtraColumnCount > 0 || nullFilledMissingColumnCount > 0;
@@ -319,7 +323,7 @@ namespace ETL_SQL.Connectors.Excel
                     yield return etlBatch;
                     yielded = true;
                     etlBatch = new ETL_SQL.Data.DataTable();
-                    etlBatch.SetColumns(actualHeaders);
+                    etlBatch.Schema = schema.CopyColumns();
                 }
             }
 
@@ -1040,7 +1044,7 @@ namespace ETL_SQL.Connectors.Excel
                 var headerRow = sheet.Rows[startRow];
                 for (int c = startCol; c <= endCol; c++)
                 {
-                    existingColumns.Add(headerRow[c]?.ToString()?.Trim() is string s && !string.IsNullOrEmpty(s) ? s : $"Column{c - startCol + 1}");
+                    existingColumns.Add(headerRow[c]?.ToString()?.Trim() ?? "");
                 }
                 dataStartRow++;
             }
@@ -1048,10 +1052,11 @@ namespace ETL_SQL.Connectors.Excel
             {
                 for (int c = startCol; c <= endCol; c++)
                 {
-                    existingColumns.Add($"Column{c - startCol + 1}");
+                    existingColumns.Add(GeneratedColumns.Name(c - startCol + 1));
                 }
             }
 
+            if (_hasHeader) GeneratedColumns.FillBlanks(existingColumns, "Column");
             for (int r = dataStartRow; r <= endRow; r++)
             {
                 effectiveCancellationToken.ThrowIfCancellationRequested();
@@ -1168,7 +1173,7 @@ namespace ETL_SQL.Connectors.Excel
 
                     if (!_hasHeader)
                     {
-                        return Enumerable.Range(1, Math.Max(0, endCol - startCol + 1)).Select(i => $"Column{i}");
+                        return Enumerable.Range(1, Math.Max(0, endCol - startCol + 1)).Select(GeneratedColumns.Name);
                     }
 
                     for (int row = 0; row <= startRow; row++)
@@ -1180,9 +1185,9 @@ namespace ETL_SQL.Connectors.Excel
                     for (int c = startCol; c <= endCol; c++)
                     {
                         effectiveCancellationToken.ThrowIfCancellationRequested();
-                        names.Add(reader.GetValue(c)?.ToString()?.Trim() is string s && !string.IsNullOrEmpty(s) ? s : $"Column{c - startCol + 1}");
+                        names.Add(reader.GetValue(c)?.ToString()?.Trim() ?? "");
                     }
-                    return names;
+                    return GeneratedColumns.FillBlanks(names, "Column").ColumnNames;
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

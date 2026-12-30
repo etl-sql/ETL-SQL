@@ -233,8 +233,8 @@ public sealed class SqliteExecuteCaptureTests
     public async Task NoRowsetAtAll_KeepsTheRowCountResult() => await WithSqlite(async (ev, _) =>
     {
         var r = await Capture(ev, "CREATE TABLE t(x INTEGER); INSERT INTO t VALUES (1), (2);");
-        Assert.Equal(["RowsAffected"], r.ColumnNames);
-        Assert.Equal(2L, Num(Assert.Single(r.Rows)["RowsAffected"]));
+        Assert.Equal(["rows_affected"], r.ColumnNames);
+        Assert.Equal(2L, Num(Assert.Single(r.Rows)["rows_affected"]));
     });
 
     [Fact]

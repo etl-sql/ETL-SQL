@@ -270,11 +270,38 @@ namespace ETL_SQL.Tests.Connectors
 
             Assert.Single(batches);
             Assert.Single(batches[0].Rows);
-            Assert.Equal(1, Convert.ToInt32(batches[0].Rows[0]["Partition"]));
-            Assert.Equal(555L, Convert.ToInt64(batches[0].Rows[0]["Offset"]));
-            Assert.Equal("key-1", batches[0].Rows[0]["Key"]);
-            Assert.Equal("value-1", batches[0].Rows[0]["Value"]);
-            Assert.Equal(new DateTime(2026, 5, 29, 12, 0, 0, DateTimeKind.Utc), batches[0].Rows[0]["Timestamp"]);
+            var expected = "partition offset key value timestamp headers".Split(' ');
+            Assert.Equal(expected, await dataSource.GetColumnsAsync());
+            Assert.Equal(expected, batches[0].ColumnNames);
+            Assert.Equal(1, Convert.ToInt32(batches[0].Rows[0]["partition"]));
+            Assert.Equal(555L, Convert.ToInt64(batches[0].Rows[0]["offset"]));
+            Assert.Equal("key-1", batches[0].Rows[0]["key"]);
+            Assert.Equal("value-1", batches[0].Rows[0]["value"]);
+            Assert.Equal(new DateTime(2026, 5, 29, 12, 0, 0, DateTimeKind.Utc), batches[0].Rows[0]["timestamp"]);
+        }
+
+        [Theory]
+        [Trait("CompatBreak", "0.25")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task OnlyCompleteKafkaMetadataUsesLowercaseMessageFields(bool complete)
+        {
+            var producer = new Mock<IProducer<string, string>>();
+            Message<string, string>? sent = null;
+            producer.Setup(p => p.ProduceAsync("alerts", It.IsAny<Message<string, string>>(), It.IsAny<CancellationToken>()))
+                .Callback<string, Message<string, string>, CancellationToken>((_, message, _) => sent = message)
+                .ReturnsAsync(new DeliveryResult<string, string> { Status = PersistenceStatus.Persisted });
+            var table = new DataTable();
+            table.SetColumns((complete ? "partition offset key value timestamp headers" : "key value").Split(' '));
+            var row = table.NewRow();
+            row["key"] = "k";
+            row["value"] = "payload";
+            await table.AddRowAsync(row);
+            var source = new KafkaDataSource(CreateMockContext().Object, "localhost:9092", "alerts", null, null, producer.Object);
+            await source.WriteBatches(new[] { table }.ToAsyncEnumerable(), append: true);
+            Assert.NotNull(sent);
+            Assert.Equal(complete ? "k" : null, sent.Key);
+            Assert.Equal(complete ? "payload" : "{\"key\":\"k\",\"value\":\"payload\"}", sent.Value);
         }
 
         [Fact]

@@ -25,7 +25,7 @@ one place, `ResultCapture.Select`
 - When more than one rowset is returned, a warning says that only the last was loaded.
   `@@RESULTSETS` counts every rowset.
 - When nothing returns a rowset, the earlier behavior is kept: SQLite loads a one-row
-  `RowsAffected` table and most connectors a table without columns. A procedure call with `INTO`
+  `rows_affected` table and most connectors a table without columns. A procedure call with `INTO`
   and no rowset is an error. Making this uniform is an open owner decision.
 - When the native SQL fails, nothing is loaded and `#t` keeps its previous contents.
 - `EXEC (...) AT ... INTO` used to stream every batch into a target shaped by the first rowset.

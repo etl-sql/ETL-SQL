@@ -282,10 +282,10 @@ namespace ETL_SQL.Tests.Connectors
                 });
                 var noHeaderBatches = await withoutHeader.ReadBatches().ToListAsync();
                 Assert.Single(noHeaderBatches);
-                Assert.Equal(new[] { "Column1", "Column2" }, noHeaderBatches[0].ColumnNames);
+                Assert.Equal(new[] { "column_1", "column_2" }, noHeaderBatches[0].ColumnNames);
                 Assert.Equal(2, noHeaderBatches[0].Rows.Count);
-                Assert.Equal("10", noHeaderBatches[0].Rows[0]["Column1"]?.ToString());
-                Assert.Equal("Alpha", noHeaderBatches[0].Rows[0]["Column2"]?.ToString());
+                Assert.Equal("10", noHeaderBatches[0].Rows[0]["column_1"]?.ToString());
+                Assert.Equal("Alpha", noHeaderBatches[0].Rows[0]["column_2"]?.ToString());
 
                 var pastEnd = new ExcelDataSource(SystemExecutionContext.Instance, outPath, new Dictionary<string, string>
                 {

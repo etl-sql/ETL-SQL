@@ -48,7 +48,7 @@ public class QueryMetadataHelper
         for (int i = 0; i < final.Count; i++)
         {
             var col = final[i];
-            names.Add(col.Alias ?? (col.Expression is IdentifierExpression id ? id.Name.Split('.').Last() : $"column{i + 1}"));
+            names.Add(col.Alias ?? (col.Expression is IdentifierExpression id ? id.Name.Split('.').Last() : ETL_SQL.Data.GeneratedColumns.Name(i + 1)));
         }
         return stmt.IntoTable != null
             ? (final, RequireUnique(names, stmt.IntoTable.TableName, stmt))

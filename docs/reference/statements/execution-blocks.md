@@ -224,7 +224,7 @@ source, use the database's snapshot or transaction facilities.
 - A later `SELECT` replaces an earlier one; its columns become the columns of a new `#t`.
 - A `SELECT` that matches no rows still counts: `#t` is loaded empty, with its columns.
 - Statements that return no rowset (`INSERT`, `UPDATE`, DDL) never replace it.
-- When no statement returns a rowset, `INTO` loads the connector's row-count result: a one-row `RowsAffected` table on SQLite, a table without columns on most others.
+- When no statement returns a rowset, `INTO` loads the connector's row-count result: a one-row `rows_affected` table on SQLite, a table without columns on most others.
 - If a statement fails, `INTO` loads nothing and `#t` keeps its previous contents.
 - When `#t` already exists, the rowset is loaded into its existing columns: a column the
   table does not have is dropped. Run `DROP TABLE IF EXISTS #t;` first when the shape changes.

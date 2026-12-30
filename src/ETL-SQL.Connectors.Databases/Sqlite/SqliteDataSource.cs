@@ -764,9 +764,10 @@ namespace ETL_SQL.Connectors.Sqlite
                 if (resultSetIndex == 0)
                 {
                     var resultTable = new DataTable { RowsAffected = reader.RecordsAffected, IsRowCount = true };
-                    resultTable.SetColumns(new[] { "RowsAffected" });
+                    resultTable.SetColumns(new[] { "rows_affected" });
+                    resultTable.Schema.AddAlias("RowsAffected", 0);
                     var affectedRow = resultTable.NewRow();
-                    affectedRow["RowsAffected"] = reader.RecordsAffected;
+                    affectedRow["rows_affected"] = reader.RecordsAffected;
                     await resultTable.AddRowAsync(affectedRow);
                     yield return resultTable;
                 }

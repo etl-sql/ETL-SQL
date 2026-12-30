@@ -439,7 +439,7 @@ public class LineageAnalyzer
                     || col.Expression is IdentifierExpression star && (star.Name == "*" || star.Name.EndsWith(".*", StringComparison.Ordinal));
                 string alias = (targetCols != null && !afterStar && colIndex < targetCols.Count)
                     ? targetCols[colIndex]
-                    : (col.Alias ?? (col.Expression is IdentifierExpression id ? id.Name.Split('.').Last() : $"expr_{colIndex + 1}"));
+                    : (col.Alias ?? (col.Expression is IdentifierExpression id ? id.Name.Split('.').Last() : ETL_SQL.Data.GeneratedColumns.Name(colIndex + 1)));
 
                 // Update AST node for IDE hover persistence
                 col.Metadata = inherited;

@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Semantic: Generated column names (#611)
+- **What changed**: Generated ordinal names start at column_1. Kafka metadata uses lowercase names and SQLite reports rows_affected. Supplied names are preserved.
+- **Who is affected**: Scripts using unnamed expressions, VALUES, generated file headers, Kafka metadata or SQLite update results.
+- **Migration**: Use column_1, column_2 and subsequent ordinals. Replace Col1 or Column1 references on generated file columns and RowsAffected on SQLite results. Legacy lookup aliases do not change exported headers. Use explicit aliases for persisted contracts.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Semantic: TRANSFORM defaults (#566)
 - **What changed**: TRANSFORM uses snake_case for generated names and suffixes. Input spellings and explicit output names are preserved.
 - **Who is affected**: Scripts using generated columns and existing SCD2 dimensions.
