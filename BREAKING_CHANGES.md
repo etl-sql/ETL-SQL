@@ -45,6 +45,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: `VALUE_NOT_STORABLE`, and the notice `VALUES_CHECKED`
 - **Earliest removal**: N/A
 
+### v0.25.0 — Connector: a BigQuery NUMERIC is a DECIMAL, and more types can be written to BigQuery and Snowflake (#636)
+- **What changed**: A `NUMERIC` or `BIGNUMERIC` column of BigQuery came back as a class of its client library, which failed in expressions. It is now a `DECIMAL`, and a number with more digits than that is an error. BigQuery takes `DATE`, `TINYINT`, `UNIQUEIDENTIFIER` and `GETDATE()`, and Snowflake takes `DATE` and `TIME`. All of these failed.
+- **Who is affected**: Scripts that worked around this with `CAST` keep working.
+- **Migration**: Use `CAST(n AS STRING)` in the query that BigQuery runs for numbers with more than 28 digits.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Connector: MySQL FLOAT columns and times through ODBC keep all their digits (#636)
 - **What changed**: A MySQL `FLOAT` was read with six digits, so 16777215 became 16777200. It is now read with all its digits. Through ODBC, a `DATETIME` with a fraction, a `DATE`, a `DATETIMEOFFSET` and a NULL for a binary column failed, and a `TIME` lost its fraction. They now arrive as they are.
 - **Who is affected**: Scripts that compare or join MySQL `FLOAT` values with numbers that were rounded to six digits.

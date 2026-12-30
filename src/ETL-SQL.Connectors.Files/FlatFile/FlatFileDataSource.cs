@@ -487,9 +487,11 @@ namespace ETL_SQL.Connectors.FlatFile
                 }
 
                 // COMPAT_BREAK: 0.25 — TRIM = OFF lost the spaces at the start of a field (#636). Those before a quote are not part of it.
-                if (char.IsWhiteSpace(c) && c != _delimiter && sb.Length == 0 && (_trim || IsBeforeQuote(line, i, q)))
+                if (char.IsWhiteSpace(c) && c != _delimiter && sb.Length == 0)
                 {
-                    i++;
+                    var start = i;
+                    while (i < line.Length && char.IsWhiteSpace(line[i]) && line[i] != _delimiter) i++;
+                    if (!_trim && !(_textQualifier.HasValue && i < line.Length && line[i] == q)) sb.Append(line, start, i - start);
                     continue;
                 }
 
@@ -542,13 +544,6 @@ namespace ETL_SQL.Connectors.FlatFile
             }
             fields.Add(sb.ToString());
             return fields.ToArray();
-        }
-
-        private bool IsBeforeQuote(string line, int start, char quote)
-        {
-            var next = start;
-            while (next < line.Length && char.IsWhiteSpace(line[next]) && line[next] != _delimiter) next++;
-            return _textQualifier.HasValue && next < line.Length && line[next] == quote;
         }
 
         /// <summary>Without quotes, these characters would start a new row in the file (#446).</summary>

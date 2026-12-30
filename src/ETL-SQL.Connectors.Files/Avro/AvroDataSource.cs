@@ -411,6 +411,7 @@ namespace ETL_SQL.Connectors.Avro
                     var number = NumberText.ToDecimal(value);
                     var precision = int.Parse(schema.GetProperty("precision"), CultureInfo.InvariantCulture);
                     var scale = int.Parse(schema.GetProperty("scale") ?? "0", CultureInfo.InvariantCulture);
+                    DecimalColumn.CheckSize(precision, scale, $"Avro decimal field '{fieldName}'");
                     return DecimalColumn.Holds(precision, scale, number)
                         ? new AvroDecimal(DecimalColumn.Unscaled(number, scale), scale)
                         : throw TypeAnswers.NotStorable("AVRO", fieldName, row, number, DecimalColumn.Instead(precision, scale, number));

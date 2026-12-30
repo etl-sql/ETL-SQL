@@ -13,6 +13,9 @@ internal static class DecimalColumn
     /// <summary>The most digits that other tools read, such as Spark.</summary>
     public const int Precision = 38;
 
+    /// <summary>The largest decimal type of the formats, with 256 bits. A file that claims more is damaged or meant to do harm.</summary>
+    private const int MostDigits = 76;
+
     private const int UsualScale = 18;
 
     /// <summary>
@@ -30,6 +33,13 @@ internal static class DecimalColumn
             whole = Math.Max(whole, DigitsBeforePoint(number));
         }
         return Math.Min(scale, Precision - whole);
+    }
+
+    /// <summary>The size comes from a file, and a power of ten as large as it says could need all the memory.</summary>
+    public static void CheckSize(int precision, int scale, string column)
+    {
+        if (precision is < 1 or > MostDigits || scale < 0 || scale > precision)
+            throw new ExecutionException($"{column} has the size DECIMAL({precision},{scale}), which is not supported. The most is {MostDigits} digits.");
     }
 
     /// <summary>Whether a column of this size holds the number without changing it.</summary>
@@ -54,6 +64,8 @@ internal static class DecimalColumn
     public static decimal ToDecimal(BigInteger unscaled, int scale, string column)
     {
         if (unscaled.IsZero) return new decimal(0, 0, 0, isNegative: false, (byte)Math.Clamp(scale, 0, 28));
+        if (scale is < -MostDigits or > MostDigits || unscaled.GetByteCount() > 256 / 8)
+            throw new ExecutionException($"{column} exceeds the supported 96-bit decimal range and cannot be represented without precision loss.");
         if (scale < 0)
         {
             unscaled *= BigInteger.Pow(10, -scale);

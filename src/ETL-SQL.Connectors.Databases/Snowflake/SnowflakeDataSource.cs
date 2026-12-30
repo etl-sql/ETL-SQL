@@ -296,7 +296,7 @@ namespace ETL_SQL.Connectors.Snowflake
                         {
                             var p = cmd.CreateParameter();
                             p.ParameterName = PositionName(i);
-                            p.Value = row[batch.ColumnNames[i]] ?? DBNull.Value;
+                            Bind(p, row[batch.ColumnNames[i]]);
                             cmd.Parameters.Add(p);
                         }
                         written.Add(await cmd.ExecuteNonQueryAsync(effectiveCancellationToken));
@@ -332,6 +332,32 @@ namespace ETL_SQL.Connectors.Snowflake
                 ExecuteRawSqlCore(sql, parameters, options.TimeoutSeconds, cancellationToken),
                 "Snowflake",
                 IsSnowflakeProviderException);
+
+        // COMPAT_BREAK: 0.25 — a DATE or a TIME failed (#636)
+        /// <summary>The Snowflake client takes a day and a time of day only as a DateTime with a type.</summary>
+        internal static void Bind(System.Data.Common.DbParameter parameter, object? value)
+        {
+            switch (value)
+            {
+                case DateOnly date:
+                    parameter.DbType = System.Data.DbType.Date;
+                    parameter.Value = date.ToDateTime(TimeOnly.MinValue);
+                    break;
+                case TimeOnly time:
+                    Bind(parameter, time.ToTimeSpan());
+                    break;
+                case TimeSpan time when time >= TimeSpan.Zero && time < TimeSpan.FromDays(1):
+                    parameter.DbType = System.Data.DbType.Time;
+                    parameter.Value = DateTime.UnixEpoch + time;
+                    break;
+                case TimeSpan time:
+                    parameter.Value = time.ToString("c", CultureInfo.InvariantCulture); // Snowflake reports it, if the column is a TIME
+                    break;
+                default:
+                    parameter.Value = value ?? DBNull.Value;
+                    break;
+            }
+        }
 
         /// <summary>
         /// Translates the ETL-SQL markers (<c>?</c>, <c>?n</c>, <c>@pN</c>) to Snowflake's positional
@@ -375,7 +401,7 @@ namespace ETL_SQL.Connectors.Snowflake
                 {
                     var param = cmd.CreateParameter();
                     param.ParameterName = name;
-                    param.Value = value;
+                    Bind(param, value);
                     cmd.Parameters.Add(param);
                 }
 

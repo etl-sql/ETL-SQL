@@ -140,7 +140,7 @@ namespace ETL_SQL.Connectors.BigQuery
                 effectiveCancellationToken.ThrowIfCancellationRequested();
                 var r = batch.NewRow();
                 for (int i = 0; i < fieldNames.Count; i++)
-                    r[i] = row[fieldNames[i]];
+                    r[i] = FromField(row[fieldNames[i]], fieldNames[i]);
                 await batch.AddRowAsync(r);
 
                 if (batch.Rows.Count >= batchSize)
@@ -191,14 +191,7 @@ namespace ETL_SQL.Connectors.BigQuery
                         var insertRow = new BigQueryInsertRow($"{batchId}-{ordinal}");
                         foreach (var col in batch.ColumnNames)
                         {
-                            var val = row[col];
-                            insertRow[col] = val switch
-                            {
-                                DBNull => null,
-                                // COMPAT_BREAK: 0.21.0 — preserve engine decimals the SDK rejects directly.
-                                decimal number => number.ToString(CultureInfo.InvariantCulture),
-                                _ => val
-                            };
+                            insertRow[col] = ToInsertValue(row[col]);
                         }
                         return insertRow;
                     }).ToList();
@@ -270,7 +263,7 @@ namespace ETL_SQL.Connectors.BigQuery
                 effectiveCancellationToken.ThrowIfCancellationRequested();
                 var r = batch.NewRow();
                 for (int i = 0; i < fieldNames.Count; i++)
-                    r[i] = row[fieldNames[i]];
+                    r[i] = FromField(row[fieldNames[i]], fieldNames[i]);
                 await batch.AddRowAsync(r);
 
                 if (batch.Rows.Count >= 10000)
@@ -551,7 +544,6 @@ namespace ETL_SQL.Connectors.BigQuery
             }).ToList());
         }
 
-        /// <summary>NUMERIC has no type here, because the client returns its own number class for it.</summary>
         private static DeclaredType?[] DeclaredTypes(BigQueryResults results) =>
             results.Schema?.Fields?.Select(field => DeclaredType.Of(field.Mode == "REPEATED" ? null : field.Type switch
             {
@@ -563,11 +555,47 @@ namespace ETL_SQL.Connectors.BigQuery
                 "DATE" => "DATE",
                 "DATETIME" or "TIMESTAMP" => "DATETIME",
                 "TIME" => "TIME",
+                "NUMERIC" or "DECIMAL" or "BIGNUMERIC" or "BIGDECIMAL" => "DECIMAL",
                 _ => null
             })).ToArray() ?? [];
 
         private static bool IsProviderException(Exception ex) =>
             ex is Google.GoogleApiException or HttpRequestException or InvalidOperationException;
+
+        // COMPAT_BREAK: 0.25 — a DATE, a TINYINT, a GUID or a local DATETIME failed (#636)
+        /// <summary>A value in a form that the BigQuery client takes. BigQuery reads the text of a number, a day or a GUID as the column's type.</summary>
+        internal static object? ToInsertValue(object? value) => value switch
+        {
+            null or DBNull => null,
+            // COMPAT_BREAK: 0.21.0 — preserve engine decimals the SDK rejects directly.
+            decimal or ulong => ((IFormattable)value).ToString(null, CultureInfo.InvariantCulture),
+            byte or sbyte => Convert.ToInt64(value, CultureInfo.InvariantCulture),
+            DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            TimeOnly time => time.ToTimeSpan(),
+            // A DATETIME has no zone. The client would add one, or refuse a local time.
+            DateTime moment => DateTime.SpecifyKind(moment, DateTimeKind.Unspecified),
+            Guid or char => value.ToString(),
+            _ => value
+        };
+
+        // COMPAT_BREAK: 0.25 — a NUMERIC was the client's own class, which no expression could use (#636)
+        internal static object? FromField(object? value, string column)
+        {
+            try
+            {
+                return value switch
+                {
+                    BigQueryNumeric number => number.ToDecimal(LossOfPrecisionHandling.Throw),
+                    BigQueryBigNumeric number => number.ToDecimal(LossOfPrecisionHandling.Throw),
+                    BigQueryGeography place => place.Text,
+                    _ => value
+                };
+            }
+            catch (Exception ex) when (ex is OverflowException or InvalidOperationException)
+            {
+                throw new ExecutionException($"BigQuery column '{column}' has a number with more digits than DECIMAL holds. Use CAST({column} AS STRING) in the query that BigQuery runs.");
+            }
+        }
 
         internal static (BigQueryDbType Type, object? Value) InferParameter(object? value)
         {
@@ -586,7 +614,8 @@ namespace ETL_SQL.Connectors.BigQuery
                 DateTime v when v.Kind == DateTimeKind.Utc => (BigQueryDbType.Timestamp, v),
                 DateTime v => (BigQueryDbType.DateTime, v),
                 DateOnly v => (BigQueryDbType.Date, v.ToString("yyyy-MM-dd")),
-                TimeOnly v => (BigQueryDbType.Time, v.ToString("HH:mm:ss.ffffff")),
+                TimeOnly v => (BigQueryDbType.Time, v.ToTimeSpan()),
+                TimeSpan v => (BigQueryDbType.Time, v),
                 byte[] v => (BigQueryDbType.Bytes, v),
                 Guid v => (BigQueryDbType.String, v.ToString()),
                 char v => (BigQueryDbType.String, v.ToString()),

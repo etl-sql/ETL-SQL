@@ -26,7 +26,7 @@ public sealed class TypeTableTests
     /// <summary>These don't answer yet. Remove a name when its connector does.</summary>
     private static readonly string[] NoAnswerYet =
     [
-        "BIGQUERY", "MOCKDB", "SNOWFLAKE"
+        "MOCKDB"
     ];
 
     [Fact]

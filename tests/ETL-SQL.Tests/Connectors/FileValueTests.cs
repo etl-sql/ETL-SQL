@@ -1,6 +1,8 @@
 using Avro;
 using Avro.File;
 using Avro.Generic;
+using ETL_SQL.Connectors.Files;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Parser;
 using ETL_SQL.Data;
@@ -97,6 +99,25 @@ public sealed class FileValueTests : IDisposable
         var row = await Run($"AVRO('{PathOf("old.avro")}')", "INSERT INTO f SELECT 2.25 AS n, CAST('2026-12-23' AS DATE) AS d; SELECT * FROM f WHERE n > 2;");
         Assert.Equal(2.25, row!["n"]);
         Assert.Equal("2026-12-23", row["d"]);
+    }
+
+    /// <summary>A power of ten that a file asks for could need all the memory.</summary>
+    [Fact]
+    public async Task AnAbsurdDecimalSize_IsRefusedAtOnce()
+    {
+        await File.WriteAllTextAsync(PathOf("h.avsc"), """{"type":"record","name":"R","fields":[{"name":"n","type":{"type":"bytes","logicalType":"decimal","precision":2000000000,"scale":1999999999}}]}""");
+        await Refused($"AVRO('{PathOf("h.avro")}', SCHEMA_FILE='{PathOf("h.avsc")}')", "SELECT 0.5 AS n INTO f;", "The most is 76 digits");
+        foreach (var scale in new[] { 2000000000, -2000000000 })
+            Assert.Throws<ExecutionException>(() => DecimalColumn.ToDecimal(5, scale, "Column n"));
+        Assert.Throws<ExecutionException>(() => DecimalColumn.ToDecimal(System.Numerics.BigInteger.One << 100_000_000, 50, "Column n"));
+    }
+
+    [Fact]
+    public async Task FlatFile_ReadsAMillionSpacesBeforeAQuoteInOnePass()
+    {
+        await File.WriteAllTextAsync(PathOf("m.csv"), $"x,y\n{new string(' ', 1_000_000)}\"a\",b\n");
+        var row = await Run($"FLATFILE('{PathOf("m.csv")}', TRIM=OFF)", "SELECT * FROM f;").WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(("a", "b"), (row!["x"], row["y"]));
     }
 
     [Fact]

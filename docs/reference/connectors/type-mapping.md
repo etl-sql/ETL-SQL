@@ -37,7 +37,8 @@ itself.
 - To choose another form yourself, use `CAST` in the query, for example `CAST(amount AS VARCHAR)`.
 
 These connectors declare what they do with each type, and their tests check it with the largest and smallest values.
-Snowflake and BigQuery follow.
+For Snowflake and BigQuery, the tests only check what the official client
+libraries send, because there is no real service to test with.
 
 <!-- BEGIN GENERATED: stored types (TypeTableTests) -->
 
@@ -60,6 +61,26 @@ Snowflake and BigQuery follow.
 | `UNIQUEIDENTIFIER` | `string` | The same value. Read it with `CAST(... AS UNIQUEIDENTIFIER)`. |
 | `VARCHAR` | `string` | The same value and type |
 | `VARBINARY` | `bytes` | The same value and type |
+
+### `BIGQUERY`
+
+| ETL-SQL type | Stored as | Comes back as |
+| :--- | :--- | :--- |
+| `BIT` | `BOOL` | The same value and type |
+| `TINYINT` | `INT64` | The same value. Read it with `CAST(... AS TINYINT)`. |
+| `SMALLINT` | `INT64` | The same value. Read it with `CAST(... AS SMALLINT)`. |
+| `INT` | `INT64` | The same value. Read it with `CAST(... AS INT)`. |
+| `BIGINT` | `INT64` | The same value and type |
+| `DECIMAL` | `NUMERIC or BIGNUMERIC` | The same value and type |
+| `REAL` | `FLOAT64` | The same value. Read it with `CAST(... AS REAL)`. |
+| `FLOAT` | `FLOAT64` | The same value and type |
+| `DATE` | `DATE` | The same value. Read it with `CAST(... AS DATE)`. |
+| `TIME` | `TIME` | The same value and type, to the microsecond |
+| `DATETIME` | `DATETIME` | The same value and type, to the microsecond |
+| `DATETIMEOFFSET` | `TIMESTAMP` | The value, as the moment in UTC, to the microsecond. Read it with `... AT TIME ZONE 'UTC'`. |
+| `UNIQUEIDENTIFIER` | `STRING` | The same value. Read it with `CAST(... AS UNIQUEIDENTIFIER)`. |
+| `VARCHAR` | `STRING` | The same value and type |
+| `VARBINARY` | `BYTES` | The same value and type |
 
 ### `EXCEL`
 
@@ -281,6 +302,26 @@ Snowflake and BigQuery follow.
 | `VARCHAR` | `text` | The same value and type |
 | `VARBINARY` | `bytea` | The same value and type |
 
+### `SNOWFLAKE`
+
+| ETL-SQL type | Stored as | Comes back as |
+| :--- | :--- | :--- |
+| `BIT` | `BOOLEAN` | The same value and type |
+| `TINYINT` | `NUMBER` | The same value. Read it with `CAST(... AS TINYINT)`. |
+| `SMALLINT` | `NUMBER` | The same value. Read it with `CAST(... AS SMALLINT)`. |
+| `INT` | `NUMBER` | The same value. Read it with `CAST(... AS INT)`. |
+| `BIGINT` | `NUMBER` | The same value and type |
+| `DECIMAL` | `NUMBER(p, s)` | The same value and type |
+| `REAL` | `FLOAT` | The same value. Read it with `CAST(... AS REAL)`. |
+| `FLOAT` | `FLOAT` | The same value and type |
+| `DATE` | `DATE` | The same value. Read it with `CAST(... AS DATE)`. |
+| `TIME` | `TIME` | The same value. Read it with `CAST(... AS TIME)`. |
+| `DATETIME` | `TIMESTAMP_NTZ` | The same value and type |
+| `DATETIMEOFFSET` | `TIMESTAMP_TZ` | The same value and type |
+| `UNIQUEIDENTIFIER` | `VARCHAR` | The same value. Read it with `CAST(... AS UNIQUEIDENTIFIER)`. |
+| `VARCHAR` | `VARCHAR` | The same value and type |
+| `VARBINARY` | `BINARY` | The same value and type |
+
 ### `SQLITE`
 
 | ETL-SQL type | Stored as | Comes back as |
@@ -430,7 +471,7 @@ Reads pass directly through `Google.Cloud.BigQuery.V2` (`row[fieldName]`).
 | :--- | :--- | :--- |
 | `INT64` | `long` | Arithmetic gives `decimal` |
 | `FLOAT64` | `double` | — |
-| `NUMERIC`, `BIGNUMERIC` | `BigQueryNumeric`, `BigQueryBigNumeric` | Cast to `STRING` or `FLOAT64` in pushdown when using engine arithmetic |
+| `NUMERIC`, `BIGNUMERIC` | `decimal` | A number with more digits than `DECIMAL` holds is an error. Use `CAST(n AS STRING)` in the query that BigQuery runs |
 | `BOOL` | `bool` | — |
 | `STRING` | `string` | — |
 | `BYTES` | `byte[]` | — |
@@ -439,8 +480,7 @@ Reads pass directly through `Google.Cloud.BigQuery.V2` (`row[fieldName]`).
 | `STRUCT` / `RECORD` | `Dictionary<string, object>` | Use `TO_JSON_STRING(col)` in SQL pushdown to land portable JSON text |
 | `ARRAY<T>` | CLR array (`T[]`) | Use `UNNEST(col)` or `TO_JSON_STRING(col)` in pushdown for flat staging |
 
-On write (`InsertRowsAsync`), engine `decimal` values serialize as invariant numeric strings because
-the BigQuery REST streaming SDK does not accept CLR `decimal` directly.
+On write, numbers, days and GUIDs are sent as text, and BigQuery reads them as the column's type.
 
 ---
 
