@@ -113,6 +113,8 @@ CREATE CONNECTION dremio AS ODBC(DRIVER='{Dremio ODBC Driver 64-bit}',
 
 ## Troubleshooting
 
+- **SQL Server TIME** — Query and table reads preserve fractional seconds and nulls with ODBC Driver 17. If the driver cannot return the time, use the SQL Server connector or cast the column to varchar(16) in the source query.
+
 - **Driver Not Found**: Ensure 64-bit ODBC driver matching the ETL-SQL runtime architecture is installed.
 - **Architecture Mismatch**: 32-bit drivers cannot be loaded by a 64-bit .NET runtime.
 - **Timeout**: Set `TIMEOUT_SECONDS` in connection options to override the 30-second default.

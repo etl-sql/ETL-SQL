@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Runtime: SQL Server TIME reads through ODBC (#616)
+- **What changed**: Queries and table reads that failed with SS_TIME_EX now return time values with fractional seconds and preserve nulls.
+- **Who is affected**: SQL Server users reading TIME through ODBC Driver 17.
+- **Migration**: No change required. Keep explicit text casts if downstream steps expect strings.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Runtime: Local state keeps the script extension (#556)
 
 - **Change** Scripts such as `job.sql` and `job.etlsql` now keep separate state, so one no longer skips rows loaded by the other.
