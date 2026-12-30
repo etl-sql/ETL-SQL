@@ -80,6 +80,8 @@ public sealed class ReportViewerSandboxTests(SandboxStoryFixture fixture) : IAsy
         var page = session.Page;
         await OpenAsync(page, "healthy", "#report-8");
         await Expect(page.Locator(".viewer-body h2")).ToHaveTextAsync("Set parameters, then run");
+        Assert.False(await page.EvaluateAsync<bool>(
+            "() => window.__readerMock.calls.some(call => call.path.startsWith('/api/reports/8/snapshot'))"));
         await page.Locator("#execBtn").ClickAsync();
         await Expect(page.Locator("#runParameterError")).ToHaveTextAsync("Product requires a value.");
         Assert.Equal(0, await ExecuteCallsAsync(page));

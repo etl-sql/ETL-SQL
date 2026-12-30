@@ -14,10 +14,25 @@ namespace ETL_SQL.Portal.Tests;
 /// and belongs to the Orchestrator, not to the report viewer.
 /// </summary>
 [Trait("Category", "Portal")]
+[Trait("CompatBreak", "0.25")]
 public sealed class CatalogPipelineDocumentTests
 {
     private const string Script = "CREATE TABLE #staged (Id INT);\nINSERT INTO #staged VALUES (1);\n";
 
+    [Theory]
+    [InlineData(null, "Quarterly revenue")]
+    [InlineData("Catalog title", "Catalog title")]
+    public async Task StudioReportUsesHeaderDescriptionWhenNoneWasSupplied(string? description, string expected)
+    {
+        using var factory = new PortalWebFactory();
+        using var client = factory.CreateClient();
+        var admin = await AdminTokenAsync(client);
+        var folderId = await CreateFolderAsync(client, admin);
+        var created = await Json<JsonObject>(await Send(client, HttpMethod.Post, admin, "/api/studio/reports",
+            new { folderId, name = "Revenue", description, scriptText = "/* @description: Quarterly revenue */\nSELECT 1 AS total;" }));
+        var report = await Json<JsonObject>(await Send(client, HttpMethod.Get, admin, $"/api/reports/{created["id"]}"));
+        Assert.Equal(expected, report["description"]?.GetValue<string>());
+    }
     [Fact]
     public async Task APipelineIsCreatedListedLeasedSavedAndReopenedInStudio()
     {

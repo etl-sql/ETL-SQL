@@ -42,6 +42,10 @@ END;
 
 ## Report Metadata Tags
 
+When you create or save a report in Studio, a blank catalog description takes its value from
+`@description` or `@d` in the script header. An existing description takes precedence.
+Before the first snapshot, the viewer opens the run form directly.
+
 The Portal reads metadata from script header comments. These tags populate catalog fields automatically on publish:
 
 | Tag | Portal field |

@@ -163,6 +163,7 @@ export function createReportViewer(options: ReportViewerOptions) {
             if (!live(opened)) return;
             report = current;
             if (current.perViewer) { showLive(current); return; }
+            if (!current.hasSnapshot) { await showFirstRun(current, opened); return; }
             const response = await apiFetch(`/api/reports/${id}/snapshot?includeManifest=false`, { signal: opened.signal, cache: 'no-store' });
             if (!live(opened)) return;
             if (response.status === 404) { await showFirstRun(current, opened); return; }

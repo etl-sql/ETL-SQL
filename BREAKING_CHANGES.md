@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Portal: Studio report descriptions and first runs (#677)
+- **What changed**: Studio fills blank report descriptions from header tags and the viewer skips missing snapshots before the first run.
+- **Who is affected**: Report authors and readers.
+- **Migration**: Save a report again to fill an empty description from its header.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — PostgreSQL: TRANSFORM target columns (#588)
 - **What changed**: PostgreSQL TRANSFORM writes use exact or unique case-insensitive target column names and check them in WHAT_IF.
 - **Who is affected**: PostgreSQL users with mixed-case or generated column names.
