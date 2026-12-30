@@ -106,9 +106,9 @@ public class MergeStatementHandler : IStatementHandler
         // Strategy 1: the database runs the statement itself (same connection)
         if (targetSource is IDatabaseSource targetSql && sourceSource is IDatabaseSource sourceSql &&
             targetSql.Writes.Native.HasFlag(NativeChanges.Merge) && targetSql.Dialect == sourceSql.Dialect &&
-            string.Equals(targetSql.Path, sourceSql.Path, StringComparison.OrdinalIgnoreCase))
+            string.Equals(targetSql.Path, sourceSql.Path, StringComparison.OrdinalIgnoreCase)
+            && CanSend(stmt, targetSql, context))
         {
-            OutputClauseHelper.RefuseInDatabase(stmt.Output, "MERGE", stmt.TargetTable, stmt);
             _logger.Debug("Strategy: Remote SQL MERGE Pushdown ({Dialect})", targetSql.Dialect);
             var compiled = context.CompileQuery(stmt, targetSql.Dialect);
             if (context.IsWhatIf)
@@ -139,6 +139,12 @@ public class MergeStatementHandler : IStatementHandler
         _logger.Debug("Strategy: In-Memory Engine MERGE");
         await DestinationReplacement.CheckAsync(context, targetSource, WriteAction.Merge, stmt);
         await PerformInMemoryMerge(stmt, targetSource, sourceSource, context);
+    }
+
+    private static bool CanSend(MergeStatement stmt, IDatabaseSource database, IExecutionContext context)
+    {
+        OutputClauseHelper.RefuseInDatabase(stmt.Output, "MERGE", stmt.TargetTable, stmt);
+        return PushdownEngine.CanSend(stmt, database, null, context);
     }
 
     /// <summary>Performs a row-by-row merge in memory when pushdown is not possible.</summary>

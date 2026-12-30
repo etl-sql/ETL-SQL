@@ -17,6 +17,34 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Semantic: Queries that a database runs (#535)
+- **What changed**: A query is sent to the database only if it means the same there. Before, unknown parts were copied, and the database could refuse them or read them differently. Such a query now runs in ETL-SQL. Whole-number division gives a whole number, and `NULL` sorts first, in every database.
+- **Who is affected**: Queries on one SQL connection that relied on the database's own meaning of a name, such as `CURRENT_USER` or `USER` (now a column name), `ROUND` or `/` in MySQL and Oracle, or Oracle's order of `NULL`. Some queries read more rows than before.
+- **Migration**: `EXPLAIN` names the part that is not sent. To use the database's own SQL, put the query in an `EXECUTE ... BEGIN ... END` block.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Runtime: EXEC (statement) AT connection (#535)
+- **What changed**: The statement stops with an error that names the part that the database lacks. Before, that part was sent in ETL-SQL syntax. The schema in `sales.orders` is sent; before, it was dropped. Names are quoted for the database.
+- **Who is affected**: Scripts using `EXEC (SELECT ...) AT connection` or `EXECUTE connection SELECT ...` with syntax that only the database has.
+- **Migration**: Send it as text, `EXEC ('SELECT ...') AT connection`, or use `EXECUTE connection BEGIN ... END`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — TypeSystem: Oracle NUMBER with places (#535)
+- **What changed**: A `NUMBER(10,2)` column is read as `DECIMAL(10,2)`. Before, it was a `FLOAT`, which can't hold every amount exactly.
+- **Who is affected**: Scripts that read such columns from Oracle and depend on `FLOAT`.
+- **Migration**: Use `CAST(amount AS FLOAT)` where a `FLOAT` is needed.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
+### v0.25.0 — Semantic: ROUND with negative places (#535)
+- **What changed**: `ROUND(1250, -2)` gives `1300`, as its page says. Before, it was an error.
+- **Who is affected**: Scripts that catch that error.
+- **Migration**: None.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Semantic: Generated column names (#611)
 - **What changed**: Generated ordinal names start at column_1. Kafka metadata uses lowercase names and SQLite reports rows_affected. Supplied names are preserved.
 - **Who is affected**: Scripts using unnamed expressions, VALUES, generated file headers, Kafka metadata or SQLite update results.

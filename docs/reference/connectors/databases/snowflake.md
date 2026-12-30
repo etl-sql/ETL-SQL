@@ -80,6 +80,13 @@ SELECT * INTO #top_accounts FROM sf.ORDERS WHERE status = 'CLOSED';
 
 The keywords `TOP` and `NOLOCK` are excluded (T-SQL only). Use `LIMIT` for row capping.
 
+## What the database answers differently
+
+Which queries are sent, and what follows the database, is in [Queries that the database runs](README.md#queries-that-the-database-runs). In addition:
+
+- The functions in the table above are for `EXECUTE` blocks. In a translated query, `QUALIFY` and `TRY_CAST` run in ETL-SQL.
+- The translation follows Snowflake's documentation. It has not been compared with a real account.
+
 ## Write Path & Transactions
 
 - **Bulk / write path** — Cross-source `INSERT INTO` executes parameterized row-by-row `INSERT INTO ... VALUES (:0, :1, ...)` statements (there is no `PUT`/`COPY INTO` stage bulk loader in the connector). Same-connection `INSERT INTO ... SELECT` pushes down as native Snowflake SQL. Replacing a table, for example with `SELECT … INTO`, is refused with `REPLACE_UNSAFE`, because a failure could lose the old rows. ETL-SQL has no `COPY INTO` statement of its own: to reload a table, run `TRUNCATE TABLE` and then `INSERT INTO`; Snowflake's native `COPY INTO` runs only inside `EXECUTE`.

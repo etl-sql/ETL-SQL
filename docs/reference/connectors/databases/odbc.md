@@ -103,6 +103,13 @@ CREATE CONNECTION dremio AS ODBC(DRIVER='{Dremio ODBC Driver 64-bit}',
 > analytical queries routinely take minutes. Without it, the default 30-second command timeout causes
 > premature cancellations on large scans.
 
+## What the database answers differently
+
+Which queries are sent, and what follows the database, is in [Queries that the database runs](README.md#queries-that-the-database-runs). In addition:
+
+- ETL-SQL does not know which database the driver reaches, so only common SQL is sent: columns, comparisons, `AND`, `OR`, `NOT`, `CASE`, `COALESCE`, joins, groups and the usual totals.
+- Sorting and `TOP` or `LIMIT` run in ETL-SQL. To let the database do that, use an `EXECUTE` block.
+
 ## Write Path & Transactions
 
 - **Bulk / write path** — Cross-source `INSERT INTO` runs a single prepared parameterized `INSERT INTO ... VALUES (?, ...)` per row inside one transaction (the active engine transaction, or a local `OdbcTransaction` started for the write). Same-connection `INSERT INTO ... SELECT` pushes down as SQL to the underlying ODBC driver. When the engine replaces a table's contents instead of appending, it saves the result first, then runs `DELETE` and the inserts in one transaction, so a failure keeps the previous rows. This needs a table that is known to support rollback: SQL Server, Oracle, an ordinary PostgreSQL table, or a MySQL or MariaDB table that uses InnoDB. Any other database or table is refused before a change (`ODBC_REPLACE_UNSAFE`). See [Transactional writes](../files/transactional-writes.md). ETL-SQL has no `COPY INTO` statement: to reload a table, run `TRUNCATE TABLE` and then `INSERT INTO`.

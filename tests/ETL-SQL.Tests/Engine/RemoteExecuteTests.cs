@@ -34,8 +34,8 @@ EXECUTE (
 
             await evaluator.Evaluate(ast);
 
-            Assert.True(mockDb.ExecutedSql.Any(s => s.Contains("CREATE TABLE t_block")), "Mock DB should have received CREATE TABLE from block");
-            Assert.True(mockDb.ExecutedSql.Any(s => s.Contains("INSERT INTO t_block")), "Mock DB should have received INSERT INTO from block");
+            Assert.True(mockDb.ExecutedSql.Any(s => s.Contains("CREATE TABLE [t_block]")), "Mock DB should have received CREATE TABLE from block");
+            Assert.True(mockDb.ExecutedSql.Any(s => s.Contains("INSERT INTO [t_block]")), "Mock DB should have received INSERT INTO from block");
         }
 
         [Fact]
@@ -107,7 +107,7 @@ END";
 
             await evaluator.Evaluate(ast);
 
-            Assert.True(mockDb.ExecutedSql.Any(s => s.Contains("CREATE TABLE t2")), "Mock DB should have received single remote command");
+            Assert.True(mockDb.ExecutedSql.Any(s => s.Contains("CREATE TABLE [t2]")), "Mock DB should have received single remote command");
         }
 
         [Fact]

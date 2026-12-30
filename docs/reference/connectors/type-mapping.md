@@ -410,11 +410,11 @@ Reads run through `MapPostgresValue(reader, i)` over `NpgsqlDataReader.GetValue(
 
 ## Oracle (`ORACLE`)
 
-Reads run through `MapOracleValue(reader.GetValue(i))` over ODP.NET.
+Reads use ODP.NET. Numbers are read as `OracleDecimal`, with the places of their column.
 
 | Native Type | Engine CLR Type | Notes |
 | :--- | :--- | :--- |
-| `NUMBER` (`OracleDecimal`) | `decimal` | Explicit cast in `MapOracleValue`. Values with >28–29 significant digits overflow CLR `decimal`; cast with `TO_CHAR` or `CAST(... AS BINARY_DOUBLE)` in pushdown |
+| `NUMBER` (`OracleDecimal`) | `decimal` | `NUMBER(10,2)` is `DECIMAL(10,2)`, so `10.5` is `10.50`. A fraction is rounded to 28 digits. A whole number with more digits than `DECIMAL` holds is an error: use `TO_CHAR` or `CAST(... AS BINARY_DOUBLE)` in the query that Oracle runs. `FLOAT` is a `NUMBER` for the driver |
 | `BINARY_FLOAT`, `BINARY_DOUBLE` | `float`, `double` | — |
 | `DATE` (`OracleDate`) | `DateTime` | Includes time component |
 | `TIMESTAMP` (`OracleTimeStamp`) | `DateTime` | — |

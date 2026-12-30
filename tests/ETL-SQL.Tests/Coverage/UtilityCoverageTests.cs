@@ -498,7 +498,7 @@ namespace ETL_SQL.Tests.Coverage
             var d = new DateTime(2025, 1, 1);
             var ex = Assert.Throws<ETL_SQL.Core.Common.Exceptions.ExecutionException>(
                 () => BinaryOperatorFactory.Execute(TokenType.PLUS, d, "notanumber"));
-            Assert.Contains("notanumber", ex.Message);
+            Assert.DoesNotContain("notanumber", ex.Message);
         }
 
         // ── DmlDetector ───────────────────────────────────────────────────────

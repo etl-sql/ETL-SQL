@@ -32,6 +32,29 @@ Every cell below is verified against the connector's `IDataSource` implementatio
 | [SNOWFLAKE](snowflake.md) | Yes (shared session tx) | Yes (Snowflake SQL) | Parameterized row-by-row `INSERT` | Yes (`INFORMATION_SCHEMA`) | Skips writes, truncates & pushed DML | `1800s` | Username/password, RSA key-pair JWT (`PRIVATE_KEY_FILE` + optional `PRIVATE_KEY_PASSPHRASE`) |
 | [SQLITE](sqlite.md) | Yes (`SqliteTransaction`, single-writer) | No: [minimal execution profile](sqlite.md#minimal-execution-profile); `EXECUTE` runs SQLite SQL | Parameterized row-by-row `INSERT` in tx (`DELETE` on `APPEND=FALSE`); `UPDATE`/`DELETE` refused | Yes (catalog provider + `PRAGMA table_info`) | Skips writes and truncates; refusals still reported | `30s` | File-system permissions (no DB password; `Mode=ReadOnly` via conn string) |
 
+## Queries that the database runs
+
+If all tables of a query are in one connection with SQL pushdown, ETL-SQL translates the query and the database runs it.
+The same goes for `INSERT`, `UPDATE`, `DELETE` and `MERGE`. The rule is: **what is sent means the same as the script.** If a
+part of the query has no such form in the database, the query is not sent. ETL-SQL then reads the rows and runs it.
+
+- **Which part was it?** [`EXPLAIN`](../../statements/session-control/explain.md) names it, such as "This part is not sent to
+  sales: QUALIFY." The debug log of the run does too.
+- **Calculations and the order of `NULL`** follow the script: `7 / 2` is `3`, and `NULL` sorts first in every database.
+- **Comparing and sorting text** follows the database. ETL-SQL ignores case. SQL Server and MySQL usually do too, and
+  PostgreSQL and Oracle do not. Use `UPPER(...)` on both sides if the case must not matter.
+- **Text made from a number or a date without a format**, such as `CAST(order_date AS VARCHAR(20))` of a column, and the number
+  of digits in a division follow the database too.
+- **Functions that ETL-SQL does not know** are sent as they are, because they can only be the database's own. The same goes for a
+  known name with a number of arguments that ETL-SQL does not have, such as `ROUND(x)`.
+- **Always run by ETL-SQL:** `QUALIFY`, `TRY_CAST`, regular expressions, JSON functions, `HASHBYTES`, `RAND`, `IGNORE NULLS`,
+  and `TRUNC(column)` without a format, because the column can be a number or a date.
+- To use a feature that only the database has, write the query in an
+  [`EXECUTE` block](../../statements/execution-blocks.md). It is sent as written. `EXEC (SELECT ...) AT connection` is
+  translated, and stops with an error that names the part if the database does not have it.
+
+The page of each connector lists what is different there.
+
 ## Transient Retries
 
 Database connectors use a global Polly retry policy configured in `appsettings.json` under `Connectors:Retry` (not per-connection options). Retries use exponential backoff with jitter on transient driver errors and timeouts.

@@ -22,7 +22,7 @@ internal static class TranslationMeaning
     internal static readonly string[] Values =
     [
         "i + j", "i - j", "i * j", "i + 1", "-i", "-n", "n * 1.5", "n + f", "(i + j) * 2",
-        "i / 2", "i / j", "i / 2.0", "n / 4", "n / j", "f / 2", "7 / 2", "CAST(i AS DECIMAL(10,2)) / j", "CAST(i AS INT) / CAST(j AS INT)",
+        "i / 2", "i / j", "i / 2.0", "i * 1.0 / NULLIF(i, 0)", "i % NULLIF(j, 5)", "i % NULLIF(i, 0)", "n / 4", "n / j", "f / 2", "7 / 2", "CAST(i AS DECIMAL(10,2)) / j", "CAST(i AS INT) / CAST(j AS INT)",
         "i % 2", "i % j", "n % 2", "MOD(i, 3)", "MOD(n, 2)",
         "s || u", "s || '-' || u", "s || i", "i || j", "s || NULL", "CONCAT(s, u)", "CONCAT(s, '-', i)", "CONCAT_WS('-', s, u)",
         "UPPER(s)", "LOWER(s)", "LEN(s)", "LENGTH(s)", "CHAR_LENGTH(s)", "TRIM(s)", "LTRIM(s)", "RTRIM(s)", "TRIM(BOTH 'A' FROM s)", "TRIM(LEADING ' ' FROM s)",
@@ -74,6 +74,23 @@ internal static class TranslationMeaning
         "SELECT DISTINCT j FROM {0} ORDER BY j", "SELECT * FROM {0} ORDER BY k", "SELECT x.* FROM {0} x ORDER BY x.k", "SELECT x.i, y.j FROM {0} x JOIN {0} y ON x.k = y.k ORDER BY x.k", "SELECT x.k, y.k AS yk FROM {0} x LEFT JOIN {0} y ON x.i = y.j ORDER BY x.k, yk",
         "SELECT x.k, y.k AS yk FROM {0} x CROSS JOIN {0} y ORDER BY x.k, yk", "SELECT COUNT(*) FROM {0} x FULL OUTER JOIN {0} y ON x.i = y.j",
         "SELECT i AS \"My Total\" FROM {0} ORDER BY k", "SELECT i AS \"order\" FROM {0} ORDER BY k", "SELECT [i] FROM {0} ORDER BY [k]", "SELECT (SELECT MAX(x.i) FROM {0} x) AS m FROM {0} ORDER BY k", "SELECT ROW_NUMBER() OVER (ORDER BY k) FROM {0} ORDER BY k"
+    ];
+
+    /// <summary>
+    /// Forms whose answer may differ, with the reason. The page of the connector says so too. A form that is not here has to
+    /// give the same answer, and one that is here has to differ.
+    /// </summary>
+    private static readonly (string Types, string Reason, string[] Forms)[] s_mayDiffer =
+    [
+        ("MSSQL POSTGRES ORACLE MYSQL", "The database's own functions: ETL-SQL has none with this name or number of arguments", ["ROUND(n)", "TO_CHAR(d, 'YYYY-MM')", "MD5(s)"]),
+        ("MSSQL", "The collation of the database says which texts are equal", ["TRIM(BOTH 'A' FROM s)", "REPLACE(s, 'B', 'zz')", "TRANSLATE(s, 'ab', 'xy')"]),
+        ("POSTGRES", "LIKE follows the database", ["s LIKE 'A%'"]),
+        ("POSTGRES ORACLE", "LIKE follows the database", ["WHERE s LIKE 'A%'", "WHERE s NOT LIKE 'A%'", "WHERE s LIKE ANY ('A%', '%y %')"]),
+        ("MSSQL MYSQL", "The translator does not know that the column is a date", ["d + 1", "d - 1", "t - 1"]),
+        ("POSTGRES", "The translator does not know that the column is a date", ["t - 1"]),
+        ("POSTGRES", "The translator does not know that the column is not a condition", ["WHERE i"]),
+        ("ORACLE", "An empty text is NULL", ["CONCAT(s, u)", "SUBSTRING(s, 1, i)"]),
+        ("ORACLE", "The driver does not say that a FLOAT column is not a NUMBER", ["f / 2", "EXP(f / 1000)"]),
     ];
 
     private const string Rows = """
@@ -128,6 +145,10 @@ internal static class TranslationMeaning
                 await File.WriteAllLinesAsync(Path.Combine(folder, type + ".tsv"), lines);
             foreach (var group in lines.GroupBy(l => string.Join(' ', l.Split('\t').Take(2)))) output.WriteLine($"{group.Key}: {group.Count()}");
             foreach (var line in lines.Where(l => l.Split('\t')[1] != "same")) output.WriteLine(line);
+
+            var allowed = s_mayDiffer.Where(d => d.Types.Split(' ').Contains(type)).SelectMany(d => d.Forms)
+                .Select(form => form.StartsWith("WHERE ", StringComparison.Ordinal) ? $"SELECT k FROM {{0}} {form} ORDER BY k" : $"SELECT k, {form} AS v FROM {{0}} ORDER BY k").Order(StringComparer.Ordinal);
+            Assert.Equal(allowed, lines.Select(l => l.Split('\t')).Where(l => l[1] != "same").Select(l => l[2]).Order(StringComparer.Ordinal));
         }
         finally
         {

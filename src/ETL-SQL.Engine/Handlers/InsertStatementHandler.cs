@@ -124,17 +124,14 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
         {
             if (stmt.SelectQuery is SelectStatement sel && sel.FromTable != null
                 && (sel.FromTable.ConnectionName ?? sel.FromTable.TableName).Equals(connName, StringComparison.OrdinalIgnoreCase)
-                && CanSend(sel, sqlDest.Dialect, context))
+                && PushdownEngine.CanSend(stmt, sqlDest, connName, context))
             {
                 _logger.Debug("Strategy: Remote SQL Pushdown (Insert from Select)");
-                var compiledSelect = context.CompileQuery(stmt.SelectQuery!, sqlDest.Dialect);
-                // The column list the statement names, as the engine's own write path would use it.
-                var columnList = stmt.Columns is { Count: > 0 } ? $" ({string.Join(", ", stmt.Columns)})" : string.Empty;
-                var sql = $"INSERT INTO {context.GetSqlTableName(stmt.TargetTable, sqlDest.Dialect)}{columnList}\n{compiledSelect.Sql}";
+                var compiled = context.CompileQuery(stmt, sqlDest.Dialect, connName);
                 if (context.IsWhatIf)
                 {
                     WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, null, "dry-run row count unavailable for pushed-down INSERT ... SELECT", stmt);
-                    _logger.WriteLine($"WHAT IF: Would execute remote SQL pushdown insert on {connName}:\n{compiledSelect.ToEscapedSql(sqlDest.Dialect)}", ConsoleColor.Yellow);
+                    _logger.WriteLine($"WHAT IF: Would execute remote SQL pushdown insert on {connName}:\n{compiled.ToEscapedSql(sqlDest.Dialect)}", ConsoleColor.Yellow);
                 }
                 else
                 {
@@ -142,7 +139,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                     long affectedTotal = 0;
                     bool sawConfirmed = false;
                     bool sawUnknown = false;
-                    await foreach (var batch in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(sql, compiledSelect.Parameters.Values)))
+                    await foreach (var batch in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values)))
                     {
                         if (batch.RowsAffected >= 0)
                         {
@@ -170,46 +167,10 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                 // Handle as a batch transfer since the source is native SQL on potentially different connection
                 await PerformBatchTransfer(stmt, destination, context);
             }
-            else if (stmt.Values != null)
+            else if (stmt.Values != null && PushdownEngine.CanSend(stmt, sqlDest, connName, context))
             {
                 _logger.Debug("Strategy: Remote SQL Values ({RowCount} rows)", stmt.Values.Count);
-                var allParams = new List<object?>();
-                var rowStrings = new List<string>();
-                foreach (var row in stmt.Values)
-                {
-                    var placeholders = new List<string>();
-                    foreach (var v in row)
-                    {
-                        var compiled = context.CompileExpression(v, sqlDest.Dialect);
-                        if (compiled.Parameters.Count == 0)
-                        {
-                            // Pure SQL fragment (NULL, constant function, etc.) — no injection risk
-                            placeholders.Add(compiled.Sql);
-                        }
-                        else
-                        {
-                            // Remap local @p0, @p1 → globally sequential @p{n}
-                            // Map local parameter names to their new global names
-                            var localToGlobal = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                            foreach (var kv in compiled.Parameters)
-                            {
-                                localToGlobal[kv.Key] = $"@p{allParams.Count}";
-                                allParams.Add(kv.Value);
-                            }
-
-                            // Single-pass replacement using Regex to avoid collisions
-                            var remapped = System.Text.RegularExpressions.Regex.Replace(compiled.Sql, @"@p\d+", m =>
-                            {
-                                return localToGlobal.TryGetValue(m.Value, out var globalName) ? globalName : m.Value;
-                            });
-                            placeholders.Add(remapped);
-                        }
-                    }
-                    rowStrings.Add("(" + string.Join(", ", placeholders) + ")");
-                }
-                var colList = stmt.Columns != null ? "(" + string.Join(", ", stmt.Columns) + ") " : "";
-                var sql = $"INSERT INTO {context.GetSqlTableName(stmt.TargetTable, sqlDest.Dialect)} {colList}VALUES {string.Join(", ", rowStrings)}";
-
+                var compiled = context.CompileQuery(stmt, sqlDest.Dialect, connName);
                 if (context.IsWhatIf)
                 {
                     WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, stmt.Values.Count, statement: stmt);
@@ -221,7 +182,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                     long affectedTotal = 0;
                     bool sawConfirmed = false;
                     bool sawUnknown = false;
-                    await foreach (var batch in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(sql, allParams.Count > 0 ? allParams : null)))
+                    await foreach (var batch in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values)))
                     {
                         if (batch.RowsAffected >= 0)
                         {
@@ -251,22 +212,6 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
         else
         {
             await PerformBatchTransfer(stmt, destination, context);
-        }
-    }
-
-    /// <summary>Performs a row-by-row or batch-based insertion when pushdown is not possible.</summary>
-    /// <summary>Whether the database can run the query. The engine runs it otherwise, and writes the rows (#359).</summary>
-    private static bool CanSend(SelectStatement query, string dialect, IExecutionContext context)
-    {
-        if (PushdownEngine.LacksFunction(query, dialect)) return false;
-        try
-        {
-            context.CompileQuery(query, dialect);
-            return true;
-        }
-        catch (NotSupportedException)
-        {
-            return false;
         }
     }
 
@@ -306,6 +251,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
         }
     }
 
+    /// <summary>Performs a row-by-row or batch-based insertion when pushdown is not possible.</summary>
     private async Task PerformBatchTransfer(InsertStatement stmt, IDataSource destination, IExecutionContext context)
     {
         string connName = stmt.TargetTable.ConnectionName ?? stmt.TargetTable.TableName;

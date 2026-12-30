@@ -148,7 +148,7 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
         {
             if (connections.TryGetValue(connName, out var conn) && conn is IDatabaseSource sqlConn)
             {
-                var sql = DatabaseTableDefinition.Compile(stmt, sqlConn.Dialect, _evaluator);
+                var sql = _evaluator.CompileQuery(stmt with { OrReplace = false }, sqlConn.Dialect).Sql;
                 await foreach (var _ in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql(sql, null, _evaluator.CancellationToken))) { }
             }
         }

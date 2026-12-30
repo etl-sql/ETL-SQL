@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
@@ -66,7 +67,7 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
 
             foreach (var innerStmt in stmt.Body.Statements)
             {
-                var compiled = context.CompileQuery(innerStmt, db.Dialect);
+                var compiled = Translate(innerStmt, db.Dialect, context);
                 if (string.IsNullOrWhiteSpace(compiled.Sql)) continue;
 
                 if (context.IsWhatIf)
@@ -165,5 +166,19 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
             throw;
         }
         _logger.WriteLine($"Loaded {lastResult.Rows.Count} rows into {tableName}.", ConsoleColor.Green);
+    }
+
+    // COMPAT_BREAK: 0.25 — the database got such a statement in ETL-SQL syntax (#535).
+    private static CompiledSql Translate(Statement statement, string dialect, IExecutionContext context)
+    {
+        try
+        {
+            return context.CompileQuery(statement, dialect);
+        }
+        catch (NotSentException refused)
+        {
+            throw new ExecutionException($"{refused.Message} To send it as it is, write the statement as a text: EXEC ('...') AT connection.",
+                refused, null, statement.Line, statement.Column);
+        }
     }
 }

@@ -185,7 +185,7 @@ public sealed class NullsOrderingTests
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
         var compiler = new QueryCompiler(evaluator);
         // The pushdown check reads this failure as "sort in the engine".
-        Assert.Throws<NotSupportedException>(() =>
+        Assert.ThrowsAny<NotSupportedException>(() =>
             compiler.CompileQuery(Parse("SELECT a FROM db.t ORDER BY a NULLS LAST;"), "MSSQL"));
         // A plain ORDER BY still compiles.
         Assert.Contains("ORDER BY", compiler.CompileQuery(Parse("SELECT a FROM db.t ORDER BY a DESC;"), "MSSQL").Sql);

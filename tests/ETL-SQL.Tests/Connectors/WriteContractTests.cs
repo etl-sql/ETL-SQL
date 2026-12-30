@@ -63,8 +63,6 @@ public class WriteContractTests
     {
         ["Evaluator.Expressions.cs"] = "SQL dialects",
         ["Services/QueryCompiler.cs"] = "SQL dialects",
-        ["Services/PushdownEngine.cs"] = "SQL dialects: functions that SQLite lacks",
-        ["Handlers/AlterTableStatementHandler.cs"] = "SQL dialects: ALTER TABLE syntax",
         ["Lineage/OpenLineageExporter.cs"] = "the names that OpenLineage gives to systems",
         ["Evaluator.cs"] = "which connections reach the network",
         ["Evaluator.Validation.cs"] = "schemas that belong to a database",

@@ -14,216 +14,59 @@ public class PushdownEngine(ILogger logger)
 {
     private readonly ILogger _logger = logger;
 
-    private static readonly HashSet<string> LocalOnlyFunctions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "FILE_EXISTS", "DIRECTORY_EXISTS", "DIRECTORY_SIZE", "DIRECTORY_FILE_COUNT", "FILE_LIST", "ARCHIVE_LIST", "EXCEL_SHEET_LIST", "DIRECTORY", "FILE_HASH", "FILE_SIZE", "FILE_MODIFIED",
-        "FILE_LINE_COUNT", "FILE_CREATED", "FILE_ACCESSED", "FILE_READONLY", "REMOTE_FILE_LIST", "REMOTE_FILE_EXISTS", "REMOTE_DIRECTORY_EXISTS", "REMOTE_FILE_SIZE", "REMOTE_FILE_MODIFIED",
-        "PATH_COMBINE", "PATH_FILENAME", "PATH_FILENAME_NO_EXT", "PATH_EXTENSION", "PATH_CHANGE_EXTENSION", "PATH_DIRECTORY", "PATH_ROOT", "PATH_IS_ABSOLUTE",
-        "GET_JOB_STATE", "SET_JOB_STATE", "ENV", "CONNECTION_PROPERTY",
-        "ERROR_NUMBER", "ERROR_MESSAGE", "ERROR_SEVERITY", "ERROR_STATE", "ERROR_LINE",
-        "APPEND_TO_LIST", "ADD_TO_LIST", "REMOVE_FROM_LIST", "SORT_LIST",
-        "GET_TAGS", "GET_TAG_VALUE", "HAS_TAG",
-        "CLEAN_TEXT", "STANDARDIZE",
-        "CONVERT", "TRY_CONVERT",
-        "QUOTIENT", "RANDOM", "RANDOM_INT", "RANDOM_DECIMAL"
-    };
-
-    /// <summary>Functions that one database does not have. The engine then runs the query (#403).</summary>
-    private static readonly Dictionary<string, HashSet<string>> UnsupportedFunctions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["SQLITE"] = new(StringComparer.OrdinalIgnoreCase) { "TRY_CAST", "CONVERT", "TRY_CONVERT" },
-        ["MSSQL"] = new(StringComparer.OrdinalIgnoreCase) { "MEDIAN", "TRUNCATE" },
-        ["POSTGRES"] = new(StringComparer.OrdinalIgnoreCase) { "MEDIAN", "TRUNCATE", "DATETRUNC", "LISTAGG" },
-        ["MYSQL"] = new(StringComparer.OrdinalIgnoreCase) { "MEDIAN", "DATETRUNC", "LISTAGG" },
-        ["ORACLE"] = new(StringComparer.OrdinalIgnoreCase) { "TRUNCATE", "DATETRUNC", "POW" },
-        ["SNOWFLAKE"] = new(StringComparer.OrdinalIgnoreCase) { "DATETRUNC" },
-    };
-
     /// <summary>
-    /// Whether the database lacks a function that the query uses, so that the engine has to run the query. Several of these
-    /// take a date part first. Sent anyway, the part reads as a column name: column "year" does not exist (#594).
+    /// Why the database can't run the statement, or null if it can. Every table has to be in <paramref name="connection"/>,
+    /// and every part needs a form in that database with the same meaning (#535).
     /// </summary>
-    internal static bool LacksFunction(Statement query, string dialect) =>
-        ContainsLocalOnlyEngineFunctions(query, call => LacksFunction(call, dialect));
-
-    private static bool LacksFunction(FunctionCallExpression call, string dialect)
+    internal static string? WhyNotSent(Statement statement, IDatabaseSource database, string? connection, IExecutionContext context)
     {
-        var name = call.FunctionName.ToUpperInvariant();
-        if (UnsupportedFunctions.TryGetValue(dialect, out var unsupported) && unsupported.Contains(name)) return true;
-
-        var part = call.Arguments.FirstOrDefault() is IdentifierExpression identifier ? identifier.Name.ToUpperInvariant() : null;
-        return (name, dialect.ToUpperInvariant()) switch
-        {
-            // SQL Server counts these from the session's first day of the week and has other names for a quarter.
-            ("DATEPART" or "DATENAME", "MSSQL") => part is null or "WEEK" or "WK" or "WW" or "WEEKDAY" or "DW" or "W" or "DOY"
-                || name == "DATENAME" && part is "QUARTER" or "QQ" or "Q",
-            ("DATEADD" or "DATEDIFF", "MSSQL") => part is null,
-            // MySQL has its own DATEDIFF, with two dates.
-            ("DATEDIFF", "MYSQL") => call.Arguments.Count != 2,
-            // The database has these, with the part as text.
-            ("DATE_PART" or "DATE_TRUNC", "POSTGRES") => part != null,
-            ("DATEADD" or "DATEDIFF" or "DATE_PART" or "DATE_TRUNC", "SNOWFLAKE") => false,
-            // BigQuery takes the part last.
-            ("DATE_TRUNC", "BIGQUERY") => false,
-            ("DATEPART" or "DATENAME" or "DATEADD" or "DATEDIFF" or "DATE_PART" or "DATE_TRUNC" or "DATETRUNC", _) => true,
-            _ => false,
-        };
-    }
-
-    private static bool ContainsLocalOnlyEngineFunctions(Expression? expr, Func<FunctionCallExpression, bool>? extra = null)
-    {
-        if (expr == null) return false;
-
-        if (expr is FunctionCallExpression f)
-        {
-            if (LocalOnlyFunctions.Contains(f.FunctionName) || (extra != null && extra(f))) return true;
-            if (f.Arguments.Any(a => ContainsLocalOnlyEngineFunctions(a, extra))) return true;
-            if (f.Filter != null && ContainsLocalOnlyEngineFunctions(f.Filter, extra)) return true;
-        }
-        else if (expr is BinaryExpression bin)
-        {
-            return ContainsLocalOnlyEngineFunctions(bin.Left, extra) || ContainsLocalOnlyEngineFunctions(bin.Right, extra);
-        }
-        else if (expr is CaseExpression c)
-        {
-            if (c.InputExpression != null && ContainsLocalOnlyEngineFunctions(c.InputExpression, extra)) return true;
-            if (c.WhenClauses.Any(w => ContainsLocalOnlyEngineFunctions(w.Condition, extra) || ContainsLocalOnlyEngineFunctions(w.Result, extra))) return true;
-            if (c.ElseResult != null && ContainsLocalOnlyEngineFunctions(c.ElseResult, extra)) return true;
-        }
-        else if (expr is InExpression inExp)
-        {
-            if (ContainsLocalOnlyEngineFunctions(inExp.Left, extra)) return true;
-            if (inExp.Right != null && ContainsLocalOnlyEngineFunctions(inExp.Right, extra)) return true;
-            if (inExp.Subquery != null && ContainsLocalOnlyEngineFunctions(inExp.Subquery, extra)) return true;
-        }
-        else if (expr is BetweenExpression bet)
-        {
-            return ContainsLocalOnlyEngineFunctions(bet.Left, extra) ||
-                   ContainsLocalOnlyEngineFunctions(bet.Start, extra) ||
-                   ContainsLocalOnlyEngineFunctions(bet.End, extra);
-        }
-        else if (expr is LikeExpression like)
-        {
-            return ContainsLocalOnlyEngineFunctions(like.Left, extra) ||
-                   ContainsLocalOnlyEngineFunctions(like.Pattern, extra) ||
-                   (like.EscapeChar != null && ContainsLocalOnlyEngineFunctions(like.EscapeChar, extra));
-        }
-        else if (expr is ExistsExpression ex)
-        {
-            return ContainsLocalOnlyEngineFunctions(ex.Subquery, extra);
-        }
-        else if (expr is UnaryExpression un)
-        {
-            return ContainsLocalOnlyEngineFunctions(un.Expression, extra);
-        }
-        else if (expr is IsNullExpression nullExpr)
-        {
-            return ContainsLocalOnlyEngineFunctions(nullExpr.Expression, extra);
-        }
-        else if (expr is IsDistinctFromExpression idf)
-        {
-            return ContainsLocalOnlyEngineFunctions(idf.Left, extra) || ContainsLocalOnlyEngineFunctions(idf.Right, extra);
-        }
-        else if (expr is ListExpression list)
-        {
-            return list.Items.Any(i => ContainsLocalOnlyEngineFunctions(i, extra));
-        }
-        else if (expr is SubqueryExpression sub)
-        {
-            return ContainsLocalOnlyEngineFunctions(sub.Query, extra);
-        }
-        else if (expr is AtTimeZoneExpression tz)
-        {
-            return ContainsLocalOnlyEngineFunctions(tz.Left, extra) || ContainsLocalOnlyEngineFunctions(tz.TimeZone, extra);
-        }
-        else if (expr is MemberAccessExpression ma)
-        {
-            return ContainsLocalOnlyEngineFunctions(ma.Expression, extra);
-        }
-
-        return false;
-    }
-
-    private static bool ContainsLocalOnlyEngineFunctions(Statement? stmt, Func<FunctionCallExpression, bool>? extra = null)
-    {
-        if (stmt == null) return false;
-        if (stmt is SelectStatement sel)
-        {
-            if (sel.Columns.Any(c => ContainsLocalOnlyEngineFunctions(c.Expression, extra))) return true;
-            if (ContainsLocalOnlyEngineFunctions(sel.WhereClause, extra)) return true;
-            if (sel.GroupBy != null && sel.GroupBy.Any(g => ContainsLocalOnlyEngineFunctions(g, extra))) return true;
-            if (ContainsLocalOnlyEngineFunctions(sel.HavingClause, extra)) return true;
-            if (sel.OrderBy != null && sel.OrderBy.Any(o => ContainsLocalOnlyEngineFunctions(o.Expression, extra))) return true;
-            if (ContainsLocalOnlyEngineFunctions(sel.LimitCount, extra)) return true;
-            if (ContainsLocalOnlyEngineFunctions(sel.Offset, extra)) return true;
-            if (ContainsLocalOnlyEngineFunctions(sel.TopCount, extra)) return true;
-            if (ContainsLocalOnlyEngineFunctions(sel.QualifyClause, extra)) return true;
-
-            if (sel.Joins != null)
-            {
-                foreach (var join in sel.Joins)
-                {
-                    if (ContainsLocalOnlyEngineFunctions(join.Condition, extra)) return true;
-                    if (join.Table?.Subquery != null && ContainsLocalOnlyEngineFunctions(join.Table.Subquery, extra)) return true;
-                }
-            }
-        }
-        else if (stmt is SetOperationStatement setOp)
-        {
-            return ContainsLocalOnlyEngineFunctions(setOp.Left, extra) || ContainsLocalOnlyEngineFunctions(setOp.Right, extra);
-        }
-        return false;
-    }
-
-    public bool IsPushdownPossible(SelectStatement stmt, IExecutionContext context, out string? connectionName)
-    {
-        connectionName = null;
-        if (stmt.FromTable == null || stmt.FromTable.ConnectionName == null) return false;
-        if (stmt.GroupingSet != null) return false;
-
-        connectionName = stmt.FromTable.ConnectionName;
-        var targetConn = connectionName;
-        bool allSameConn = (stmt.Joins == null || stmt.Joins.Count == 0) ||
-                           stmt.Joins.All(j => (j.Table.ConnectionName ?? j.Table.TableName).Equals(targetConn, StringComparison.OrdinalIgnoreCase));
-
-        if (!allSameConn) return false;
-        if (!context.IsSqlPushdown(connectionName)) return false;
-
-        // Check for window functions and subqueries which must be handled locally
-        var aggregateEngine = new AggregateEngine(context, _logger);
-        var windowEngine = new WindowEngine(context, aggregateEngine);
-        var subqueryAnalyzer = new SubqueryAnalyzer();
-
-        bool hasSubqueries = stmt.Columns.Any(c => HasSubqueries(c.Expression, subqueryAnalyzer)) ||
-                             HasSubqueries(stmt.WhereClause, subqueryAnalyzer) ||
-                             HasSubqueries(stmt.HavingClause, subqueryAnalyzer) ||
-                             (stmt.Joins != null && stmt.Joins.Any(j => HasSubqueries(j.Condition, subqueryAnalyzer)));
-
-        bool hasWindowFunctions = stmt.Columns.Any(c => windowEngine.IsWindowFunction(c.Expression));
-
-        if (hasSubqueries || hasWindowFunctions) return false;
-
-        if (ContainsLocalOnlyEngineFunctions(stmt)) return false;
-
-        // Verify compilation
         try
         {
-            if (context.Connections.TryGetValue(connectionName, out var ds) && ds is IDatabaseSource db)
-            {
-                if (LacksFunction(stmt, db.Dialect)) return false;
-                context.CompileQuery(stmt, db.Dialect);
-            }
-            else
-            {
-                return false;
-            }
+            context.CompileQuery(statement, database.Dialect, connection);
+            return null;
         }
-        catch
+        catch (NotSentException refused)
         {
-            return false;
+            return refused.Part;
         }
+    }
 
-        return true;
+    /// <summary>Whether the database can run the statement. The log says which part it does not have.</summary>
+    internal static bool CanSend(Statement statement, IDatabaseSource database, string? connection, IExecutionContext context)
+    {
+        if (WhyNotSent(statement, database, connection, context) is not { } part) return true;
+        context.Logger.Debug("The engine runs the statement on {ConnName}. This part is not sent to the database: {Part}", connection ?? database.ConnectorType, part);
+        return false;
+    }
+
+    public bool IsPushdownPossible(SelectStatement stmt, IExecutionContext context, out string? connectionName) =>
+        IsPushdownPossible(stmt, context, out connectionName, out _);
+
+    /// <param name="stmt">The query.</param>
+    /// <param name="context">The run.</param>
+    /// <param name="connectionName">The connection of the query's first table.</param>
+    /// <param name="keptBy">The part that keeps the query in the engine, if it reads a database that takes queries.</param>
+    public bool IsPushdownPossible(SelectStatement stmt, IExecutionContext context, out string? connectionName, out string? keptBy)
+    {
+        keptBy = null;
+        connectionName = stmt.FromTable?.ConnectionName;
+        if (connectionName == null || !context.IsSqlPushdown(connectionName)
+            || !context.Connections.TryGetValue(connectionName, out var source) || source is not IDatabaseSource database) return false;
+
+        keptBy = HasSubqueries(stmt) ? "A subquery"
+            // A CTE could read tables of other connections.
+            : stmt.Ctes is { Count: > 0 } ? "WITH"
+            : WhyNotSent(stmt, database, connectionName, context);
+        if (keptBy == null) return true;
+        _logger.Debug("The engine runs the query on {ConnName}. This part is not sent to the database: {Part}", connectionName, keptBy);
+        return false;
+    }
+
+    private bool HasSubqueries(SelectStatement stmt)
+    {
+        var analyzer = new SubqueryAnalyzer();
+        return stmt.Columns.Any(c => HasSubqueries(c.Expression, analyzer)) || HasSubqueries(stmt.WhereClause, analyzer)
+            || HasSubqueries(stmt.HavingClause, analyzer) || stmt.Joins?.Any(join => HasSubqueries(join.Condition, analyzer)) == true;
     }
 
     private bool HasSubqueries(Expression? expr, SubqueryAnalyzer analyzer)

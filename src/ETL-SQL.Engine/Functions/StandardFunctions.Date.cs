@@ -63,10 +63,12 @@ namespace ETL_SQL.Engine.Functions
         };
 
         // COMPAT_BREAK: 0.24.0 — an unknown date part gave 0, or a date without a change (#406).
-        private static string DatePartOf(string function, object? part)
-        {
-            var name = part?.ToString()?.ToUpperInvariant();
-            return name switch
+        private static string DatePartOf(string function, object? part) =>
+            FindDatePart(function, part?.ToString()) ?? throw UnknownDatePart(function, part?.ToString()?.ToUpperInvariant());
+
+        /// <summary>The one name of a date part that can be written in several ways. Null if the function does not know it.</summary>
+        internal static string? FindDatePart(string function, string? part) =>
+            part?.ToUpperInvariant() switch
             {
                 "YEAR" or "YY" or "YYYY" => "YEAR",
                 "QUARTER" or "QQ" or "Q" => "QUARTER",
@@ -81,9 +83,8 @@ namespace ETL_SQL.Engine.Functions
                 "MINUTE" or "MI" or "N" => "MINUTE",
                 "SECOND" or "SS" or "S" => "SECOND",
                 "MILLISECOND" or "MS" => "MILLISECOND",
-                _ => throw UnknownDatePart(function, name),
+                _ => null,
             };
-        }
 
         private static ExecutionException UnknownDatePart(string function, string? part) =>
             new($"{function} does not know the date part '{part ?? "NULL"}'. See the date parts in the reference, such as YEAR, MONTH, DAY and HOUR.");

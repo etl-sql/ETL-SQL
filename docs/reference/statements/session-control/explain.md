@@ -36,6 +36,7 @@ SELECT operation, target, estimated_rows, pushdown
 - Does not execute the statement. No data is read or written.
 - Useful for diagnosing slow queries, verifying SQL pushdown to remote connectors, and understanding join algorithm choices (hash join, nested loop, merge join).
 - Results can be captured with `INTO #table` for programmatic inspection.
+- For a query on one database, the notes say whether the database can run it. If not, they name the part that keeps it in the engine, such as "This part is not sent to sales: QUALIFY." See [Queries that the database runs](../../connectors/databases/README.md#queries-that-the-database-runs).
 - Pushdown decisions shown in the plan reflect the capabilities of the target connector. Some connectors support partial pushdown only.
 - See: ANALYZE, SET, SHOW
 

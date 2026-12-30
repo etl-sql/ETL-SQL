@@ -49,8 +49,6 @@ CREATE CONNECTION pg_legacy AS POSTGRES('Host=localhost;Database=mydb;Username=e
 
 ## PostgreSQL SQL dialect notes
 
-- **Query pushdown** — When PostgreSQL runs a query, the engine binds variables inside `BETWEEN`, `LIKE` and `CASE`. It translates `%`, `CURRENT_DATE()`, `EXTRACT(YEAR FROM ...)`, `POSITION` and `TRIM` to PostgreSQL syntax.
-
 | Feature | Notes |
 | :--- | :--- |
 | Row capping | Uses `LIMIT` and `OFFSET` |
@@ -65,6 +63,15 @@ CREATE CONNECTION pg_legacy AS POSTGRES('Host=localhost;Database=mydb;Username=e
 | `NULLS FIRST` / `NULLS LAST` | Supported in `ORDER BY` pushdown |
 
 The linter's `DialectKeyword` rule warns on `TOP`, `PERCENT`, `ISNULL`, `CONVERT`, `ROWNUM`, `GETDATE`, and `SYSDATE` in PostgreSQL pushdown queries. Use `LIMIT`, `COALESCE`, `CAST`, and `NOW()` instead.
+
+## What the database answers differently
+
+Which queries are sent, and what follows the database, is in [Queries that the database runs](README.md#queries-that-the-database-runs). In addition:
+
+- `LIKE` looks at the case of letters. Use `ILIKE` if it must not matter.
+- `timestamp_column - 1` is an error in PostgreSQL. Use `DATEADD(day, -1, timestamp_column)`.
+- A number can't be a condition: write `WHERE active <> 0`, not `WHERE active`.
+- `SUM(a) / COUNT(*)` runs in ETL-SQL, because PostgreSQL gives a fraction for some types and a whole number for others. With `CAST(SUM(a) AS DECIMAL(18,4)) / COUNT(*)`, PostgreSQL runs it.
 
 ## Verified Gateway viewer context
 

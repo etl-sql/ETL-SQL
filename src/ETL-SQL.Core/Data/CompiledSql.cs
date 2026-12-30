@@ -17,24 +17,16 @@ public record CompiledSql(string Sql, Dictionary<string, object?> Parameters)
     /// </summary>
     public string ToEscapedSql(string dialect = "MSSQL")
     {
-        var result = Sql;
-        // Sorting by length descending ensures that @p10 is replaced before @p1
-        foreach (var kv in Parameters.OrderByDescending(p => p.Key.Length))
-        {
-            var escapedVal = EscapeValue(kv.Value, dialect);
-            result = result.Replace(kv.Key, escapedVal);
-        }
-        return result;
+        // Once for the whole text, so that a value with @p1 in it stays as it is.
+        return System.Text.RegularExpressions.Regex.Replace(Sql, @"@\w+", name =>
+            Parameters.TryGetValue(name.Value, out var value) ? EscapeValue(value, dialect) : name.Value,
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(5));
     }
 
     private static string EscapeValue(object? val, string dialect)
     {
         if (val == null || val == DBNull.Value) return "NULL";
-        if (val is string s)
-        {
-            var escaped = s.Replace("'", "''");
-            return dialect.Equals("POSTGRES", StringComparison.OrdinalIgnoreCase) ? $"E'{escaped}'" : $"'{escaped}'";
-        }
+        if (val is string s) return Dialects.SqlDialectRegistry.GetDialect(dialect).WriteText(s);
         if (val is DateTimeOffset dto) return $"'{dto:yyyy-MM-dd HH:mm:ss.ffffff zzz}'";
         if (val is DateTime dt) return $"'{dt:yyyy-MM-dd HH:mm:ss.ffffff}'";
         if (val is DateOnly d) return $"'{d:yyyy-MM-dd}'";

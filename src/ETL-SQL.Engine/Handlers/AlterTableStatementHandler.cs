@@ -64,26 +64,7 @@ public class AlterTableStatementHandler : IStatementHandler
         }
         else if (destination is IDatabaseSource sqlDest)
         {
-            // Push down to SQL database
-            var sql = $"ALTER TABLE {context.GetSqlTableName(stmt.TargetTable, sqlDest.Dialect)} ";
-            switch (stmt.Action)
-            {
-                case AlterTableActionType.ADD:
-                    sql += $"ADD {stmt.NewColumn!.ColumnName} {stmt.NewColumn.DataType}";
-                    if (stmt.NewColumn.DefaultExpression != null)
-                        sql += $" DEFAULT {context.CompileExpression(stmt.NewColumn.DefaultExpression, sqlDest.Dialect).ToEscapedSql(sqlDest.Dialect)}";
-                    break;
-                case AlterTableActionType.DROP_COLUMN:
-                    sql += $"DROP COLUMN {stmt.ColumnToDelete}";
-                    break;
-                case AlterTableActionType.RENAME_COLUMN:
-                    // Dialect specific rename
-                    if (sqlDest.Dialect.Contains("MSSQL") || sqlDest.Dialect.Contains("SQLSERVER"))
-                        sql = $"EXEC sp_rename '{context.GetSqlTableName(stmt.TargetTable, sqlDest.Dialect)}.{stmt.OldColumnName}', '{stmt.NewColumnName}', 'COLUMN'";
-                    else
-                        sql += $"RENAME COLUMN {stmt.OldColumnName} TO {stmt.NewColumnName}";
-                    break;
-            }
+            var sql = context.CompileQuery(stmt, sqlDest.Dialect).Sql;
             await foreach (var _ in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(sql))) { }
         }
         else

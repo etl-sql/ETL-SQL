@@ -76,6 +76,16 @@ EXEC o_log.app.load_orders;
 
 The linter's `DialectKeyword` rule warns on `TOP`, `LIMIT`, and `ISNULL` in Oracle pushdown queries. Use `FETCH FIRST` (or `ROWNUM`) and `NVL` / `COALESCE` instead.
 
+## What the database answers differently
+
+Which queries are sent, and what follows the database, is in [Queries that the database runs](README.md#queries-that-the-database-runs). In addition:
+
+- An empty text is `NULL` in Oracle, so `CONCAT` and `SUBSTRING` can give `NULL` where ETL-SQL gives an empty text.
+- `LIKE` looks at the case of letters.
+- Dividing one column by another runs in ETL-SQL, because the translation does not know if both are whole numbers. With `CAST(a AS DECIMAL(18,4)) / b`, Oracle runs it.
+- Comparing a column with a date written as text, such as `order_date > '2024-01-31'`, runs in ETL-SQL. With `CAST('2024-01-31' AS DATE)`, Oracle runs it.
+- A `FLOAT` column arrives as a `DECIMAL`: the driver does not tell it from a `NUMBER`. So `f / 2` with whole numbers in `f` gives a whole number if ETL-SQL runs it. Use `f / 2.0`.
+
 ## Write Path & Transactions
 
 - **Bulk / write path** — Cross-source `INSERT INTO` writes each batch with one array-bound `INSERT`. A value that is too long for its column is an error. Same-connection `INSERT INTO ... SELECT` pushes down as native Oracle SQL. ETL-SQL has no `COPY INTO` statement: to reload a table, use `SELECT ... INTO`, or run `TRUNCATE TABLE` and then `INSERT INTO`.

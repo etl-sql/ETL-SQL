@@ -37,14 +37,14 @@ namespace ETL_SQL.Tests.Engine
             Assert.Contains("GETDATE()", compiled2.Sql);
 
             // Test TRUNC 1-arg
-            var stmt3 = Parse("SELECT TRUNC(payment_date) FROM MyDb.Payment;").Statements[0];
+            var stmt3 = Parse("SELECT TRUNC(CAST(payment_date AS DATETIME)) FROM MyDb.Payment;").Statements[0];
             var compiled3 = compiler.CompileQuery(stmt3, "MSSQL");
-            Assert.Contains("CAST(payment_date AS DATE)", compiled3.Sql);
+            Assert.Contains("DATEADD(DAY, DATEDIFF(DAY, 0,", compiled3.Sql);
 
             // Test TRUNC 2-arg month
             var stmt4 = Parse("SELECT TRUNC(payment_date, 'MM') FROM MyDb.Payment;").Statements[0];
             var compiled4 = compiler.CompileQuery(stmt4, "MSSQL");
-            Assert.Contains("DATEADD(month, DATEDIFF(month, 0, payment_date), 0)", compiled4.Sql);
+            Assert.Contains("DATEADD(MONTH, DATEDIFF(MONTH, 0, payment_date), 0)", compiled4.Sql);
         }
 
         [Fact]
@@ -56,22 +56,22 @@ namespace ETL_SQL.Tests.Engine
             // Test SYSDATE as identifier
             var stmt = Parse("SELECT SYSDATE FROM MyDb.Payment;").Statements[0];
             var compiled = compiler.CompileQuery(stmt, "POSTGRES");
-            Assert.Contains("NOW()", compiled.Sql);
+            Assert.Contains("LOCALTIMESTAMP", compiled.Sql);
 
             // Test GETDATE as function
             var stmt2 = Parse("SELECT GETDATE() FROM MyDb.Payment;").Statements[0];
             var compiled2 = compiler.CompileQuery(stmt2, "POSTGRES");
-            Assert.Contains("NOW()", compiled2.Sql);
+            Assert.Contains("LOCALTIMESTAMP", compiled2.Sql);
 
             // Test TRUNC 1-arg
-            var stmt3 = Parse("SELECT TRUNC(payment_date) FROM MyDb.Payment;").Statements[0];
+            var stmt3 = Parse("SELECT TRUNC(CAST(payment_date AS DATETIME)) FROM MyDb.Payment;").Statements[0];
             var compiled3 = compiler.CompileQuery(stmt3, "POSTGRES");
-            Assert.Contains("DATE_TRUNC('day', payment_date)", compiled3.Sql);
+            Assert.Contains("DATE_TRUNC('day', CAST(CAST(payment_date", compiled3.Sql);
 
             // Test TRUNC 2-arg month
             var stmt4 = Parse("SELECT TRUNC(payment_date, 'month') FROM MyDb.Payment;").Statements[0];
             var compiled4 = compiler.CompileQuery(stmt4, "POSTGRES");
-            Assert.Contains("DATE_TRUNC('month', payment_date)", compiled4.Sql);
+            Assert.Contains("DATE_TRUNC('month', CAST(payment_date AS TIMESTAMP))", compiled4.Sql);
         }
     }
 }
