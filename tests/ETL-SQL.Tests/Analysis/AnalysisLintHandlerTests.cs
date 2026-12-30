@@ -56,7 +56,7 @@ namespace ETL_SQL.Tests.Analysis.Analysis
             Assert.NotNull(eval.LastResult);
             // Clean script with no violations should return zero rows (or only informational)
             var errors = eval.LastResult!.Rows
-                .Where(r => r["Severity"]?.ToString() == "Error")
+                .Where(r => r["severity"]?.ToString() == "Error")
                 .ToList();
             Assert.Empty(errors);
         }
@@ -70,11 +70,7 @@ namespace ETL_SQL.Tests.Analysis.Analysis
             await eval.Evaluate(TestHelpers.Parse($"LINT '{path}';"));
 
             Assert.NotNull(eval.LastResult);
-            var cols = eval.LastResult!.ColumnNames.ToArray();
-            Assert.Contains("Severity", cols);
-            Assert.Contains("Rule", cols);
-            Assert.Contains("Line", cols);
-            Assert.Contains("Message", cols);
+            Assert.Equal(new[] { "severity", "rule", "line", "message" }, eval.LastResult!.ColumnNames);
         }
 
         [Fact]
@@ -90,8 +86,8 @@ namespace ETL_SQL.Tests.Analysis.Analysis
             Assert.True(eval.LastResult!.Rows.Count > 0, "Expected at least one lint finding");
 
             var deleteFinding = eval.LastResult.Rows
-                .FirstOrDefault(r => r["Message"]?.ToString()?.Contains("DELETE") == true
-                                  && r["Message"]?.ToString()?.Contains("WHERE") == true);
+                .FirstOrDefault(r => r["message"]?.ToString()?.Contains("DELETE") == true
+                                  && r["message"]?.ToString()?.Contains("WHERE") == true);
             Assert.NotNull(deleteFinding);
         }
 
@@ -106,7 +102,7 @@ namespace ETL_SQL.Tests.Analysis.Analysis
             Assert.NotNull(eval.LastResult);
 
             var starFinding = eval.LastResult.Rows
-                .FirstOrDefault(r => r["Rule"]?.ToString() == "AvoidSelectStar");
+                .FirstOrDefault(r => r["rule"]?.ToString() == "AvoidSelectStar");
             Assert.Null(starFinding);
         }
 
@@ -123,7 +119,7 @@ namespace ETL_SQL.Tests.Analysis.Analysis
 
             Assert.NotNull(eval.LastResult);
             var starFinding = eval.LastResult!.Rows
-                .FirstOrDefault(r => r["Rule"]?.ToString() == "AvoidSelectStar");
+                .FirstOrDefault(r => r["rule"]?.ToString() == "AvoidSelectStar");
             Assert.NotNull(starFinding);
         }
 
@@ -139,7 +135,7 @@ namespace ETL_SQL.Tests.Analysis.Analysis
             // Each unfiltered DELETE and UPDATE is both fully materializing and unsafe.
             Assert.Equal(
                 new[] { "SafeDeleteUpdate/Error", "SafeDeleteUpdate/Error", "WriteBehavior/Warning", "WriteBehavior/Warning" },
-                eval.LastResult!.Rows.Select(r => $"{r["Rule"]}/{r["Severity"]}").OrderBy(s => s, StringComparer.Ordinal));
+                eval.LastResult!.Rows.Select(r => $"{r["rule"]}/{r["severity"]}").OrderBy(s => s, StringComparer.Ordinal));
         }
 
         // ── Error paths ────────────────────────────────────────────────────────
@@ -192,7 +188,7 @@ namespace ETL_SQL.Tests.Analysis.Analysis
 
             Assert.NotNull(eval.LastResult);
             var lines = eval.LastResult!.Rows
-                .Select(r => Convert.ToInt32(r["Line"]))
+                .Select(r => Convert.ToInt32(r["line"]))
                 .ToList();
 
             Assert.Equal(new[] { 1, 1, 3, 3 }, lines);
@@ -211,7 +207,7 @@ namespace ETL_SQL.Tests.Analysis.Analysis
 
             Assert.NotNull(eval.LastResult);
             var unusedFinding = eval.LastResult!.Rows
-                .FirstOrDefault(r => r["Rule"]?.ToString() == "UnusedConnection");
+                .FirstOrDefault(r => r["rule"]?.ToString() == "UnusedConnection");
             Assert.NotNull(unusedFinding);
         }
 
@@ -226,9 +222,9 @@ namespace ETL_SQL.Tests.Analysis.Analysis
 
             Assert.NotNull(eval.LastResult);
             var finding = eval.LastResult!.Rows.FirstOrDefault(r =>
-                r["Rule"]?.ToString() == "RunScriptDependencyPreflight"
-                && r["Severity"]?.ToString() == "Error"
-                && r["Message"]?.ToString()?.Contains("failed to parse") == true);
+                r["rule"]?.ToString() == "RunScriptDependencyPreflight"
+                && r["severity"]?.ToString() == "Error"
+                && r["message"]?.ToString()?.Contains("failed to parse") == true);
             Assert.NotNull(finding);
         }
 
@@ -243,9 +239,9 @@ namespace ETL_SQL.Tests.Analysis.Analysis
 
             Assert.NotNull(eval.LastResult);
             var finding = eval.LastResult!.Rows.FirstOrDefault(r =>
-                r["Rule"]?.ToString() == "RunScriptDependencyPreflight"
-                && r["Severity"]?.ToString() == "Error"
-                && r["Message"]?.ToString()?.Contains("@missing") == true);
+                r["rule"]?.ToString() == "RunScriptDependencyPreflight"
+                && r["severity"]?.ToString() == "Error"
+                && r["message"]?.ToString()?.Contains("@missing") == true);
             Assert.NotNull(finding);
         }
     }
