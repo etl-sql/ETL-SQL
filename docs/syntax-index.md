@@ -1262,14 +1262,19 @@ Used inside `ACTIONS ( ... )` blocks for interactive reports.
 | `DRILL_REPORT` | `DRILL_REPORT ( FILE = 'Path', ... )` | Opens another report with parameters |
 | `CLEAR_FILTERS` | `CLEAR_FILTERS` | Resets all active filters on the page |
 | `APPLY_PARAMETERS`| `APPLY_PARAMETERS` | Forces a data refresh with current params |
+| `APPLY_BOOKMARK` | `APPLY_BOOKMARK(SavedView)` | Restore a saved bookmark |
+| `HIDE_MODAL` | `HIDE_MODAL('DetailsBox')` | Close a named modal |
+| `SHOW_MODAL` | `SHOW_MODAL('DetailsBox')` | Open a named modal |
+| `OPEN_URL` | `OPEN_URL('https://example.org')` | Open a web address |
+| `RESET_PARAMETERS` | `RESET_PARAMETERS(@region)` | Restore selected parameters or omit the list to reset all |
 | `NAVIGATE_PAGE` | `NAVIGATE_PAGE ( 'PageName' )` | Switch to a specific report page |
 | `REFRESH_VISUALS` | `REFRESH_VISUALS ( V1, V2, ... )` | Force data refresh for specific visuals |
 | `SET_UI_STATE` | `SET_UI_STATE ( Target, Key, Value )` | Dynamically change UI props (VISIBLE, etc.) |
 | `BACK` | `BACK` | Return to previous page/report |
 | `REFRESH_REPORT` | `REFRESH_REPORT` | Reload the entire report |
-| `EXPORT_CSV` | `EXPORT_CSV` | Download current data as CSV |
-| `EXPORT_EXCEL` | `EXPORT_EXCEL` | Download current data as Excel |
-| `EXPORT_PDF` | `EXPORT_PDF` | Download current page as PDF |
+| `EXPORT_CSV` | `EXPORT_CSV` | Download CSV from the required target visual |
+| `EXPORT_EXCEL` | `EXPORT_EXCEL` | Download Excel from the required target visual |
+| `EXPORT_PDF` | `EXPORT_PDF` | Open the browser print dialog to print or save as PDF |
 
 ---
 

@@ -40,6 +40,8 @@ namespace ETL_SQL.Tests.Analysis
         // Complete, valid statements across the main authoring workflows.
         public static IEnumerable<object[]> ValidStatements() => new[]
         {
+            new object[] { "CREATE BUTTON JumpBtn AS (ACTIONS (ON_CLICK = (NAVIGATE_PAGE('Overview'), HIDE_MODAL(DetailsBox), REFRESH_REPORT)));" },
+            new object[] { "CREATE VISUAL SalesByRegion AS BAR (SOURCE = #sales, EMIT_FILTER (TARGETS = (Detail, Totals)));" },
             // SELECT shapes
             new object[] { "SELECT * FROM src.Users;" },
             new object[] { "SELECT UserID, UserName FROM src.Users WHERE UserID > 5;" },
@@ -111,6 +113,7 @@ namespace ETL_SQL.Tests.Analysis
         // wildcard tail. The built grammar rejects them through the parser's final check.
         public static IEnumerable<object[]> InvalidStatementsTheParserRejects() => new[]
         {
+            new object[] { "CREATE BUTTON JumpBtn AS (ACTIONS (ON_CLICK = EMIT_FILTER (TARGETS = (Detail))));" },
             new object[] { "COMPRESS 'C:\\raw.csv';" },                  // legacy short form: no TO
             new object[] { "ALTER TABLE #t RENAME COLUMN a b;" },        // RENAME needs TO
             new object[] { "SELECT ;" },                                 // empty select list

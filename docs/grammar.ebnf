@@ -842,6 +842,7 @@ visual_clause = ( "TITLE" | "SUBTITLE" | "CONTENT" | "DEFAULT" | "VALUE" | "PLAC
               | "FETCH" [ "=" ] ( "AUTO" | "ON_LOAD" | "ON_RUN" )
               | "MAPPINGS" "(" visual_mapping { "," visual_mapping } ")"
               | "OPTIONS" "(" [ report_option { "," report_option } ] ")"
+              | "EMIT_FILTER" "(" "TARGETS" "=" "(" column_list ")" ")"
               | "ACTIONS" "(" report_action_binding { "," report_action_binding } ")"
               | "INTERACTIONS" "(" identifier "=" identifier { "," identifier "=" identifier } ")"
               | "CASCADE" "(" cascade_option { "," cascade_option } ")"
@@ -898,22 +899,22 @@ report_option = ( identifier | string_literal )
                 [ "WITH" "(" report_option { "," report_option } ")" ] ;
 report_series = ( "BAR" | "LINE" | identifier ) identifier ;
 summary_item = identifier [ "=" expression | "(" identifier ")" [ "AS" ( identifier | string_literal ) ] ] ;
-report_action_binding = ( "ON_CLICK" | "ON_CHANGE" | "ON_LOAD" | "ON_SELECT" ) "="
+report_action_binding = ( "ON_CLICK" | "ON_CHANGE" | "ON_LOAD" | "ON_SUBMIT" ) "="
                         ( report_action | "(" report_action { "," report_action } ")" ) ;
 report_action = "SET_PARAMETER" "(" variable_name { "," variable_name } "," ( identifier | "VALUE" | expression ) ")"
               | "RESET_PARAMETERS" [ "(" [ variable_name { "," variable_name } ] ")" ]
               | "OPEN_URL" "(" ( string_literal | identifier ) { "," report_action_argument } ")"
               | "SHOW_MODAL" "(" ( identifier | string_literal ) ")"
               | "SET_UI_STATE" "(" ( identifier | string_literal ) "," ( identifier | string_literal ) "," ( identifier | string_literal | "ON" | "OFF" ) ")"
-              | "EMIT_FILTER" [ "(" [ report_action_argument { "," report_action_argument } ] ")" ]
+              | "BACK" | "REFRESH_REPORT" | "EXPORT_CSV" | "EXPORT_EXCEL" | "EXPORT_PDF"
+              | ( "NAVIGATE_PAGE" | "HIDE_MODAL" ) "(" ( identifier | string_literal ) ")"
               | "RUN_SCRIPT" "(" ( identifier | string_literal ) [ "," variable_name "=" identifier { "," variable_name "=" identifier } ] ")"
               | "CLEAR_FILTERS" | "APPLY_PARAMETERS"
               | "APPLY_BOOKMARK" "(" identifier ")"
               | "DRILL_DOWN" "(" identifier "=" identifier "," identifier "=" ( identifier | "(" column_list ")" ) ")"
               | "DRILL_REPORT" "(" identifier "=" ( identifier | string_literal ) [ "," identifier "(" parameter_assignments ")" ] ")"
               | "DRILL_IN" "(" "HIERARCHY" "=" "(" column_list ")" ")"
-              | "REFRESH_VISUALS" "(" column_list ")"
-              | identifier ;
+              | "REFRESH_VISUALS" "(" column_list ")" ;
 report_action_argument = ( identifier | "TARGET" | "PARAMS" | "TEMPLATE" | "TARGETS" ) "=" ( identifier | string_literal | "(" column_list ")" )
                        | identifier | string_literal ;
 create_bookmark_statement = "CREATE" "BOOKMARK" identifier "AS" "(" { bookmark_clause [ "," ] } ")" ;

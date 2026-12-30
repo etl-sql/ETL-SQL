@@ -330,7 +330,8 @@ public record ApplyParametersAction : VisualAction
 public record ReportCommandAction : VisualAction
 {
     public required string Command { get; init; }
-    public override string ToSql() => Command;
+    // COMPAT_BREAK: 0.25
+    public override string ToSql() => AstSerializer.Format(this);
 }
 
 public record DrillReportAction : VisualAction

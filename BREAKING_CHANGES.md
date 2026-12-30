@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Syntax: Report actions (#545)
+- **What changed**: Formatted report actions preserve REFRESH_REPORT. Grammar and diagnostics distinguish button actions from visual EMIT_FILTER clauses.
+- **Who is affected**: Report authors and formatter clients.
+- **Migration**: Use REFRESH_REPORT in authored scripts.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Semantic: Temporary table lint checks (#531)
 - **What changed**: INSERT and UPDATE lint checks follow temporary column additions, drops and renames in statement order.
 - **Who is affected**: Scripts that alter temporary tables before writing to them.
