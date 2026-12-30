@@ -49,6 +49,8 @@ CREATE CONNECTION pg_legacy AS POSTGRES('Host=localhost;Database=mydb;Username=e
 
 ## PostgreSQL SQL dialect notes
 
+- **Query pushdown** — When PostgreSQL runs a query, the engine binds variables inside `BETWEEN`, `LIKE` and `CASE`. It translates `%`, `CURRENT_DATE()`, `EXTRACT(YEAR FROM ...)`, `POSITION` and `TRIM` to PostgreSQL syntax.
+
 | Feature | Notes |
 | :--- | :--- |
 | Row capping | Uses `LIMIT` and `OFFSET` |

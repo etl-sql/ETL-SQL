@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — PostgreSQL: Expressions in remote queries (#534)
+- **What changed**: PostgreSQL can execute previously rejected remainder, date, position and trim expressions. Variables inside BETWEEN, LIKE and CASE are bound as parameters.
+- **Who is affected**: Scripts sending these expressions to PostgreSQL.
+- **Migration**: No edits required. Check code that handles a failed query because the query can now succeed.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Portal: Missing ScriptRun permission (#678)
 - **What changed**: The Studio ScriptRun capability check returns an error message in the HTTP 403 response.
 - **Who is affected**: Clients receiving a ScriptRun denial.
