@@ -26,10 +26,10 @@ pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 | CodeMirror @codemirror/autocomplete 6.20.4 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | CodeMirror @codemirror/commands 6.11.2 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | CodeMirror @codemirror/language 6.13.1 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
-| CodeMirror @codemirror/lint 6.9.7 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
+| CodeMirror @codemirror/lint 6.9.8 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | CodeMirror @codemirror/search 6.7.3 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | CodeMirror @codemirror/state 6.7.6 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
-| CodeMirror @codemirror/view 6.44.2 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
+| CodeMirror @codemirror/view 6.44.5 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://codemirror.net/ |
 | Lezer @lezer/highlight 1.2.5 | src/ETL-SQL.ReportRuntime/Resources/Shared/designer/codemirror/codemirror-bundle.min.js | MIT | https://lezer.codemirror.net/ |
 | esbuild 0.28.2 | scripts/codemirror/package.json; scripts/codemirror/package-lock.json | MIT | https://esbuild.github.io/ |
 
@@ -144,7 +144,7 @@ pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 | eslint-plugin-react-hooks | ^7.0.1 | development | MIT | https://www.npmjs.com/package/eslint-plugin-react-hooks | src/etl-sql-vscode/ui/package.json |
 | eslint-plugin-react-refresh | ^0.5.3 | development | MIT | https://www.npmjs.com/package/eslint-plugin-react-refresh | src/etl-sql-vscode/ui/package.json |
 | glob | ^14.0.3 | development | BlueOak-1.0.0 | https://www.npmjs.com/package/glob | src/etl-sql-vscode/package.json |
-| globals | ^17.7.0; 17.15.0 | development | MIT | https://www.npmjs.com/package/globals | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
+| globals | ^17.7.0; 17.15.1 | development | MIT | https://www.npmjs.com/package/globals | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
 | jsdom | ^29.0.2 | development | MIT | https://www.npmjs.com/package/jsdom | src/etl-sql-vscode/package.json |
 | lucide-react | ^1.21.0 | runtime | ISC | https://www.npmjs.com/package/lucide-react | src/etl-sql-vscode/ui/package.json |
 | mocha | ^11.3.0 | development | MIT | https://www.npmjs.com/package/mocha | src/etl-sql-vscode/package.json |
