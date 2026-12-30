@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Semantic: Unused connection warnings (#591)
+- **What changed**: The linter counts TRANSFORM sources and destinations as connection uses.
+- **Who is affected**: Scripts that use a connection only in TRANSFORM.
+- **Migration**: Remove suppressions for these false warnings.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Portal: Report failure actions (#687)
 - **What changed**: The report viewer retains History, Structure, Dependencies and authorized Design actions after a failed run. Admin Reports shows refresh status, sanitized errors and a Failed only filter.
 - **Who is affected**: Report readers and designers.
