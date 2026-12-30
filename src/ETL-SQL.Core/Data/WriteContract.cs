@@ -91,6 +91,12 @@ public sealed record WriteContract(ReplaceMethod Replace, ChangeMethod Change)
     /// <summary>Added rows must arrive in one call, because the connector checks the write before it sends any.</summary>
     public bool AppendsInOneCall { get; init; }
 
+    /// <summary>
+    /// A write names each column in the exact case of the table. The engine finds columns without case, so it looks the
+    /// stored names up before it writes.
+    /// </summary>
+    public bool ExactColumnNames { get; init; }
+
     public NativeChanges Native { get; init; }
 
     public IReadOnlyList<WriteNotice> Notices { get; init; } = [];

@@ -3351,7 +3351,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 {
                     var previewTarget = await ETL_SQL.Engine.Services.DestinationReplacement.ResolveTargetAsync(context, targetTable)
                         ?? throw new ExecutionException($"Could not resolve target dataset: {targetTable.TableName}");
-                    await MatchPostgresColumnsAsync(previewTarget, targetColumns, context);
+                    await MatchStoredNamesAsync(previewTarget, targetColumns, context);
                 }
                 return new TransformOutputSink(targetTable, context, algorithm, targetColumns, logger, target: null, initialBatch);
             }
@@ -3376,7 +3376,7 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
 
             ETL_SQL.Engine.Services.DestinationReplacement.EnsureAllowed(target, WriteAction.Replace);
 
-            await MatchPostgresColumnsAsync(target, targetColumns, context);
+            await MatchStoredNamesAsync(target, targetColumns, context);
             initialBatch.SetColumns(targetColumns);
             var isTempTarget = targetTable.TableName.StartsWith("#", StringComparison.Ordinal)
                 && ETL_SQL.Engine.Services.DestinationReplacement.IsTempTable(target);
@@ -3445,10 +3445,10 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
             return false;
         }
 
-        // COMPAT_BREAK: 0.25 — PostgreSQL quotes output names, including generated columns.
-        private static async Task MatchPostgresColumnsAsync(IDataSource target, List<string> columns, IExecutionContext context)
+        // COMPAT_BREAK: 0.25 — a generated name such as EffectiveFrom did not match the stored effectivefrom (#588).
+        private static async Task MatchStoredNamesAsync(IDataSource target, List<string> columns, IExecutionContext context)
         {
-            if (target is not IDatabaseSource { ConnectorType: "POSTGRES" }) return;
+            if (!target.Writes.ExactColumnNames) return;
             var matches = (await target.GetColumnsAsync(context.CancellationToken))
                 .ToLookup(name => name, StringComparer.OrdinalIgnoreCase);
             for (var i = 0; i < columns.Count; i++)
@@ -3457,12 +3457,13 @@ public class TransformStatementHandler(ILogger logger) : IStatementHandler
                 var candidates = matches[name];
                 if (candidates.Contains(name, StringComparer.Ordinal)) continue;
                 if (!candidates.Any())
-                    throw new ExecutionException($"PostgreSQL target has no column '{name}'.");
+                    throw new ExecutionException($"The target table has no column '{name}'.");
                 if (candidates.Skip(1).Any())
-                    throw new ExecutionException($"PostgreSQL target has multiple matches for '{name}'. Specify the exact column name.");
+                    throw new ExecutionException($"The target table has multiple matches for '{name}'. Specify the exact column name.");
                 columns[i] = candidates.Single();
             }
         }
+
         public async Task WriteRowAsync(Row row)
         {
             _context.CancellationToken.ThrowIfCancellationRequested();

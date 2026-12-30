@@ -58,6 +58,7 @@ public sealed record WriteContract(ReplaceMethod Replace, ChangeMethod Change)
 {
     public bool KeepsQueryColumns { get; init; }
     public bool AppendsInOneCall { get; init; }
+    public bool ExactColumnNames { get; init; }
     public NativeChanges Native { get; init; }
     public IReadOnlyList<WriteNotice> Notices { get; init; }
 }
@@ -84,6 +85,8 @@ The default is `Undeclared`, which the engine refuses. A test fails for any regi
 - `Native` names the statements that the database runs itself. It replaced a check for SQL Server in `MERGE`, and keeps the
   linter quiet when nothing is rewritten.
 - `AppendsInOneCall` keeps a rule for MySQL that `BULK INSERT` used to find with a marker interface.
+- `ExactColumnNames` is for a database that stores names in a case of its own, such as PostgreSQL. The engine then writes
+  the stored name, and stops if there is none or more than one.
 - `Rewrite` writes the whole table back without noticing another session's changes. Files use it.
 - The declaration says what a connector can do. It may still refuse one table, as ODBC does for MyISAM.
 
