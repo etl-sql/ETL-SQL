@@ -346,7 +346,8 @@ public static class AstSerializer
         SetWeekStartDayStatement s => $"SET WEEK_START_DAY = '{s.DayName}';",
         SetDateFormatStatement s => $"SET DATEFORMAT = '{s.Order.ToUpperInvariant()}';",
         SetScriptHashPolicyStatement s => $"SET SCRIPT_HASH_POLICY = '{s.Policy}';",
-        SetPersistStatement s => $"SET PERSIST = {(s.Enabled ? "ON" : "OFF")};",
+        // COMPAT_BREAK: 0.25
+        SetPersistStatement s => $"SET PERSIST {(s.Enabled ? "ON" : "OFF")};",
         SetSpillOptionStatement s => s.ToSql(),
         SetSecurityOverrideStatement s => FormatSecurityOverride(s),
 

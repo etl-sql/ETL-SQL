@@ -1619,6 +1619,9 @@ public static class DefaultGrammar
                 optNode.AddTransitionTo("ON", tree.Root, SuggestionType.Keyword);
                 optNode.AddTransitionTo("OFF", tree.Root, SuggestionType.Keyword);
 
+                if (opt is "PROFILE" or "PROFILING" or "WHAT_IF" or "PERSIST" or "SPILL_ENCRYPTION" or "SPILL_COMPRESSION")
+                    continue;
+
                 // Allow option name -> = -> ON/OFF
                 var optEqualsNode = new StateNode("SET_" + opt + "_EQUALS");
                 optNode.AddTokenTransition(TokenType.EQUALS, optEqualsNode, "=");

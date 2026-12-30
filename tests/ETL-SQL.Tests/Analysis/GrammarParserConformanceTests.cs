@@ -120,6 +120,44 @@ namespace ETL_SQL.Tests.Analysis
         };
 
         [Theory]
+        [InlineData("ON", true)]
+        [InlineData("OFF", false)]
+        [Trait("CompatBreak", "0.25")]
+        public void PersistenceRoundTripsThroughBothFormatters(string value, bool enabled)
+        {
+            var sql = $"SET PERSIST {value};";
+            var statement = new Parser(Tokenize(sql), sql).ParseStatement();
+            foreach (var text in new[] { ETL_SQL.Core.Formatting.SqlFormatter.Format(sql), statement.ToSql() })
+            {
+                Assert.True(ParserAccepts(text), text);
+                Assert.Equal(enabled, Assert.IsType<ETL_SQL.Core.SetPersistStatement>(new Parser(Tokenize(text), text).ParseStatement()).Enabled);
+            }
+            Assert.Equal(sql, statement.ToSql());
+        }
+
+        [Theory]
+        [InlineData("PROFILE", false)]
+        [InlineData("PROFILING", false)]
+        [InlineData("PERSIST", false)]
+        [InlineData("WHAT_IF", false)]
+        [InlineData("SPILL_ENCRYPTION", false)]
+        [InlineData("SPILL_COMPRESSION", false)]
+        [InlineData("NO_SAVE_CONNECTION", true)]
+        [InlineData("NO_SAVE_SENSITIVE", true)]
+        [InlineData("CONNECTION_ENCRYPTION", true)]
+        [InlineData("ALLOW_PLAINTEXT_SECRETS", true)]
+        public void BooleanSettingGrammarMatchesParser(string setting, bool allowsEquals)
+        {
+            foreach (var value in new[] { "ON", "OFF" })
+            {
+                Grammar_Accepts_EverythingTheParserAccepts($"SET {setting} {value};");
+                var assignment = $"SET {setting} = {value};";
+                Assert.Equal(allowsEquals, ParserAccepts(assignment));
+                Assert.Equal(allowsEquals, StateTransitionsAccept(assignment, out _));
+            }
+        }
+
+        [Theory]
         [MemberData(nameof(ValidStatements))]
         public void Grammar_Accepts_EverythingTheParserAccepts(string sql)
         {

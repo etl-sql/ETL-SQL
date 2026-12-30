@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Syntax: Boolean SET formatting (#551)
+- **What changed**: The AST formatter preserves SET PERSIST ON and OFF. Completion omits unsupported equals signs for persistence, profiling, WHAT_IF and spill switches.
+- **Who is affected**: Clients that format parsed scripts or use completion.
+- **Migration**: Use ON or OFF directly after these setting names.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Syntax: Report actions (#545)
 - **What changed**: Formatted report actions preserve REFRESH_REPORT. Grammar and diagnostics distinguish button actions from visual EMIT_FILTER clauses.
 - **Who is affected**: Report authors and formatter clients.

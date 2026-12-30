@@ -23,7 +23,7 @@ etl-sql run nightly_etl.etlsql --log C:\ETL\Logs
 
 `--log` takes a directory, not a file name: `--log nightly.log` creates a folder called `nightly.log`.
 
-Every CLI run saves its session when the script finishes. Start a script with `SET PERSIST OFF;` to skip that.
+Every CLI run saves its session when the script finishes. Start a script with `SET PERSIST OFF;` to skip that. Use `SET PERSIST ON;` to enable saving again. Both forms take the switch directly without an equals sign.
 Unused sessions are
 [cleaned up automatically](../../administration/orchestration/sessions-and-variables.md#session-cleanup).
 A plain run isn't added to the job history unless you pass `--record` or turn on `Engine:AuditAdHocRuns`.
