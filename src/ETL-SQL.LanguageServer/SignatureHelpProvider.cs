@@ -39,7 +39,7 @@ namespace ETL_SQL.LSP
             { "REVERSE",      ("REVERSE(string)",                    "Reverses the characters in a string.",                        new[] { "string" }) },
             { "CONCAT",       ("CONCAT(string1, string2, ...)",      "Concatenates multiple strings.",                              new[] { "string1", "string2" }) },
             { "SUBSTRING",    ("SUBSTRING(string, start, length)",   "Returns a part of a string.",                                 new[] { "string", "start", "length" }) },
-            { "SUBSTR",       ("SUBSTR(string, start, length)",      "Returns a part of a string.",                                 new[] { "string", "start", "length" }) },
+            { "SUBSTR",       ("SUBSTR(str, start[, length])",      "Returns a part of a string.",                                 new[] { "str", "start", "length" }) },
             { "LEFT",         ("LEFT(string, length)",               "Returns the leftmost part of a string.",                     new[] { "string", "length" }) },
             { "RIGHT",        ("RIGHT(string, length)",              "Returns the rightmost part of a string.",                    new[] { "string", "length" }) },
             { "CHARINDEX",    ("CHARINDEX(substring, string)",       "Returns the position of a substring.",                       new[] { "substring", "string" }) },
@@ -96,8 +96,8 @@ namespace ETL_SQL.LSP
             { "ATAN2",        ("ATAN2(y, x)",                        "Returns the angle between the x-axis and point (x,y).",       new[] { "y", "x" }) },
             { "SIGN",         ("SIGN(number)",                       "Returns 1 (positive), -1 (negative), or 0.",                  new[] { "number" }) },
             { "EXP",          ("EXP(n)",                             "Returns e raised to the power n.",                            new[] { "n" }) },
-            { "LOG",          ("LOG(n)",                             "Returns the natural logarithm of n.",                         new[] { "n" }) },
-            { "LN",           ("LN(n)",                              "Returns the natural logarithm of n.",                         new[] { "n" }) },
+            { "LOG",          ("LOG(n[, base])",                             "Returns the logarithm of n. The default base is e.",                         new[] { "n", "base" }) },
+            { "LN",           ("LN(n)",                              "Returns the logarithm of n. The default base is e.",                         new[] { "n" }) },
             { "BITAND",       ("BITAND(a, b)",                       "Performs a bitwise AND operation on two integers.",           new[] { "a", "b" }) },
             { "BITOR",        ("BITOR(a, b)",                        "Performs a bitwise OR operation on two integers.",            new[] { "a", "b" }) },
             { "BITXOR",       ("BITXOR(a, b)",                       "Performs a bitwise XOR operation on two integers.",           new[] { "a", "b" }) },
@@ -111,20 +111,20 @@ namespace ETL_SQL.LSP
             { "COT",          ("COT(number)",                        "Returns the cotangent of the angle in radians.",              new[] { "number" }) },
 
             // Date
-            { "GETDATE",      ("GETDATE()",                          "Returns the current system date and time.",                   Array.Empty<string>()) },
-            { "NOW",          ("NOW()",                              "Returns the current system date and time.",                   Array.Empty<string>()) },
-            { "SYSDATE",      ("SYSDATE()",                          "Returns the current system date and time.",                   Array.Empty<string>()) },
-            { "SYSDATETIME",  ("SYSDATETIME()",                      "Returns the current system date and time.",                   Array.Empty<string>()) },
+            { "GETDATE",      ("GETDATE()",                          "SQL Server native SQL only. Returns the system date and time.",                   Array.Empty<string>()) },
+            { "NOW",          ("NOW()",                              "SQL Server native SQL only. Returns the system date and time.",                   Array.Empty<string>()) },
+            { "SYSDATE",      ("SYSDATE()",                          "SQL Server native SQL only. Returns the system date and time.",                   Array.Empty<string>()) },
+            { "SYSDATETIME",  ("SYSDATETIME()",                      "SQL Server native SQL only. Returns the system date and time.",                   Array.Empty<string>()) },
             { "DATENAME",     ("DATENAME(part, date)",               "Returns a string representing the specified datepart.",       new[] { "part", "date" }) },
             { "DATEPART",     ("DATEPART(part, date)",               "Returns an integer representing the specified datepart.",     new[] { "part", "date" }) },
             { "DATEDIFF",     ("DATEDIFF(part, start, end)",         "Returns the count of boundaries crossed between two dates.",  new[] { "part", "start", "end" }) },
             { "DATEADD",      ("DATEADD(part, number, date)",        "Returns a date after adding an interval.",                    new[] { "part", "number", "date" }) },
             { "ISDATE",       ("ISDATE(string)",                     "Returns 1 if the expression is a valid date.",                new[] { "string" }) },
-            { "EOMONTH",      ("EOMONTH(date)",                      "Returns the last day of the month.",                          new[] { "date" }) },
+            { "EOMONTH",      ("EOMONTH(date[, months_to_add])",                      "Returns the last day of the month.",                          new[] { "date", "months_to_add" }) },
             { "YEAR",         ("YEAR(date)",                         "Returns the year component of a date.",                       new[] { "date" }) },
             { "MONTH",        ("MONTH(date)",                        "Returns the month component of a date.",                      new[] { "date" }) },
             { "DAY",          ("DAY(date)",                          "Returns the day component of a date.",                        new[] { "date" }) },
-            { "DATEFROMPARTS",("DATEFROMPARTS(year, month, day)",    "Constructs a DATE from parts.",                               new[] { "year", "month", "day" }) },
+            { "DATEFROMPARTS",("DATEFROMPARTS(year, month, day)",    "SQL Server native SQL. Constructs a DATE from parts.",                               new[] { "year", "month", "day" }) },
             { "TO_TIMESTAMP", ("TO_TIMESTAMP(seconds)",              "Converts Unix epoch seconds to a DATETIME.",                  new[] { "seconds" }) },
             { "DATE_TRUNC",   ("DATE_TRUNC(part, date)",             "Truncates a date to the specified date part boundary.",       new[] { "part", "date" }) },
             { "DATE_PART",    ("DATE_PART(part, date)",              "Returns an integer representing the specified date part.",    new[] { "part", "date" }) },
@@ -145,7 +145,7 @@ namespace ETL_SQL.LSP
             { "FILE_EXISTS",             ("FILE_EXISTS(path)",                              "Returns 1 if the file exists.",                            new[] { "path" }) },
             { "DIRECTORY_EXISTS",        ("DIRECTORY_EXISTS(path)",                         "Returns 1 if the directory exists.",                       new[] { "path" }) },
             { "FILE_LIST",               ("FILE_LIST(path [, recursive])",                  "Returns a list of files in a directory.",                  new[] { "path", "recursive" }) },
-            { "ARCHIVE_LIST",            ("ARCHIVE_LIST(path)",                             "Lists entries in a .zip, .tar, .tar.gz, or .gz archive.",  new[] { "path" }) },
+            { "ARCHIVE_LIST",            ("ARCHIVE_LIST(path[, password])",                             "Lists entries in a .zip, .tar, .tar.gz, or .gz archive.",  new[] { "path", "password" }) },
             { "EXCEL_SHEET_LIST",        ("EXCEL_SHEET_LIST(path_or_connection)",           "Lists worksheets (SheetIndex, SheetName) in an Excel workbook or EXCEL connection.", new[] { "path_or_connection" }) },
             { "REMOTE_FILE_LIST",        ("REMOTE_FILE_LIST(connectionName [, path [, recursive]])", "Returns files from a remote connection.",        new[] { "connectionName", "path", "recursive" }) },
             { "REMOTE_FILE_EXISTS",      ("REMOTE_FILE_EXISTS(connectionName, path)",       "Returns 1 if the remote file exists.",                     new[] { "connectionName", "path" }) },
@@ -191,11 +191,11 @@ namespace ETL_SQL.LSP
             { "XMLQUERY",     ("XMLQUERY(xml, xpath)",               "Returns an XML fragment matching the XPath.",                new[] { "xml", "xpath" }) },
 
             // Regex
-            { "REGEXP_LIKE",    ("REGEXP_LIKE(string, pattern)",    "Returns true if string matches the pattern.",                 new[] { "string", "pattern" }) },
-            { "REGEXP_SUBSTR",  ("REGEXP_SUBSTR(string, pattern)",  "Returns the matching substring.",                            new[] { "string", "pattern" }) },
-            { "REGEXP_REPLACE", ("REGEXP_REPLACE(string, pattern, replacement)", "Replaces pattern occurrences.",                  new[] { "string", "pattern", "replacement" }) },
-            { "REGEXP_INSTR",   ("REGEXP_INSTR(string, pattern)",   "Returns the start position of the first match.",             new[] { "string", "pattern" }) },
-            { "REGEXP_COUNT",   ("REGEXP_COUNT(string, pattern)",   "Returns the number of pattern occurrences.",                 new[] { "string", "pattern" }) },
+            { "REGEXP_LIKE",    ("REGEXP_LIKE(str, pattern[, flags])",    "Returns true if string matches the pattern.",                 new[] { "str", "pattern", "flags" }) },
+            { "REGEXP_SUBSTR",  ("REGEXP_SUBSTR(str, pattern[, pos[, occ[, flags]]])",  "Returns the matching substring.",                            new[] { "str", "pattern", "pos", "occ", "flags" }) },
+            { "REGEXP_REPLACE", ("REGEXP_REPLACE(str, pattern, new_str[, pos[, occ[, flags]]])", "Replaces pattern occurrences.",                  new[] { "str", "pattern", "new_str", "pos", "occ", "flags" }) },
+            { "REGEXP_INSTR",   ("REGEXP_INSTR(str, pat[, pos[, occ[, option[, flags]]]])",   "Returns the start position of the first match.",             new[] { "str", "pat", "pos", "occ", "option", "flags" }) },
+            { "REGEXP_COUNT",   ("REGEXP_COUNT(str, pattern[, pos[, flags]])",   "Returns the number of pattern occurrences.",                 new[] { "str", "pattern", "pos", "flags" }) },
 
             // Window
             { "CUME_DIST",        ("CUME_DIST()",                   "Cumulative distribution of the current row.",                 Array.Empty<string>()) },
@@ -213,7 +213,7 @@ namespace ETL_SQL.LSP
 
         public Task<SignatureHelp?> Handle(SignatureHelpParams request, CancellationToken cancellationToken)
         {
-            // Signature help only needs the cursor line of the synced document text.
+            // An open call can start on an earlier line.
             var text = _store.GetDocumentText(request.TextDocument.Uri);
             if (text == null) return Task.FromResult<SignatureHelp?>(null);
 
@@ -223,7 +223,8 @@ namespace ETL_SQL.LSP
 
             var lineText = lines[line].TrimEnd('\r');
             var col = Math.Clamp(request.Position.Character, 0, lineText.Length);
-            return Task.FromResult(Resolve(lineText, col));
+            for (int i = 0; i < line; i++) col += lines[i].Length + 1;
+            return Task.FromResult(Resolve(text, col));
         }
 
         /// <summary>
@@ -233,17 +234,53 @@ namespace ETL_SQL.LSP
         {
             var prefix = cursorCol >= 0 && lineText.Length >= cursorCol ? lineText.Substring(0, cursorCol) : lineText;
 
-            int openParen = prefix.LastIndexOf('(');
-            if (openParen == -1) return null;
+            var calls = new Stack<(int Open, int Argument)>();
+            int statement = 0;
+            for (int i = 0; i < prefix.Length; i++)
+            {
+                char c = prefix[i];
+                char next = i + 1 < prefix.Length ? prefix[i + 1] : '\0';
+                if (c == '-' && next == '-')
+                {
+                    while (i < prefix.Length && prefix[i] != '\n') i++;
+                }
+                else if (c == '/' && next == '*')
+                {
+                    i = prefix.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                    if (i < 0) break;
+                    i++;
+                }
+                else if (c is '\'' or '"' or '[' or '`')
+                {
+                    char end = c == '[' ? ']' : c;
+                    while (++i < prefix.Length)
+                    {
+                        if (prefix[i] != end) continue;
+                        if (i + 1 == prefix.Length || prefix[i + 1] != end) break;
+                        i++;
+                    }
+                }
+                else if (c == ';')
+                {
+                    calls.Clear();
+                    statement = i + 1;
+                }
+                else if (c == '(') calls.Push((i, 0));
+                else if (c == ')') calls.TryPop(out _);
+                else if (c == ',' && calls.TryPop(out var call))
+                    calls.Push((call.Open, call.Argument + 1));
+            }
 
-            var funcPart = prefix.Substring(0, openParen).Trim();
-            var funcName = funcPart.Split(new[] { ' ', ',', '\t' }, StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
-            if (string.IsNullOrEmpty(funcName)) return null;
-
-            int activeParam = prefix.Substring(openParen + 1).Count(c => c == ',');
+            if (!calls.TryPeek(out var active)) return null;
+            var before = prefix.AsSpan(statement, active.Open - statement).TrimEnd();
+            int start = before.Length;
+            while (start > 0 && (char.IsLetterOrDigit(before[start - 1]) || before[start - 1] == '_')) start--;
+            if (start == before.Length) return null;
+            var funcName = before[start..].ToString();
+            int activeParam = active.Argument;
 
             // 1. Connector help (CREATE CONNECTION ... AS TYPE()
-            if (prefix.Contains("CREATE", StringComparison.OrdinalIgnoreCase) && prefix.Contains("CONNECTION", StringComparison.OrdinalIgnoreCase))
+            if (before.Contains("CREATE", StringComparison.OrdinalIgnoreCase) && before.Contains("CONNECTION", StringComparison.OrdinalIgnoreCase))
             {
                 var regConnector = _metadata.GetConnector(funcName);
                 if (regConnector != null)

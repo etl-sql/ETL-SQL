@@ -1,4 +1,4 @@
-﻿# ETL-SQL Language Server Architecture
+# ETL-SQL Language Server Architecture
 
 This document describes the internal design of `ETL-SQL-LSP` — the LSP server that powers IDE features (completions, diagnostics, hover, navigation, formatting) for `.etlsql` and `.rptsql` files.
 
@@ -202,7 +202,7 @@ Hard-coded dictionary of ~100+ function signatures including:
 - Built-in ETL-SQL functions (`GETDATE`, `DATEADD`, `DATEDIFF`, `REGEX_MATCH`, window functions, JSON functions)
 - Connector options (`WITH(ServerName=, Database=, Username=, ...)`)
 
-Activates when the cursor is inside a function call `(` and returns parameter hints with the active parameter highlighted based on comma count.
+Signature help tracks the innermost open call across lines. Commas inside nested calls, quoted text and comments do not advance the outer argument. Brackets in a signature mark optional arguments. The hints for `DATEFROMPARTS` and `SYSDATETIME` describe native SQL Server calls.
 
 ### 5.5 Document Formatting (`FormattingProvider`)
 
