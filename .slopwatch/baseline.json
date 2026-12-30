@@ -113,15 +113,6 @@
       "baselinedAt": "2026-11-28T17:24:15.4780355+00:00"
     },
     {
-      "hash": "147a4c966963a76c",
-      "ruleId": "SW003",
-      "filePath": "src/ETL-SQL.Connectors/Portal/PortalDataSource.cs",
-      "lineNumber": 2043,
-      "codeSnippet": "catch (JsonException)\r\n            {\r\n            }",
-      "message": "Empty catch block swallows exceptions without handling",
-      "baselinedAt": "2026-11-28T17:24:15.4780376+00:00"
-    },
-    {
       "hash": "a685723ec7676478",
       "ruleId": "SW003",
       "filePath": "src/ETL-SQL.Connectors.Cloud/ObjectStorage/S3ObjectStore.cs",
