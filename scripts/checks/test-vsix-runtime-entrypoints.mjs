@@ -23,4 +23,20 @@ files.add('extension/node_modules/vscode-languageserver-types/lib/umd/Main.js');
 assert.equal(dependencyEntryPointProblems(metadata, files).length, 1, 'Entry paths must match case on every platform.');
 metadata.set('extension/node_modules/escape/package.json', JSON.stringify({ main: '../@scope/tool/lib/index.js' }));
 assert.equal(dependencyEntryPointProblems(metadata, files).length, 2, 'An escaped entry must not certify another dependency.');
-console.log('VSIX dependency entry points: missing UMD, scoped, nested, directory and case checks passed.');
+
+// Node 22 and later also follow "module-sync" for require(), before "require" when it is listed first (#730).
+const exported = new Map([['extension/node_modules/glob/package.json', JSON.stringify({ main: './cjs/index.js', exports: {
+    './package.json': './package.json',
+    '.': { 'module-sync': { types: './esm/index.d.ts', default: './esm/index.js' }, import: './esm/import.js', require: './cjs/index.js' },
+} })]]);
+const exportedFiles = new Set(['extension/node_modules/glob/cjs/index.js']);
+assert.deepEqual(dependencyEntryPointProblems(exported, exportedFiles), [
+    'Missing VSIX dependency entry point: extension/node_modules/glob/package.json -> ./esm/index.js.',
+]);
+exportedFiles.add('extension/node_modules/glob/esm/index.js');
+assert.deepEqual(dependencyEntryPointProblems(exported, exportedFiles), []);
+for (const exports of ['./cjs/index.js', { require: './cjs/index.js' }, ['./cjs/index.js'], { './node': './node.js' }, { '.': { import: './esm/import.js' } }]) {
+    exported.set('extension/node_modules/glob/package.json', JSON.stringify({ exports }));
+    assert.deepEqual(dependencyEntryPointProblems(exported, exportedFiles), [], JSON.stringify(exports));
+}
+console.log('VSIX dependency entry points: missing UMD, scoped, nested, directory, case and conditional export checks passed.');

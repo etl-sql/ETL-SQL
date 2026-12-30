@@ -50,6 +50,11 @@ node_modules/**/metaModel.schema.json
 node_modules/**/test/**
 node_modules/**/tests/**
 node_modules/**/dist/esm/**
+# Node 22 and later load these through "module-sync", also for require() (#730).
+!node_modules/minimatch/dist/esm/*.js
+!node_modules/minimatch/dist/esm/package.json
+!node_modules/@isaacs/nonrecursive-glob-match/dist/esm/*.js
+!node_modules/@isaacs/nonrecursive-glob-match/dist/esm/package.json
 node_modules/**/lib/esm/**
 node_modules/**/lib/browser/**
 **/*.__test-*.mjs

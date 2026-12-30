@@ -17,6 +17,26 @@ export function resolveVsixPlatform(requested, host = process.platform, architec
     return { platform, target: vsixTargets[platform] };
 }
 
+// The file require() loads: the first listed condition that applies wins, and Node 22 and later apply "module-sync".
+const requireConditions = new Set(['node', 'module-sync', 'require', 'default']);
+function exportTarget(value) {
+    if (typeof value === 'string') return value;
+    if (Array.isArray(value)) return value.map(exportTarget).find(Boolean);
+    for (const [condition, target] of Object.entries(value ?? {}))
+        if (requireConditions.has(condition)) {
+            const resolved = exportTarget(target);
+            if (resolved) return resolved;
+        }
+    return undefined;
+}
+
+function requiredEntry(manifest) {
+    const { exports } = manifest;
+    if (exports === undefined || exports === null) return manifest.main;
+    const subpaths = typeof exports === 'object' && !Array.isArray(exports) && Object.keys(exports).some(key => key.startsWith('.'));
+    return exportTarget(subpaths ? exports['.'] : exports);
+}
+
 // VSCE's file list already applies .vscodeignore, so matching that list cannot prove runtime
 // entry points survived. For example vscode-languageserver-types requires lib/umd/main.js.
 export function dependencyEntryPointProblems(metadata, entries) {
@@ -24,13 +44,14 @@ export function dependencyEntryPointProblems(metadata, entries) {
     for (const [name, content] of metadata) {
         if (!/^extension\/node_modules\/.*\/package\.json$/.test(name)) continue;
         const manifest = JSON.parse(content);
-        if (typeof manifest.main !== 'string') continue;
+        const required = requiredEntry(manifest);
+        if (typeof required !== 'string') continue;
         const base = path.posix.dirname(name);
-        const entry = path.posix.normalize(path.posix.join(base, manifest.main));
+        const entry = path.posix.normalize(path.posix.join(base, required));
         const candidates = [entry, `${entry}.js`, `${entry}.json`, `${entry}.node`,
             `${entry}/index.js`, `${entry}/index.json`, `${entry}/index.node`];
         if ((entry !== base && !entry.startsWith(base + '/')) || !candidates.some(candidate => entries.has(candidate)))
-            problems.push(`Missing VSIX dependency entry point: ${name} -> ${manifest.main}.`);
+            problems.push(`Missing VSIX dependency entry point: ${name} -> ${required}.`);
     }
     return problems;
 }
