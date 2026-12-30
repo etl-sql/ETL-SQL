@@ -19,6 +19,15 @@ public class EbnfConformanceTests
     private static readonly string DocsPath = Path.Combine(AppContext.BaseDirectory, "../../../../../docs");
 
     [Fact]
+    public void DeleteDirectoryGrammarAllowsBothClauseOrders()
+    {
+        var grammar = File.ReadAllText(GrammarPath);
+        var directory = grammar.Split("directory_operation_statement =")[1].Split(';')[0];
+        Assert.Contains("[ delete_directory_options ] [ \"AT\" identifier [ delete_directory_options ] ]", directory);
+        Assert.Contains("delete_directory_options = \"WITH\" \"(\" \"RECURSIVE\"", grammar);
+    }
+
+    [Fact]
     public void EmitFilterBelongsToVisualClausesOnly()
     {
         var grammar = File.ReadAllText(GrammarPath);

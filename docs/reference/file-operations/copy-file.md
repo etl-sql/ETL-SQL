@@ -6,8 +6,10 @@ Copies a local file or directory from one sandboxed location to another.
 COPY FILE 'source/report.csv' TO 'archive/report.csv';
 COPY FILE 'source/report.csv' TO DIRECTORY 'archive';
 COPY FILE 'source/report.csv' TO DIRECTORY 'archive' WITH (DATE_SUFFIX = 'yyyyMMdd', SUFFIX_SEPARATOR = '_');
-COPY FILE '/incoming/report.csv' TO '/archive/report.csv' AT sftp_conn WITH (OVERWRITE = OFF);
+COPY FILE '/incoming/report.csv' TO '/archive/report.csv' WITH (OVERWRITE = OFF) AT sftp_conn;
 ```
+
+For COPY FILE, the formatter puts WITH before AT. The parser accepts either order.
 
 ## Examples
 ```sql
@@ -28,7 +30,7 @@ WITH (
 );
 
 -- Copy a file on a remote connection (SFTP, FTP, S3, AZURE_BLOB, SHAREPOINT)
-COPY FILE '/incoming/daily.csv' TO '/archive/daily.csv' AT sftp_conn WITH (OVERWRITE = OFF);
+COPY FILE '/incoming/daily.csv' TO '/archive/daily.csv' WITH (OVERWRITE = OFF) AT sftp_conn;
 ```
 
 ## COPY DIRECTORY Syntax
@@ -37,7 +39,7 @@ COPY DIRECTORY 'output/' TO 'archive/2024/';
 
 COPY DIRECTORY 'reports/' TO 'archive/reports/' WITH (OVERWRITE = ON);
 
-COPY DIRECTORY '/incoming/batch' TO '/archive/batch' AT sftp_conn WITH (OVERWRITE = OFF);
+COPY DIRECTORY '/incoming/batch' TO '/archive/batch' WITH (OVERWRITE = OFF) AT sftp_conn;
 ```
 
 ## Options

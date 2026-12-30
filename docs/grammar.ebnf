@@ -305,10 +305,11 @@ directory_operation_statement = ( "COPY" | "MOVE" | "RENAME" ) "DIRECTORY" expre
                                 [ compress_directory_options ] [ "AT" identifier ]
                               | "DECOMPRESS" "DIRECTORY" expression [ "TO" expression ]
                                 [ decompress_directory_options ] [ "AT" identifier ]
-                              | "DELETE" "DIRECTORY" [ "IF" "EXISTS" ] expression [ "AT" identifier ] [ "WITH" "(" "RECURSIVE" "=" expression ")" ]
+                              | "DELETE" "DIRECTORY" [ "IF" "EXISTS" ] expression [ delete_directory_options ] [ "AT" identifier [ delete_directory_options ] ]
                               | "DELETE" "DIRECTORY_CONTENTS" expression [ "WITH" "(" "RECURSIVE" "=" expression ")" ]
                               | ( "ENCRYPT" | "DECRYPT" ) "DIRECTORY" expression [ "TO" expression ] [ password_clause ]
                                 [ directory_operation_options ] [ "AT" identifier ] ;
+delete_directory_options = "WITH" "(" "RECURSIVE" "=" expression ")" ;
 directory_operation_options = "WITH" "(" "OVERWRITE" "=" expression ")" ;
 refresh_dataset_statement = "REFRESH" "DATASET" ( dataset_name | string_literal "IN" "FOLDER" string_literal ) ;
 kill_job_statement = "KILL" "JOB" expression ;

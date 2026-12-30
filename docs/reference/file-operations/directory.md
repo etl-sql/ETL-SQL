@@ -3,8 +3,8 @@ Creates, copies, moves, renames, deletes, compresses and encrypts directories on
 
 ## Syntax
 ```sql
-CREATE   DIRECTORY '<path>' [AT <connection>];
-DELETE   DIRECTORY [IF EXISTS] '<path>' [AT <connection>] [WITH (RECURSIVE = ON|OFF)];
+CREATE   DIRECTORY '<path>' [WITH (OVERWRITE = ON|OFF)] [AT <connection>];
+DELETE   DIRECTORY [IF EXISTS] '<path>' [WITH (RECURSIVE = ON|OFF)] [AT <connection>];
 DELETE   DIRECTORY_CONTENTS '<path>' [WITH (RECURSIVE = ON|OFF)];
 RENAME   DIRECTORY '<old_path>' TO '<new_name>' [WITH (OVERWRITE = ON|OFF)] [AT <connection>];
 MOVE     DIRECTORY '<src_path>' TO '<dest_path>' [WITH (OVERWRITE = ON|OFF)] [AT <connection>];
@@ -13,6 +13,11 @@ COMPRESS DIRECTORY '<src_path>' TO '<dest.zip>' [WITH (OVERWRITE = ON|OFF)];
 ENCRYPT  DIRECTORY '<src_path>' TO '<dest_path>' PASSWORD('<passphrase>') [WITH (OVERWRITE = ON|OFF)];
 DECRYPT  DIRECTORY '<src_path>' TO '<dest_path>' PASSWORD('<passphrase>') [WITH (OVERWRITE = ON|OFF)];
 ```
+
+## Clause order
+
+- **CREATE DIRECTORY** — Put WITH before AT. The engine accepts OVERWRITE but does not use it to replace a directory or clear its contents. Existing local directories remain intact. Remote creation follows the connector.
+- **COPY DIRECTORY and DELETE DIRECTORY** — The formatter puts WITH before AT. The parser also accepts AT before WITH.
 
 ## Local and remote paths
 - **Without `AT`** — The path is local or UNC and needs no `CREATE CONNECTION`. A `DIRECTORY` connection name also works in place of a path. Relative paths resolve against the script's folder, and every path goes through the engine's path policy.
