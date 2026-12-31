@@ -2,9 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using ETL_SQL.App;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Functions;
+using ETL_SQL.Engine;
 using ETL_SQL.Engine.Functions;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace ETL_SQL.Tests.Functions;
@@ -69,5 +72,41 @@ public sealed class FunctionRegistrationTests
 
         Assert.Null(await registry.ExecuteAsync("FILE_EXISTS", new List<object?> { null }, null!));
         Assert.Null(await registry.ExecuteAsync("DIRECTORY_EXISTS", new List<object?> { null }, null!));
+    }
+
+    /// <summary>#759: the sessions of a process share one registry. Each one wrote all functions into it again, also while others ran.</summary>
+    [Fact]
+    public async Task SessionsThatStartTogether_RegisterTheFunctionsOnce()
+    {
+        var registry = new RecordingRegistry();
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+        Evaluator NewSession() => ActivatorUtilities.CreateInstance<Evaluator>(services, registry);
+
+        var sessions = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(NewSession)));
+        var alone = new RecordingRegistry();
+        ActivatorUtilities.CreateInstance<Evaluator>(services, alone);
+
+        Assert.Equal(alone.Names.Count, registry.Names.Count);
+        Assert.All(sessions, session => Assert.True(session.FunctionRegistry.IsRegistered("REGEXP_LIKE")));
+    }
+
+    [Fact]
+    public async Task ARegistry_TakesFunctionsFromSeveralThreads()
+    {
+        var names = Enumerable.Range(0, 400).Select(i => $"F{i}").ToArray();
+        for (var round = 0; round < 25; round++)
+        {
+            var registry = new FunctionRegistry();
+            await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
+            {
+                foreach (var name in names)
+                {
+                    registry.RegisterWithHelp(name, (_, _) => name, $"{name}(x)");
+                    Assert.True(registry.IsRegistered(name));
+                    Assert.Contains(name, registry.GetRegisteredNames());
+                }
+            })));
+            Assert.Equal(names.Length, registry.GetRegisteredNames().Count());
+        }
     }
 }

@@ -109,13 +109,7 @@ namespace ETL_SQL.LSP
                         registry.Register(new ETL_SQL.Connectors.Snowflake.SnowflakeConnector());
 
                         var functionRegistry = new Engine.Functions.FunctionRegistry();
-                        Engine.Functions.StandardFunctions.Register(functionRegistry);
-                        Engine.Functions.FileFunctions.Register(functionRegistry);
-                        Engine.Functions.JsonFunctions.Register(functionRegistry);
-                        Engine.Functions.XmlFunctions.Register(functionRegistry);
-                        Engine.Functions.RegexFunctions.Register(functionRegistry);
-                        Engine.Functions.LineageFunctions.Register(functionRegistry);
-                        Engine.Functions.FuzzyFunctions.Register(functionRegistry);
+                        Engine.Functions.BuiltInFunctions.Register(functionRegistry);
 
                         services.AddSingleton<IConnectorRegistry>(registry);
                         services.AddSingleton<Core.Diagnostics.ConnectionDiagnosticEngine>();

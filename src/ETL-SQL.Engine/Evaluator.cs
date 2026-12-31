@@ -773,13 +773,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
         // Link Telemetry to registry components if needed, or initialized via registry.Initialize
         Telemetry.IsProfiling = _options.IsProfiling;
 
-        Functions.StandardFunctions.Register(functionRegistry);
-        Functions.FileFunctions.Register(functionRegistry);
-        Functions.LineageFunctions.Register(functionRegistry);
-        Functions.RegexFunctions.Register(functionRegistry);
-        Functions.JsonFunctions.Register(functionRegistry);
-        Functions.XmlFunctions.Register(functionRegistry);
-        Functions.FuzzyFunctions.Register(functionRegistry);
+        Functions.BuiltInFunctions.Register(functionRegistry);
         LanguageHelpService.Initialize(languageHelp);
 
         foreach (var h in handlers)

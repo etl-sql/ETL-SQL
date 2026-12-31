@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using ETL_SQL.Core.Common.Exceptions;
@@ -7,13 +8,13 @@ using ETL_SQL.Core.Functions;
 namespace ETL_SQL.Engine.Functions
 {
     /// <summary>
-    /// Stores and manages a registry of executable functions available within the engine.
+    /// Stores and manages a registry of executable functions available within the engine. The sessions of a process share one.
     /// </summary>
     public class FunctionRegistry : IFunctionRegistry
     {
-        private readonly Dictionary<string, string> _helpTexts = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, FunctionSignature?> _signatures = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, Func<List<object?>, IExecutionContext, Task<object?>>> _functions = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, string> _helpTexts = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, FunctionSignature?> _signatures = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, Func<List<object?>, IExecutionContext, Task<object?>>> _functions = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// Functions that return NULL when any argument is NULL, as SQL defines them. Each used to

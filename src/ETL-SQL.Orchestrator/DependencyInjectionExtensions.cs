@@ -149,11 +149,7 @@ namespace ETL_SQL.Orchestrator
             services.AddSingleton<ICapabilityTokenIssuer, ETL_SQL.Engine.Governance.DefaultCapabilityTokenIssuer>();
 
             var fnRegistry = new ETL_SQL.Engine.Functions.FunctionRegistry();
-            ETL_SQL.Engine.Functions.FileFunctions.Register(fnRegistry);
-            ETL_SQL.Engine.Functions.StandardFunctions.Register(fnRegistry);
-            ETL_SQL.Engine.Functions.JsonFunctions.Register(fnRegistry);
-            ETL_SQL.Engine.Functions.XmlFunctions.Register(fnRegistry);
-            ETL_SQL.Engine.Functions.FuzzyFunctions.Register(fnRegistry);
+            ETL_SQL.Engine.Functions.BuiltInFunctions.Register(fnRegistry);
             services.AddSingleton<ETL_SQL.Core.Functions.IFunctionRegistry>(fnRegistry);
 
             var helpRegistry = new ETL_SQL.Core.Metadata.LanguageHelpRegistry();
