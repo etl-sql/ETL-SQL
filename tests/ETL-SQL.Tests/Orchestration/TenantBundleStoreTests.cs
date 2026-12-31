@@ -264,21 +264,18 @@ public sealed class TenantBundleStoreTests : IDisposable
                     && !f.Content.Contains("plain", StringComparison.Ordinal));
     }
 
-    /// <summary>A run does not read the key file, so it could not open what publishing encrypts with it.</summary>
+    /// <summary>An older client can still ask for a key file. The version says how it was really encrypted.</summary>
     [Fact]
-    public async Task PublishingWithAKeyFile_LeavesPlaintextThatStillRuns_AndSaysSo()
+    public void TheServer_RecordsItsOwnKey_WhateverTheClientAskedFor()
     {
-        var directory = await WriteSourceAsync("DECLARE @k ENCRYPTED = 'synthetic-plain';\nSELECT 'ran' AS outcome;");
-        var keyFile = Path.Combine(_tempDir, "bundle.key");
-        await File.WriteAllTextAsync(keyFile, new string('k', 40));
-        await using var sp = BuildEngineServiceProvider(_store, _store);
+        var request = MakeBundle("load", "sha256:client", "SELECT 1;", "alice")
+            with
+        { EncryptionMode = "KEYFILE", EncryptionMetadata = @"C:\keys\bundle.key" };
 
-        var publish = await ExecuteScriptAsync(sp, Publisher, Publish(directory, $" WITH (ENCRYPT = 'KEYFILE', KEYFILE = '{keyFile}')"));
+        var stored = BundlePublishSupport.ReEncryptRequest(request, null, SecurityService.GetMachineKey());
 
-        Assert.Contains(publish.Messages, m => m.Message.Contains("'main.etlsql'", StringComparison.Ordinal)
-            && m.Message.Contains("plaintext credentials", StringComparison.Ordinal));
-        var run = await ExecuteScriptAsync(sp, Publisher, "RUN SCRIPT 'orch://load/main.etlsql';");
-        Assert.Equal("ran", run.LastResult!.Rows[0]["outcome"]);
+        Assert.Equal("MACHINE", stored.EncryptionMode);
+        Assert.Null(stored.EncryptionMetadata);
     }
 
     [Fact]

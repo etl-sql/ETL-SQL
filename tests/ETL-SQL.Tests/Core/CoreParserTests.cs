@@ -314,6 +314,21 @@ EXPORT SCRIPT 'orch://finance-load@1/main.etlsql' TO 'C:\Recovered\finance';";
             Assert.Equal(source, publish.ToSql());
         }
 
+        /// <summary>A run never read the key file, so it could not open what publishing encrypted with it.</summary>
+        [Theory]
+        [InlineData("ENCRYPT = KEYFILE")]
+        [InlineData("ENCRYPT = 'KEYFILE', KEYFILE = 'C:\\keys\\bundle.key'")]
+        [InlineData("KEYFILE = 'C:\\keys\\bundle.key'")]
+        [InlineData("ENCRYPT = PASSWORD")]
+        public void ParsePublishBundle_EncryptsOnlyWithTheOrchestratorsKey(string options)
+        {
+            var source = $"PUBLISH BUNDLE 'load' FROM 'C:\\ETL' ENTRY 'main.etlsql' WITH ({options});";
+            var script = new Parser(new Lexer(source).Tokenize()).Parse();
+
+            Assert.DoesNotContain(script.Statements, s => s is PublishBundleStatement);
+            Assert.Contains(script.Diagnostics, d => d.Message.Contains("ETLSQL_MACHINE_KEY_FILE", StringComparison.Ordinal));
+        }
+
         [Fact]
         public void ParsePublishBundleInsideBeginTry_NoDiagnostics()
         {

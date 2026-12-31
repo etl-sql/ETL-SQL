@@ -38,6 +38,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.25.0 — Syntax: No key file option for bundles (#770)
+- **What changed**: `PUBLISH BUNDLE` no longer accepts `ENCRYPT = KEYFILE` and `KEYFILE`. Bundles are always encrypted with the key of the Orchestrator. `PUBLISH DATASET` and `EXPORT DATASET` keep both options.
+- **Who is affected**: Scripts that publish a bundle with a key file. A run never read that file, so it couldn't open the values.
+- **Migration**: Remove both options. To use your own key file, set `ETLSQL_MACHINE_KEY_FILE` on the Orchestrator host, and publish the bundle again.
+- **Diagnostic**: `PUBLISH BUNDLE always encrypts with the key of the Orchestrator, so ENCRYPT can only be MACHINE.`
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Syntax: Preferred SQL spellings (#541)
 - **What changed**: The formatter emits SET BATCH_SIZE, CREATE SSH KEY PAIR, CREATE PGP KEY PAIR and DELETE DIRECTORY CONTENTS. Existing spellings remain valid.
 - **Who is affected**: Tools comparing formatted SQL or generated pipeline text.

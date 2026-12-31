@@ -558,8 +558,6 @@ public class PortalParser : ParserComponent
 
         BundleSecretMode passwordMode = BundleSecretMode.None;
         string? password = null;
-        string encryptionMode = "MACHINE";
-        string? keyFile = null;
         string? description = null;
         string? ownerGroup = null;
 
@@ -568,9 +566,9 @@ public class PortalParser : ParserComponent
             Consume(TokenType.LPAREN, "Expected '('");
             ParseOptionList(() =>
             {
-                string key = Advance().Value;
+                var option = Advance();
                 Consume(TokenType.EQUALS, "Expected '='");
-                switch (key.ToUpperInvariant())
+                switch (option.Value.ToUpperInvariant())
                 {
                     case "PASSWORD":
                         if (MatchIdentifier("PROMPT"))
@@ -583,15 +581,13 @@ public class PortalParser : ParserComponent
                             password = ConsumeStringLiteral("Expected password string literal");
                         }
                         break;
-                    case "ENCRYPT":
-                        if (_parser.Current.Type == TokenType.IDENTIFIER)
-                            encryptionMode = Advance().Value;
-                        else
-                            encryptionMode = ConsumeStringLiteral("Expected encryption mode");
+                    case "ENCRYPT" when Advance().Value.Equals("MACHINE", StringComparison.OrdinalIgnoreCase):
                         break;
-                    case "KEYFILE":
-                        keyFile = ConsumeStringLiteral("Expected keyfile path string literal");
-                        break;
+                    case "ENCRYPT" or "KEYFILE":
+                        throw new SyntaxException(
+                            "PUBLISH BUNDLE always encrypts with the key of the Orchestrator, so ENCRYPT can only be MACHINE. " +
+                            "To use your own key file, set ETLSQL_MACHINE_KEY_FILE on the Orchestrator host.",
+                            option.Line, option.Column);
                     case "DESCRIPTION":
                         description = ConsumeStringLiteral("Expected description string literal");
                         break;
@@ -611,8 +607,6 @@ public class PortalParser : ParserComponent
             entryPath,
             passwordMode,
             password,
-            encryptionMode,
-            keyFile,
             description,
             ownerGroup)
         {

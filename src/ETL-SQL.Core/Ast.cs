@@ -1451,8 +1451,6 @@ public sealed record PublishBundleStatement(
     string EntryPath,
     BundleSecretMode PasswordMode = BundleSecretMode.None,
     string? Password = null,
-    string EncryptionMode = "MACHINE",
-    string? KeyFile = null,
     string? Description = null,
     string? OwnerGroup = null) : Statement;
 

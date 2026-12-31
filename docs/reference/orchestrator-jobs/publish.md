@@ -32,7 +32,9 @@ KEYFILE = 'C:\Transfer\keys\dataset_transport';
 - Plaintext credentials of connections and protected variables are encrypted in the published copy, whatever
   `NO_SAVE_SENSITIVE`, `NO_SAVE_CONNECTION`, `ALLOW_PLAINTEXT_SECRETS` or `ENCRYPT = OFF` say. The source file stays as it is.
 - Plaintext credentials in other statements stay in the published copy, and publishing shows a warning. Use `SECRET:`
-  references for them. The same is true for all plaintext credentials with a key file, because a run doesn't read it.
+  references for them.
+- Published bundles are always encrypted with the key of the Orchestrator (`ENCRYPT = MACHINE`, the default). To use your own
+  key file, set `ETLSQL_MACHINE_KEY_FILE` on the Orchestrator host. Orchestrators that share a database need the same file.
 - A bundle has an owner. Only the owner, someone with the `MANAGE` right and administrators can publish a new version.
   You also need the role to publish at all.
 - `OWNER_GROUP` makes a group you belong to the owner of a new bundle. Then every member can publish, and the bundle

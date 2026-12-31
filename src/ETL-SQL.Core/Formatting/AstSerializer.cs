@@ -2318,15 +2318,7 @@ public static partial class AstSerializer
             options.Add($"PASSWORD = '{s.Password.Replace("'", "''")}'");
         }
 
-        if (!string.IsNullOrEmpty(s.EncryptionMode))
-        {
-            options.Add($"ENCRYPT = {s.EncryptionMode}");
-        }
-
-        if (!string.IsNullOrEmpty(s.KeyFile))
-        {
-            options.Add($"KEYFILE = '{s.KeyFile.Replace("'", "''")}'");
-        }
+        options.Add("ENCRYPT = MACHINE");
 
         if (!string.IsNullOrEmpty(s.Description))
         {
@@ -2338,11 +2330,7 @@ public static partial class AstSerializer
             options.Add($"OWNER_GROUP = '{s.OwnerGroup.Replace("'", "''")}'");
         }
 
-        var optionsStr = options.Count > 0
-            ? " WITH (" + string.Join(", ", options) + ")"
-            : "";
-
-        return $"PUBLISH BUNDLE '{s.BundleName.Replace("'", "''")}' FROM {s.SourcePath.ToSql()} ENTRY '{s.EntryPath.Replace("'", "''")}'{optionsStr};";
+        return $"PUBLISH BUNDLE '{s.BundleName.Replace("'", "''")}' FROM {s.SourcePath.ToSql()} ENTRY '{s.EntryPath.Replace("'", "''")}' WITH ({string.Join(", ", options)});";
     }
 
     private static string FormatValidateBundle(ValidateBundleStatement s)

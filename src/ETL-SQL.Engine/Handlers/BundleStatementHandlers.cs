@@ -86,6 +86,9 @@ public static partial class BundlePublishSupport
             dependencies, lineageEntries, HashFiles(ordered), removedPasswords, withPlaintext);
     }
 
+    /// <summary>The only mode there is: the key of the Orchestrator, which is also the one a run reads.</summary>
+    public const string EncryptionMode = "MACHINE";
+
     public static BundlePublishRequest ReEncryptRequest(
         BundlePublishRequest request,
         string? publishPassword,
@@ -98,7 +101,7 @@ public static partial class BundlePublishSupport
             return Prepare(file.VirtualPath, file.Content, file.ContentType, filePassword, encryptionPassword, () => removedPasswords++);
         }).OrderBy(f => f.File.VirtualPath, StringComparer.OrdinalIgnoreCase).ToList();
 
-        return request with { Files = files.Select(f => f.File).ToList(), ContentHash = HashFiles(files), EncryptionMode = request.EncryptionMode.ToUpperInvariant() };
+        return request with { Files = files.Select(f => f.File).ToList(), ContentHash = HashFiles(files), EncryptionMode = EncryptionMode, EncryptionMetadata = null };
     }
 
     private static async Task VisitAsync(
@@ -377,33 +380,16 @@ public class PublishBundleStatementHandler(IBundleStore store) : IStatementHandl
             ? PasswordPromptResolver.Get(context).ReadPassword($"Publish password for bundle '{stmt.BundleName}': ")
             : stmt.Password;
 
-        var encryptionPassword = SecurityService.GetMachineKey();
-        if (stmt.EncryptionMode.Equals("KEYFILE", StringComparison.OrdinalIgnoreCase))
-        {
-            if (string.IsNullOrWhiteSpace(stmt.KeyFile))
-                throw new ExecutionException("PUBLISH BUNDLE ENCRYPT = KEYFILE requires KEYFILE = 'path'.");
-            var keyPath = new FileSystemPolicyAuthorizer(context.SecurityService)
-                .Authorize(context, context.ResolvePath(stmt.KeyFile), FileSystemAccessKind.Read, validateFileType: false)
-                .CanonicalPath;
-            encryptionPassword = File.Exists(keyPath)
-                ? await File.ReadAllTextAsync(keyPath)
-                : throw new ExecutionException($"PUBLISH BUNDLE keyfile not found: {keyPath}");
-        }
-        else if (!stmt.EncryptionMode.Equals("MACHINE", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ExecutionException($"Unsupported PUBLISH BUNDLE encryption mode: {stmt.EncryptionMode}");
-        }
-
         var preflight = await BundlePublishSupport.PreflightAsync(stmt.BundleName, source,
-            stmt.EntryPath, publishPassword, encryptionPassword, context);
+            stmt.EntryPath, publishPassword, SecurityService.GetMachineKey(), context);
         var version = await BundleStoreAccessor.PublishBundleAsync(store, context, new BundlePublishRequest(
             stmt.BundleName,
             preflight.EntryPath,
             preflight.Files,
             preflight.Dependencies,
             preflight.ContentHash,
-            stmt.EncryptionMode.ToUpperInvariant(),
-            stmt.EncryptionMode.Equals("KEYFILE", StringComparison.OrdinalIgnoreCase) ? stmt.KeyFile : null,
+            BundlePublishSupport.EncryptionMode,
+            null,
             context.ExecutionIdentity?.RealUser ?? ETL_SQL.Core.Common.ProcessActor.Current,
             stmt.Description), authority);
 
