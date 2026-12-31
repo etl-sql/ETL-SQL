@@ -177,6 +177,7 @@ function isConnectionPlaceholder(value: string): boolean {
  * against both so the engine and VS Code cannot drift.
  */
 const CONN_HEADER_REGEX = /CREATE\s+(?:OR\s+ALTER\s+)?CONNECTION\s+\w+\s+AS\s+(\w+)\s*\(/gi;
+const NEXT_CONN_REGEX = /\bCREATE\s+(?:OR\s+ALTER\s+)?CONNECTION\b/iy;
 const CONN_TOKEN_REGEX = /'(?:[^']|'')*'(?!')|"[^"]*"|\[[^\]'",]*\]|[\s\S]/y;
 const ENCRYPT_OFF_REGEX = /\bENCRYPT\s*=\s*OFF\b/i;
 const URL_WITH_PASSWORD_REGEX = /^[a-z][a-z0-9+.-]*:\/\/[^/@\s]+:[^/@\s]*@/i;
@@ -306,12 +307,14 @@ interface ConnectionStatement { connectorType: string; content: string }
 
 /**
  * The content is read as the lexer does and ends at the closing parenthesis of the statement, not at one in a value or a
- * list. A statement without an end stops at ';' or at a quote that nothing closes, so it counts as well.
+ * list. A statement without an end stops at ';', at the next connection or at a quote that nothing closes, so it
+ * counts as well.
  */
 function connectionStatementsOutsideStrings(cleaned: string): ConnectionStatement[] {
     const mask = stringLiteralMask(cleaned);
     const header = new RegExp(CONN_HEADER_REGEX.source, CONN_HEADER_REGEX.flags);
     const token = new RegExp(CONN_TOKEN_REGEX.source, CONN_TOKEN_REGEX.flags);
+    const nextConnection = new RegExp(NEXT_CONN_REGEX.source, NEXT_CONN_REGEX.flags);
     const found: ConnectionStatement[] = [];
     let match: RegExpExecArray | null;
     while ((match = header.exec(cleaned)) !== null) {
@@ -323,6 +326,10 @@ function connectionStatementsOutsideStrings(cleaned: string): ConnectionStatemen
         let end = start;
         let depth = 0;
         while (end < cleaned.length) {
+            nextConnection.lastIndex = end;
+            if (nextConnection.test(cleaned)) {
+                break;
+            }
             token.lastIndex = end;
             const text = token.exec(cleaned)![0];
             if (text === ';' || text === '\'' || text === '"' || (text === ')' && depth === 0)) {
