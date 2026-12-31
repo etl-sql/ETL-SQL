@@ -51,46 +51,19 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
             || stmt.Assignments.Any(a => DataQualityColumns.IsDataQualityColumn(a.ColumnName));
         ValidateDataQualityAssignments(stmt);
 
-        if (connection is IDatabaseSource sqlConn && context.IsSqlPushdown(connName) && !touchesDataQualityColumns)
+        var isInDatabase = connection is IDatabaseSource && context.IsSqlPushdown(connName) && !touchesDataQualityColumns;
+        if (isInDatabase) OutputClauseHelper.RefuseInDatabase(stmt.Output, "UPDATE", stmt.TargetTable, stmt);
+        if (isInDatabase && connection is IDatabaseSource sqlConn && Services.PushdownEngine.CanSend(stmt, sqlConn, connName, context))
         {
-            OutputClauseHelper.RefuseInDatabase(stmt.Output, "UPDATE", stmt.TargetTable, stmt);
             _logger.Debug("Strategy: Remote SQL UPDATE");
-            var allParams = new Dictionary<string, object?>();
-            int paramIdx = 0;
-
-            string CompileAndMerge(Expression e)
-            {
-                var compiled = context.CompileExpression(e, sqlConn.Dialect);
-                var names = new Dictionary<string, string>();
-                foreach (var p in compiled.Parameters)
-                {
-                    // COMPAT_BREAK: 0.20.0 — provider binding and SQL use the same canonical names.
-                    string newName = $"@p{paramIdx++}";
-                    names[p.Key] = newName;
-                    allParams[newName] = p.Value;
-                }
-                // Replace tokens once so a renamed @p0 cannot be renamed again as @p1.
-                // Quoted values and identifiers are not parameter tokens.
-                return ParameterTokens().Replace(compiled.Sql, match =>
-                    match.Groups["parameter"].Success && names.TryGetValue(match.Value, out var name)
-                        ? name : match.Value);
-            }
-
-            var assignments = stmt.Assignments.Select(a => $"{a.ColumnName} = {CompileAndMerge(a.Value)}").ToList();
-            var sql = $"UPDATE {context.GetSqlTableName(stmt.TargetTable, sqlConn.Dialect)} SET {string.Join(", ", assignments)}";
-            if (stmt.WhereClause != null) sql += $"\nWHERE {CompileAndMerge(stmt.WhereClause)}";
-
+            var compiled = context.CompileQuery(stmt, sqlConn.SqlDialect, connName);
             if (context.IsWhatIf)
             {
-                var whatIfAssignments = stmt.Assignments.Select(a => $"{a.ColumnName} = {context.CompileExpression(a.Value, sqlConn.Dialect).ToEscapedSql(sqlConn.Dialect)}");
-                var whatIfSql = $"UPDATE {context.GetSqlTableName(stmt.TargetTable, sqlConn.Dialect)} SET {string.Join(", ", whatIfAssignments)}";
-                if (stmt.WhereClause != null) whatIfSql += $"\nWHERE {context.CompileExpression(stmt.WhereClause, sqlConn.Dialect).ToEscapedSql(sqlConn.Dialect)}";
-
-                _logger.WriteLine($"WHAT IF: Would execute remote SQL update on {connName}:\n{whatIfSql}", ConsoleColor.Yellow);
+                _logger.WriteLine($"WHAT IF: Would execute remote SQL update on {connName}:\n{compiled.ToEscapedSql(sqlConn.SqlDialect)}", ConsoleColor.Yellow);
             }
             else
             {
-                await foreach (var batch in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql(sql, allParams.Values, context.CancellationToken)))
+                await foreach (var batch in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values, context.CancellationToken)))
                 {
                     if (batch.RowsAffected >= 0) context.Telemetry.RowsProcessed += batch.RowsAffected;
                 }

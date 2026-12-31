@@ -191,7 +191,17 @@ namespace ETL_SQL.Engine.Functions
         {
             if (args.Count < 1 || args[0] == null) return null;
             int decimals = args.Count >= 2 && NumberText.TryToWhole(args[1], out int d) ? d : 0;
-            return OfNumber(args[0], number => Math.Round(number, decimals, MidpointRounding.AwayFromZero), CutBeyondDecimal);
+            return OfNumber(args[0], number => RoundTo(number, decimals), CutBeyondDecimal);
+        }
+
+        // COMPAT_BREAK: 0.25 — ROUND(15, -1) is 20; negative places were an error (#535).
+        private static decimal RoundTo(decimal number, int decimals)
+        {
+            if (decimals >= 0) return Math.Round(number, Math.Min(decimals, 28), MidpointRounding.AwayFromZero);
+            if (decimals < -28) return 0;
+            var unit = 1m;
+            for (var i = decimals; i < 0; i++) unit *= 10;
+            return Math.Round(number / unit, MidpointRounding.AwayFromZero) * unit;
         }
 
         private static IEnumerable<decimal> GetNumbers(object? arg)

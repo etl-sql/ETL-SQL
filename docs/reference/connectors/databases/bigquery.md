@@ -73,6 +73,13 @@ SELECT * INTO #events FROM bq.events WHERE event_date >= '2024-01-01';
 T-SQL keywords `TOP`, `NOLOCK`, `ISNULL`, `GETDATE`, and `SYSDATE` are excluded. Use `LIMIT`, `IFNULL`,
 and `CURRENT_DATETIME()` respectively.
 
+## What the database answers differently
+
+Which queries are sent, and what follows the database, is in [Queries that the database runs](README.md#queries-that-the-database-runs). In addition:
+
+- The functions in the table above are for `EXECUTE` blocks. In a translated query, `QUALIFY` runs in ETL-SQL.
+- The translation follows BigQuery's documentation. It has not been compared with a real project.
+
 ## Write Path & Transactions
 
 - **Bulk / write path** — Cross-source `INSERT INTO` uses BigQuery streaming inserts (`BigQueryClient.InsertRowsAsync`), assigning a per-row `insertId` (`{batchId}-{ordinal}`) for best-effort deduplication and serializing engine `decimal` values as invariant numeric strings. SDK transport retries are disabled (`NumTries = 1`) so an ambiguous response fails rather than replaying partial writes. Same-connection `INSERT INTO ... SELECT` pushes down as Standard SQL. When the engine replaces a table's contents instead of appending, it runs `TRUNCATE TABLE` first. ETL-SQL has no `COPY INTO` statement: to reload a table, run `TRUNCATE TABLE` and then `INSERT INTO`.

@@ -29,6 +29,7 @@ namespace ETL_SQL.Connectors.Oracle
         public string ConnectionString => _connectionString;
         public string Path => "ORACLE";
         public string Dialect => "ORACLE";
+        public ETL_SQL.Core.Dialects.SqlDialect SqlDialect { get; } = new OracleDialect();
         public bool SupportsSqlPushdown => true;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "ORACLE";
@@ -126,6 +127,7 @@ namespace ETL_SQL.Connectors.Oracle
             }
 
             var types = DeclaredColumns.Of(reader, OracleTypeName);
+            var valueOf = ValuesOf(reader);
             var currentBatch = new DataTable();
             currentBatch.SetColumns(columns);
             currentBatch.Schema.SetTypes(types);
@@ -137,7 +139,7 @@ namespace ETL_SQL.Connectors.Oracle
                 var row = new Row();
                 for (int i = 0; i < reader.FieldCount; i++)
                 {
-                    row[columns[i]] = reader.IsDBNull(i) ? null : MapOracleValue(reader.GetValue(i));
+                    row[columns[i]] = valueOf(i);
                 }
                 await currentBatch.AddRowAsync(row);
 
@@ -266,6 +268,7 @@ namespace ETL_SQL.Connectors.Oracle
                     columns.Add(reader.GetName(i));
 
                 var types = DeclaredColumns.Of(reader, OracleTypeName);
+                var valueOf = ValuesOf(reader);
                 var resultBatch = new DataTable { ResultSetIndex = resultSetIndex++ };
                 resultBatch.SetColumns(columns);
                 resultBatch.Schema.SetTypes(types);
@@ -273,7 +276,7 @@ namespace ETL_SQL.Connectors.Oracle
                 {
                     var row = new Row();
                     for (int i = 0; i < reader.FieldCount; i++)
-                        row[columns[i]] = reader.IsDBNull(i) ? null : MapOracleValue(reader.GetValue(i));
+                        row[columns[i]] = valueOf(i);
                     await resultBatch.AddRowAsync(row);
                 }
                 resultBatch.RowsAffected = (int)reader.RecordsAffected;
@@ -521,6 +524,25 @@ namespace ETL_SQL.Connectors.Oracle
         private CancellationToken EffectiveCancellationToken(CancellationToken cancellationToken) =>
             cancellationToken.CanBeCanceled ? cancellationToken : (_context?.CancellationToken ?? CancellationToken.None);
 
+        private static readonly decimal[] s_places = [.. Enumerable.Range(0, 29).Select(places => new decimal(0, 0, 0, false, (byte)places))];
+
+        // COMPAT_BREAK: 0.25 — a NUMBER with places was a FLOAT.
+        // The driver gives one as a double, and fails for one with more digits than a decimal has (#535).
+        private static Func<int, object?> ValuesOf(OracleDataReader reader)
+        {
+            var columns = reader.FieldCount == 0 ? null : reader.GetSchemaTable()?.Rows;
+            var isNumber = Enumerable.Range(0, reader.FieldCount).Select(i => reader.GetDataTypeName(i) is "Decimal" or "Double" or "Single").ToArray();
+            // NUMBER(10,2) has two places, also for 10.5. Without places in the declaration the scale is 127.
+            var places = isNumber.Select((number, i) => number && columns?[i]["NumericScale"] is IConvertible scale and not DBNull
+                && Convert.ToInt32(scale) is > 0 and <= 28 and var count ? s_places[count] : 0m).ToArray();
+            return i => reader.IsDBNull(i) ? null
+                : isNumber[i] ? ToDecimal(reader.GetOracleDecimal(i)) + places[i]
+                : MapOracleValue(reader.GetValue(i));
+        }
+
+        // 1/3 has 40 digits in Oracle. A whole number is never rounded: one that is too large for a DECIMAL is an error.
+        private static decimal ToDecimal(OracleDecimal number) => (number.IsInt ? number : OracleDecimal.SetPrecision(number, 28)).Value;
+
         private static object? MapOracleValue(object value)
         {
             if (value == null || value == DBNull.Value) return null;
@@ -540,9 +562,14 @@ namespace ETL_SQL.Connectors.Oracle
             return value;
         }
 
-        // Oracle's DATE has a time of day.
-        private static string? OracleTypeName(string name, System.Data.DataRow? column) =>
-            name.Equals("Date", StringComparison.OrdinalIgnoreCase) ? "DATETIME" : null;
+        // Oracle's DATE has a time of day, and the driver's Double and Single are a NUMBER with places.
+        private static string? OracleTypeName(string name, System.Data.DataRow? column) => name switch
+        {
+            "Date" or "DATE" => "DATETIME",
+            "Double" or "Single" => Convert.ToInt32(column?["NumericPrecision"] ?? 0) is > 0 and var digits
+                && Convert.ToInt32(column!["NumericScale"]) is >= 0 and var places && places <= digits ? $"DECIMAL({digits},{places})" : "DECIMAL",
+            _ => null
+        };
 
         private static bool ShouldWrapProviderException(Exception ex) =>
             ex is OracleException or InvalidOperationException;

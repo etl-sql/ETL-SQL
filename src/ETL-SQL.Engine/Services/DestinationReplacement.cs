@@ -124,6 +124,20 @@ internal static class DestinationReplacement
         await CheckAsync(context, into.ConnectionName == null ? destination : destination.WithTable(into.TableName), WriteAction.Replace, into);
     }
 
+    /// <summary>
+    /// Checks the target of EXEC ... INTO and EXECUTE ... INTO. Afterwards is too late: the database has then run the
+    /// statement, with all that it changes (#734).
+    /// </summary>
+    public static async Task CheckCaptureAsync(string statement, TableReference? into, IExecutionContext context)
+    {
+        if (into == null || into.TableName.StartsWith('@')) return;
+        SqliteExecutionProfile.EnsureIntoAllowed(statement, into, context); // PD-9 (#188)
+        await CheckIntoAsync(into, context);
+        if (into.ConnectionName != null || !into.TableName.StartsWith('#') && !context.Connections.ContainsKey(into.TableName))
+            throw new ExecutionException($"{statement} can't load its result into {into.FullyQualifiedName}. Nothing was sent. "
+                + $"Load it INTO a temporary #table, then use INSERT INTO {into.FullyQualifiedName} SELECT ... from it.", null, into.Line, into.Column);
+    }
+
     private static readonly WriteContract EngineStore = new(ReplaceMethod.EmptyThenFill, ChangeMethod.Rewrite);
 
     /// <summary>What the destination says about its writes (#343). The engine asks nothing else about a connector.</summary>

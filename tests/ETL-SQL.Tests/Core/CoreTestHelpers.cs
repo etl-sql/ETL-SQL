@@ -73,6 +73,7 @@ namespace ETL_SQL.Tests.Core
         public List<string> ExecutedSql { get; } = new();
         public List<DataTable> SeededResults { get; } = new();
         public string Dialect { get; set; } = "MSSQL";
+        public ETL_SQL.Core.Dialects.SqlDialect SqlDialect => TestDialects.Of(Dialect);
         public bool SupportsSqlPushdown => true;
         public string ConnectionString => "mock://local";
         public string Path => "mock://local";

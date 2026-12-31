@@ -255,6 +255,20 @@ Retention applies only to terminal `warned`, `replayed`, or `discarded` rows in 
 - **Quarantine targets should be durable.** A `#temp` target evaporates when the run ends; the
   linter emits an informational diagnostic recommending a durable table. Not emitted under
   `HANDLING = SCRIPT`, where a `#temp` target is the expected choice.
+- **A table in a database must exist before the run.** ETL-SQL creates a `#temp` target, but never a table in your
+  database. Create it with the columns of the source row and the `__dq_*` columns. If a column is missing, the error lists
+  all of them. The type names depend on the database, for example on SQLite or MySQL:
+
+  ```sql
+  CREATE TABLE local_db.orders_quarantine (
+      id INT, qty INT,
+      __dq_rule VARCHAR(4000), __dq_column VARCHAR(200), __dq_value VARCHAR(4000), __dq_reason VARCHAR(4000),
+      __dq_ts DATETIME, __dq_run_id VARCHAR(100), __dq_capture_scope VARCHAR(400), __dq_status VARCHAR(20),
+      __dq_row_id VARCHAR(100), __dq_origin_row_id VARCHAR(100)
+  );
+  ```
+
+  A `WARN TO` table also needs `__dq_target_written INT`.
 - **Warn tables have no natural pruning**, so the linter suggests `WITH (RETENTION = '30 DAYS')` on
   every `WARN TO` target. Retention accepts `<n> MINUTES|HOURS|DAYS|WEEKS`.
 - **`QUARANTINE` is only legal at a sink boundary** — a top-level SELECT, `INSERT … SELECT`, or

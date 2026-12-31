@@ -304,9 +304,9 @@ public class SystemExecutionContext : IExecutionContext, IVariableContext, IRepo
     public ForClause? GetForClause(Statement stmt) => null;
     public TableReference? GetIntoTable(Statement stmt) => null;
 
-    public CompiledSql CompileExpression(Expression e, string dialect = "MSSQL") => CompiledSql.Empty;
-    public CompiledSql CompileQuery(Statement s, string dialect = "MSSQL") => CompiledSql.Empty;
-    public string GetSqlTableName(TableReference t, string dialect = "MSSQL") => throw new NotSupportedException();
+    public CompiledSql CompileExpression(Expression e, Dialects.SqlDialect dialect, bool isCondition = false) => CompiledSql.Empty;
+    public CompiledSql CompileQuery(Statement s, Dialects.SqlDialect dialect, string? connection = null) => CompiledSql.Empty;
+    public string GetSqlTableName(TableReference t, Dialects.SqlDialect dialect) => throw new NotSupportedException();
 
     public Task BeginTransaction() => Task.CompletedTask;
     public Task CommitTransaction() => Task.CompletedTask;

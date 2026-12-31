@@ -182,9 +182,10 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                 new LineageManager(context.LineageTracker).RecordSelectIntoLineage(statement, intoTable, context);
 
                 IAsyncEnumerable<DataTable> batches;
+                string? intoKeptBy = null;
                 if (statement is SelectStatement selectQuery &&
                     !HasDataQualityRules(selectQuery) &&
-                    _pushdownEngine.IsPushdownPossible(selectQuery with { IntoTable = null }, context, out var connName))
+                    _pushdownEngine.IsPushdownPossible(selectQuery with { IntoTable = null }, context, out var connName, out intoKeptBy))
                 {
                     RecordSqlPushdownAccepted(context, "select-into.sql-pushdown", connName!);
                     batches = _pushdownEngine.ExecuteStreamingPushdown(selectQuery with { IntoTable = null }, connName!, context, intoTable.TableName);
@@ -194,7 +195,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                 else
                 {
                     if (statement is SelectStatement fallbackSelect)
-                        RecordSqlPushdownFallbackIfRemote(context, "select-into.sql-pushdown", fallbackSelect);
+                        RecordSqlPushdownFallbackIfRemote(context, "select-into.sql-pushdown", fallbackSelect, intoKeptBy);
                     batches = EvaluateQuery(statement, context);
                 }
 
@@ -472,10 +473,11 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         // 1. Handle Remote Pushdown (delegate to PushdownEngine). ORDER BY ALL, GROUP BY ALL, and star modifiers
         //    (EXCLUDE/REPLACE/RENAME) are resolved locally below, so they are not pushed down.
         bool hasStarModifiers = stmt.Columns.Any(c => c.Expression is StarExpression);
+        string? keptBy = null;
         if (!hasSharedColumns && stmt.IntoTable == null && !stmt.OrderByAll && !stmt.GroupByAll && !hasStarModifiers && stmt.Sample == null
             && !HasLateralColumnAlias(stmt.Columns)
             && !HasDataQualityRules(stmt)
-            && _pushdownEngine.IsPushdownPossible(stmt, context, out var connName))
+            && _pushdownEngine.IsPushdownPossible(stmt, context, out var connName, out keptBy))
         {
             RecordSqlPushdownAccepted(context, "select.stream.sql-pushdown", connName!);
             await foreach (var batch in _pushdownEngine.ExecuteStreamingPushdown(stmt, connName!, context)) yield return batch;
@@ -483,7 +485,7 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         }
 
         if (stmt.IntoTable == null)
-            RecordSqlPushdownFallbackIfRemote(context, "select.stream.sql-pushdown", stmt);
+            RecordSqlPushdownFallbackIfRemote(context, "select.stream.sql-pushdown", stmt, keptBy);
 
         await foreach (var batch in ResultTypes.StampAsync(stmt, EvaluateLocally(stmt, aggregateEngine, windowEngine, metadataHelper, streamingEngine, context), context))
             yield return batch;
@@ -1168,14 +1170,16 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
     private static void RecordSqlPushdownFallbackIfRemote(
         IExecutionContext context,
         string operatorId,
-        SelectStatement statement)
+        SelectStatement statement,
+        string? keptBy)
     {
         var connectionName = statement.FromTable?.ConnectionName;
         if (string.IsNullOrWhiteSpace(connectionName)) return;
 
         RecordPlanDecision(context, operatorId, "SqlPushdown", PlanDecisionOutcome.Fallback,
             PlanDecisionReasonCodes.ConnectorCapabilityMissing,
-            "SQL pushdown candidate was not accepted; query will execute in the engine.",
+            "SQL pushdown candidate was not accepted; query will execute in the engine."
+                + (keptBy == null ? "" : $" Not sent to the database: {keptBy}."),
             ("connectionName", connectionName),
             ("fallbackDestination", "row-engine"));
     }

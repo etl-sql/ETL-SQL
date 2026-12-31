@@ -172,6 +172,43 @@ public sealed class SqliteMinimalProfileTests
         Assert.Single(ev.LastResult!.Rows); // ETL-SQL still reads it back as the number 5
     });
 
+    private const string QuarantineTable = "CREATE TABLE db.q (id INT, v INT, __dq_rule VARCHAR(4000), __dq_column VARCHAR(200), __dq_value VARCHAR(4000), "
+        + "__dq_reason VARCHAR(4000), __dq_ts DATETIME, __dq_run_id VARCHAR(100), __dq_capture_scope VARCHAR(400), __dq_status VARCHAR(20), "
+        + "__dq_row_id VARCHAR(100), __dq_origin_row_id VARCHAR(100));\n";
+    private const string Quarantine = "CREATE TABLE #src (id INT, v INT);\nINSERT INTO #src VALUES (1, 10), (2, -5);\nstep1:\n"
+        + "INSERT INTO db.clean (id, v) SELECT id, v EXPECT >= 0 ON FAILURE QUARANTINE FROM #src ON FAILURE QUARANTINE TO db.q WITH (RETENTION = '30 DAYS');\n";
+
+    // The table for the refused rows was taken for one that the query reads (#726).
+    [Fact]
+    public async Task Quarantine_IntoASqliteTable_IsNotARead() => await WithDb(async (ev, path) =>
+    {
+        await ev.Evaluate(Parse("CREATE TABLE db.clean (id INT, v INT);\n" + QuarantineTable + Quarantine));
+        await ev.Evaluate(Parse("SELECT (SELECT COUNT(*) FROM db.clean) AS c, id, __dq_status AS s FROM db.q;"));
+        var row = Assert.Single(ev.LastResult!.Rows);
+        Assert.Equal("1 2 quarantined", $"{row["c"]:0} {row["id"]:0} {row["s"]}");
+    });
+
+    // More refused rows than one write takes, while the source is still being read.
+    [Fact]
+    public async Task Quarantine_WhileTheSameFileIsRead() => await WithDb(async (ev, path) =>
+    {
+        await ev.Evaluate(Parse("SET MAX_GENERATE_ROWS = 30000;\nGENERATE 30000 ROWS INTO #g AS (id = 'SEQUENCE(1,1)');\nCREATE TABLE db.bulk (id INT, v INT);\n"
+            + "INSERT INTO db.bulk (id, v) SELECT id, -1 FROM #g;\n" + QuarantineTable
+            + "step1:\nSELECT id, v EXPECT >= 0 ON FAILURE QUARANTINE INTO #clean FROM db.bulk ON FAILURE QUARANTINE TO db.q;\n"
+            + "SELECT COUNT(*) AS c FROM db.q;"));
+        Assert.Equal(30000m, Convert.ToDecimal(ev.LastResult!.Rows[0]["c"]));
+    });
+
+    [Theory]
+    [InlineData("", "The data-quality target db.q does not exist.")]
+    [InlineData("CREATE TABLE db.q (id INT, v INT);\n", "The data-quality target db.q lacks the columns __dq_rule, ")]
+    public async Task Quarantine_WithoutItsTable_SaysWhichColumnsItNeeds(string setup, string expected) => await WithDb(async (ev, path) =>
+    {
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => ev.Evaluate(Parse("CREATE TABLE db.clean (id INT, v INT);\n" + setup + Quarantine)));
+        Assert.Contains(expected, error.Message);
+        Assert.Contains("with the columns id, v, __dq_rule, __dq_column, ", error.Message);
+    });
+
     [Fact]
     public async Task BasicReadsAndWrites_StillWork() => await WithDb(async (ev, path) =>
     {

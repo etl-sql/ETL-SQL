@@ -36,6 +36,9 @@ internal sealed class QuarantineWriter(
     private readonly string _runId = context.SessionId ?? Guid.NewGuid().ToString("N");
     private readonly string _captureScope = BuildCaptureScope(context);
     private List<string>? _columns;
+    // SQLite can't write while the statement still reads the same file (#726), so these rows wait for the end of the query.
+    private readonly bool _isSqlite = SqliteExecutionProfile.Applies(clause.TargetTable?.ConnectionName ?? clause.Target, context);
+    private InMemoryDataSource? _held;
     private readonly TargetIdentity? _intendedIdentity = intendedTarget != null
         ? TargetIdentityResolver.Resolve(intendedTarget, context, out _)
         : null;
@@ -72,7 +75,9 @@ internal sealed class QuarantineWriter(
         _pending.Add(row);
         if (_intendedIdentity != null)
             context.TargetWriteOutcomes.AddQuarantineBufferedPending(_intendedIdentity, 1);
-        if (_pending.Count >= BatchSize) await DrainAsync(cancellationToken);
+        if (_pending.Count < BatchSize) return;
+        if (_isSqlite) await HoldAsync(cancellationToken);
+        else await DrainAsync(cancellationToken);
     }
 
     /// <summary>
@@ -110,17 +115,43 @@ internal sealed class QuarantineWriter(
     /// <summary>Writes any buffered rows and applies retention pruning when configured.</summary>
     public async Task FlushAsync(RetentionInterval? retention, CancellationToken cancellationToken)
     {
+        if (_held != null)
+        {
+            await using var held = _held;
+            _held = null;
+            await HoldAsync(held, cancellationToken);
+            await foreach (var batch in held.ReadBatches(BatchSize, cancellationToken))
+            {
+                _pending.AddRange(batch.Rows);
+                await DrainAsync(cancellationToken);
+            }
+        }
         await DrainAsync(cancellationToken);
         if (retention != null) await PruneAsync(retention, cancellationToken);
+    }
+
+    private Task HoldAsync(CancellationToken cancellationToken) =>
+        HoldAsync(_held ??= new InMemoryDataSource { ExecutionContext = context, MaxInMemoryBatches = context.MaxInMemoryBatches }, cancellationToken);
+
+    private async Task HoldAsync(InMemoryDataSource held, CancellationToken cancellationToken)
+    {
+        await MutationGuard.WriteWorkTable(held, ToAsyncEnumerable(await PendingRowsAsync()), append: true, cancellationToken);
+        _pending.Clear();
+    }
+
+    private async Task<DataTable> PendingRowsAsync()
+    {
+        var batch = new DataTable();
+        batch.SetColumns(_columns!);
+        foreach (var row in _pending) await batch.AddRowAsync(row);
+        return batch;
     }
 
     private async Task DrainAsync(CancellationToken cancellationToken)
     {
         if (_pending.Count == 0) return;
 
-        var batch = new DataTable();
-        batch.SetColumns(_columns!);
-        foreach (var row in _pending) await batch.AddRowAsync(row);
+        var batch = await PendingRowsAsync();
         var drainCount = _pending.Count;
         _pending.Clear();
 
@@ -136,7 +167,7 @@ internal sealed class QuarantineWriter(
                 var tx = WriteOutcomeTracker.TransactionTokenFor(context, destination);
                 scope = context.TargetWriteOutcomes.BeginWrite(
                     _intendedIdentity, WriteMetricKind.Quarantined, tx, pos, TargetIdentityResolver.IsStreamingSink(destination));
-                await MutationGuard.WriteBatches(destination, ToAsyncEnumerable(batch), append: true, cancellationToken);
+                await WriteBatchAsync(destination, batch, cancellationToken);
                 WriteOutcomeTracker.Complete(scope, batch.Rows.Count, destination, context);
                 scope.Dispose();
                 RowsWritten += batch.Rows.Count;
@@ -159,8 +190,41 @@ internal sealed class QuarantineWriter(
         }
 
         var defaultDest = await ResolveTargetAsync();
-        await MutationGuard.WriteBatches(defaultDest, ToAsyncEnumerable(batch), append: true, cancellationToken);
+        await WriteBatchAsync(defaultDest, batch, cancellationToken);
         RowsWritten += batch.Rows.Count;
+    }
+
+    private async Task WriteBatchAsync(IDataSource destination, DataTable batch, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await MutationGuard.WriteBatches(destination, ToAsyncEnumerable(batch), append: true, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && destination is IDatabaseSource && !target.StartsWith('#'))
+        {
+            var missing = await MissingColumnsAsync(destination, cancellationToken);
+            if (missing.Count == 0) throw;
+            // The database says "no such table", or names one column. A new table there would be a change that nobody asked for.
+            throw new ExecutionException(
+                (missing.Count == _columns!.Count ? $"The data-quality target {target} does not exist." : $"The data-quality target {target} lacks the columns {string.Join(", ", missing)}.")
+                + $" ETL-SQL does not create or change a table in a database for it. Use CREATE TABLE first, with the columns {string.Join(", ", _columns)}.",
+                ex, null, clause.Line, clause.Column);
+        }
+    }
+
+    private async Task<List<string>> MissingColumnsAsync(IDataSource destination, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var found = await destination.GetColumnsAsync(cancellationToken);
+            return _columns!.Except(found, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The error of the write says more than this one.
+            context.Logger.Debug("The columns of the data-quality target {Target} could not be read: {Message}", target, ex.Message);
+            return [];
+        }
     }
 
     /// <summary>

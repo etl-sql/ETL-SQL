@@ -64,7 +64,7 @@ namespace ETL_SQL.Connectors.Xml
         public string GetHelp() =>
             "XML Connector: Connects to XML files.\n" +
             "Options:\n" +
-            "  ROOT_PATH: XPath to the repeating element (e.g. '/Catalog/Book')\n" +
+            "  ROOT_PATH: Path to the element that contains the rows (e.g. '/Envelope/Catalog')\n" +
             "  COMPRESS: ON | OFF (ZIP archive; adds .zip to the name)\n" +
             FileEncryptionHelp.Text + "\n" +
             "  TRANSACTIONAL: ON | OFF (Accepted for older scripts; every write is staged and renamed atomically)";

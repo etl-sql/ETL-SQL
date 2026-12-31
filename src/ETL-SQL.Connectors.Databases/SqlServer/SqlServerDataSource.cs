@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
-using ETL_SQL.Core.Common;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
@@ -90,6 +90,7 @@ namespace ETL_SQL.Connectors.SqlServer
         }
 
         public string Dialect => "MSSQL";
+        public ETL_SQL.Core.Dialects.SqlDialect SqlDialect { get; } = new MssqlDialect();
         public bool SupportsSqlPushdown => true;
         public string ConnectorType => "MSSQL";
         public WriteContract Writes => SqlServerConnector.Contract;

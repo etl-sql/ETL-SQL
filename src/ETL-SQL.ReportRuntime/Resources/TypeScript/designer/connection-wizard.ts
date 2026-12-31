@@ -745,7 +745,7 @@ export function createConnectionWizard(options: ConnectionWizardOptions = {}): C
             commandTimeoutSeconds: 30,
             options: [
                 { name: 'PATH', type: 4, isMandatory: true, category: 'Basic', defaultValue: 'data/feed.xml' },
-                { name: 'ROW_TAG', type: 0, isMandatory: false, category: 'Basic', defaultValue: 'item' }
+                { name: 'ROOT_PATH', type: 0, isMandatory: false, category: 'Basic' }
             ]
         },
         {

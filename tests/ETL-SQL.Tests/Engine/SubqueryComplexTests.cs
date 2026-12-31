@@ -177,6 +177,7 @@ namespace ETL_SQL.Tests.Engine
         {
             public DataTable SeededResult { get; set; } = new();
             public string Dialect => "MSSQL";
+            public ETL_SQL.Core.Dialects.SqlDialect SqlDialect => TestDialects.Of(Dialect);
             public bool SupportsSqlPushdown => true;
             public string ConnectionString => "mock://local";
             public string Path => "mock://local";

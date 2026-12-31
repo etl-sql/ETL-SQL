@@ -4,9 +4,9 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
-using ETL_SQL.Core.Common;
 using ETL_SQL.Common;
 using ETL_SQL.Connectors.Shared;
+using ETL_SQL.Core.Common;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Governance;
 using ETL_SQL.Data;
@@ -80,6 +80,7 @@ namespace ETL_SQL.Connectors.Postgres
         }
 
         public string Dialect => "POSTGRES";
+        public ETL_SQL.Core.Dialects.SqlDialect SqlDialect { get; } = new PostgresDialect();
         public bool SupportsSqlPushdown => true;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "POSTGRES";

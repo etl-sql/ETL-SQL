@@ -1,14 +1,14 @@
 # XML
 
-Document extraction with XPath addressing for nested elements. When querying an `XML` connection via
-`SELECT`, the table name is `FILE`. Use `ROOT_PATH` to select the repeating element to unpack as rows.
+Reads repeated XML elements as rows. When querying an `XML` connection via `SELECT`, the table name is `FILE`. Use
+`ROOT_PATH` to name the element that contains the rows.
 
 ## Options
 
 | Option | Description | Mandatory |
 | :--- | :--- | :---: |
 | `PATH` | Path to the file: absolute, or relative to the script's folder. An unsaved script resolves it against the working directory | Yes (structured) |
-| `ROOT_PATH` | XPath to the repeating element (e.g. `/Catalog/Book`) | No |
+| `ROOT_PATH` | Path to the element that contains the rows (e.g. `/Envelope/Catalog`). Default: the root element. See [Rows](#rows) | No |
 | `ENCODING` | Character encoding (default: `UTF8`) | No |
 | `COMPRESS` | `ON`/`OFF` — store the file as a ZIP archive (one entry); the extension becomes `.zip` (default: `OFF`) | No |
 | `ENCRYPT` | `ON`/`OFF` (default). `ON` writes standard OpenPGP with `PASSWORD` or `PGP_KEY`, and adds `.pgp` to the name. `MACHINE` and `PORTAL` write a file that only ETL-SQL opens (`.etlenc`) | No |
@@ -41,6 +41,30 @@ Document extraction with XPath addressing for nested elements. When querying an 
 >   `PGP_REQUIRE_INTEGRITY=OFF` reads one anyway, unless your organization forbids it.
 > - `ENCRYPT=ON` without a key is an error, and so is an option that would have no effect.
 
+## Rows
+
+Each element directly inside the `ROOT_PATH` element is a row, whatever its name. Its attributes and its child elements with
+text are the columns.
+
+```xml
+<Envelope>
+  <Catalog>
+    <Book><Title>Alpha</Title><Price>10</Price></Book>
+    <Book><Title>Beta</Title><Price>20</Price></Book>
+  </Catalog>
+</Envelope>
+```
+
+```sql
+CREATE CONNECTION books AS XML(PATH='books.xml', ROOT_PATH='/Envelope/Catalog');
+SELECT Title, Price FROM books.FILE;
+```
+
+Don't name the row itself: `/Envelope/Catalog/Book` is an error. So is a path that is not in the file, or that is in it more
+than once. The parts of the path are names; other XPath, such as `//Book` or `Book[1]`, is not supported.
+
+A write makes the elements of `ROOT_PATH` and puts each row in a `<row>` element.
+
 ## Authentication
 
 XML file operations use local file system permissions or storage connector credentials.
@@ -48,8 +72,8 @@ XML file operations use local file system permissions or storage connector crede
 ## Examples
 
 ```sql
--- XPath root selector
-CREATE CONNECTION xml_src AS XML('C:\Data\catalog.xml', ROOT_PATH='/Catalog/Product');
+-- The rows are the elements in <Products>
+CREATE CONNECTION xml_src AS XML('C:\Data\catalog.xml', ROOT_PATH='/Catalog/Products');
 
 -- Compress and encrypt: writes archive.zip.pgp
 CREATE CONNECTION xml_vault AS XML(PATH='C:\Vault\archive.xml', COMPRESS=ON, ENCRYPT=ON, PASSWORD='SECRET:vault/xml_key');
@@ -63,7 +87,7 @@ Numbers, dates and `BIT` have the form of XML Schema, and `VARBINARY` is base64.
 
 ## Troubleshooting
 
-- **XPath / Root Element**: Configure `ROW_TAG` to designate repeating record elements.
+- **`ROOT_PATH` errors**: Name the element around the rows, not the row. See [Rows](#rows).
 - **Malformed XML**: Verify entity encoding and XML closing tags.
 - **Empty files**: XML declares no schema, so a file with no rows has no columns and any named column fails (in a `SELECT` or `SELECT … INTO` that reads only files and temporary tables; see [FLATFILE troubleshooting](flatfile.md#troubleshooting)). Reading a missing file is an error.
 

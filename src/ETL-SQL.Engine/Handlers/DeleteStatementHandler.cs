@@ -36,29 +36,19 @@ public class DeleteStatementHandler(ILogger logger) : IStatementHandler
         connection = await context.ResolveReadSourceAsync(stmt.TargetTable);
         _logger.Debug("Connection resolved as {ConnectionType}", connection.GetType().Name);
         if (stmt.Output != null) await OutputClauseHelper.ValidateNamesAsync(stmt.Output, context, await connection.GetColumnsAsync(context.CancellationToken));
-        if (connection is IDatabaseSource sqlConn && context.IsSqlPushdown(connName))
+        var isInDatabase = connection is IDatabaseSource && context.IsSqlPushdown(connName);
+        if (isInDatabase) OutputClauseHelper.RefuseInDatabase(stmt.Output, "DELETE", stmt.TargetTable, stmt);
+        if (isInDatabase && connection is IDatabaseSource sqlConn && Services.PushdownEngine.CanSend(stmt, sqlConn, connName, context))
         {
-            OutputClauseHelper.RefuseInDatabase(stmt.Output, "DELETE", stmt.TargetTable, stmt);
             _logger.Debug("Strategy: Remote SQL DELETE");
-            var sql = $"DELETE FROM {context.GetSqlTableName(stmt.TargetTable, sqlConn.Dialect)}";
-            CompiledSql? compiledWhere = null;
-            if (stmt.WhereClause != null)
-            {
-                compiledWhere = context.CompileExpression(stmt.WhereClause, sqlConn.Dialect);
-                if (compiledWhere != null)
-                    sql += $"\nWHERE {compiledWhere.Sql}";
-            }
-
+            var compiled = context.CompileQuery(stmt, sqlConn.SqlDialect, connName);
             if (context.IsWhatIf)
             {
-                var whatIfSql = $"DELETE FROM {context.GetSqlTableName(stmt.TargetTable, sqlConn.Dialect)}";
-                if (stmt.WhereClause != null && compiledWhere != null)
-                    whatIfSql += $"\nWHERE {compiledWhere.ToEscapedSql(sqlConn.Dialect)}";
-                _logger.WriteLine($"WHAT IF: Would execute remote SQL delete on {connName}:\n{whatIfSql}", ConsoleColor.Yellow);
+                _logger.WriteLine($"WHAT IF: Would execute remote SQL delete on {connName}:\n{compiled.ToEscapedSql(sqlConn.SqlDialect)}", ConsoleColor.Yellow);
             }
             else
             {
-                await foreach (var batch in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql(sql, compiledWhere?.Parameters.Values, context.CancellationToken)))
+                await foreach (var batch in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values, context.CancellationToken)))
                 {
                     if (batch.RowsAffected >= 0) context.Telemetry.RowsProcessed += batch.RowsAffected;
                 }

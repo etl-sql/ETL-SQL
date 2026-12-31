@@ -177,6 +177,11 @@ public sealed class ConnectionDiagnosticEngine(IConnectorRegistry connectorRegis
     /// (e.g. <c>ExecutionPolicySnapshot.Capture(EnterprisePolicyRuntime.Current, …)</c>). Governance
     /// runs before any network I/O; the report never contains secret values.
     /// </summary>
+    private static readonly string[] HostOptions = ["URL", "HOST", "SERVER", "BOOTSTRAP_SERVERS"];
+
+    /// <summary>Options that find a host in another way, such as an ODBC data source of this computer.</summary>
+    private static readonly string[] IndirectHostOptions = ["DSN", "DOMAIN", "ACCOUNT", "TNS_NAME"];
+
     private static readonly string[] FilePathOptions =
         ["KEYFILE", "KEY_FILE", "PRIVATE_KEY_FILE", "CREDENTIAL_FILE", "CERT_FILE", "PGP_KEY", "SIGNING_KEY", "VERIFY_KEY"];
 
@@ -248,8 +253,7 @@ public sealed class ConnectionDiagnosticEngine(IConnectorRegistry connectorRegis
         var endpoint = ResolveEndpoint(connector, effectiveTarget, opts, host);
         if (connector is { IsFileBased: true } || string.IsNullOrWhiteSpace(host))
         {
-            steps.Add(new DiagnosticStep("NETWORK", DiagnosticStatus.Skipped,
-                $"'{connectorType}' is a local/file connector — no network diagnostics apply."));
+            steps.Add(WithoutHost(connector, connectorType, effectiveTarget, opts));
             return new DiagnosticReport(alias, connectorType, steps);
         }
 
@@ -391,6 +395,23 @@ public sealed class ConnectionDiagnosticEngine(IConnectorRegistry connectorRegis
     }
 
     /// <summary>Resolves the probe endpoint from the connector override, then PORT option, then defaults.</summary>
+    /// <summary>
+    /// The step for a connection that names no host. It passed as "a local/file connector", also for REST without a URL (#746).
+    /// </summary>
+    private static DiagnosticStep WithoutHost(IConnector? connector, string connectorType, string target, Dictionary<string, string>? options)
+    {
+        var supported = connector is null or { IsFileBased: true } ? null : connector.GetSupportedOptions().Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var hostOption = supported == null ? null : HostOptions.FirstOrDefault(supported.Contains);
+        if (hostOption == null)
+            return new DiagnosticStep("NETWORK", DiagnosticStatus.Skipped, $"'{connectorType}' is a local/file connector — no network diagnostics apply.");
+
+        var givesOther = !string.IsNullOrWhiteSpace(target) || HostOptions.Concat(IndirectHostOptions).Any(o => options?.GetValueOrDefault(o) is { Length: > 0 });
+        return hostOption == "URL" || !givesOther
+            ? new DiagnosticStep("NETWORK", DiagnosticStatus.Failed, $"The connection names no host. {connectorType} needs one.",
+                hostOption == "URL" ? "Set the URL option to a full address, such as https://api.example.com/items." : $"Set the {hostOption} option.")
+            : new DiagnosticStep("NETWORK", DiagnosticStatus.Skipped, "The connection does not say which host it uses, so the network was not tested.");
+    }
+
     private static (string Host, int Port, bool ExpectTls)? ResolveEndpoint(
         IConnector? connector, string target, Dictionary<string, string>? options, string? host)
     {

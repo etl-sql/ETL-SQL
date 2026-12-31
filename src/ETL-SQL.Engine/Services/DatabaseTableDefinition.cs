@@ -9,46 +9,49 @@ namespace ETL_SQL.Engine.Services;
 internal static class DatabaseTableDefinition
 {
     // COMPAT_BREAK: 0.24.0 — keys, NOT NULL, UNIQUE, CHECK, REFERENCES, IDENTITY and IF NOT EXISTS are sent, not dropped.
-    public static string Compile(CreateTableStatement statement, string dialect, IExecutionContext context)
+    public static string Compile(CreateTableStatement statement, SqlDialect dialect, IExecutionContext context, Func<TableReference, string> nameOf)
     {
-        var name = context.GetSqlTableName(statement.TargetTable, dialect);
+        var name = nameOf(statement.TargetTable);
         var items = statement.Columns.Select(column => Column(column, dialect, context)).ToList();
         // A foreign key as a table rule: MySQL reads one in a column definition, and ignores it.
         items.AddRange(statement.Columns.Where(column => column.ForeignKey != null)
-            .Select(column => ForeignKey([column.ColumnName], column.ForeignKey!, dialect, context)));
+            .Select(column => ForeignKey([column.ColumnName], column.ForeignKey!, dialect, nameOf)));
         items.AddRange(statement.TableConstraints.Select(constraint =>
-            (constraint.ConstraintName is { } given ? $"CONSTRAINT {given} " : "") + Constraint(constraint, dialect, context)));
+            (constraint.ConstraintName is { } given ? $"CONSTRAINT {Names([given], dialect)} " : "") + Constraint(constraint, dialect, context, nameOf)));
         var body = $"(\n  {string.Join(",\n  ", items)}\n)";
 
         return statement.IfNotExists
-            ? SqlDialectRegistry.GetDialect(dialect).FormatCreateTableIfNotExists(name, body)
+            ? dialect.WriteCreateTableIfNotExists(name, body)
             : $"CREATE TABLE {name} {body};";
     }
 
-    private static string Column(ColumnDefinition column, string dialect, IExecutionContext context)
+    internal static string Column(ColumnDefinition column, SqlDialect dialect, IExecutionContext context)
     {
-        var sql = $"{column.ColumnName} {column.DataType}";
-        if (column.IsIdentity) sql += " " + SqlDialectRegistry.GetDialect(dialect).FormatIdentity(column);
+        var sql = $"{Names([column.ColumnName], dialect)} {column.DataType}";
+        if (column.IsIdentity) sql += " " + dialect.WriteIdentity(column);
         if (column.DefaultExpression != null) sql += $" DEFAULT {Expression(column.DefaultExpression, dialect, context)}";
         if (!column.IsNullable) sql += " NOT NULL";
         if (column.IsPrimaryKey) sql += " PRIMARY KEY";
         if (column.IsUnique) sql += " UNIQUE";
-        if (column.CheckConstraint != null) sql += $" CHECK ({Expression(column.CheckConstraint, dialect, context)})";
+        if (column.CheckConstraint != null) sql += $" CHECK ({Expression(column.CheckConstraint, dialect, context, isCondition: true)})";
         return sql;
     }
 
-    private static string Constraint(TableConstraint constraint, string dialect, IExecutionContext context) => constraint switch
+    private static string Constraint(TableConstraint constraint, SqlDialect dialect, IExecutionContext context, Func<TableReference, string> nameOf) => constraint switch
     {
-        TablePrimaryKeyConstraint key => $"PRIMARY KEY ({string.Join(", ", key.Columns)})",
-        TableUniqueConstraint key => $"UNIQUE ({string.Join(", ", key.Columns)})",
-        TableCheckConstraint check => $"CHECK ({Expression(check.Expression, dialect, context)})",
-        TableForeignKeyConstraint key => ForeignKey(key.Columns, key.Reference, dialect, context),
+        TablePrimaryKeyConstraint key => $"PRIMARY KEY ({Names(key.Columns, dialect)})",
+        TableUniqueConstraint key => $"UNIQUE ({Names(key.Columns, dialect)})",
+        TableCheckConstraint check => $"CHECK ({Expression(check.Expression, dialect, context, isCondition: true)})",
+        TableForeignKeyConstraint key => ForeignKey(key.Columns, key.Reference, dialect, nameOf),
         _ => throw new NotSupportedException($"CREATE TABLE cannot send {constraint.GetType().Name}."),
     };
 
-    private static string ForeignKey(List<string> columns, ForeignKeyReference reference, string dialect, IExecutionContext context) =>
-        $"FOREIGN KEY ({string.Join(", ", columns)}) REFERENCES {context.GetSqlTableName(reference.Table, dialect)} ({string.Join(", ", reference.Columns)})";
+    private static string ForeignKey(List<string> columns, ForeignKeyReference reference, SqlDialect dialect, Func<TableReference, string> nameOf) =>
+        $"FOREIGN KEY ({Names(columns, dialect)}) REFERENCES {nameOf(reference.Table)} ({Names(reference.Columns, dialect)})";
 
-    private static string Expression(Expression expression, string dialect, IExecutionContext context) =>
-        context.CompileExpression(expression, dialect).ToEscapedSql(dialect);
+    private static string Names(IEnumerable<string> columns, SqlDialect dialect) =>
+        string.Join(", ", columns.Select(dialect.WriteName));
+
+    private static string Expression(Expression expression, SqlDialect dialect, IExecutionContext context, bool isCondition = false) =>
+        context.CompileExpression(expression, dialect, isCondition).ToEscapedSql(dialect);
 }

@@ -8,7 +8,7 @@ Treats a local or UNC filesystem folder as a data source for file-management ope
 | Option | Description | Mandatory |
 | :--- | :--- | :---: |
 | `PATH` | Directory path (absolute or relative; see [Path resolution](#path-resolution)) | Yes (structured) |
-| `CREATE` | `ON`/`OFF` — create the directory if it doesn't exist (default: `ON`) | No |
+| `CREATE` | `ON`/`OFF` — create the directory if it doesn't exist (default: `ON`). With `OFF`, reading a missing directory is an error | No |
 | `SUBFOLDERS` | `ON` includes files at every nested level. `OFF` (default) lists only the named directory. | No |
 
 Recursive listings skip symbolic links and junctions and respect the session's depth and file-operation limits. Without `SUBFOLDERS`, a named connection also lists links to files. `DIRECTORY()` and `FILE_LIST()` always skip links.

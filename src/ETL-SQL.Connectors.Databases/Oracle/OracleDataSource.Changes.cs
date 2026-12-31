@@ -96,6 +96,8 @@ public partial class OracleDataSource
             }
         }
 
+        OracleDataReader? current = null;
+        Func<int, object?>? valueOf = null;
         return await new RowChangeSql(ConnectorType, _tableName!, table)
         {
             Table = name,
@@ -103,7 +105,11 @@ public partial class OracleDataSource
             Marker = place => $":p{place}",
             Command = sql => CreateCommand(sql, connection),
             Parameter = (column, value) => new OracleParameter { OracleDbType = types[column], Value = ToColumnValue(value, types[column]) },
-            Read = (reader, i) => reader.IsDBNull(i) ? null : MapOracleValue(reader.GetValue(i)),
+            Read = (reader, i) =>
+            {
+                if (!ReferenceEquals(current, reader)) valueOf = ValuesOf(current = (OracleDataReader)reader);
+                return valueOf!(i);
+            },
             Insert = rows => InsertRowsAsync(connection, name, WithExactNames(rows), cancellationToken),
             RunForRows = async (sql, columns, rows, token) =>
             {

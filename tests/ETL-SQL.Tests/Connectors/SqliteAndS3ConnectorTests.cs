@@ -211,15 +211,11 @@ namespace ETL_SQL.Tests.Connectors
                 await sessionSource.WriteBatches(GetBatches(), append: true);
                 await dataSource.CommitAsync();
 
-                // To read the in-memory data, we must start another transaction or keep connection open,
-                // because once CommitAsync finishes, the transactional connection is closed and database is destroyed.
-                // Let's verify that a new session starts clean (empty / table doesn't exist).
-                var verifySource = (SqliteDataSource)dataSource.WithTable("users");
-                var ex = await Assert.ThrowsAsync<ETL_SQL.Core.Common.Exceptions.ExecutionException>(async () =>
-                {
-                    await foreach (var batch in verifySource.ReadBatches()) { }
-                });
-                Assert.Contains("no such table", ex.Message, StringComparison.OrdinalIgnoreCase);
+                // The commit closes the connection of the transaction. The database stays until the source is disposed (#733).
+                var names = new List<string?>();
+                await foreach (var batch in dataSource.WithTable("users").ReadBatches())
+                    names.AddRange(batch.Rows.Select(r => r["name"]?.ToString()));
+                Assert.Equal(["Alice", "Bob"], names);
             }
             finally
             {

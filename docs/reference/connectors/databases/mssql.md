@@ -95,6 +95,13 @@ COMMIT;
 
 The linter's `DialectKeyword` rule warns on `LIMIT` and `ROWNUM` in SQL Server pushdown queries. Use `TOP` or `OFFSET ... FETCH NEXT` instead.
 
+## What the database answers differently
+
+Which queries are sent, and what follows the database, is in [Queries that the database runs](README.md#queries-that-the-database-runs). In addition:
+
+- The collation of the database decides which texts are equal, also in `TRIM(BOTH ... FROM ...)`, `REPLACE` and `TRANSLATE`.
+- `date_column + 1` is an error in SQL Server for `DATE` and `DATETIME2`. Use `DATEADD(day, 1, date_column)`.
+
 ## Write Path & Transactions
 
 - **Bulk / write path** — Cross-source `INSERT INTO` writes through `SqlBulkCopy` (streaming each batch via `WriteToServerAsync`). Same-connection `INSERT INTO ... SELECT` pushes down as native T-SQL. When the engine replaces a table's contents instead of appending, it saves the new rows first, then runs `TRUNCATE TABLE` and the load in one transaction, so a failure keeps the previous rows. ETL-SQL has no `COPY INTO` statement: to reload a table, run `TRUNCATE TABLE` and then `INSERT INTO`.

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Execution.Effects;
 using ETL_SQL.Data;
@@ -26,9 +27,7 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (ExecuteRemoteBlockStatement)statement;
-        // PD-9 (#188): INTO a persistent SQLite table is refused before the native statement is sent.
-        ETL_SQL.Engine.Services.SqliteExecutionProfile.EnsureIntoAllowed("Remote block", stmt.IntoTable, context);
-        await ETL_SQL.Engine.Services.DestinationReplacement.CheckIntoAsync(stmt.IntoTable, context);
+        await ETL_SQL.Engine.Services.DestinationReplacement.CheckCaptureAsync("Remote block", stmt.IntoTable, context);
 
 
         var connNameObj = await context.EvaluateOperand(stmt.ConnectionName, new Row());
@@ -66,12 +65,12 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
 
             foreach (var innerStmt in stmt.Body.Statements)
             {
-                var compiled = context.CompileQuery(innerStmt, db.Dialect);
+                var compiled = Translate(innerStmt, db.SqlDialect, context);
                 if (string.IsNullOrWhiteSpace(compiled.Sql)) continue;
 
                 if (context.IsWhatIf)
                 {
-                    _logger.WriteLine($"WHAT IF: Would execute remote block SQL on {connName}:\n{compiled.ToEscapedSql(db.Dialect)}", ConsoleColor.Yellow);
+                    _logger.WriteLine($"WHAT IF: Would execute remote block SQL on {connName}:\n{compiled.ToEscapedSql(db.SqlDialect)}", ConsoleColor.Yellow);
                     continue;
                 }
 
@@ -165,5 +164,19 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
             throw;
         }
         _logger.WriteLine($"Loaded {lastResult.Rows.Count} rows into {tableName}.", ConsoleColor.Green);
+    }
+
+    // COMPAT_BREAK: 0.25 — the database got such a statement in ETL-SQL syntax (#535).
+    private static CompiledSql Translate(Statement statement, ETL_SQL.Core.Dialects.SqlDialect dialect, IExecutionContext context)
+    {
+        try
+        {
+            return context.CompileQuery(statement, dialect);
+        }
+        catch (NotSentException refused)
+        {
+            throw new ExecutionException($"{refused.Message} To send it as it is, write the statement as a text: EXEC ('...') AT connection.",
+                refused, null, statement.Line, statement.Column);
+        }
     }
 }

@@ -955,7 +955,7 @@ public static class AstSerializer
 
     private static string FormatEmail(EmailStatement s)
     {
-        var sql = $"SEND EMAIL TO {s.To.ToSql()}\nFROM {s.From.ToSql()}\nSUBJECT {s.Subject.ToSql()}\nBODY {s.Body.ToSql()}";
+        var sql = $"SEND EMAIL TO {s.To.ToSql()}{(s.From != null ? "\nFROM " + s.From.ToSql() : "")}\nSUBJECT {s.Subject.ToSql()}\nBODY {s.Body.ToSql()}";
         if (s.Cc != null && s.Cc.Count > 0) sql += "\nCC " + string.Join(", ", s.Cc.Select(e => e.ToSql()));
         if (s.Bcc != null && s.Bcc.Count > 0) sql += "\nBCC " + string.Join(", ", s.Bcc.Select(e => e.ToSql()));
         if (s.Attachments != null && s.Attachments.Count > 0) sql += "\nATTACH " + string.Join(", ", s.Attachments.Select(e => e.ToSql()));

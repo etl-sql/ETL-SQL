@@ -228,6 +228,6 @@ public class DateOnlyEngineTests
         Assert.True(ETL_SQL.Engine.Services.WatermarkManager.CompareWatermarkValues(new DateOnly(2024, 1, 8), new DateOnly(2024, 1, 9)) < 0);
 
         var compiled = new CompiledSql("SELECT * FROM t WHERE d = @p0", new Dictionary<string, object?> { ["@p0"] = new DateOnly(2024, 1, 8) });
-        Assert.Equal("SELECT * FROM t WHERE d = '2024-01-08'", compiled.ToEscapedSql());
+        Assert.Equal("SELECT * FROM t WHERE d = '2024-01-08'", compiled.ToEscapedSql(TestDialects.Of("MSSQL")));
     }
 }

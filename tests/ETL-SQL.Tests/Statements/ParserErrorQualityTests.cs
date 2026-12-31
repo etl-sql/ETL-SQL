@@ -61,8 +61,6 @@ namespace ETL_SQL.Tests.Statements
         [Theory]
         [InlineData("SEND EMAIL FROM 'a@b.com' SUBJECT 'Hi' BODY 'Hello';",
             "SEND EMAIL", "TO")]
-        [InlineData("SEND EMAIL TO 'a@b.com' SUBJECT 'Hi' BODY 'Hello';",
-            "SEND EMAIL", "FROM")]
         [InlineData("SEND EMAIL TO 'a@b.com' FROM 'b@c.com' BODY 'Hello';",
             "SEND EMAIL", "SUBJECT")]
         [InlineData("SEND EMAIL TO 'a@b.com' FROM 'b@c.com' SUBJECT 'Hi';",

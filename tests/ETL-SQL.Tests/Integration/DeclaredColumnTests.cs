@@ -55,7 +55,7 @@ public sealed class DeclaredColumnTests(DatabaseFixture databases)
     public async Task Oracle() => await Check("ORACLE", databases.OracleConnectionString,
         "a NUMBER(9), b NUMBER(10,2), c VARCHAR2(20), d DATE, f TIMESTAMP(3), g TIMESTAMP WITH TIME ZONE, j BINARY_FLOAT, k BINARY_DOUBLE, l RAW(4), m INTERVAL DAY TO SECOND, o NUMBER, p CHAR(3)",
         "1, 12.34, 'x', TO_DATE('2026-01-02 03:04:05', 'YYYY-MM-DD HH24:MI:SS'), TIMESTAMP '2026-01-02 03:04:05.678', TIMESTAMP '2026-01-02 03:04:05 +02:00', 1.5, 2.5, HEXTORAW('0102'), INTERVAL '1' HOUR, 1.25, 'abc'",
-        "INT,DOUBLE,VARCHAR2(20),DATETIME,TIMESTAMP,DATETIMEOFFSET,REAL,FLOAT,VARBINARY,-,DECIMAL,CHAR(3)");
+        "INT,DECIMAL(10,2),VARCHAR2(20),DATETIME,TIMESTAMP,DATETIMEOFFSET,REAL,FLOAT,VARBINARY,-,DECIMAL,CHAR(3)");
 
     /// <summary>Reads the row as a table and as a query, then through a temporary table.</summary>
     internal static async Task Check(string connector, string target, string columns, string values, string expected)

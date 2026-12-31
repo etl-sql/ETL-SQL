@@ -270,7 +270,7 @@ v0.24.0 and doesn't depend on this design.
 
 ## Addition: queries that a database runs (#535)
 
-**Status:** approved by the Product Owner on 30 December 2026, including the three decisions below. Nothing of it is built yet.
+**Status:** approved by the Product Owner on 30 December 2026, including the three decisions below. Built.
 
 ### Why
 

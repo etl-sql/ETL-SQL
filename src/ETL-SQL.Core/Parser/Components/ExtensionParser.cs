@@ -63,7 +63,6 @@ public class ExtensionParser : ParserComponent
             }
 
             if (to == null) throw new SyntaxException("SEND EMAIL requires a TO clause", _parser.Current.Line, _parser.Current.Column);
-            if (from == null) throw new SyntaxException("SEND EMAIL requires a FROM clause", _parser.Current.Line, _parser.Current.Column);
             if (subject == null) throw new SyntaxException("SEND EMAIL requires a SUBJECT clause", _parser.Current.Line, _parser.Current.Column);
             if (body == null) throw new SyntaxException("SEND EMAIL requires a BODY clause", _parser.Current.Line, _parser.Current.Column);
             if (_parser.Current.Type == TokenType.SEMICOLON) Advance();

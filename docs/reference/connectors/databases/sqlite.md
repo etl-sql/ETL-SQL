@@ -47,6 +47,18 @@ CREATE CONNECTION ro_db AS SQLITE(DATABASE='data/legacy.db', MODE='ReadOnly');
 CREATE CONNECTION legacy_db AS SQLITE('Data Source=C:\Data\legacy.db;Mode=ReadOnly;');
 ```
 
+### In-memory databases
+
+`:memory:` gives each connection its own empty database. Its tables stay until the connection is dropped or replaced, or the
+session ends. A saved session does not contain them. For tables that only ETL-SQL uses, a `#temp` table is simpler.
+
+```sql
+CREATE CONNECTION scratch AS SQLITE(DATABASE=':memory:');
+EXECUTE scratch BEGIN CREATE TABLE t (id INTEGER, name TEXT); END
+INSERT INTO scratch.t VALUES (1, 'Ada');
+SELECT id, name FROM scratch.t;
+```
+
 ## EXECUTE Blocks
 
 ```sql
@@ -65,6 +77,7 @@ END
   work. A number with a fraction, such as `2.5`, still arrives as `TEXT`; SQLite converts it in
   arithmetic and against a numeric column. Write `CAST(?1 AS REAL)` where no column decides the
   type. This applies to `EXECUTE` blocks and `EXEC (...) AT`, not to queries ETL-SQL compiles.
+- `INTO` takes a `#temp` table. `INTO local_db.t` is refused before anything is sent.
 - Every rowset of a block is read, so `INTO` takes the last `SELECT`.
 - A relative `DATABASE` path resolves against the folder of the script.
 - Re-running `CREATE CONNECTION` in an interactive session (VS Code, the TUI) reopens the same

@@ -62,6 +62,7 @@ namespace ETL_SQL.Connectors.MySql
         }
 
         public string Dialect => "MYSQL";
+        public ETL_SQL.Core.Dialects.SqlDialect SqlDialect { get; } = new MySqlDialect();
         public bool SupportsSqlPushdown => true;
         public Dictionary<string, string>? Options => _options;
         public string ConnectorType => "MYSQL";

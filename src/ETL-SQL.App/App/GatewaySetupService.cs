@@ -106,7 +106,7 @@ public static class GatewaySetupService
         AnsiConsole.MarkupLine($"[green]✓[/] Enrolled Gateway [grey]{Markup.Escape(enrollment.GatewayId)}[/].");
         AnsiConsole.MarkupLine($"[green]✓[/] Protected configuration saved to [grey]{Markup.Escape(ConfigPath)}[/].");
         if (installService) PrintServiceInstructions();
-        AnsiConsole.MarkupLine("Run [bold]etlsql gateway start[/] to start the foreground daemon.");
+        AnsiConsole.MarkupLine("Run [bold]etl-sql gateway start[/] to start the foreground daemon.");
         return 0;
     }
 

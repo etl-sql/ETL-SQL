@@ -80,6 +80,8 @@ public sealed class SqlitePersistentReplacementRouteTests
         Setup + "COMPARE DATASETS #a WITH #b KEY (id) INTO db.sentinel;",
         "EXEC ('INSERT INTO marker VALUES (1); SELECT 7 AS id, ''n'' AS v;') AT db INTO dbt;",
         "EXECUTE db INTO dbt BEGIN INSERT INTO marker VALUES (1); SELECT 7 AS id, 'n' AS v; END;",
+        "EXEC ('INSERT INTO marker VALUES (1); SELECT 7 AS id, ''n'' AS v;') AT db INTO db.t;",
+        "EXECUTE db INTO db.t BEGIN INSERT INTO marker VALUES (1); SELECT 7 AS id, 'n' AS v; END;",
     };
 
     [Theory]

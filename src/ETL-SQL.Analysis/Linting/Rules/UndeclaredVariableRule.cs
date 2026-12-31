@@ -219,7 +219,7 @@ public class UndeclaredVariableRule : ILintRule
         else if (statement is EmailStatement email)
         {
             AnalyzeExpression(email.To, declaredVariables, results);
-            AnalyzeExpression(email.From, declaredVariables, results);
+            if (email.From != null) AnalyzeExpression(email.From, declaredVariables, results);
             AnalyzeExpression(email.Subject, declaredVariables, results);
             AnalyzeExpression(email.Body, declaredVariables, results);
             if (email.ConnectionName != null) AnalyzeExpression(email.ConnectionName, declaredVariables, results);

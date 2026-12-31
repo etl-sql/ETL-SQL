@@ -2424,7 +2424,8 @@ public sealed record ShowSafeZonesStatement : Statement
 public sealed record EmailStatement : Statement
 {
     public Expression To { get; }
-    public Expression From { get; }
+    /// <summary>Null takes the DEFAULT_FROM of the connection.</summary>
+    public Expression? From { get; }
     public Expression Subject { get; }
     public Expression Body { get; }
     public Expression? ConnectionName { get; set; }
@@ -2433,7 +2434,7 @@ public sealed record EmailStatement : Statement
     public List<Expression>? Bcc { get; set; }
     public bool IsSqlStyle { get; set; }
 
-    public EmailStatement(Expression to, Expression from, Expression subject, Expression body, Expression? connectionName = null)
+    public EmailStatement(Expression to, Expression? from, Expression subject, Expression body, Expression? connectionName = null)
     {
         To = to;
         From = from;

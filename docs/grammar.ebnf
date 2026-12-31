@@ -225,7 +225,7 @@ file_transfer_statement = "SEND" "FILE" expression "TO" expression "AT" identifi
                           [ "WITH" "(" receive_file_option { "," receive_file_option } ")" ] ;
 send_file_option = ( "OVERWRITE" | "VERIFY" ) "=" expression ;
 receive_file_option = ( "OVERWRITE" | "RECURSIVE" | "VERIFY" ) "=" expression ;
-email_statement = "SEND" "EMAIL" "TO" expression "FROM" expression "SUBJECT" expression "BODY" expression
+email_statement = "SEND" "EMAIL" "TO" expression [ "FROM" expression ] "SUBJECT" expression "BODY" expression
                   [ "CC" email_value_list ] [ "BCC" email_value_list ] [ "ATTACH" email_value_list ] [ "AT" expression ] ;
 email_value_list = expression | "[" [ expression_list ] "]" ;
 file_operation_statement = ( "COPY" | "MOVE" | "RENAME" ) "FILE" expression [ "TO" [ "DIRECTORY" ] expression ]

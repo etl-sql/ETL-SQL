@@ -168,6 +168,7 @@ namespace ETL_SQL.Tests.Statements
             public string ConnectionString => "MOCK";
             public string Path => "MOCK";
             public string Dialect => "MSSQL";
+            public ETL_SQL.Core.Dialects.SqlDialect SqlDialect => TestDialects.Of(Dialect);
             public bool SupportsSqlPushdown => true;
             public Dictionary<string, string>? Options => null;
             public string ConnectorType => "MOCK_TRANSACTIONAL";

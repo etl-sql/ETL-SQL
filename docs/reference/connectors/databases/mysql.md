@@ -64,6 +64,14 @@ server.
 The keywords `TOP`, `ROWNUM`, and `PERCENT` are excluded. The T-SQL 2-argument `ISNULL` function is
 excluded (use MySQL's `IFNULL` or `COALESCE`).
 
+## What the database answers differently
+
+Which queries are sent, and what follows the database, is in [Queries that the database runs](README.md#queries-that-the-database-runs). In addition:
+
+- `date_column + 1` gives a wrong number and no error, because MySQL reads the date as a number such as `20240131`. Use `DATEADD(day, 1, date_column)`.
+- A division of two columns runs in ETL-SQL. MySQL gives a fraction for whole numbers, and `NULL` for a division by 0. With a fraction in it and a divisor that is not 0, such as `amount / 2.0` or `amount * 1.0 / NULLIF(quantity, 0)`, MySQL runs it.
+- `CAST(column AS INT)` and other casts to a number run in ETL-SQL, because MySQL turns text that is not a number into 0.
+
 ## Warnings
 
 A MySQL warning, such as `Truncated incorrect INTEGER value`, appears in the output of the run and in the job history.

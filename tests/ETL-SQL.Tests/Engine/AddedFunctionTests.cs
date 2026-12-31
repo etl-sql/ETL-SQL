@@ -60,14 +60,14 @@ public sealed class AddedFunctionTests
     [Theory]
     [InlineData("CEIL(a)", "CEILING(a)")]
     [InlineData("LN(a)", "LOG(a)")]
-    [InlineData("POW(a, b)", "POWER(a, b)")]
-    [InlineData("LISTAGG(a, b)", "STRING_AGG(a, b)")]
+    [InlineData("POW(a, b)", "POWER(CAST(a AS FLOAT), b)")]
+    [InlineData("LISTAGG(a, b)", "STRING_AGG(CONVERT(NVARCHAR(MAX), a, 121), b)")]
     [InlineData("HOUR(a)", "DATEPART(HOUR, a)")]
-    public void Sql_server_gets_its_own_name(string call, string expected)
+    public async Task Sql_server_gets_its_own_name(string call, string expected)
     {
-        var name = call[..call.IndexOf('(')];
-        var arguments = call[(name.Length + 1)..^1].Split(", ").Select(a => (Expression)new IdentifierExpression(a)).ToList();
-        Assert.Equal(expected, new MssqlDialect().RewriteFunctionCall(name, arguments, e => ((IdentifierExpression)e).Name));
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+        var query = (SelectStatement)new Lexer($"SELECT {call} FROM t").TokenizeToScript().Statements[0];
+        Assert.Equal(expected, services.GetRequiredService<Evaluator>().CompileExpression(query.Columns[0].Expression, TestDialects.Of("MSSQL")).Sql);
     }
 
     private static async Task<object?> ValueOf(string sql)

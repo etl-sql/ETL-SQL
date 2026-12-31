@@ -29,19 +29,19 @@ public sealed class PostgresExpressionTests
         var failures = new System.Collections.Generic.List<string>();
         foreach (var (expression, expected) in new (string, object)[]
         {
-            ("n % 2", 1m),
+            ("n % 2", 1),
             ("3 BETWEEN 1 AND @v", true),
             ("'abc' LIKE @pattern", true),
             ("CASE WHEN 1 = 1 THEN @v ELSE 0 END", 5m),
             ("CURRENT_DATE() = today", true),
-            ("EXTRACT(YEAR FROM observed)", 2020m),
+            ("EXTRACT(YEAR FROM observed)", 2020),
             ("POSITION('x' IN 'ax')", 2),
             ("TRIM(BOTH 'x' FROM 'xax')", "a")
         })
         {
             var source = $"SELECT {expression} AS result_value FROM samples;";
             var statement = new Parser(new Lexer(source).Tokenize(), source).Parse().Statements[0];
-            var compiled = evaluator.CompileQuery(statement, "POSTGRES");
+            var compiled = evaluator.CompileQuery(statement, TestDialects.Of("POSTGRES"));
             Assert.DoesNotContain("@v", compiled.Sql);
             Assert.DoesNotContain("@pattern", compiled.Sql);
             await using var command = new NpgsqlCommand(compiled.Sql, db);

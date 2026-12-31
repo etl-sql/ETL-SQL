@@ -94,6 +94,43 @@ namespace ETL_SQL.Tests.Integration
             }
         }
 
+        // The driver gives a NUMBER with places as a double, and fails for one with more digits than a decimal has.
+        [Fact]
+        [Trait("CompatBreak", "0.25")]
+        public async Task Numbers_are_read_as_their_columns_say()
+        {
+            var name = "NUMBERS_" + Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
+            await using var connection = new global::Oracle.ManagedDataAccess.Client.OracleConnection(_fixture.OracleConnectionString);
+            await connection.OpenAsync();
+            async Task Run(string sql)
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                await command.ExecuteNonQueryAsync();
+            }
+            await Run($"CREATE TABLE {name} (MONEY NUMBER(10,2), WHOLE NUMBER(9), LARGE NUMBER(38), ANYTHING NUMBER, F FLOAT, D BINARY_DOUBLE)");
+            try
+            {
+                await Run($"INSERT INTO {name} VALUES (10.5, 3, 12345678901234567890123456789, 1/3, 3, 3)");
+                await using var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
+                await evaluator.Evaluate(new Lexer($"CREATE CONNECTION db AS ORACLE('{_fixture.OracleConnectionString}'); SELECT * FROM db.{name};").TokenizeToScript());
+                var table = evaluator.LastResult!;
+                var row = Assert.Single(table.Rows);
+                Assert.Equal("10.50", Assert.IsType<decimal>(row["MONEY"]).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                Assert.Equal("DECIMAL(10,2)", table.Schema.TypeOf("MONEY")?.ToString());
+                Assert.Equal(3, row["WHOLE"]);
+                Assert.Equal(12345678901234567890123456789m, row["LARGE"]);
+                Assert.Equal(0.3333333333333333333333333333m, row["ANYTHING"]);
+                Assert.Equal(3m, row["F"]);
+                Assert.Equal(3d, row["D"]);
+
+                // More digits than a DECIMAL has: an error, not another number.
+                await Run($"UPDATE {name} SET LARGE = 12345678901234567890123456789012345678");
+                await Assert.ThrowsAnyAsync<Exception>(() => evaluator.Evaluate(new Lexer($"SELECT LARGE FROM db.{name};").TokenizeToScript()));
+            }
+            finally { await Run($"DROP TABLE {name}"); }
+        }
+
         [Fact]
         public async Task MissingTable_ReadBatches_WrapsAsExecutionException()
         {

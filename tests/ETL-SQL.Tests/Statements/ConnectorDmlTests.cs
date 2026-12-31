@@ -42,7 +42,7 @@ namespace ETL_SQL.Tests.Statements
 
             await evaluator.Evaluate(TestHelpers.Parse(script));
 
-            Assert.Contains(mockDb.ExecutedSql, s => (s.Contains("UPDATE [TargetTable]") || s.Contains("UPDATE TargetTable")) && s.Contains("Val = @") && s.Contains("ID = @"));
+            Assert.Contains(mockDb.ExecutedSql, s => (s.Contains("UPDATE [TargetTable]") || s.Contains("UPDATE TargetTable")) && s.Contains("Val = 200") && s.Contains("ID = 1"));
         }
 
         [Fact]
@@ -56,7 +56,7 @@ namespace ETL_SQL.Tests.Statements
 
             await evaluator.Evaluate(TestHelpers.Parse(script));
 
-            Assert.Contains(mockDb.ExecutedSql, s => (s.Contains("DELETE FROM [TargetTable]") || s.Contains("DELETE FROM TargetTable")) && s.Contains("ID = @"));
+            Assert.Contains(mockDb.ExecutedSql, s => (s.Contains("DELETE FROM [TargetTable]") || s.Contains("DELETE FROM TargetTable")) && s.Contains("ID = 1"));
         }
 
         [Fact]
@@ -90,7 +90,7 @@ namespace ETL_SQL.Tests.Statements
 
             Assert.Single(mockDb.ExecutedSql);
             var sql = mockDb.ExecutedSql[0];
-            Assert.Contains("VALUES (@p0, (@p1 + @p2), (@p3 + @p4))", sql);
+            Assert.Contains("VALUES (100, (10 + @p0), (@p0 + 2))", sql);
         }
     }
 }

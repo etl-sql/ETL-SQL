@@ -54,6 +54,10 @@ public sealed class NumberTextTests
     [InlineData("CASE WHEN 15 IN ('1,5') THEN 1 ELSE 0 END", "0")]
     [InlineData("CASE WHEN '1,5' = '1,5' THEN 1 ELSE 0 END", "1")]
     [InlineData("ROUND('1,234.56', 1)", "1234.6")]
+    [InlineData("ROUND(1250, -2)", "1300")]
+    [InlineData("ROUND(-15, -1)", "-20")]
+    [InlineData("ROUND(15, -29)", "0")]
+    [InlineData("ROUND(1.5, 40)", "1.5")]
     public async Task Value_IsRead(string expression, string expected) =>
         Assert.Equal(expected, Text(await ScalarAsync($"SELECT {expression};")));
 

@@ -174,7 +174,7 @@ public sealed class NullsOrderingTests
     {
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
         var compiled = new QueryCompiler(evaluator).CompileQuery(
-            Parse("SELECT a FROM db.t ORDER BY a DESC NULLS LAST, b NULLS FIRST;"), dialect);
+            Parse("SELECT a FROM db.t ORDER BY a DESC NULLS LAST, b NULLS FIRST;"), TestDialects.Of(dialect));
         Assert.Contains("DESC NULLS LAST", compiled.Sql);
         Assert.Contains("ASC NULLS FIRST", compiled.Sql);
     }
@@ -185,10 +185,10 @@ public sealed class NullsOrderingTests
         var evaluator = DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<Evaluator>();
         var compiler = new QueryCompiler(evaluator);
         // The pushdown check reads this failure as "sort in the engine".
-        Assert.Throws<NotSupportedException>(() =>
-            compiler.CompileQuery(Parse("SELECT a FROM db.t ORDER BY a NULLS LAST;"), "MSSQL"));
+        Assert.ThrowsAny<NotSupportedException>(() =>
+            compiler.CompileQuery(Parse("SELECT a FROM db.t ORDER BY a NULLS LAST;"), TestDialects.Of("MSSQL")));
         // A plain ORDER BY still compiles.
-        Assert.Contains("ORDER BY", compiler.CompileQuery(Parse("SELECT a FROM db.t ORDER BY a DESC;"), "MSSQL").Sql);
+        Assert.Contains("ORDER BY", compiler.CompileQuery(Parse("SELECT a FROM db.t ORDER BY a DESC;"), TestDialects.Of("MSSQL")).Sql);
     }
 
     private static Statement Parse(string sql) =>

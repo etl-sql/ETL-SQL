@@ -63,7 +63,11 @@ public class EmailStatementHandler(ILogger logger) : IStatementHandler
 
         var dummyRow = new Row();
         var toVal = await context.EvaluateOperand(stmt.To, dummyRow);
-        var fromVal = await context.EvaluateOperand(stmt.From, dummyRow);
+        var fromVal = stmt.From != null
+            ? await context.EvaluateOperand(stmt.From, dummyRow)
+            : dataSource.Options?.GetValueOrDefault("DEFAULT_FROM") is { Length: > 0 } sender
+                ? sender
+                : throw new ExecutionException("SEND EMAIL needs a FROM clause, because the connection has no DEFAULT_FROM.", null, stmt.Line, stmt.Column);
         var subjectVal = await context.EvaluateOperand(stmt.Subject, dummyRow);
         var bodyVal = await context.EvaluateOperand(stmt.Body, dummyRow);
 

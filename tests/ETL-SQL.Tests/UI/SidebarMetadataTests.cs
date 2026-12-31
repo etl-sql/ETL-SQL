@@ -36,6 +36,7 @@ namespace ETL_SQL.Tests.UI
             public Task<IEnumerable<string>> GetColumnsAsync() => Task.FromResult(_cols.AsEnumerable());
             public string ConnectionString => "";
             public string Dialect => "FAKE";
+            public ETL_SQL.Core.Dialects.SqlDialect SqlDialect => TestDialects.Of(Dialect);
             public bool SupportsSqlPushdown => true;
             public Task<string> GetVersionAsync() => Task.FromResult("1");
             public HashSet<string> GetSupportedFunctions() => new();

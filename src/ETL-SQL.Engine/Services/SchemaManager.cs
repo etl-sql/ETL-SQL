@@ -107,7 +107,7 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
         // replaced by the overwrite below, so they need no explicit drop.)
         if (stmt.OrReplace && !isTemp && connections.TryGetValue(connName, out var toReplace) && toReplace is IDatabaseSource replaceSql)
         {
-            await foreach (var _ in MutationGuard.Statement(replaceSql, () => replaceSql.ExecuteRawSql($"DROP TABLE IF EXISTS {_evaluator.GetSqlTableName(stmt.TargetTable, replaceSql.Dialect)};", null, _evaluator.CancellationToken))) { }
+            await foreach (var _ in MutationGuard.Statement(replaceSql, () => replaceSql.ExecuteRawSql($"DROP TABLE IF EXISTS {_evaluator.GetSqlTableName(stmt.TargetTable, replaceSql.SqlDialect)};", null, _evaluator.CancellationToken))) { }
         }
 
         if (isTemp || isSessionTable || !connections.ContainsKey(connName))
@@ -148,7 +148,7 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
         {
             if (connections.TryGetValue(connName, out var conn) && conn is IDatabaseSource sqlConn)
             {
-                var sql = DatabaseTableDefinition.Compile(stmt, sqlConn.Dialect, _evaluator);
+                var sql = _evaluator.CompileQuery(stmt with { OrReplace = false }, sqlConn.SqlDialect).Sql;
                 await foreach (var _ in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql(sql, null, _evaluator.CancellationToken))) { }
             }
         }
@@ -213,7 +213,7 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
             if (conn is IDatabaseSource sqlConn)
             {
                 var ifExists = stmt.IfExists ? "IF EXISTS " : "";
-                await foreach (var _ in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql($"DROP TABLE {ifExists}{_evaluator.GetSqlTableName(stmt.TargetTable, sqlConn.Dialect)};", null, _evaluator.CancellationToken))) { }
+                await foreach (var _ in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql($"DROP TABLE {ifExists}{_evaluator.GetSqlTableName(stmt.TargetTable, sqlConn.SqlDialect)};", null, _evaluator.CancellationToken))) { }
             }
             else
             {
@@ -301,7 +301,7 @@ public class SchemaManager(ILogger logger, Evaluator evaluator, VariableScopeMan
             else if (connection is IDatabaseSource sqlConn)
             {
                 var ifExists = stmt.IfExists ? "IF EXISTS " : "";
-                await foreach (var _ in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql($"DROP INDEX {ifExists}{stmt.IndexName} ON {_evaluator.GetSqlTableName(stmt.Table, sqlConn.Dialect)};", null, _evaluator.CancellationToken))) { }
+                await foreach (var _ in MutationGuard.Statement(sqlConn, () => sqlConn.ExecuteRawSql($"DROP INDEX {ifExists}{stmt.IndexName} ON {_evaluator.GetSqlTableName(stmt.Table, sqlConn.SqlDialect)};", null, _evaluator.CancellationToken))) { }
             }
         }
         else
