@@ -1,7 +1,7 @@
 # Hidden connections for published scripts
 
-**Status:** proposed, waits for the Product Owner's approval. Planned for v0.25.0. It needs a security
-review. Part of [#770](https://github.com/etl-sql/ETL-SQL/issues/770).
+**Status:** approved by the Product Owner on 31 December 2026, planned for v0.25.0. It needs a security review.
+Part of [#770](https://github.com/etl-sql/ETL-SQL/issues/770).
 
 ## Why
 
@@ -77,11 +77,21 @@ plaintext password, publishing stops.
 Today a bundle has no owner, so everyone who may publish can add a version to every bundle. That version could use the
 hidden connections and copy the data elsewhere. So:
 
-- The first publisher owns the bundle. An administrator can give it to somebody else.
-- Only the owner or an administrator can publish a new version. For everyone else it is an error.
-- Existing bundles have no owner. The first publisher after the upgrade must be an administrator, who becomes the owner or
-  names one.
+- A bundle has an owner: a group, a user or a service account. With a group, the bundle still has an owner when a person
+  leaves. The Product Owner asked for that.
+- The first publisher can name a group that they belong to. Otherwise they own the bundle themselves.
+- Only the owner, somebody with the `MANAGE` right or an administrator can publish a new version. For everyone else it is
+  an error. For a group, every member who may publish counts as the owner.
+- Bundles use the same rights as jobs, so an owner can give a user, a group or a service account a right to their bundle.
+  Only an administrator can change the owner, as for jobs.
+- Each version records the person who published it, also when a group owns the bundle.
+- If the owner leaves or the group is deleted, jobs keep running. An administrator then names a new owner.
+- Existing bundles have no owner. Until an administrator names one, only administrators can publish to them. The existing
+  commands for jobs without an owner get bundles too.
 - An Orchestrator that has only an API key has no users. There, the key is the owner.
+
+Jobs stay as they are: a group can have the `MANAGE` right for a job, but not own it, because a job can run with the
+rights of its owner.
 
 ### New versions and new passwords
 
@@ -118,7 +128,7 @@ hidden connections and copy the data elsewhere. So:
 Each step is complete on its own.
 
 1. Publishing encrypts plaintext passwords, without new tables ([#769](https://github.com/etl-sql/ETL-SQL/issues/769), done).
-2. Owners of bundles.
+2. Owners and rights of bundles.
 3. The hidden store, connections, and the check on the Orchestrator.
 4. Protected variables and password options.
 5. Replacing and deleting values, the list of old versions, and the export to other hosts.
@@ -129,6 +139,8 @@ Each step is complete on its own.
 - Each row of "What moves", published from the same computer and to a remote Orchestrator, then run as a job.
 - A stored version, an export, the log, a failed connection and `eng.bundle_files` hold no server, user or password.
 - A reference in another bundle, in a script file and in another tenant is refused.
-- Somebody who doesn't own the bundle can't publish to it.
+- Somebody without rights to the bundle can't publish to it. A member of the group that owns it can, and no longer can
+  after leaving the group.
+- Jobs keep running when the owner is deleted.
 - A replaced password works for a pinned job, and stays after publishing from an unchanged source.
 - A version from before the upgrade still runs.
