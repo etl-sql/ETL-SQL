@@ -94,6 +94,68 @@ public sealed class DiscoverabilityByDesignTests
         public new IFunctionRegistry FunctionRegistry => functionRegistry;
     }
 
+    [Theory]
+    [InlineData("SET PERSIST", "PERSIST ON or OFF")]
+    [InlineData("SET SCRIPT_HASH_POLICY", "SCRIPT_HASH_POLICY")]
+    [InlineData("SET TEMPLATE_PATH", "TEMPLATE_PATH")]
+    [InlineData("VERIFY INTEGRITY", "VERIFY FILE INTEGRITY")]
+    [InlineData("SET MAX_RECURSIVE_DEPTH", "MAX_RECURSIVE_DEPTH")]
+    [InlineData("SET MAX_IN_MEMORY_BATCHES", "MAX_IN_MEMORY_BATCHES")]
+    [InlineData("SET MAX_MESSAGES", "MAX_MESSAGES")]
+    [InlineData("SET MAX_FILE_OPERATIONS", "MAX_FILE_OPERATIONS")]
+    [InlineData("SET MAX_SESSION_SIZE", "MAX_SESSION_SIZE")]
+    [InlineData("SET MAX_INTERNAL_OPERATIONS", "MAX_INTERNAL_OPERATIONS")]
+    [InlineData("SET TELEMETRY", "TELEMETRY")]
+    [InlineData("SET CASE_SENSITIVE", "CASE_SENSITIVE")]
+    [InlineData("SET DATA_QUALITY_DRY_RUN", "DATA_QUALITY_DRY_RUN")]
+    [InlineData("SET LINEAGE", "LINEAGE")]
+    [InlineData("SET LINEAGE_NAMESPACE", "LINEAGE_NAMESPACE")]
+    [InlineData("SET LINEAGE_IMPORT_CATALOG", "LINEAGE_IMPORT_CATALOG")]
+    [InlineData("SET TRUNCATE_STRING", "TRUNCATE_STRING")]
+    [InlineData("SET SKIP_ERROR", "SKIP_ERROR")]
+    [InlineData("SET OPERATOR_MEMORY_GRANT", "OPERATOR_MEMORY_GRANT")]
+    [InlineData("SET CONNECTION_PREVIEW_LIMIT", "CONNECTION_PREVIEW_LIMIT")]
+    [InlineData("SET MAX_SMTP_EMAILS_PER_SCRIPT", "SET MAX_SMTP_EMAILS_PER_SCRIPT")]
+    [InlineData("MAX_SMTP_EMAILS_PER_SCRIPT", "SET MAX_SMTP_EMAILS_PER_SCRIPT")]
+    [InlineData("SET MAX_SMTP_EMAILS", "SET MAX_SMTP_EMAILS_PER_SCRIPT")]
+    [InlineData("SET INTERACTIVE_MODE", "INTERACTIVE_MODE")]
+    [InlineData("COPY", "COPY")]
+    [InlineData("COPY FILE", "COPY")]
+    [InlineData("COMPRESS FILE", "COMPRESS / DECOMPRESS FILE")]
+    [InlineData("DECOMPRESS FILE", "COMPRESS / DECOMPRESS FILE")]
+    [InlineData("ENCRYPT FILE", "ENCRYPT / DECRYPT FILE")]
+    [InlineData("DECRYPT FILE", "ENCRYPT / DECRYPT FILE")]
+    [InlineData("SIGN FILE", "SIGN FILE / VERIFY FILE SIGNATURE")]
+    [InlineData("VERIFY FILE", "SIGN FILE / VERIFY FILE SIGNATURE")]
+    [InlineData("MOVE FILE", "MOVE FILE")]
+    [InlineData("SPLIT FILE", "SPLIT FILE")]
+    [InlineData("MERGE FILES", "MERGE FILES")]
+    [InlineData("SEND FILE", "SEND FILE")]
+    [InlineData("RECEIVE FILE", "RECEIVE FILE")]
+    [InlineData("DELETE DIRECTORY", "DIRECTORY Operations")]
+    [InlineData("DELETE FILE", "FILE Operations")]
+    public async Task ExactHelpAndHoverShareTheReference(string lookup, string title)
+    {
+        var (handler, logger, context) = CreateHelpHarness();
+        var script = TestHelpers.Parse($"HELP {lookup};");
+        Assert.Empty(script.Diagnostics);
+        await handler.Execute(Assert.IsType<HelpStatement>(Assert.Single(script.Statements)), context);
+        var hover = AuthoritativeHelpResolver.ResolveToken(lookup.Replace(' ', '.'), context.LanguageHelp, null);
+        Assert.NotNull(hover);
+        Assert.Contains(title, hover.Content);
+        Assert.Contains(title, string.Join("\n", logger.Lines));
+    }
+
+    [Theory]
+    [InlineData("SET MAX_SMTP_EMAILS_PER", "MAX_SMTP_EMAILS_PER_SCRIPT")]
+    [InlineData("SIGN FI", "VERIFY FILE SIGNATURE")]
+    public async Task CompoundHelpPrefixesReachThePage(string lookup, string expected)
+    {
+        var (handler, logger, context) = CreateHelpHarness();
+        await handler.Execute(Assert.IsType<HelpStatement>(Assert.Single(TestHelpers.Parse($"HELP {lookup};").Statements)), context);
+        Assert.Contains(expected, string.Join("\n", logger.Lines));
+    }
+
     private static (HelpStatementHandler Handler, CapturingLogger Logger, IExecutionContext Context) CreateHelpHarness()
     {
         var logger = new CapturingLogger();

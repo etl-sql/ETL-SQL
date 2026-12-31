@@ -13,6 +13,7 @@ public class LanguageHelpRegistry : ILanguageHelpRegistry
     public LanguageHelpRegistry()
     {
         LoadResources();
+        RegisterReferenceAliases();
     }
 
     private void LoadResources()
@@ -116,6 +117,49 @@ public class LanguageHelpRegistry : ILanguageHelpRegistry
                 }
             }
         }
+    }
+
+    private void RegisterReferenceAliases()
+    {
+        foreach (var (verb, page) in new[] { ("COPY", "COPY"), ("COMPRESS", "COMPRESS"), ("DECOMPRESS", "COMPRESS"),
+                     ("ENCRYPT", "ENCRYPT"), ("DECRYPT", "ENCRYPT"), ("DELETE", "FILE"), ("RENAME", "FILE") })
+        {
+            if (_topLevelHelp.TryGetValue(page, out var content))
+            {
+                RegisterHelp(verb, content, "FILE");
+                if (verb is "DECOMPRESS" or "DECRYPT") _topLevelHelp.TryAdd(verb, content);
+            }
+        }
+
+        if (_topLevelHelp.TryGetValue("DIRECTORY", out var directory))
+            foreach (var verb in new[] { "CREATE", "DELETE", "COPY", "MOVE", "RENAME", "COMPRESS", "ENCRYPT", "DECRYPT" })
+                RegisterHelp(verb, directory, "DIRECTORY");
+
+        if (_subTopicHelp.TryGetValue("SET", out var settings))
+        {
+            if (settings.TryGetValue("MAX_SMTP_EMAILS", out var smtp))
+                settings["MAX_SMTP_EMAILS_PER_SCRIPT"] = smtp;
+            if (_topLevelHelp.TryGetValue("SET", out var overview))
+            {
+                // A focused page takes precedence when one is added.
+                foreach (var option in new[]
+                {
+                    "INTERACTIVE_MODE", "PERSIST", "TELEMETRY", "CASE_SENSITIVE", "MAX_MESSAGES",
+                    "MAX_SESSION_SIZE", "MAX_INTERNAL_OPERATIONS", "MAX_RECURSIVE_DEPTH", "MAX_IN_MEMORY_BATCHES",
+                    "OPERATOR_MEMORY_GRANT", "CONNECTION_PREVIEW_LIMIT", "DATA_QUALITY_DRY_RUN", "TRUNCATE_STRING",
+                    "SKIP_ERROR", "LINEAGE", "LINEAGE_NAMESPACE", "LINEAGE_IMPORT_CATALOG",
+                    "SCRIPT_HASH_POLICY", "TEMPLATE_PATH"
+                })
+                    settings.TryAdd(option, overview);
+            }
+            if (settings.TryGetValue("ALLOW_FILE_OPERATIONS", out var operations))
+                settings.TryAdd("MAX_FILE_OPERATIONS", operations);
+        }
+
+        foreach (var verb in new[] { "MOVE", "SPLIT", "SIGN" })
+            if (GetHelp(verb, "FILE") is { } page) _topLevelHelp.TryAdd(verb, page);
+        if (GetHelp("SIGN", "FILE") is { } signature)
+            RegisterHelp("VERIFY", signature, "FILE");
     }
 
     private static string NormalizeSetSubTopic(string filenameWithoutExtension)

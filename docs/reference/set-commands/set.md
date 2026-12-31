@@ -15,6 +15,37 @@ SET <OPTION> = ON|OFF|<value>;
 
 See the [SET Commands index](README.md) for the full list of options with links to individual reference pages.
 
+### Interactive sessions
+
+- **INTERACTIVE_MODE** — Defaults to OFF. In a retained editor session, ON lets a repeated CREATE CONNECTION refresh an existing local connection. It does not allow replacing a shared catalog connection.
+
+```sql
+SET INTERACTIVE_MODE ON;
+CREATE CONNECTION demo AS MOCKDB();
+SET INTERACTIVE_MODE OFF;
+```
+
+### Session and execution settings
+
+- **PERSIST ON or OFF** — Controls session saving after a CLI run. Omit the equals sign.
+- **TELEMETRY ON or OFF** — Controls session telemetry.
+- **CASE_SENSITIVE ON or OFF** — Controls case sensitivity for engine string comparisons.
+- **MAX_MESSAGES = n** — Limits the messages retained by the session. Kafka has a separate connector option with the same name.
+- **MAX_SESSION_SIZE = n** — Limits saved session size in bytes. The default is 200 MiB.
+- **MAX_INTERNAL_OPERATIONS = n** — Sets the internal operation limit. The shipped configuration uses 100,000.
+- **MAX_RECURSIVE_DEPTH = n** — Limits recursive CTE iterations.
+- **MAX_IN_MEMORY_BATCHES = n** — Limits the number of batches held in memory.
+- **OPERATOR_MEMORY_GRANT = n** — Sets the operator memory grant in MB.
+- **CONNECTION_PREVIEW_LIMIT = n** — Limits rows shown in a connection preview.
+- **DATA_QUALITY_DRY_RUN ON or OFF** — Evaluates data quality rules without applying their failure actions.
+- **TRUNCATE_STRING ON or OFF** — Sets the default for connectors that support string truncation.
+- **SKIP_ERROR ON or OFF** — Sets the default for connectors that support skipping erroneous records.
+- **LINEAGE ON or OFF** — Controls lineage collection.
+- **LINEAGE_NAMESPACE = 'name'** — Sets the job namespace for lineage output.
+- **LINEAGE_IMPORT_CATALOG ON or OFF** — Controls the import of source catalog metadata into lineage.
+- **SCRIPT_HASH_POLICY = 'Warn' or 'Block'** — Sets the policy for changed job scripts. The shipped default is `Warn`.
+- **TEMPLATE_PATH = 'path'** — Sets the session template path.
+
 ### Variable Assignment
 - **@variable = expression** — assign a value to a session variable.
 

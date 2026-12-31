@@ -165,6 +165,25 @@ public sealed class ProviderRobustnessTests
     }
 
     [Theory]
+    [InlineData("MOVE FILE 'a.csv' TO 'b.csv';", 6, "Moves a file")]
+    [InlineData("SET MAX_SMTP_EMAILS_PER_SCRIPT = 10;", 7, "anti-spam limit")]
+    [InlineData("HELP SIGN FILE;", 11, "VERIFY FILE SIGNATURE")]
+    [InlineData("VERIFY FILE INTEGRITY 'data.csv';", 8, "VERIFY FILE INTEGRITY")]
+    public async Task Hover_ResolvesFileAndSettingTopics(string text, int offset, string expected)
+    {
+        var provider = new HoverProvider(NullLogger<HoverProvider>.Instance, StoreWith(text),
+            new ETL_SQL.Engine.Functions.FunctionRegistry(), new LanguageHelpRegistry(),
+            new DatasetStore(NullLogger<DatasetStore>.Instance));
+        var result = await provider.Handle(new HoverParams
+        {
+            TextDocument = new TextDocumentIdentifier(Uri),
+            Position = new Position(0, offset)
+        }, CancellationToken.None);
+        Assert.NotNull(result);
+        Assert.Contains(expected, result.Contents.MarkupContent!.Value);
+    }
+
+    [Theory]
     [InlineData(0, 500, 0, 600)]
     [InlineData(0, 3, 0, 1)]
     [InlineData(0, 2, 1, 900)]

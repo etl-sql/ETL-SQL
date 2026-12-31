@@ -794,7 +794,7 @@ Options configured via `SET <Option> = <Value>` or `SET <Option> ON|OFF`.
 | `LINEAGE` | Data | ON | [LINEAGE.md](reference/statements/session-control/lineage.md) |
 | `LINEAGE_NAMESPACE` | Lineage | `'etl-sql'` | [LINEAGE.md](reference/statements/session-control/lineage.md) |
 | `LINEAGE_IMPORT_CATALOG` | Lineage | OFF | [LINEAGE.md](reference/statements/session-control/lineage.md) |
-| `TELEMETRY` | Metrics | ON | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
+| `TELEMETRY` | Metrics | ON | [SET](reference/set-commands/set.md#session-and-execution-settings) |
 | `BATCH_SIZE` / `BATCHSIZE` | Performance | 10,000 | [SET BATCH_SIZE](reference/set-commands/set-batchsize.md) |
 | `JOIN_SPILL_THRESHOLD` | Performance | 100,000 | [SET JOIN_SPILL_THRESHOLD](reference/set-commands/set-join-spill-threshold.md) |
 | `TEMP_TABLE_SPILL_THRESHOLD` | Performance | 1,000,000 | [SET TEMP_TABLE_SPILL_THRESHOLD](reference/set-commands/set-temp-table-spill-threshold.md) |
@@ -807,27 +807,27 @@ Options configured via `SET <Option> = <Value>` or `SET <Option> ON|OFF`.
 | `EXTERNAL_HASH_PARTITIONS` | Performance | 32 | [SET EXTERNAL_HASH_PARTITIONS](reference/set-commands/set-external-hash-partitions.md) |
 | `EXTERNAL_SORT_CHUNK_SIZE` | Performance | 50,000 | [SET EXTERNAL_SORT_CHUNK_SIZE](reference/set-commands/set-external-sort-chunk-size.md) |
 | `FOREACH_PAGE_SIZE` | Performance | 10,000 | [SET FOREACH_PAGE_SIZE](reference/set-commands/set-foreach-page-size.md) |
-| `INTERACTIVE_MODE` | Session | OFF | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `MAX_FILE_OPERATIONS` | Security | 100 | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
+| `INTERACTIVE_MODE` | Session | OFF | [SET INTERACTIVE_MODE](reference/set-commands/set.md#interactive-sessions) |
+| `MAX_FILE_OPERATIONS` | Security | 100 | [SET ALLOW_FILE_OPERATIONS](reference/set-commands/set-allow-file-operations.md) |
 | `MAX_GENERATE_ROWS` | Performance | 1,000,000 | [SET MAX_GENERATE_ROWS](reference/set-commands/set-max-generate-rows.md) |
 | `MAX_SMTP_EMAILS_PER_SCRIPT` | Security | 100 | [SET MAX_SMTP_EMAILS_PER_SCRIPT](reference/set-commands/set-max-smtp-emails.md) |
 | `MAX_GROUPING_SETS` | Performance | 1,024 | [SET MAX_GROUPING_SETS](reference/set-commands/set-max-grouping-sets.md) |
-| `MAX_IN_MEMORY_BATCHES` | Performance | 100 | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `MAX_MESSAGES` | Diagnostics | 1,000 | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `MAX_RECURSIVE_DEPTH` | Flow | 10,000 | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `MAX_SESSION_SIZE` | Performance | 500 MB | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
+| `MAX_IN_MEMORY_BATCHES` | Performance | 100 | [SET](reference/set-commands/set.md#session-and-execution-settings) |
+| `MAX_MESSAGES` | Diagnostics | 1,000 | [SET](reference/set-commands/set.md#session-and-execution-settings) |
+| `MAX_RECURSIVE_DEPTH` | Flow | 10,000 | [SET](reference/set-commands/set.md#session-and-execution-settings) |
+| `MAX_SESSION_SIZE` | Performance | 200 MiB | [SET](reference/set-commands/set.md#session-and-execution-settings) |
 | `MAX_STRING_RESULT_SIZE` | Performance | 5 MB | [SET MAX_STRING_RESULT_SIZE](reference/set-commands/set-max-string-result-size.md) |
-| `PERSIST` | Session | ON | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
+| `PERSIST` | Session | ON | [SET](reference/set-commands/set.md#session-and-execution-settings) |
 | `REGEX_MATCH_TIMEOUT` | Flow | 1,000ms | [SET REGEX_MATCH_TIMEOUT](reference/set-commands/set-regex-match-timeout.md) |
 | `SPILL_COMPRESSION` | Performance | ON | [SET SPILL_COMPRESSION](reference/set-commands/set-spill-compression.md) |
 | `SPILL_ENCRYPTION` | Performance | ON | [SET SPILL_ENCRYPTION](reference/set-commands/set-spill-encryption.md) |
 | `WINDOW_SPILL_THRESHOLD` | Performance | 100,000 | [SET WINDOW_SPILL_THRESHOLD](reference/set-commands/set-window-spill-threshold.md) |
 | `MAX_LAST_RESULT_ROWS` | Performance | 1,000 | [SET MAX_LAST_RESULT_ROWS](reference/set-commands/set-max-last-result-rows.md) |
-| `MAX_INTERNAL_OPERATIONS`| Performance | 1,000,000 | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
+| `MAX_INTERNAL_OPERATIONS` | Performance | 100,000 | [SET](reference/set-commands/set.md#session-and-execution-settings) |
 | `SET_CUBE_LIMIT` | Performance | 1,024 | [Alias of SET MAX_GROUPING_SETS](reference/set-commands/set-max-grouping-sets.md) |
-| `SCRIPT_HASH_POLICY` | Security | VALIDATE | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `CASE_SENSITIVE` | Execution | OFF | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `TEMPLATE_PATH` | Report | NULL | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
+| `SCRIPT_HASH_POLICY` | Security | Warn | [SET](reference/set-commands/set.md#session-and-execution-settings) |
+| `CASE_SENSITIVE` | Execution | OFF | [SET](reference/set-commands/set.md#session-and-execution-settings) |
+| `TEMPLATE_PATH` | Report | NULL | [SET](reference/set-commands/set.md#session-and-execution-settings) |
 | `ALLOW_FILE_TYPE_ACCESS` | Security | OFF | [SET ALLOW_FILE_TYPE_ACCESS](reference/set-commands/set-allow-file-type-access.md) |
 | `ALLOW_FILE_OPERATIONS` | Security | 100 | [SET ALLOW_FILE_OPERATIONS](reference/set-commands/set-allow-file-operations.md) |
 | `ALLOW_RECURSIVE_LAYERS` | Security | 5 | [SET ALLOW_RECURSIVE_LAYERS](reference/set-commands/set-allow-recursive-layers.md) |

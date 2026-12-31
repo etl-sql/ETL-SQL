@@ -56,6 +56,7 @@ namespace ETL_SQL.LSP
             // Word detection for function help
             var lines = state.Text.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
             string? word = null;
+            string? compound = null;
             if (line >= 1 && line <= lines.Length)
             {
                 var currentLine = lines[line - 1];
@@ -65,12 +66,16 @@ namespace ETL_SQL.LSP
                     int end = start;
                     while (start > 0 && (char.IsLetterOrDigit(currentLine[start - 1]) || currentLine[start - 1] == '_' || currentLine[start - 1] == '@' || currentLine[start - 1] == '#' || currentLine[start - 1] == '&')) start--;
                     while (end < currentLine.Length && (char.IsLetterOrDigit(currentLine[end]) || currentLine[end] == '_' || currentLine[end] == '@' || currentLine[end] == '#' || currentLine[end] == '&')) end++;
-                    if (start < end) word = currentLine.Substring(start, end - start);
+                    if (start < end)
+                    {
+                        word = currentLine.Substring(start, end - start);
+                        compound = FileHelpTopic(currentLine, start);
+                    }
                 }
             }
 
             var resolvedHelp = word != null
-                ? ETL_SQL.Analysis.Services.AuthoritativeHelpResolver.ResolveToken(word, _languageHelp, _functionRegistry)
+                ? ETL_SQL.Analysis.Services.AuthoritativeHelpResolver.ResolveToken(compound ?? word, _languageHelp, _functionRegistry)
                 : null;
             string? functionHelp = resolvedHelp?.Kind == "function" ? resolvedHelp.Content : null;
             string? keywordHelp = resolvedHelp is not null && resolvedHelp.Kind != "function" ? resolvedHelp.Content : null;
@@ -181,6 +186,20 @@ namespace ETL_SQL.LSP
             });
 
             return Task.FromResult<Hover?>(new Hover { Contents = content });
+        }
+
+        private static string? FileHelpTopic(string line, int start)
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(line,
+                @"^\s*(?:HELP\s+)?(?<verb>COPY|MOVE|DELETE|RENAME|SPLIT|MERGE|SIGN|VERIFY|COMPRESS|DECOMPRESS|ENCRYPT|DECRYPT|SEND|RECEIVE|CREATE)\s+(?<kind>FILES?|DIRECTORY|INTEGRITY)\b(?:\s+(?<detail>INTEGRITY|SIGNATURE)\b)?",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+                TimeSpan.FromMilliseconds(100));
+            if (!match.Success || start < match.Groups["verb"].Index || start >= match.Length) return null;
+            var verb = match.Groups["verb"].Value.ToUpperInvariant();
+            var kind = match.Groups["kind"].Value.ToUpperInvariant();
+            if (verb == "VERIFY" && match.Groups["detail"].Value.Equals("INTEGRITY", StringComparison.OrdinalIgnoreCase))
+                kind = "INTEGRITY";
+            return $"{verb}.{kind}";
         }
 
         private static int Offset(string text, int line, int character)

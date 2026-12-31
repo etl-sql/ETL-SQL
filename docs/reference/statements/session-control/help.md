@@ -12,6 +12,10 @@ HELP <category> <subtopic>;
 
 When a diagnostic lists examples of object kinds, use `HELP CREATE`, `HELP ALTER` or `HELP DROP` to check the statement syntax. Use `HELP SET` for options and variable assignments.
 
+For file commands, use the verb and object. `HELP VERIFY FILE` and `HELP SIGN FILE` open the signature reference. Use `HELP VERIFY INTEGRITY` for the file hash check. `HELP DELETE DIRECTORY` covers both directory deletion and clearing the contents. Bare `HELP MERGE` remains separate from `HELP MERGE FILES`.
+
+The shorter `HELP SET MAX_SMTP_EMAILS` also opens the reference for `MAX_SMTP_EMAILS_PER_SCRIPT`.
+
 ## Examples
 
 ```sql
@@ -25,6 +29,13 @@ HELP DATEADD;
 HELP SNOWFLAKE;
 HELP BATCH_SIZE;
 HELP SET BATCH_SIZE;
+HELP SET MAX_SMTP_EMAILS_PER_SCRIPT;
+HELP SET INTERACTIVE_MODE;
+HELP MOVE FILE;
+HELP MERGE FILES;
+HELP SIGN FILE;
+HELP VERIFY FILE;
+HELP VERIFY INTEGRITY;
 HELP CREATE SSH KEY PAIR;
 HELP CREATE PGP KEY PAIR;
 
