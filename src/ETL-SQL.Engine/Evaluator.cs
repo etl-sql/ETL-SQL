@@ -93,8 +93,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     public IDictionary<string, IDataSource> Connections => _connections;
 
     /// <summary>Aliases created from a SHARED: catalog entry, mapped to connector type.</summary>
-    public IDictionary<string, string> CatalogBackedConnections { get; } =
-        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    public IDictionary<string, string> CatalogBackedConnections { get; private init; } =
+        new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     public ISet<string> SharedConnectionDependencies { get; private set; } =
         new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public IDictionary<string, IDataSource> LocalSources => _localSources;
@@ -2337,6 +2337,8 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             // never merged because another branch failed. Writers lock the shared set.
             // COMPAT_BREAK: 0.23 - snapshot access includes parallel connection dependencies.
             SharedConnectionDependencies = SharedConnectionDependencies,
+            // Branches share the connections, so they must also know which ones a script can't change.
+            CatalogBackedConnections = CatalogBackedConnections,
             StorageCapability = StorageCapability,
             MemoryArbiter = MemoryArbiter,
             _adaptiveController = _adaptiveController,

@@ -201,6 +201,39 @@ public class SharedConnectionTests
     }
 
     [Theory]
+    [InlineData("{0}")]
+    [InlineData("PARALLEL BEGIN {0} END")]
+    public async Task Evaluator_RefusesToChangeASharedConnection_AlsoInAParallelBranch(string where)
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "etlsql-shared-alter-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var sp = DependencyInjectionSetup.BuildServiceProvider(new Dictionary<string, string?>
+            {
+                ["Governance:ConnectionCatalog:Provider"] = "Local",
+                ["Governance:ConnectionCatalog:LocalRoot"] = Path.Combine(tempRoot, "catalog"),
+                ["Governance:ConnectionCatalog:ProtectionScope"] = "CurrentUser"
+            });
+            await ((LocalConnectionCatalogProvider)sp.GetRequiredService<IConnectionCatalogProvider>()).StoreAsync(
+                new SharedConnectionDefinition("corp", "MOCKDB", null, new Dictionary<string, string> { ["HOST"] = "sql01" }, false));
+
+            var sql = "CREATE CONNECTION c AS MOCKDB('SHARED:corp'); "
+                + string.Format(where, "ALTER CONNECTION c WITH (HOST = 'elsewhere');");
+            var evaluator = sp.GetRequiredService<Evaluator>();
+            var ex = await Assert.ThrowsAsync<ExecutionException>(() =>
+                evaluator.Evaluate(new Parser(new Lexer(sql).Tokenize(), sql).Parse()));
+
+            Assert.Contains("SHARED:", ex.Message);
+            Assert.Equal("sql01", evaluator.Connections["c"].Options!["HOST"]);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Evaluator_RecordsParameterizedAndNestedRunScriptSharedConnectionDependencies(bool parallel)
