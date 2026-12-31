@@ -306,6 +306,70 @@ public class SharedConnectionTests
             Enumerable.Range(0, 32).Select(i => $"source_{i}")));
     }
 
+    /// <summary>MOVE builds the connection again for the new place.</summary>
+    [Theory]
+    [InlineData("MOVE FILE c TO '{0}';")]
+    [InlineData("RENAME FILE c TO '{0}';")]
+    public async Task SharedConnection_StaysLocked_WhenItsFileMoves(string move)
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "etlsql-shared-move-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var sp = DependencyInjectionSetup.BuildServiceProvider(new Dictionary<string, string?>
+            {
+                ["Governance:ConnectionCatalog:Provider"] = "Local",
+                ["Governance:ConnectionCatalog:LocalRoot"] = Path.Combine(tempRoot, "catalog"),
+                ["Governance:ConnectionCatalog:ProtectionScope"] = "CurrentUser"
+            });
+            var (first, second) = (Path.Combine(tempRoot, "a.csv"), Path.Combine(tempRoot, "b.csv"));
+            await File.WriteAllTextAsync(first, "id\n1");
+            await ((LocalConnectionCatalogProvider)sp.GetRequiredService<IConnectionCatalogProvider>()).StoreAsync(
+                new SharedConnectionDefinition("file", "FLATFILE", first, new Dictionary<string, string>(), false));
+            await using var evaluator = sp.GetRequiredService<Evaluator>();
+            evaluator.SecurityService.ApprovedSafeZones.Add(tempRoot);
+
+            Task Run(string sql) => evaluator.Evaluate(new Parser(new Lexer(sql).Tokenize(), sql).Parse());
+            await Run("CREATE CONNECTION c AS FLATFILE('SHARED:file'); " + string.Format(move, second));
+
+            Assert.True(File.Exists(second));
+            var ex = await Assert.ThrowsAsync<ExecutionException>(() => Run("ALTER CONNECTION c WITH (DELIMITER = ';');"));
+            Assert.Contains("SHARED:", ex.Message);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    /// <summary>Another branch can drop the name while this one still waits for the secret.</summary>
+    [Fact]
+    public async Task SharedConnection_StaysLocked_WhenItsNameIsDroppedWhileItIsCreated()
+    {
+        var registry = ConnectionTestDoubles.Registry(new CapturingConnector());
+        var catalog = Catalog(new SharedConnectionDefinition(
+            "corp_db", "CAPTURE", null, Options(("SERVER", "sql01"), ("PASSWORD", "SECRET:pw")), Disabled: false));
+        var context = ConnectionTestDoubles.Context();
+        var secrets = new Mock<ISecretProvider>();
+        secrets.Setup(s => s.ResolveAsync("pw", It.IsAny<CancellationToken>())).Returns(async () =>
+        {
+            await new DropConnectionStatementHandler(new Mock<ILogger>().Object)
+                .Execute(new DropConnectionStatement("corp", ifExists: true), context);
+            context.CatalogBackedConnections.Remove("corp");
+            return new SecretResolutionResult("pw", "resolved-password", "Test");
+        });
+        var create = new CreateConnectionStatementHandler(
+            registry.Object, new Mock<ILogger>().Object, secretProvider: secrets.Object, connectionCatalog: catalog);
+        await create.Execute(SharedCreate("corp", "SHARED:corp_db"), context);
+
+        var elsewhere = new Dictionary<string, Expression> { ["SERVER"] = new LiteralExpression("elsewhere", TokenType.STRING_LITERAL) };
+        var alter = new AlterConnectionStatementHandler(registry.Object, new Mock<ILogger>().Object);
+        await Assert.ThrowsAsync<ExecutionException>(() =>
+            alter.Execute(new AlterConnectionStatement("corp", null, null, elsewhere), context));
+        await Assert.ThrowsAsync<ExecutionException>(() =>
+            create.Execute(new CreateConnectionStatement("corp", "CAPTURE", null, elsewhere, ObjectCreationMode.CreateOrAlter), context));
+    }
+
     [Fact]
     public async Task SharedReference_AlterAndCreateOrAlter_AreRejectedOnCatalogBackedConnections()
     {

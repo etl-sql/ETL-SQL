@@ -35,6 +35,23 @@ internal static class ConnectionDeclarations
             lineageName ?? (previous is null ? null : LineageNameOf(previous))));
     }
 
+    private static readonly ConditionalWeakTable<IDataSource, object> FromCatalog = new();
+
+    /// <summary>
+    /// Marks a connection that a <c>SHARED:</c> entry supplied, so no script can change it. The mark is on the
+    /// connection and not on its name, because a parallel branch can drop or take the name at any moment.
+    /// </summary>
+    public static void MarkShared(IDataSource dataSource) => FromCatalog.AddOrUpdate(dataSource, FromCatalog);
+
+    public static bool IsShared(IDataSource? dataSource) => dataSource != null && FromCatalog.TryGetValue(dataSource, out _);
+
+    /// <summary>For a connection that was built again under the same name, because its file or folder moved.</summary>
+    public static void CarryOver(IDataSource dataSource, IDataSource previous)
+    {
+        KeepLineageName(dataSource, LineageNameOf(previous));
+        if (IsShared(previous)) MarkShared(dataSource);
+    }
+
     /// <summary>The name that lineage shows for the connection, or null.</summary>
     public static string? LineageNameOf(IDataSource dataSource) => Find(dataSource)?.LineageName;
 

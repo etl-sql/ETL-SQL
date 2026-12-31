@@ -983,7 +983,7 @@ public class FileOperationStatementHandler(
         if (connector != null)
         {
             var newDs = connector.CreateDataSource(context, newPath, options);
-            ConnectionDeclarations.KeepLineageName(newDs, ConnectionDeclarations.LineageNameOf(existingDs));
+            ConnectionDeclarations.CarryOver(newDs, existingDs);
             await existingDs.DisposeAsync();
             context.Connections[connectionName] = newDs;
             _logger.Debug("Updated connection '{ConnectionName}' path to '{NewPath}'", connectionName, newPath);

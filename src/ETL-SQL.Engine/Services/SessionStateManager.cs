@@ -146,6 +146,7 @@ public class SessionStateManager : ISessionStateManager
                     HoldsProtectedValue = Handlers.ConnectionDeclarations.OpenedIn(c.Value).Count > 0,
                     BuiltBy = Handlers.ConnectionDeclarations.BuiltBy(c.Value, evaluator.RootScript),
                     PublicSettings = DigestPublicSettings(c.Value),
+                    IsShared = Handlers.ConnectionDeclarations.IsShared(c.Value),
                     LineageName = Handlers.ConnectionDeclarations.LineageNameOf(c.Value)
                 }).ToList();
             await store.SaveConnectionsAsync(connections);

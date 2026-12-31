@@ -1911,6 +1911,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
 
             var restored = connector.CreateDataSource(this, conn.ConnectionString, options);
             ConnectionDeclarations.KeepLineageName(restored, conn.LineageName);
+            if (conn.IsShared) ConnectionDeclarations.MarkShared(restored);
             _connections[conn.Name] = restored;
         }
 

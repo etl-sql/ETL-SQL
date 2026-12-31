@@ -166,6 +166,25 @@ public sealed class ProtectedSessionResumeTests : IDisposable
 
     // ── Connections ──────────────────────────────────────────────────────────
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASharedConnection_StaysLockedInTheResumedRun(bool isShared)
+    {
+        var sql = $"CREATE CONNECTION db AS FLATFILE('{Write("a.csv", "id\n1")}');";
+        var (eval, sessions) = NewRun(keys: true, "s1");
+        await eval.Evaluate(TestHelpers.Parse(sql));
+        if (isShared) ETL_SQL.Engine.Handlers.ConnectionDeclarations.MarkShared(eval.Connections["db"]);
+        await sessions.SaveSession("s1", eval);
+
+        var (resumed, _) = await ResumeRun(keys: true, sql);
+
+        var change = await Record.ExceptionAsync(() => new ETL_SQL.Engine.Handlers.AlterConnectionStatementHandler(
+                DependencyInjectionSetup.BuildServiceProvider().GetRequiredService<IConnectorRegistry>(), ETL_SQL.Common.NullLogger.Instance)
+            .Execute(TestHelpers.Parse($"ALTER CONNECTION db AS FLATFILE('{Write("b.csv", "id\n1")}');").Statements[0], resumed));
+        Assert.Equal(isShared, change?.Message.Contains("SHARED:") == true);
+    }
+
     private const string Target = "'Server=127.0.0.1,9;User Id=u;Connect Timeout=1;Password='";
 
     /// <summary>The connection each script leaves at the checkpoint holds a credential.</summary>

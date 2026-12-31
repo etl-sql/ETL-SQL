@@ -44,7 +44,7 @@ public class AlterConnectionStatementHandler(
                 $"Cannot ALTER CONNECTION '{stmt.ConnectionName}': connection does not exist.",
                 null, stmt.Line, stmt.Column);
 
-        if (context.CatalogBackedConnections.ContainsKey(stmt.ConnectionName))
+        if (ConnectionDeclarations.IsShared(existingDs))
             throw new ExecutionException(
                 $"Connection '{stmt.ConnectionName}' is backed by a SHARED: catalog entry and cannot be modified with ALTER CONNECTION.",
                 null, stmt.Line, stmt.Column);

@@ -63,7 +63,7 @@ public class CreateConnectionStatementHandler(
 
         if (IsUpsertMode(effectiveMode) && alreadyExists)
         {
-            if (context.CatalogBackedConnections.ContainsKey(stmt.ConnectionName))
+            if (ConnectionDeclarations.IsShared(existingDataSource))
                 throw new ExecutionException(
                     $"Connection '{stmt.ConnectionName}' is backed by a SHARED: catalog entry and cannot be modified with CREATE OR ALTER CONNECTION.",
                     null, stmt.Line, stmt.Column);
@@ -159,6 +159,7 @@ public class CreateConnectionStatementHandler(
             }
             if (alreadyExists && existingDataSource != null) await existingDataSource.DisposeAsync();
             ConnectionDeclarations.KeepLineageName(gatewayDataSource, lineageName);
+            ConnectionDeclarations.MarkShared(gatewayDataSource);
             context.Connections[stmt.ConnectionName] = gatewayDataSource;
             context.LastResult = new DataTable();
             return;
@@ -279,6 +280,7 @@ public class CreateConnectionStatementHandler(
         }
 
         ConnectionDeclarations.Record(ds, declaredTarget, opened, stmt, existingDataSource, lineageName);
+        if (isCatalogExpanded) ConnectionDeclarations.MarkShared(ds);
         context.Connections[stmt.ConnectionName] = ds;
         _logger.WriteLine($"Connection {stmt.ConnectionName} {(alreadyExists ? "altered" : "created")}.", ConsoleColor.Green);
 
