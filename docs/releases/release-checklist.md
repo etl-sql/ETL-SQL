@@ -718,8 +718,8 @@ Native Linux/macOS packaging and cross-platform certifications still require the
 - [ ] Confirm the **Test structure audit** phase passed. This proves expensive/release-only categories
       still have targeted ownership and that file reorganization did not change lane membership.
 - [ ] Confirm the corpus passed a **second time under low engine thresholds**: the
-      **Spill Certification (1/3, 2/3, 3/3)** jobs in `ci.yml` run it on every push that selects
-      the engine lanes (not on pull requests) and are release evidence. To reproduce one locally:
+      **Spill Certification (1/3, 2/3, 3/3)** jobs in `ci.yml` run it every night and on a push
+      that changes code that could lose data (not on pull requests), and are release evidence. To reproduce one locally:
       ```powershell
       pwsh -File scripts/test-lane.ps1 -Lane spill -ContinueOnFailure
       ```

@@ -9,7 +9,8 @@ To provide fast, deterministic feedback during engine and tool development, the 
 ## Fast Local Validation (`Test-PrePush.ps1`)
 
 The pre-push hook runs the fast tier on every push: an environment check, source preflight and
-formatting, about three minutes. CI runs everything else.
+formatting, about three minutes. CI runs the rest: on a push to a release branch the lanes of the
+changed areas, and every night all of them.
 
 ```powershell
 .\scripts\Test-PrePush.ps1 -Fast                     # what the hook runs

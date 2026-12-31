@@ -1,8 +1,9 @@
 # Tests that no push lane runs (v0.23.0 script and test review, RV01 findings 3 and 4):
 #   - ETL-SQL.Tests Category=Performance and Category=ScaleAssessment (engine-lane exclusions),
 #   - ETL-SQL.PerfTests,
-#   - the deterministic ETL-SQL.FuzzTests smoke, and
-#   - the SQL logic index files (#347).
+#   - the deterministic ETL-SQL.FuzzTests smoke,
+#   - the SQL logic index files (#347), and
+#   - Category=DeploymentProfile, which otherwise runs only with the release evidence (#646).
 # They are slow or memory-heavy, so they run once a night instead of on every push.
 # BenchmarkDotNet (tests/ETL-SQL.Benchmarks) is a measurement tool, not a test, and stays opt-in.
 # scripts/dispatch-nightly-release.mjs requests it nightly on each unreleased release branch once it is
@@ -60,6 +61,37 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: nightly-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-validation/nightly-tests/
+          if-no-files-found: warn
+          retention-days: 14
+
+  deployment-tests:
+    name: Deployment and promotion tests (${{ matrix.project }})
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [ ETL-SQL.Tests, ETL-SQL.Portal.Tests ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 15
+      - uses: ./.github/actions/prepare-test-project
+        with:
+          project: tests/${{ matrix.project }}/${{ matrix.project }}.csproj
+          evidence: release-validation/nightly-tests/prepare-deployment
+      - name: Run deployment and promotion tests
+        shell: pwsh
+        timeout-minutes: 15
+        env:
+          TEST_PROJECT: tests/${{ matrix.project }}/${{ matrix.project }}.csproj
+        run: ./scripts/Invoke-CertificationProcess.ps1 -Command dotnet -CommandArguments @('test', $env:TEST_PROJECT, '--configuration', 'Release', '--no-build', '--filter', 'Category=DeploymentProfile', '--logger', 'trx', '--results-directory', 'release-validation/nightly-tests/deployment-results', '--', 'RunConfiguration.TreatNoTestsAsError=true') -EvidenceDirectory release-validation/nightly-tests/deployment -TimeoutSeconds 840
+      - name: Retain deployment test diagnostics
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nightly-deployment-${{ matrix.project }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: release-validation/nightly-tests/
           if-no-files-found: warn
           retention-days: 14

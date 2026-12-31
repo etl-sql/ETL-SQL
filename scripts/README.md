@@ -106,6 +106,9 @@ Local pre-push keeps its existing full validation path for MSI-only edits.
 # Changes since the tracked upstream, including staged, unstaged and untracked local files.
 node scripts\select-ci-lanes.mjs --base '@{upstream}' --working-tree
 
+# The same as a push to a release branch.
+node scripts\select-ci-lanes.mjs --base '@{upstream}' --push
+
 # Review a branch against its merge base with main.
 node scripts\select-ci-lanes.mjs --base origin/main --head HEAD --comparison merge-base
 
@@ -120,6 +123,15 @@ Push comparisons use the before/after commits directly; PR comparisons use their
 Renames include both old and new paths. Missing history selects all lanes. Unknown paths and
 shared runtime, UI, build, dependency or workflow changes select all lanes. Only explicitly
 classified surfaces narrow the selection; runtime help under `docs/reference` is not exempt.
+
+A push to a release branch adds `--push` (#646). The `push` section of `ci-impact.json` then names
+the areas of each slow lane, and the lane runs only if a changed file is in one of them. Security,
+code that could lose data and the build are areas too. The report and the job summary list the
+others as left to the nightly run, which always runs every lane. Pull requests, `main`, missing
+history and full certification are not reduced, and neither are the rules that decide which earlier
+results a release may reuse. To add a slow lane or an area, change that section and the table of
+examples in `scripts/checks/test-ci-impact.mjs`.
+
 Local reports include working-tree changes only when `--working-tree` is specified.
 Use `--output <path>` to save JSON. Run `node scripts\checks\test-ci-impact.mjs` to exercise the
 mapping and Git comparisons without a build or network access.
@@ -137,8 +149,8 @@ the complete job inventory, not merely a green workflow badge. Diagnostic manual
 cannot qualify.
 
 The `build-and-test` impact lane runs solution verification and Portal smoke/security on separate
-workers. Push/full-certification CI also divides 24 engine coverage shards into three
-groups of eight. Each worker builds its focused test project from the same checkout; solution-wide
+workers. Push/full-certification CI also divides 24 engine coverage shards into six
+groups of four, and the Portal tests into six groups. Each worker builds its focused test project from the same checkout; solution-wide
 build, formatting and dependency audit remain in `Build Verification`. PRs retain engine smoke,
 Portal smoke/security, generated contracts and the complete language-server suite.
 
@@ -149,10 +161,10 @@ from earlier attempts, verifies the candidate/run/configuration, identical full 
 complete theory results, nonoverlapping methods and TRX-linked coverage hashes, then invokes
 `Test-CoverageGate.ps1` with the unchanged 70% threshold. A broken latest artifact fails the gate.
 Existing engine skips remain visible in the merged inventory. Local `test-lane.ps1 -Lane engine`
-still runs every shard; `-EngineShardGroup 1 -EngineShardGroupCount 3` runs only the first group.
+still runs every shard; `-EngineShardGroup 1 -EngineShardGroupCount 6` runs only the first group.
 Run `node scripts\checks\test-engine-coverage.mjs` for source-only recovery regressions.
 Additional focused builds consume runner time to remove serial test work; hosted elapsed-time
-acceptance remains in `TODO.md` until measured.
+acceptance remains in issue #646 until measured.
 
 For manual use:
 
