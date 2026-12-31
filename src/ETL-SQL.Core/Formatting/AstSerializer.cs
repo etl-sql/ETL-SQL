@@ -13,7 +13,7 @@ namespace ETL_SQL.Core.Formatting;
 /// Central AST-to-SQL serializer. Each AST node's <c>ToSql()</c> delegates here
 /// instead of containing logic inline. This keeps <c>Ast.cs</c> as pure data models.
 /// </summary>
-public static class AstSerializer
+public static partial class AstSerializer
 {
     // ── Public dispatch for AstNode-derived types ─────────────────────
 
@@ -871,18 +871,18 @@ public static class AstSerializer
         return $"CREATE {unique}INDEX {s.IndexName} ON {s.TargetTable.ToSql()} ({string.Join(", ", s.Columns)});";
     }
 
-    private static string FormatCreateProcedure(CreateProcedureStatement s)
+    private static string FormatCreateProcedure(CreateProcedureStatement s, string? body = null)
     {
         var modeStr = CreationVerb(s.Mode);
         var paramsStr = string.Join(", ", s.Parameters.Select(p => p.ToSql()));
-        return $"{modeStr} PROCEDURE {s.ProcedureName} ({paramsStr}) AS BEGIN ... END;";
+        return $"{modeStr} PROCEDURE {(body == null ? s.ProcedureName : RoutineName(s.ProcedureName))} ({paramsStr}) AS {body ?? "BEGIN ... END;"}";
     }
 
-    private static string FormatCreateFunction(CreateFunctionStatement s)
+    private static string FormatCreateFunction(CreateFunctionStatement s, string? body = null)
     {
         var modeStr = CreationVerb(s.Mode);
         var paramsStr = string.Join(", ", s.Parameters.Select(p => p.ToSql()));
-        return $"{modeStr} FUNCTION {s.FunctionName} ({paramsStr}) RETURNS {s.ReturnType} AS BEGIN ... END;";
+        return $"{modeStr} FUNCTION {(body == null ? s.FunctionName : RoutineName(s.FunctionName))} ({paramsStr}) RETURNS {s.ReturnType} AS {body ?? "BEGIN ... END;"}";
     }
 
     private static string FormatCreateView(CreateViewStatement s)
