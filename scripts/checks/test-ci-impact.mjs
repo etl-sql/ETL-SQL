@@ -693,7 +693,7 @@ finally { $env:ETLSQL_STUDIO_PERF_OUTPUT | Set-Content (Join-Path $env:IMPACT_FI
       });
     }
   }
-  assert.equal(routingCases.length, legacyPrePush ? 20 : legacyMixedPrePush ? 47 : 73, 'Every original routing case must remain selected.');
+  assert.equal(routingCases.length, legacyPrePush ? 20 : legacyMixedPrePush ? 47 : 74, 'Every original routing case must remain selected.');
   const routingResults = await runPrepushCases(fixture, routingCases.map(test => test.env));
   for (const [index, result] of routingResults.entries()) routingCases[index].verify(result);
   if (!legacyPrePush && !legacyMixedPrePush) console.log('MSI-only pre-push: source checks run first; typed selection, both lane orders, mixed/unknown fallback and checker/preflight failures verified.');

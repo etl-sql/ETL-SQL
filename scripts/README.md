@@ -143,7 +143,7 @@ build, formatting and dependency audit remain in `Build Verification`. PRs retai
 Portal smoke/security, generated contracts and the complete language-server suite.
 
 `Build & Test` remains the aggregate required check. Full certification additionally requires
-`Build Verification`, `Portal Smoke & Security` and all three `Engine Coverage (n/3)` jobs.
+`Build Verification`, `Portal Smoke & Security` and all six `Engine Coverage (n/6)` jobs.
 The aggregate selects the latest retained artifact for each group, including successful groups
 from earlier attempts, verifies the candidate/run/configuration, identical full discovery plans,
 complete theory results, nonoverlapping methods and TRX-linked coverage hashes, then invokes

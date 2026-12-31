@@ -119,7 +119,9 @@ try {
   assert.match(job('engine-coverage'), /fail-fast: false/);
   assert.ok(!/'-Lane', 'engine'/.test(job('build-verification')), 'Only the engine workers, which secure the test folder first, run the engine lane');
   assert.equal(job('build-and-test').match(/if: needs\.engine-coverage\.result == 'success'$/gm)?.length, 4, 'Coverage is merged and gated whenever the engine workers ran');
-  assert.match(job('engine-coverage'), /group: \[1, 2, 3\]/);
+  assert.match(job('engine-coverage'), /group: \[1, 2, 3, 4, 5, 6\]/);
+  assert.match(job('engine-coverage'), /'-EngineShardGroupCount', '6'/);
+  assert.match(job('build-and-test'), /'-GroupCount', '6'/);
   assert.match(job('build-and-test'), /MinimumLineCoverage', '70'/);
   const statusCheck = job('build-and-test').split('      - name: Require all selected build and test workers')[1]
     .split('      - uses:')[0].split('        run: |')[1].trim().replace(/^          /gm, '');
@@ -145,11 +147,10 @@ try {
     assert.ifError(result.error); assert.equal(result.status === 0, expected, `${event}/${build}/${portal}/${engine}/${regression}/${projects}: ${result.stdout}${result.stderr}`);
   }
   assert.match(job('portal-regression'), /fail-fast: false/);
-  assert.match(job('portal-regression'), /group: \[1, 2, 3, 4\]/);
-  assert.match(job('portal-regression'), /'-PortalShardGroupCount', '4'/);
+  assert.match(job('portal-regression'), /group: \[1, 2, 3, 4, 5, 6\]/);
+  assert.match(job('portal-regression'), /'-PortalShardGroupCount', '6'/);
   const policy = JSON.parse(readFileSync(new URL('../hosted-release-policy.json', import.meta.url), 'utf8'));
-  for (const name of ['Build & Test', 'Build Verification', 'Portal Smoke & Security', 'Engine Coverage (1/3)', 'Engine Coverage (2/3)', 'Engine Coverage (3/3)',
-    'Portal Regression (1/4)', 'Portal Regression (2/4)', 'Portal Regression (3/4)', 'Portal Regression (4/4)'])
+  for (const name of ['Build & Test', 'Build Verification', 'Portal Smoke & Security', ...[1, 2, 3, 4, 5, 6].flatMap(group => [`Engine Coverage (${group}/6)`, `Portal Regression (${group}/6)`])])
     assert.ok(policy.workflows[0].jobs.includes(name), `Release policy omitted ${name}`);
   console.log(`Engine coverage: complete and expanded inventories, explicit existing skips, retained successful groups and ${mutations.length} fail-closed recovery cases passed.`);
 } finally { rmSync(root, { recursive: true, force: true }); }
