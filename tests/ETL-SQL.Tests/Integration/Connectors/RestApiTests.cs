@@ -1068,7 +1068,7 @@ FROM #bed_usage;
 
             var ex = await Assert.ThrowsAsync<ExecutionException>(async () => await ds.ReadBatches().ToListAsync());
             Assert.DoesNotContain("bearer-token", ex.Message);
-            Assert.Contains("***REDACTED***", ex.Message);
+            Assert.Contains("(value not shown)", ex.Message);
         }
 
         [Fact]
