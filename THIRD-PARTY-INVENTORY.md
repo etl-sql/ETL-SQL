@@ -143,7 +143,7 @@ pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 | eslint | ^10.6.0; 10.17.0 | development | MIT | https://www.npmjs.com/package/eslint | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
 | eslint-plugin-react-hooks | ^7.0.1 | development | MIT | https://www.npmjs.com/package/eslint-plugin-react-hooks | src/etl-sql-vscode/ui/package.json |
 | eslint-plugin-react-refresh | ^0.5.3 | development | MIT | https://www.npmjs.com/package/eslint-plugin-react-refresh | src/etl-sql-vscode/ui/package.json |
-| glob | ^14.0.3 | development | BlueOak-1.0.0 | https://www.npmjs.com/package/glob | src/etl-sql-vscode/package.json |
+| glob | ^15.0.14 | development | BlueOak-1.0.0 | https://www.npmjs.com/package/glob | src/etl-sql-vscode/package.json |
 | globals | ^17.7.0; 17.15.1 | development | MIT | https://www.npmjs.com/package/globals | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
 | jsdom | ^29.0.2 | development | MIT | https://www.npmjs.com/package/jsdom | src/etl-sql-vscode/package.json |
 | lucide-react | ^1.21.0 | runtime | ISC | https://www.npmjs.com/package/lucide-react | src/etl-sql-vscode/ui/package.json |

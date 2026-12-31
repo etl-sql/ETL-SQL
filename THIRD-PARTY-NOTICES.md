@@ -113,7 +113,7 @@ NuGet package details can be reviewed at:
 
 ## Direct npm Dependencies
 
-The extension and build/test toolchains use minimatch 11 and glob 14 under BlueOak-1.0.0.
+The extension and build/test toolchains use minimatch 11 and glob 15 under BlueOak-1.0.0.
 Copyright Isaac Z. Schlueter and contributors. Preserve their packaged LICENSE files.
 Sources and licenses: https://github.com/isaacs/minimatch and https://github.com/isaacs/node-glob.
 
