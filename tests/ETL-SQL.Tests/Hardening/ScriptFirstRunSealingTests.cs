@@ -356,6 +356,35 @@ public sealed class ScriptFirstRunSealingTests : IDisposable
         }
     }
 
+    /// <summary>Whatever the lexer accepts before a password must not hide it.</summary>
+    [Fact]
+    public void Sealing_FindsAPasswordAfterAnyOtherOptions()
+    {
+        var random = new Random(771);
+        string[] atoms = ["1", "'a'", "'it''s'", "'a)b'", "'(;'", "'--'", "[x (y]", "\"q)\"", "@v", "'/*'"];
+        string[] gaps = ["", " ", " /* it's ) */ ", " -- don't ( ;\n ", "\n"];
+        string Gap() => gaps[random.Next(gaps.Length)];
+        string Value(int depth) => random.Next(3) switch
+        {
+            0 when depth < 5 => $"F({Gap()}{Value(depth + 1)},{Gap()}{Value(depth + 1)}{Gap()})",
+            1 when depth < 5 => $"({Gap()}{Value(depth + 1)}{Gap()})",
+            _ => atoms[random.Next(atoms.Length)],
+        };
+        var security = new SecurityService(NullLogger.Instance);
+
+        for (var i = 0; i < 3000; i++)
+        {
+            var before = string.Concat(Enumerable.Range(0, random.Next(4)).Select(n => $"O{n}{Gap()}={Gap()}{Value(0)}{Gap()},{Gap()}"));
+            string Script(string password) => $"CREATE CONNECTION c AS MSSQL({Gap()}{before}PASSWORD='{password}');\nSELECT 1;";
+
+            var plain = Script("synthetic");
+            Assert.Equal(TokenType.EOF, new Lexer(plain).Tokenize()[^1].Type);
+            Assert.True(security.RequiresSavePassword(plain), plain);
+            var sealedScript = Script("ENC:c3ludGhldGlj");
+            Assert.False(security.RequiresSavePassword(sealedScript), sealedScript);
+        }
+    }
+
     /// <summary>An editor checks a script on every save, also one that is large and not finished.</summary>
     [Theory]
     [InlineData("(")]

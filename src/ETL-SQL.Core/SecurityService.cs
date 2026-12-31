@@ -53,8 +53,9 @@ public partial class SecurityService
 
     private readonly ILogger _logger;
     // Named groups number after the unnamed ones, so groups 1-3 stay prefix, content and ')'.
-    // The content ends at the closing parenthesis of the statement, not at one in a value, a comment or a list.
-    [GeneratedRegex(@"(CREATE\s+(?:OR\s+ALTER\s+)?CONNECTION\s+\w+\s+AS\s+(?<type>\w+)\s*\()((?>'(?:[^']|'')*'|""[^""]*""|--[^\r\n]*|/\*.*?\*/|\((?>'(?:[^']|'')*'|""[^""]*""|[^'""()])*\)|[^'"")])*)(\))", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    // The content is read as the lexer does and ends at the closing parenthesis of the statement, not at one in a value, a
+    // comment or a list. A statement without an end stops at ';' or at a quote that nothing closes, so it counts as well.
+    [GeneratedRegex(@"(CREATE\s+(?:OR\s+ALTER\s+)?CONNECTION\s+\w+\s+AS\s+(?<type>\w+)\s*\()((?>'(?:[^']|'')*'|""[^""]*""|\[[^\]'"",]*\]|--[^\r\n]*|/\*.*?\*/|(?<open>\()|(?<-open>\))|[^'""();])*)(\)|(?=[;'""])|\z)", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex ConnRegex();
     [GeneratedRegex(@"\bENCRYPT\s*=\s*OFF\b", RegexOptions.IgnoreCase)]
     private static partial Regex EncryptOffOptionRegex();

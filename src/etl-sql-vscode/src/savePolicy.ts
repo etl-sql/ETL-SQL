@@ -172,13 +172,12 @@ function isConnectionPlaceholder(value: string): boolean {
 }
 
 /**
- * Mirrors `ConnRegex`, `FilePathConnectorTypes`, and `SecretResolvableFields.CredentialKeys` in
+ * Mirrors `ConnRegex` (as a header and a scan), `FilePathConnectorTypes`, and `SecretResolvableFields.CredentialKeys` in
  * the engine's SecurityService.cs: tests/fixtures/connection-credential-save-cases.json is checked
  * against both so the engine and VS Code cannot drift.
  */
-// The content ends at the closing parenthesis of the statement, not at one in a value or a list.
-// `(?=(...))\3` keeps what it matched, so a statement without an end does not take long.
-const CONN_REGEX = /CREATE\s+(?:OR\s+ALTER\s+)?CONNECTION\s+\w+\s+AS\s+(\w+)\s*\(((?:(?=('(?:[^']|'')*'(?!')|"[^"]*"|\((?:'(?:[^']|'')*'(?!')|"[^"]*"|[^'"()])*\)|[^'")]))\3)*)\)/gi;
+const CONN_HEADER_REGEX = /CREATE\s+(?:OR\s+ALTER\s+)?CONNECTION\s+\w+\s+AS\s+(\w+)\s*\(/gi;
+const CONN_TOKEN_REGEX = /'(?:[^']|'')*'(?!')|"[^"]*"|\[[^\]'",]*\]|[\s\S]/y;
 const ENCRYPT_OFF_REGEX = /\bENCRYPT\s*=\s*OFF\b/i;
 const URL_WITH_PASSWORD_REGEX = /^[a-z][a-z0-9+.-]*:\/\/[^/@\s]+:[^/@\s]*@/i;
 const STRING_OPTION_REGEX = /\b([A-Z_][A-Z0-9_]*)\s*=\s*(['"])((?:(?!\2)[\s\S]|\2\2)*)\2(?!\2)/gi;
@@ -303,17 +302,43 @@ function isUnsealedCredentialOptionValue(value: string): boolean {
         && !isConnectionPlaceholder(value);
 }
 
-function hasConnectionStatementOutsideStrings(cleaned: string, mask: boolean[]): boolean {
-    const pattern = new RegExp(CONN_REGEX.source, CONN_REGEX.flags);
+interface ConnectionStatement { connectorType: string; content: string }
+
+/**
+ * The content is read as the lexer does and ends at the closing parenthesis of the statement, not at one in a value or a
+ * list. A statement without an end stops at ';' or at a quote that nothing closes, so it counts as well.
+ */
+function connectionStatementsOutsideStrings(cleaned: string): ConnectionStatement[] {
+    const mask = stringLiteralMask(cleaned);
+    const header = new RegExp(CONN_HEADER_REGEX.source, CONN_HEADER_REGEX.flags);
+    const token = new RegExp(CONN_TOKEN_REGEX.source, CONN_TOKEN_REGEX.flags);
+    const found: ConnectionStatement[] = [];
     let match: RegExpExecArray | null;
-    while ((match = pattern.exec(cleaned)) !== null) {
+    while ((match = header.exec(cleaned)) !== null) {
         if (mask[match.index]) {
-            pattern.lastIndex = match.index + 1;
+            header.lastIndex = match.index + 1;
             continue;
         }
-        return true;
+        const start = header.lastIndex;
+        let end = start;
+        let depth = 0;
+        while (end < cleaned.length) {
+            token.lastIndex = end;
+            const text = token.exec(cleaned)![0];
+            if (text === ';' || text === '\'' || text === '"' || (text === ')' && depth === 0)) {
+                break;
+            }
+            if (text === '(') {
+                depth++;
+            } else if (text === ')') {
+                depth--;
+            }
+            end += text.length;
+        }
+        found.push({ connectorType: match[1], content: cleaned.slice(start, end) });
+        header.lastIndex = end;
     }
-    return false;
+    return found;
 }
 
 /**
@@ -323,16 +348,7 @@ function hasConnectionStatementOutsideStrings(cleaned: string, mask: boolean[]):
  */
 function hasUnsealedConnectionCredential(text: string): boolean {
     const cleaned = stripSqlComments(text);
-    const mask = stringLiteralMask(cleaned);
-    const pattern = new RegExp(CONN_REGEX.source, CONN_REGEX.flags);
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(cleaned)) !== null) {
-        if (mask[match.index]) {
-            pattern.lastIndex = match.index + 1;
-            continue;
-        }
-        const connectorType = match[1];
-        const parenContent = match[2];
+    for (const { connectorType, content: parenContent } of connectionStatementsOutsideStrings(cleaned)) {
         if (ENCRYPT_OFF_REGEX.test(parenContent)) {
             continue;
         }
@@ -368,7 +384,6 @@ export interface SealPasswordRequirement {
  */
 function inspectScriptSaveState(text: string) {
     const cleaned = stripSqlComments(text);
-    const mask = stringLiteralMask(cleaned);
     const allowPlaintextSecrets = lastOnOffSetting(cleaned, 'ALLOW_PLAINTEXT_SECRETS');
     const noSaveSensitive = lastOnOffSetting(cleaned, 'NO_SAVE_SENSITIVE');
     const noSaveConnection = lastOnOffSetting(cleaned, 'NO_SAVE_CONNECTION');
@@ -379,7 +394,7 @@ function inspectScriptSaveState(text: string) {
         hasUnsealedConnectionCredential(cleaned);
     const literalUsePassword = extractLiteralUsePassword(cleaned);
     const hasLiteralUsePassword = literalUsePassword !== undefined;
-    const hasConnection = hasConnectionStatementOutsideStrings(cleaned, mask);
+    const hasConnection = connectionStatementsOutsideStrings(cleaned).length > 0;
     const needsPassword = !noSaveConnection && ((connectionEncryption && hasConnection) || (!noSaveSensitive && hasPlainTextCreds));
     const hasSaveWork = hasPlainTextCreds || hasLiteralUsePassword || noSaveSensitive || noSaveConnection || (connectionEncryption && hasConnection);
 
