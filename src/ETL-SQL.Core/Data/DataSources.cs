@@ -449,6 +449,16 @@ internal readonly record struct IntegerConstraint(int Digits, string Sign)
             throw new ExecutionException($"Failed to cast {TypeConverter.KindOf(number)} value to type '{typeName}': the type does not allow it.");
         return number;
     }
+
+    /// <summary>Says why a column with this type refuses the number, or null when it takes it. Every storage uses this text.</summary>
+    internal string? Violation(decimal number, string column)
+    {
+        if (Sign == "+" && number < 0) return $"Column '{column}' violates positive-only constraint INT({Digits},+).";
+        if (Sign == "-" && number > 0) return $"Column '{column}' violates negative-only constraint INT({Digits},-).";
+        if (Math.Abs(Math.Truncate(number)).ToString(System.Globalization.CultureInfo.InvariantCulture).Length <= Digits) return null;
+        long max = Digits <= 18 ? (long)Math.Pow(10, Digits) - 1 : long.MaxValue;
+        return $"Column '{column}' exceeds declared digit limit of {Digits} (max {Digits} digits, range -{max} to {max}).";
+    }
 }
 
 public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinalityDataSource, IValidatedRowCountDataSource, IEngineLocalDataSource
@@ -690,48 +700,11 @@ public class InMemoryDataSource : IDataSource, ISpillable, IEstimatedCardinality
                 var constraint = IntegerConstraint.For(col.DataType);
                 if (constraint.HasValue)
                 {
-                    int declaredDigits = constraint.Value.Digits;
-                    string signChar = constraint.Value.Sign;
-                    if (decimal.TryParse(Convert.ToString(val, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var numVal))
+                    if (decimal.TryParse(Convert.ToString(val, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var numVal)
+                        && constraint.Value.Violation(numVal, col.ColumnName) is { } violation)
                     {
-                        if (signChar == "+" && numVal < 0)
-                        {
-                            if (SkipsInvalidRows)
-                            {
-                                throw new RowSkipException($"Column '{col.ColumnName}' violates positive-only constraint INT({declaredDigits},+).");
-                            }
-                            else
-                            {
-                                (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' violates positive-only constraint INT({declaredDigits},+).");
-                            }
-                        }
-                        else if (signChar == "-" && numVal > 0)
-                        {
-                            if (SkipsInvalidRows)
-                            {
-                                throw new RowSkipException($"Column '{col.ColumnName}' violates negative-only constraint INT({declaredDigits},-).");
-                            }
-                            else
-                            {
-                                (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' violates negative-only constraint INT({declaredDigits},-).");
-                            }
-                        }
-                        else
-                        {
-                            var absStr = Math.Abs(Math.Truncate(numVal)).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                            if (absStr.Length > declaredDigits)
-                            {
-                                if (SkipsInvalidRows)
-                                {
-                                    throw new RowSkipException($"Column '{col.ColumnName}' exceeds declared digit limit of {declaredDigits}.");
-                                }
-                                else
-                                {
-                                    long maxVal = declaredDigits <= 18 ? (long)Math.Pow(10, declaredDigits) - 1 : long.MaxValue;
-                                    (errors ??= new List<string>()).Add($"Column '{col.ColumnName}' exceeds declared digit limit of {declaredDigits} (max {declaredDigits} digits, range -{maxVal} to {maxVal}).");
-                                }
-                            }
-                        }
+                        if (SkipsInvalidRows) throw new RowSkipException(violation);
+                        (errors ??= new List<string>()).Add(violation);
                     }
                 }
             }

@@ -781,12 +781,14 @@ public sealed class AppendOnlyColumnDataSource : ITransactionalDataSource, IRepl
             if (InMemoryDataSource.GetMaxLen(definition.DataType) is not { } length || text.Length <= length || Characters.Count(text) <= length) return value;
             if (ExecutionContext?.TruncateString == true) return Characters.First(text, length);
             throw new ExecutionException($"Column '{definition.ColumnName}' is trying to insert a string with length {Characters.Count(text)} "
-                + $"into a {length} character column (Value: '{text}')");
+                + $"into a {length} character column");
         }
         if (value is byte[] bytes && InMemoryDataSource.GetMaxLen(definition.DataType) is { } limit && bytes.Length > limit)
             throw new ExecutionException(InMemoryDataSource.BinaryTooLong(definition, bytes.Length, limit));
-        return value is int or long or short or byte && IntegerConstraint.For(definition.DataType) is { } digits
-            ? digits.Check(value, definition.DataType) : value;
+        if (value is int or long or short or byte
+            && IntegerConstraint.For(definition.DataType)?.Violation(Convert.ToDecimal(value), definition.ColumnName) is { } violation)
+            throw new ExecutionException(violation);
+        return value;
     }
 
     private void ValidateNativeNullability(ColumnBatch batch)

@@ -160,7 +160,7 @@ none
 statement ok
 CREATE TABLE #bad12 (v INT(6))
 
-statement error value to type 'INT(6)': the type does not allow it
+statement error Column 'v' exceeds declared digit limit of 6
 INSERT INTO #bad12 VALUES (1000000)
 
 statement error value to type 'FLOAT': The value is not a number. A comma can only separate

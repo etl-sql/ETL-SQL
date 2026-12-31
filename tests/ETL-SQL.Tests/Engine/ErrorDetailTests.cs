@@ -41,6 +41,25 @@ public sealed class ErrorDetailTests
         Assert.Contains(expected, error.Message);
     }
 
+    /// <summary>A temp table is stored by row or by column. Both refuse a value with the same text.</summary>
+    [Theory]
+    [InlineData("CREATE TABLE #t (x VARCHAR(3)); INSERT INTO #t VALUES ('Zq7Secret');", "Column 'x' is trying to insert a string with length 9 into a 3 character column")]
+    [InlineData("CREATE TABLE #t (x INT(6)); INSERT INTO #t VALUES (987654321);", "Column 'x' exceeds declared digit limit of 6 (max 6 digits, range -999999 to 999999).")]
+    [InlineData("CREATE TABLE #t (x INT(9,-)); INSERT INTO #t VALUES (987654321);", "Column 'x' violates negative-only constraint INT(9,-).")]
+    public async Task ARefusedValue_HasTheSameTextInEveryStorage(string script, string expected)
+    {
+        foreach (var savedSession in new[] { true, false })
+        {
+            await using var ev = ReplaceTestRun.Evaluator(null);
+            ev.IsPersistentSession = savedSession;
+            var error = await ReplaceTestRun.RunAsync(ev, script);
+            Assert.True(error != null, "The statement was expected to fail.");
+            Assert.DoesNotContain("Zq7", error.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("987654321", error.ToString());
+            Assert.Contains(expected, error.Message);
+        }
+    }
+
     /// <summary>What the author typed as an option is not data, and it is what they have to correct.</summary>
     [Fact]
     public async Task AnOption_IsStillShown()
