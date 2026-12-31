@@ -27,8 +27,12 @@ public class SmallNullAndDateTests
         Assert.Equal("r: " + expected, await QueryResultText.RunAsync($"SELECT {expression} AS r;"));
 
     [Fact]
-    public async Task A_year_and_month_is_no_date() =>
-        Assert.Contains("2026-05", await QueryResultText.ErrorAsync("SELECT CAST('2026-05' AS DATE) AS r;"));
+    public async Task A_year_and_month_is_no_date()
+    {
+        var error = await QueryResultText.ErrorAsync("SELECT CAST('2026-05' AS DATE) AS r;");
+        Assert.Contains("Failed to cast a VARCHAR value to type 'DATE'", error);
+        Assert.DoesNotContain("2026-05", error);
+    }
 
     [Fact]
     public async Task Merge_names_a_missing_target() =>

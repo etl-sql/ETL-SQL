@@ -41,6 +41,18 @@ public sealed class WorkerSettingInventoryTests
         // A section read (GetSection("Engine:Adaptive")) whose fields are contract entries.
         || WorkerSettingCatalog.Entries.Keys.Any(path => path.StartsWith(key + ":", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>The query translator names a form of a function in the same way, such as <c>CAST:BIGINT</c> (#535).</summary>
+    private static bool IsSqlForm(string file, string key) =>
+        (file.EndsWith("Dialect.cs", StringComparison.Ordinal) || Path.GetFileName(file) == "QueryCompiler.cs")
+        && key == key.ToUpperInvariant();
+
+    [Theory]
+    [InlineData("MssqlDialect.cs", "CAST:BIGINT", true)]
+    [InlineData("MssqlDialect.cs", "Engine:NewFeature", false)]
+    [InlineData("MssqlDataSource.cs", "CAST:BIGINT", false)]
+    public void Scanner_SkipsOnlyTheFormsOfTheQueryTranslator(string file, string key, bool skipped) =>
+        Assert.Equal(skipped, IsSqlForm(file, key));
+
     [Fact]
     public void Scanner_DetectsASeededUnclassifiedKey()
     {
@@ -70,7 +82,7 @@ public sealed class WorkerSettingInventoryTests
             if (normalized.Contains("/bin/", StringComparison.Ordinal) || normalized.Contains("/obj/", StringComparison.Ordinal))
                 continue;
             scanned++;
-            foreach (var key in UnclassifiedKeys(File.ReadAllText(file)))
+            foreach (var key in UnclassifiedKeys(File.ReadAllText(file)).Where(key => key != "HH:mm:ss" && !IsSqlForm(file, key)))
                 unclassified.Add($"{key} ({Path.GetRelativePath(src, file)})");
         }
 

@@ -71,10 +71,7 @@ namespace ETL_SQL.Tests.Analysis.Analysis
 
             Assert.NotNull(eval.LastResult);
             var cols = eval.LastResult!.ColumnNames.ToArray();
-            Assert.Contains("Severity", cols);
-            Assert.Contains("Rule", cols);
-            Assert.Contains("Line", cols);
-            Assert.Contains("Message", cols);
+            Assert.Equal(["severity", "rule", "line", "message"], cols);
         }
 
         [Fact]

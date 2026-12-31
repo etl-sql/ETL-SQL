@@ -41,7 +41,8 @@ public class ToolOutputPrecisionTests
     {
         var error = await Assert.ThrowsAsync<ETL_SQL.Core.Common.Exceptions.ExecutionException>(
             () => ReadOutputAsync(value, "BIGINT"));
-        Assert.IsType<OverflowException>(error.InnerException);
+        Assert.Contains("outside the BIGINT range", error.Message);
+        Assert.Null(error.InnerException); // .NET quotes the value there (#619)
     }
 
     [Theory]
