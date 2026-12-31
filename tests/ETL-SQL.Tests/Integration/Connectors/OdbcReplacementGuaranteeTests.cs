@@ -26,6 +26,21 @@ public sealed class OdbcReplacementGuaranteeTests
 
     private static IAsyncEnumerable<DataTable> New(params string[] keys) => keys.Select(k => ScriptedSource.Batch(k, "new")).ToAsyncEnumerable();
 
+    /// <summary>With a primary key, a statement changes only its own rows (#635). Without one, it checks and writes back the whole table.</summary>
+    private static async Task KeepsTheOtherSessionsChangeAsync(OdbcDataSource db, Func<string, Task<string>> native, string rows)
+    {
+        const string seed = "DELETE FROM d; INSERT INTO d VALUES ('7','keep'),('8','keep')";
+        const string insert = "INSERT INTO d VALUES ('9', 'other')", update = "UPDATE d SET b = 'other' WHERE a = '8'", delete = "DELETE FROM d WHERE a = '8'";
+
+        Assert.True(await ((IRowChanges)db.WithTable("d")).CanChangeByRowAsync(CancellationToken.None));
+        await RowChangeTest.StopsOnlyForItsOwnRowsAsync("db.d", () => db, () => native(seed), () => native(rows),
+            change => native(change switch { "insert" => insert, "update" => update, _ => delete }));
+
+        await native("DROP TABLE d; CREATE TABLE d (a VARCHAR(20), b VARCHAR(20))");
+        Assert.False(await ((IRowChanges)db.WithTable("d")).CanChangeByRowAsync(CancellationToken.None));
+        await RewriteTest.KeepsTheOtherSessionsChangeAsync("db.d", () => db, () => native(seed), () => native(rows), insert, update, delete, native);
+    }
+
     [OdbcDriverFact("MariaDB Unicode")]
     public async Task MySql_OnlyAnInnoDbTableIsReplaced()
     {
@@ -85,9 +100,7 @@ public sealed class OdbcReplacementGuaranteeTests
             await Native("INSERT INTO d VALUES ('9', 'other')");
         }, CancellationToken.None));
         Assert.Equal(Kept + ",9:other", await Native(MySqlRows));
-        await RewriteTest.KeepsTheOtherSessionsChangeAsync("db.d", () => db,
-            () => Native("DELETE FROM d; INSERT INTO d VALUES ('7','keep'),('8','keep')"), () => Native(MySqlRows),
-            "INSERT INTO d VALUES ('9', 'other')", "UPDATE d SET b = 'other' WHERE a = '8'", "DELETE FROM d WHERE a = '8'", sql => Native(sql));
+        await KeepsTheOtherSessionsChangeAsync(db, Native, MySqlRows);
 
         await db.WithTable("d").WriteBatches(New("1", "2"), append: false);
         Assert.Equal("1:new,2:new", await Native(MySqlRows));
@@ -126,9 +139,7 @@ public sealed class OdbcReplacementGuaranteeTests
 
         await Assert.ThrowsAsync<ExecutionException>(() => db.WithTable("d").WriteBatches(New("1", "1"), append: false));
         Assert.Equal(Kept, await Native(rows));
-        await RewriteTest.KeepsTheOtherSessionsChangeAsync("db.d", () => db,
-            () => Native("DELETE FROM d; INSERT INTO d VALUES ('7','keep'),('8','keep')"), () => Native(rows),
-            "INSERT INTO d VALUES ('9', 'other')", "UPDATE d SET b = 'other' WHERE a = '8'", "DELETE FROM d WHERE a = '8'", sql => Native(sql));
+        await KeepsTheOtherSessionsChangeAsync(db, Native, rows);
         await db.WithTable("d").WriteBatches(New("1", "2"), append: false);
         Assert.Equal("1:new,2:new", await Native(rows));
     }
