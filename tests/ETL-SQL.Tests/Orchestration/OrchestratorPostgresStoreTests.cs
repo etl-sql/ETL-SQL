@@ -595,7 +595,7 @@ namespace ETL_SQL.Tests.Orchestration
                 "MACHINE",
                 null,
                 "alice",
-                null));
+                null), BundlePublishAuthority.Unchecked);
 
             var bV1 = await tenantStore.PublishBundleAsync(tenantB, new BundlePublishRequest(
                 "shared_pg_bundle",
@@ -606,7 +606,7 @@ namespace ETL_SQL.Tests.Orchestration
                 "MACHINE",
                 null,
                 "bob",
-                null));
+                null), BundlePublishAuthority.Unchecked);
 
             Assert.Equal(1, aV1.Version);
             Assert.Equal(1, bV1.Version);
@@ -620,7 +620,7 @@ namespace ETL_SQL.Tests.Orchestration
                 "MACHINE",
                 null,
                 "alice",
-                null));
+                null), BundlePublishAuthority.Unchecked);
 
             var aFile = await tenantStore.GetFileAsync(tenantA, "shared_pg_bundle", 1, "main.etlsql");
             var bFile = await tenantStore.GetFileAsync(tenantB, "shared_pg_bundle", 1, "main.etlsql");

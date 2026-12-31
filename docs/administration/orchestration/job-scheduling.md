@@ -44,6 +44,12 @@ RUN SCRIPT @folder + '\load.etlsql';    -- publish-time failure
 
 Use live file mode for scripts that intentionally choose sub-scripts at runtime.
 
+## Who Can Publish A New Version
+
+The first publisher owns the bundle, or names a group they belong to with `OWNER_GROUP = 'Finance'`. Use a group for everything a team maintains, so the bundle still has an owner when a person leaves. Only the owner, someone with the `MANAGE` right and administrators can publish a new version. Each version records the person who published it.
+
+If the owner leaves or the group is deleted, jobs that use the bundle keep running, and an administrator names a new owner. See [Object ownership and grants](orchestrator-portal.md#object-ownership-and-grants).
+
 ## Passwords And Secrets
 
 Publish-time passwords unlock existing `ENC:` values. Published copies are stored without `USE PASSWORD` statements, and secrets are re-encrypted for the Orchestrator lockbox. Plaintext credentials of connections and protected variables are encrypted too. Source files are not modified.

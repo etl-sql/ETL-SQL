@@ -2206,7 +2206,8 @@ namespace ETL_SQL.Orchestrator.Service
             }).WithName("listBundles");
 
             app.MapPost("/api/bundles", async (HttpContext ctx, PublishBundleApiRequest req,
-                IBundleStore store, IConfiguration cfg) =>
+                IBundleStore store, IOrchestratorAuthorizationStore ownership,
+                OrchestratorObjectAuthorizationService authorization, IConfiguration cfg) =>
             {
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 if (BundlePublishDenied(ctx, cfg)) return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -2221,15 +2222,49 @@ namespace ETL_SQL.Orchestrator.Service
                 if (req.Bundle.Files == null || req.Bundle.Files.Count == 0)
                     return Results.BadRequest(new { Error = "At least one file is required." });
 
-                var reencrypted = BundlePublishSupport.ReEncryptRequest(req.Bundle, req.Password, SecurityService.GetMachineKey());
-                if (bundleTenant is not null)
+                // An installation with only an API key has no users. The key may publish everything.
+                var authority = BundlePublishAuthority.Unchecked;
+                var bundle = req.Bundle;
+                if (!OrchestratorAuthorizationMode.IsLegacy(cfg))
                 {
+                    var caller = RequestCaller(ctx);
+                    var decision = await BundlePublishRights.DecideAsync(
+                        bundle.BundleName,
+                        await ownership.GetObjectOwnershipAsync(
+                            bundleTenant?.Tenant.Value, OrchestratorObjectKind.Bundle, bundle.BundleName, ctx.RequestAborted),
+                        caller.PrincipalKey, caller.EffectiveGroups, req.OwnerGroup,
+                        existing => authorization.CanAsync(
+                            caller, OrchestratorObjectKind.Bundle, existing.ObjectId, existing.TenantId,
+                            OrchestratorObjectPermission.Manage, existing.Owner, ctx.RequestAborted));
+                    if (decision.Authority is null)
+                        return Results.Json(new { Error = decision.Message }, statusCode: decision.Refusal switch
+                        {
+                            BundlePublishRefusal.UnknownGroup => StatusCodes.Status400BadRequest,
+                            BundlePublishRefusal.OtherOwner => StatusCodes.Status409Conflict,
+                            _ => StatusCodes.Status403Forbidden
+                        });
+                    authority = decision.Authority;
+                    // The version names the verified caller, not whoever the request says it is.
+                    bundle = bundle with { Publisher = RequestActor(ctx) };
+                }
+                else if (!string.IsNullOrWhiteSpace(req.OwnerGroup))
+                {
+                    return Results.BadRequest(new { Error = "OWNER_GROUP needs users and groups. This Orchestrator only has an API key." });
+                }
+
+                var reencrypted = BundlePublishSupport.ReEncryptRequest(bundle, req.Password, SecurityService.GetMachineKey());
+                try
+                {
+                    if (bundleTenant is null)
+                        return Results.Ok(await store.PublishBundleAsync(reencrypted, authority));
                     if (RequireTenantBundleStore(ctx, store) is not { } tenantStore)
                         return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-                    return Results.Ok(await tenantStore.PublishBundleAsync(bundleTenant, reencrypted));
+                    return Results.Ok(await tenantStore.PublishBundleAsync(bundleTenant, reencrypted, authority));
                 }
-                var version = await store.PublishBundleAsync(reencrypted);
-                return Results.Ok(version);
+                catch (BundleOwnershipChangedException ex)
+                {
+                    return Results.Conflict(new { Error = ex.Message });
+                }
             }).WithName("publishBundle");
 
             app.MapGet("/api/bundles/unassigned", async (HttpContext ctx, IBundleStore store, IConfiguration cfg) =>
@@ -2551,6 +2586,7 @@ namespace ETL_SQL.Orchestrator.Service
             // key's predecessor, the numeric group id, so HAS_GROUP could never match in a scheduled
             // job even though it matched in the Portal's own execution path.
             Groups = caller.EffectiveGroupNames,
+            PrincipalGroups = caller.EffectiveGroups,
             ToolPrincipal = ProjectToolPrincipal(caller)
         };
 
@@ -3833,7 +3869,8 @@ namespace ETL_SQL.Orchestrator.Service
 
         private sealed record PublishBundleApiRequest(
             BundlePublishRequest Bundle,
-            string? Password = null
+            string? Password = null,
+            string? OwnerGroup = null
         );
 
         private sealed record SharedTenantLifecycleRequest(

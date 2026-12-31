@@ -1453,7 +1453,8 @@ public sealed record PublishBundleStatement(
     string? Password = null,
     string EncryptionMode = "MACHINE",
     string? KeyFile = null,
-    string? Description = null) : Statement;
+    string? Description = null,
+    string? OwnerGroup = null) : Statement;
 
 public sealed record ValidateBundleStatement(
     string BundleName,

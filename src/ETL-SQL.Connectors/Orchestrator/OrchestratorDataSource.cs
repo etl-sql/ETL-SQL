@@ -990,7 +990,8 @@ namespace ETL_SQL.Connectors.Orchestrator
                     stmt.KeyFile,
                     Environment.UserName,
                     stmt.Description),
-                password);
+                password,
+                stmt.OwnerGroup);
 
             var resp = await SendHttpAsync(HttpMethod.Post, () => _http.PostAsJsonAsync("api/bundles", request, _json));
             if (!resp.IsSuccessStatusCode)
@@ -1579,7 +1580,8 @@ namespace ETL_SQL.Connectors.Orchestrator
             return redacted.Length > 500 ? redacted[..500] + "..." : redacted;
         }
 
-        private sealed record PublishBundleApiRequest(BundlePublishRequest Bundle, string? Password = null);
+        private sealed record PublishBundleApiRequest(
+            BundlePublishRequest Bundle, string? Password = null, string? OwnerGroup = null);
 
         private sealed record LineageHistoryEntryDto(
             long Id, DateTime RunAt, string? JobName, string? ScriptPath,

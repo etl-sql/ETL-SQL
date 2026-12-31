@@ -46,7 +46,7 @@ public sealed class BundleOwnershipStoreTests : IDisposable
     [Fact]
     public async Task PublishWithoutAnOwner_LeavesTheBundleUnowned()
     {
-        await _store.PublishBundleAsync(Bundle("nightly", "h1"));
+        await _store.PublishBundleAsync(Bundle("nightly", "h1"), BundlePublishAuthority.Unchecked);
 
         Assert.Null((await OwnershipAsync(null, "nightly"))!.Owner);
         var unowned = Assert.Single(await _store.GetUnownedObjectsAsync(null));
@@ -125,7 +125,7 @@ public sealed class BundleOwnershipStoreTests : IDisposable
     [Fact]
     public async Task DatabaseFromAnEarlierVersion_GetsTheOwnerRecords()
     {
-        await _store.PublishBundleAsync(Bundle("nightly", "h1"));
+        await _store.PublishBundleAsync(Bundle("nightly", "h1"), BundlePublishAuthority.Unchecked);
         await ExecuteAsync("DROP TABLE bundles;");
 
         var upgraded = new SQLiteJobHistoryStore(_db);
@@ -137,7 +137,7 @@ public sealed class BundleOwnershipStoreTests : IDisposable
     [Fact]
     public async Task GroupCanOwnABundle_ButNothingElse()
     {
-        await _store.PublishBundleAsync(Bundle("nightly", "h1"));
+        await _store.PublishBundleAsync(Bundle("nightly", "h1"), BundlePublishAuthority.Unchecked);
         var id = (await OwnershipAsync(null, "nightly"))!.ObjectId;
 
         Assert.True(await _store.SetObjectOwnerAsync(id, OrchestratorObjectKind.Bundle, "group:7"));

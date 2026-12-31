@@ -31,6 +31,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.25.0 — Permissions: Published bundles have an owner (#770)
+- **What changed**: Only the owner of a bundle, someone with the `MANAGE` right and administrators can publish a new version. Before, everyone who may publish could add a version to every bundle.
+- **Who is affected**: Orchestrators with users and groups. Bundles from earlier versions have no owner, so only administrators can publish to them. An Orchestrator with only an API key isn't affected.
+- **Migration**: An administrator names an owner for the existing bundles, for example the group of the team that maintains them.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Syntax: Preferred SQL spellings (#541)
 - **What changed**: The formatter emits SET BATCH_SIZE, CREATE SSH KEY PAIR, CREATE PGP KEY PAIR and DELETE DIRECTORY CONTENTS. Existing spellings remain valid.
 - **Who is affected**: Tools comparing formatted SQL or generated pipeline text.

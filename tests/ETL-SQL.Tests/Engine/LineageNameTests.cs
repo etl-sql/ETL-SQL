@@ -429,7 +429,7 @@ public sealed class LineageNameTests : IAsyncDisposable
         var script = Named + "SELECT id INTO dw.dbo.Orders FROM dw.dbo.Items;";
         await store.PublishBundleAsync(new BundlePublishRequest("load", "main.etlsql",
             [new BundlePublishFile("main.etlsql", script, "sha256:file1", script.Length, "application/etlsql")],
-            [], "sha256:bundle1", "MACHINE", null, "tester", null));
+            [], "sha256:bundle1", "MACHINE", null, "tester", null), BundlePublishAuthority.Unchecked);
         var entry = (await store.GetHistoryForTableAsync("Sales Warehouse.dbo.Orders")).First();
         Assert.Contains("Sales Warehouse.dbo.Items", JsonSerializer.Serialize(entry.SourceTables));
     }

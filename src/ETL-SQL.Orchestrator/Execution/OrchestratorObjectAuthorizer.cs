@@ -156,6 +156,11 @@ public class OrchestratorObjectAuthorizer(
         if (!string.IsNullOrWhiteSpace(owner)
             && string.Equals(owner, caller.PrincipalKey, StringComparison.OrdinalIgnoreCase))
             return true;
+        // Only a bundle can have a group as its owner. A job runs with its owner's identity.
+        if (objectKind == OrchestratorObjectKind.Bundle
+            && owner?.StartsWith("group:", StringComparison.OrdinalIgnoreCase) == true
+            && caller.GroupIds.Contains(owner["group:".Length..], StringComparer.OrdinalIgnoreCase))
+            return true;
         if (caller.IsInRole("PortalSystem")
             && objectKind == OrchestratorObjectKind.Notification
             && required is OrchestratorObjectPermission.Read or OrchestratorObjectPermission.Execute)
@@ -224,7 +229,7 @@ public class OrchestratorObjectAuthorizer(
             subjectId,
             identity.RealUser,
             identity.Roles.ToArray(),
-            identity.Groups.ToArray(),
+            identity.PrincipalGroups.Select(group => group.Key).ToArray(),
             identity.TenantId,
             identity.Scopes.ToArray());
     }

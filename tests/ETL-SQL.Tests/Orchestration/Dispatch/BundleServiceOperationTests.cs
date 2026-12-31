@@ -38,8 +38,8 @@ public class BundleServiceOperationTests
         var request = new BundlePublishRequest(name, files[0].Path,
             files.Select(f => new BundlePublishFile(f.Path, f.Text, "sha256:" + f.Text.GetHashCode(), f.Text.Length, "application/etlsql")).ToList(),
             [new BundleDependencyInfo(name, 0, files[0].Path, "lib/a.etlsql")], "sha256:" + string.Concat(files.Select(f => f.Text.GetHashCode())), "MACHINE", null, "alice", null);
-        return tenant is null ? rig.Env.Legacy.PublishBundleAsync(request)
-            : rig.Env.Legacy.PublishBundleAsync(TenantContext.FromVerifiedCredential(tenant), request);
+        return tenant is null ? rig.Env.Legacy.PublishBundleAsync(request, BundlePublishAuthority.Unchecked)
+            : rig.Env.Legacy.PublishBundleAsync(TenantContext.FromVerifiedCredential(tenant), request, BundlePublishAuthority.Unchecked);
     }
 
     private static IServiceProvider Worker(ServiceOperationSessionTests.Rig rig)
@@ -206,6 +206,6 @@ public class BundleServiceOperationTests
     {
         await using var rig = await StartAsync(Identity(Mine));
         await Assert.ThrowsAsync<WorkerStoreUnavailableException>(async () => await Store(rig).PublishBundleAsync(
-            new BundlePublishRequest("b", "m", [], [], "h", "MACHINE", null, null, null)));
+            new BundlePublishRequest("b", "m", [], [], "h", "MACHINE", null, null, null), BundlePublishAuthority.Unchecked));
     }
 }

@@ -226,8 +226,8 @@ namespace ETL_SQL.Tests.Orchestration
                 "tester",
                 null);
 
-            var first = await _store.PublishBundleAsync(request);
-            var second = await _store.PublishBundleAsync(request);
+            var first = await _store.PublishBundleAsync(request, BundlePublishAuthority.Unchecked);
+            var second = await _store.PublishBundleAsync(request, BundlePublishAuthority.Unchecked);
 
             Assert.Equal(1, first.Version);
             Assert.Equal(1, second.Version);
@@ -251,7 +251,7 @@ namespace ETL_SQL.Tests.Orchestration
                 "MACHINE",
                 null,
                 "tester",
-                null));
+                null), BundlePublishAuthority.Unchecked);
 
             // The bundle is published; the gap in its lineage is named instead of left silent.
             Assert.Equal(1, published.Version);
@@ -272,7 +272,7 @@ namespace ETL_SQL.Tests.Orchestration
                 "MACHINE",
                 null,
                 "tester",
-                null));
+                null), BundlePublishAuthority.Unchecked);
 
             var second = await _store.PublishBundleAsync(new BundlePublishRequest(
                 "finance-load",
@@ -283,7 +283,7 @@ namespace ETL_SQL.Tests.Orchestration
                 "MACHINE",
                 null,
                 "tester",
-                null));
+                null), BundlePublishAuthority.Unchecked);
 
             Assert.Equal(1, first.Version);
             Assert.Equal(2, second.Version);
@@ -309,7 +309,7 @@ namespace ETL_SQL.Tests.Orchestration
                 "MACHINE",
                 null,
                 "tester",
-                null));
+                null), BundlePublishAuthority.Unchecked);
 
             var file = await _store.GetFileAsync("finance-load", 1, "lib\\util.etlsql");
             var deps = (await _store.GetDependenciesAsync("finance-load", 1)).ToList();
@@ -342,7 +342,7 @@ namespace ETL_SQL.Tests.Orchestration
                 "MACHINE",
                 null,
                 "tester",
-                null));
+                null), BundlePublishAuthority.Unchecked);
 
             var history = (await _store.GetHistoryForTableAsync("#stage", 20)).ToList();
 

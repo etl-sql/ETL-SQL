@@ -58,11 +58,11 @@ public interface IBundleStore
     Task InitializeAsync();
 
     /// <param name="authority">
-    /// The rights the publish was allowed for. Null where nobody's rights are checked, such as a local
-    /// installation; a bundle created that way has no owner.
+    /// The rights the publish was allowed for, or <see cref="BundlePublishAuthority.Unchecked"/> where nobody's
+    /// rights are checked.
     /// </param>
     /// <exception cref="BundleOwnershipChangedException">The bundle isn't the one the rights were checked for.</exception>
-    Task<BundleVersionInfo> PublishBundleAsync(BundlePublishRequest request, BundlePublishAuthority? authority = null);
+    Task<BundleVersionInfo> PublishBundleAsync(BundlePublishRequest request, BundlePublishAuthority authority);
     Task<BundleVersionInfo?> GetLatestVersionAsync(string bundleName);
     Task<BundleVersionInfo?> GetVersionAsync(string bundleName, int version);
     Task<BundleFileInfo?> GetFileAsync(string bundleName, int version, string virtualPath);
@@ -81,7 +81,7 @@ public interface ITenantBundleStore
 {
     Task InitializeAsync();
     Task<BundleVersionInfo> PublishBundleAsync(
-        TenantContext tenant, BundlePublishRequest request, BundlePublishAuthority? authority = null);
+        TenantContext tenant, BundlePublishRequest request, BundlePublishAuthority authority);
     Task<BundleVersionInfo?> GetLatestVersionAsync(TenantContext tenant, string bundleName);
     Task<BundleVersionInfo?> GetVersionAsync(TenantContext tenant, string bundleName, int version);
     Task<BundleFileInfo?> GetFileAsync(TenantContext tenant, string bundleName, int version, string virtualPath);

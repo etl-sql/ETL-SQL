@@ -32,11 +32,12 @@ internal static class BundleStoreAccessor
     public static Task<BundleVersionInfo> PublishBundleAsync(
         IBundleStore? store,
         IExecutionContext? context,
-        BundlePublishRequest request)
+        BundlePublishRequest request,
+        BundlePublishAuthority authority)
     {
         if (ResolveTenant(context) is { } tenant)
-            return RequireTenantStore(store, context).PublishBundleAsync(tenant, request);
-        return RequireUntenantedStore(store).PublishBundleAsync(request);
+            return RequireTenantStore(store, context).PublishBundleAsync(tenant, request, authority);
+        return RequireUntenantedStore(store).PublishBundleAsync(request, authority);
     }
 
     public static Task<BundleVersionInfo?> GetLatestVersionAsync(

@@ -72,7 +72,7 @@ public class HostedServiceOperationTests : IDisposable
         foreach (var (tenant, versions) in new[] { (Mine, 2), ("tenant-two", 3) })
             for (var i = 0; i < versions; i++)
                 await rig.Env.Legacy.PublishBundleAsync(TenantContext.FromVerifiedCredential(tenant), new BundlePublishRequest("load", "main.etlsql",
-                    [new BundlePublishFile("main.etlsql", $"SELECT {i};", "sha256:" + i, 9, "application/etlsql")], [], "sha256:" + i, "MACHINE", null, "alice", null));
+                    [new BundlePublishFile("main.etlsql", $"SELECT {i};", "sha256:" + i, 9, "application/etlsql")], [], "sha256:" + i, "MACHINE", null, "alice", null), BundlePublishAuthority.Unchecked);
 
         var jobs = new WorkerJobLifecycle(new WorkerParentChannel { Client = rig.Client });
         var outcome = await jobs.CreateAsync(new JobCreateRequest("made", ObjectCreationMode.Create, JobTargetKind.Script,

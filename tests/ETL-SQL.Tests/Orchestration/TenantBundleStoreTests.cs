@@ -64,11 +64,11 @@ public sealed class TenantBundleStoreTests : IDisposable
         ITenantBundleStore tenantStore = _store;
 
         var aV1 = await tenantStore.PublishBundleAsync(tenantA, MakeBundle(
-            "nightly", "sha256:a-v1", "SELECT 'tenant-a-v1' AS owner;", "alice"));
+            "nightly", "sha256:a-v1", "SELECT 'tenant-a-v1' AS owner;", "alice"), BundlePublishAuthority.Unchecked);
         var bV1 = await tenantStore.PublishBundleAsync(tenantB, MakeBundle(
-            "nightly", "sha256:b-v1", "SELECT 'tenant-b-v1' AS owner;", "bob"));
+            "nightly", "sha256:b-v1", "SELECT 'tenant-b-v1' AS owner;", "bob"), BundlePublishAuthority.Unchecked);
         var aOnly = await tenantStore.PublishBundleAsync(tenantA, MakeBundle(
-            "alpha-only", "sha256:alpha-1", "SELECT 'alpha' AS owner;", "alice"));
+            "alpha-only", "sha256:alpha-1", "SELECT 'alpha' AS owner;", "alice"), BundlePublishAuthority.Unchecked);
 
         Assert.Equal(1, aV1.Version);
         Assert.Equal(1, bV1.Version);
@@ -78,7 +78,7 @@ public sealed class TenantBundleStoreTests : IDisposable
         for (var i = 2; i <= 6; i++)
         {
             await tenantStore.PublishBundleAsync(tenantA, MakeBundle(
-                "nightly", $"sha256:a-v{i}", $"SELECT 'tenant-a-v{i}' AS owner;", "alice"));
+                "nightly", $"sha256:a-v{i}", $"SELECT 'tenant-a-v{i}' AS owner;", "alice"), BundlePublishAuthority.Unchecked);
         }
 
         var aLatest = await tenantStore.GetLatestVersionAsync(tenantA, "nightly");
@@ -332,7 +332,7 @@ public sealed class TenantBundleStoreTests : IDisposable
 
         // Reassigning a bundle whose version already exists in target refuses safely.
         await tenantStore.PublishBundleAsync(tenantB, MakeBundle(
-            "shared-ambiguous", "sha256:existing-b", "SELECT 'b-owned';", "bob"));
+            "shared-ambiguous", "sha256:existing-b", "SELECT 'b-owned';", "bob"), BundlePublishAuthority.Unchecked);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             tenantStore.ReassignDefaultBundlesAsync(tenantB, "shared-ambiguous"));
     }
@@ -352,11 +352,81 @@ public sealed class TenantBundleStoreTests : IDisposable
         publisher,
         null);
 
+    [Fact]
+    public async Task PublishInAScript_ChecksTheOwner()
+    {
+        var file = Path.Combine(_tempDir, "main.etlsql");
+        await using var sp = BuildEngineServiceProvider(_store, _store, checkRights: true);
+        ExecutionIdentity Person(string id, params PrincipalGroup[] groups) => new()
+        {
+            EffectiveUser = $"user:{id}",
+            RealUser = $"user:{id}:{id}",
+            IsAdmin = false,
+            TenantId = "tenant-a",
+            Roles = ["OrchestratorManager"],
+            PrincipalGroups = groups,
+            Groups = groups.Select(g => g.Name)
+        };
+        async Task PublishAsync(ExecutionIdentity identity, int content, string options = "")
+        {
+            await File.WriteAllTextAsync(file, $"SELECT {content};");
+            await ExecuteScriptAsync(sp, identity, $"PUBLISH BUNDLE 'nightly' FROM '{file}' ENTRY 'main.etlsql'{options};");
+        }
+        Task<OrchestratorObjectOwnership?> OwnerAsync() =>
+            _store.GetObjectOwnershipAsync("tenant-a", OrchestratorObjectKind.Bundle, "nightly");
+        var finance = new PrincipalGroup("key-finance", "Finance");
+
+        var unknown = await Assert.ThrowsAnyAsync<ExecutionException>(() => PublishAsync(Person("ann"), 1, " WITH (OWNER_GROUP = 'Finance')"));
+        Assert.Contains("OWNER_GROUP", unknown.Message);
+        Assert.Null(await OwnerAsync());
+
+        await PublishAsync(Person("ann", finance), 1, " WITH (OWNER_GROUP = 'Finance')");
+        Assert.Equal("group:key-finance", (await OwnerAsync())!.Owner);
+        await PublishAsync(Person("bob", finance), 2);
+        // A group that is only called like the key isn't the owner.
+        await Assert.ThrowsAnyAsync<ExecutionException>(() => PublishAsync(Person("eve", new PrincipalGroup("key-other", "key-finance")), 3));
+        await Assert.ThrowsAnyAsync<ExecutionException>(() =>
+            PublishAsync(Person("vic", finance) with { Roles = ["OrchestratorViewer"] }, 3));
+
+        var versions = (await _store.GetVersionsAsync(TenantContext.FromVerifiedCredential("tenant-a"), "nightly")).ToList();
+        Assert.Equal(["user:bob:bob", "user:ann:ann"], versions.Select(v => v.Publisher));
+    }
+
+    [Fact]
+    public async Task GroupRightOnAJob_CountsInAScript()
+    {
+        await _store.InitializeAsync();
+        await _store.SaveObjectGrantAsync(new OrchestratorObjectGrant("job-1", OrchestratorObjectKind.Job,
+            OrchestratorPrincipalKind.Group, "key-ops", OrchestratorObjectPermission.Manage, "user:root"));
+        IOrchestratorObjectAuthorizer authorizer = new OrchestratorObjectAuthorizer(_store);
+        Task<bool> CanAsync(PrincipalGroup group, OrchestratorObjectKind kind, string? owner = "user:root") => authorizer.CanAsync(
+            new ExecutionIdentity
+            {
+                EffectiveUser = "user:ann",
+                RealUser = "ann",
+                IsAdmin = false,
+                Groups = [group.Name],
+                PrincipalGroups = [group]
+            },
+            kind, kind == OrchestratorObjectKind.Job ? "job-1" : "other", null, OrchestratorObjectPermission.Manage, owner);
+
+        Assert.True(await CanAsync(new("key-ops", "Ops"), OrchestratorObjectKind.Job));
+        Assert.False(await CanAsync(new("key-x", "key-ops"), OrchestratorObjectKind.Job));
+        Assert.True(await CanAsync(new("key-own", "Owners"), OrchestratorObjectKind.Bundle, "group:key-own"));
+        Assert.False(await CanAsync(new("key-own", "Owners"), OrchestratorObjectKind.Schedule, "group:key-own"));
+    }
+
     private static ServiceProvider BuildEngineServiceProvider(
         IBundleStore bundleStore,
-        ITenantBundleStore? tenantStore)
+        ITenantBundleStore? tenantStore,
+        bool checkRights = false)
     {
         var services = new ServiceCollection();
+        if (checkRights && bundleStore is IOrchestratorAuthorizationStore rights)
+        {
+            services.AddSingleton(rights);
+            services.AddSingleton<IOrchestratorObjectAuthorizer>(new OrchestratorObjectAuthorizer(rights, allowAnonymousWhenUnbound: true));
+        }
         services.AddLogging();
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection().Build());
         services.AddSingleton<ILogger>(NullLogger.Instance);

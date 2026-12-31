@@ -6,7 +6,7 @@ Publishes either a versioned Orchestrator bundle or a portable dataset export.
 PUBLISH BUNDLE 'bundle-name'
 FROM 'C:\ETL\bundle-folder'
 ENTRY 'main.etlsql'
-WITH (PASSWORD = 'publish-password', ENCRYPT = MACHINE);
+WITH (PASSWORD = 'publish-password', ENCRYPT = MACHINE, OWNER_GROUP = 'Finance');
 
 PUBLISH DATASET &sales_imported
 FROM 'C:\Transfer\sales.parquet'
@@ -33,6 +33,12 @@ KEYFILE = 'C:\Transfer\keys\dataset_transport';
   `NO_SAVE_SENSITIVE`, `NO_SAVE_CONNECTION`, `ALLOW_PLAINTEXT_SECRETS` or `ENCRYPT = OFF` say. The source file stays as it is.
 - Plaintext credentials in other statements stay in the published copy, and publishing shows a warning. Use `SECRET:`
   references for them. The same is true for all plaintext credentials with a key file, because a run doesn't read it.
+- A bundle has an owner. Only the owner, someone with the `MANAGE` right and administrators can publish a new version.
+  You also need the role to publish at all.
+- `OWNER_GROUP` makes a group you belong to the owner of a new bundle. Then every member can publish, and the bundle
+  still has an owner when a person leaves. Without it, you own the bundle yourself. For an existing bundle, `OWNER_GROUP`
+  must name its current owner; only an administrator can change it.
+- An Orchestrator with only an API key has no users and no owners. There, the key can publish everything.
 - Run published scripts with `RUN SCRIPT 'orch://bundle-name@version/main.etlsql';`.
 - `PUBLISH DATASET` is portal-only. The destination folder must exist and the caller must have folder
   `Manage`; the dataset name must be globally unique.

@@ -561,6 +561,7 @@ public class PortalParser : ParserComponent
         string encryptionMode = "MACHINE";
         string? keyFile = null;
         string? description = null;
+        string? ownerGroup = null;
 
         if (Match(TokenType.WITH))
         {
@@ -594,6 +595,9 @@ public class PortalParser : ParserComponent
                     case "DESCRIPTION":
                         description = ConsumeStringLiteral("Expected description string literal");
                         break;
+                    case "OWNER_GROUP":
+                        ownerGroup = ConsumeStringLiteral("Expected owner group name string literal");
+                        break;
                     default:
                         ParseExpression();
                         break;
@@ -609,7 +613,8 @@ public class PortalParser : ParserComponent
             password,
             encryptionMode,
             keyFile,
-            description)
+            description,
+            ownerGroup)
         {
             Line = start.Line,
             Column = start.Column

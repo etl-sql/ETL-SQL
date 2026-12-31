@@ -115,6 +115,7 @@ public sealed class OrchestratorAssertionIssuer(
         // against these.
         string[] groupIds = [];
         string[] groupNames = [];
+        PrincipalGroup[] principalGroups = [];
         var subjectId = serviceAccountId;
         if (!isService)
         {
@@ -142,6 +143,9 @@ public sealed class OrchestratorAssertionIssuer(
                 .Select(group => group.PrincipalKey)
                 .Where(key => !string.IsNullOrWhiteSpace(key))
                 .Select(key => key!)];
+            principalGroups = [.. groups
+                .Where(group => !string.IsNullOrWhiteSpace(group.PrincipalKey) && !string.IsNullOrWhiteSpace(group.Name))
+                .Select(group => new PrincipalGroup(group.PrincipalKey!, group.Name))];
             groupNames = [.. groups.Select(group => group.Name).Where(name => !string.IsNullOrWhiteSpace(name))];
         }
 
@@ -171,7 +175,8 @@ public sealed class OrchestratorAssertionIssuer(
                 groupIds,
                 tenantId,
                 scopes,
-                groupNames),
+                groupNames,
+                principalGroups),
             secret,
             issuedAt);
 

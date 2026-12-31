@@ -69,6 +69,12 @@ public sealed record ExecutionIdentity
         init => _groups = ToCaseInsensitiveSet(value);
     }
 
+    /// <summary>
+    /// The groups with the keys that rights are stored against. <see cref="Groups"/> holds only names,
+    /// which is what a row filter asks for.
+    /// </summary>
+    public IReadOnlyList<PrincipalGroup> PrincipalGroups { get; init; } = [];
+
     public IEnumerable<string> Roles
     {
         get => _roles;

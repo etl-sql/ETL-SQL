@@ -303,6 +303,18 @@ EXPORT SCRIPT 'orch://finance-load@1/main.etlsql' TO 'C:\Recovered\finance';";
         }
 
         [Fact]
+        public void ParsePublishBundle_OwnerGroup_SurvivesFormatting()
+        {
+            var source = "PUBLISH BUNDLE 'load' FROM 'C:\\ETL' ENTRY 'main.etlsql' WITH (ENCRYPT = MACHINE, DESCRIPTION = 'x', OWNER_GROUP = 'Finance''s');";
+            var script = new Parser(new Lexer(source).Tokenize()).Parse();
+
+            Assert.Empty(script.Diagnostics);
+            var publish = Assert.IsType<PublishBundleStatement>(Assert.Single(script.Statements));
+            Assert.Equal("Finance's", publish.OwnerGroup);
+            Assert.Equal(source, publish.ToSql());
+        }
+
+        [Fact]
         public void ParsePublishBundleInsideBeginTry_NoDiagnostics()
         {
             // Regression: PUBLISH BUNDLE (and other statements that don't consume their own trailing

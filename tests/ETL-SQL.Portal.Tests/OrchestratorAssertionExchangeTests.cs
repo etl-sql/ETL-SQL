@@ -222,6 +222,7 @@ public sealed class OrchestratorAssertionExchangeTests : IDisposable
         // name a script author wrote. Carrying only one silently breaks the other.
         Assert.Equal([financeKey], caller!.GroupIds);
         Assert.Equal(["Finance"], caller.EffectiveGroupNames);
+        Assert.Equal([new PrincipalGroup(financeKey, "Finance")], caller.EffectiveGroups);
     }
 
     [Fact]

@@ -59,12 +59,12 @@ public partial class RelationalJobHistoryStore
     /// caller's rights were checked for.
     /// </summary>
     private static async Task ClaimBundleAsync(
-        DbConnection connection, DbTransaction transaction, string tenantId, string name, BundlePublishAuthority? authority)
+        DbConnection connection, DbTransaction transaction, string tenantId, string name, BundlePublishAuthority authority)
     {
         await EnsureBundleRecordsAsync(connection, transaction);
         var created = await AddBundleRecordAsync(
-            connection, transaction, tenantId, name, authority?.Owner, CancellationToken.None);
-        if (authority is null) return;
+            connection, transaction, tenantId, name, authority.Owner, CancellationToken.None);
+        if (!authority.IsChecked) return;
 
         var existing = created ? null : (await FindObjectAsync(
             connection, transaction, tenantId, OrchestratorObjectKind.Bundle, name, CancellationToken.None))?.ObjectId;

@@ -2333,6 +2333,11 @@ public static partial class AstSerializer
             options.Add($"DESCRIPTION = '{s.Description.Replace("'", "''")}'");
         }
 
+        if (!string.IsNullOrEmpty(s.OwnerGroup))
+        {
+            options.Add($"OWNER_GROUP = '{s.OwnerGroup.Replace("'", "''")}'");
+        }
+
         var optionsStr = options.Count > 0
             ? " WITH (" + string.Join(", ", options) + ")"
             : "";

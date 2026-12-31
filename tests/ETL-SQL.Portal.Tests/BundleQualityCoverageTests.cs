@@ -42,8 +42,8 @@ public class BundleQualityCoverageTests
             var store = new SQLiteJobHistoryStore(path);
             var config = new PortalConfig();
             var scope = new DatasetTenantScope(config);
-            if (withTenant) await store.PublishBundleAsync(scope.Context, Publish("Id"));
-            if (withoutTenant) await store.PublishBundleAsync(Publish("Other"));
+            if (withTenant) await store.PublishBundleAsync(scope.Context, Publish("Id"), BundlePublishAuthority.Unchecked);
+            if (withoutTenant) await store.PublishBundleAsync(Publish("Other"), BundlePublishAuthority.Unchecked);
 
             var inspection = new ReportScriptInspectionService(config,
                 NullLogger<ReportScriptInspectionService>.Instance, null!, null!, scope, store, store);

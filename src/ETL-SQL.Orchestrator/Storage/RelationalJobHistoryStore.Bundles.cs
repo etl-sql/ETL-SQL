@@ -18,7 +18,7 @@ public partial class RelationalJobHistoryStore
 
     // ── IBundleStore (untenanted compatibility facade -> UnboundTenantSentinel) ──────────
 
-    public Task<BundleVersionInfo> PublishBundleAsync(BundlePublishRequest request, BundlePublishAuthority? authority = null) =>
+    public Task<BundleVersionInfo> PublishBundleAsync(BundlePublishRequest request, BundlePublishAuthority authority) =>
         PublishBundleCoreAsync(UnboundTenantSentinel, null, request, authority);
 
     public Task<BundleVersionInfo?> GetLatestVersionAsync(string bundleName) =>
@@ -45,7 +45,7 @@ public partial class RelationalJobHistoryStore
     // ── ITenantBundleStore (tenant-scoped contract) ─────────────────────────────────────
 
     public Task<BundleVersionInfo> PublishBundleAsync(
-        TenantContext tenant, BundlePublishRequest request, BundlePublishAuthority? authority = null)
+        TenantContext tenant, BundlePublishRequest request, BundlePublishAuthority authority)
     {
         RequireRuntimeTenant(tenant);
         return PublishBundleCoreAsync(tenant.Tenant.Value, tenant, request, authority);
@@ -318,13 +318,13 @@ public partial class RelationalJobHistoryStore
         string tenantId,
         TenantContext? tenantForLineage,
         BundlePublishRequest request,
-        BundlePublishAuthority? authority)
+        BundlePublishAuthority authority)
     {
         await EnsureInitializedAsync();
         var latest = await GetLatestVersionCoreAsync(tenantId, request.BundleName);
         if (latest != null && string.Equals(latest.ContentHash, request.ContentHash, StringComparison.OrdinalIgnoreCase))
         {
-            if (authority is not null)
+            if (authority.IsChecked)
             {
                 var current = await GetObjectOwnershipAsync(tenantId, OrchestratorObjectKind.Bundle, request.BundleName);
                 if (!string.Equals(current?.ObjectId, authority.BundleId, StringComparison.Ordinal))

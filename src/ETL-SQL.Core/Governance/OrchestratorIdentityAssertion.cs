@@ -51,7 +51,8 @@ public static class OrchestratorIdentityAssertion
             caller.GroupIds,
             caller.TenantId,
             caller.Scopes,
-            caller.GroupNames);
+            caller.GroupNames,
+            caller.Groups);
         var encodedPayload = Base64UrlEncode(JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions));
         var signature = Sign(encodedPayload, signingSecret);
         return encodedPayload + "." + Base64UrlEncode(signature);
@@ -130,7 +131,8 @@ public static class OrchestratorIdentityAssertion
                 NormalizeMany(payload.GroupIds, 128),
                 tenantId,
                 NormalizeMany(payload.Scopes, 64),
-                NormalizeMany(payload.GroupNames, 128));
+                NormalizeMany(payload.GroupNames, 128),
+                NormalizeGroups(payload.Groups));
             return true;
         }
         catch (Exception ex) when (ex is FormatException or JsonException or ArgumentException)
@@ -187,6 +189,14 @@ public static class OrchestratorIdentityAssertion
         return [.. unique];
     }
 
+    // Names keep every letter here: a shortened name could look like another group's.
+    private static PrincipalGroup[]? NormalizeGroups(IReadOnlyList<PrincipalGroup>? groups) => groups is null ? null :
+    [
+        .. groups.Where(g => g is { Key: not null, Name: not null })
+            .Select(g => new PrincipalGroup(Normalize(g.Key, 128), g.Name.Trim()))
+            .Where(g => g.Key.Length > 0 && g.Name.Length > 0)
+    ];
+
     private sealed record OrchestratorIdentityPayload(
         int Version,
         string Issuer,
@@ -201,7 +211,8 @@ public static class OrchestratorIdentityAssertion
         IReadOnlyList<string> GroupIds,
         string? TenantId = null,
         IReadOnlyList<string>? Scopes = null,
-        IReadOnlyList<string>? GroupNames = null);
+        IReadOnlyList<string>? GroupNames = null,
+        IReadOnlyList<PrincipalGroup>? Groups = null);
 }
 
 public sealed record OrchestratorCaller(
@@ -228,13 +239,25 @@ public sealed record OrchestratorCaller(
     /// and re-provisioning; row-level security asks <c>HAS_GROUP('Finance')</c>, which is the name a
     /// script author wrote. Carrying only one means one of those silently never matches.
     /// </summary>
-    IReadOnlyList<string>? GroupNames = null)
+    IReadOnlyList<string>? GroupNames = null,
+    /// <summary>
+    /// The same groups with key and name together, for a caller who names a group and means its key.
+    /// Null from a Portal that doesn't send it yet.
+    /// </summary>
+    IReadOnlyList<PrincipalGroup>? Groups = null)
 {
     /// <summary>Scopes as a non-null list, so callers need not repeat the empty check.</summary>
     public IReadOnlyList<string> EffectiveScopes => Scopes ?? [];
 
     /// <summary>Group names as a non-null list. See <see cref="GroupNames"/>.</summary>
     public IReadOnlyList<string> EffectiveGroupNames => GroupNames ?? [];
+
+    /// <summary>
+    /// One entry for each of <see cref="GroupIds"/>, which stays the only list that decides membership.
+    /// Without a name from the Portal, the key stands in for it.
+    /// </summary>
+    public IReadOnlyList<PrincipalGroup> EffectiveGroups =>
+        [.. GroupIds.Select(id => Groups?.FirstOrDefault(g => g.Key.Equals(id, StringComparison.OrdinalIgnoreCase)) ?? new(id, id))];
 
     public string PrincipalKey => $"{SubjectType}:{SubjectId}";
     public string AuditActor => string.IsNullOrWhiteSpace(DisplayName)

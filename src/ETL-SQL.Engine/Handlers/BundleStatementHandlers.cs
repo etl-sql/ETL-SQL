@@ -369,6 +369,7 @@ public class PublishBundleStatementHandler(IBundleStore store) : IStatementHandl
     public async Task Execute(Statement statement, IExecutionContext context)
     {
         var stmt = (PublishBundleStatement)statement;
+        var authority = await AuthorizeAsync(stmt, context);
         var source = (await context.EvaluateOperand(stmt.SourcePath, new Row()))?.ToString()
             ?? throw new ExecutionException("PUBLISH BUNDLE source path evaluated to null.");
 
@@ -403,8 +404,8 @@ public class PublishBundleStatementHandler(IBundleStore store) : IStatementHandl
             preflight.ContentHash,
             stmt.EncryptionMode.ToUpperInvariant(),
             stmt.EncryptionMode.Equals("KEYFILE", StringComparison.OrdinalIgnoreCase) ? stmt.KeyFile : null,
-            ETL_SQL.Core.Common.ProcessActor.Current,
-            stmt.Description));
+            context.ExecutionIdentity?.RealUser ?? ETL_SQL.Core.Common.ProcessActor.Current,
+            stmt.Description), authority);
 
         context.Log($"Published bundle '{stmt.BundleName}' version {version.Version} with {preflight.Files.Count} file(s).", ConsoleColor.Green);
         if (preflight.RemovedPasswordStatements > 0)
@@ -412,6 +413,31 @@ public class PublishBundleStatementHandler(IBundleStore store) : IStatementHandl
         BundlePublishSupport.WarnAboutPlaintext(preflight, context);
         if (version.LineageSkipped is { Count: > 0 } skipped)
             context.Log($"Lineage was not recorded for {skipped.Count} file(s), which could not be analyzed: {string.Join(", ", skipped)}.", ConsoleColor.Yellow);
+    }
+
+    /// <summary>The same decision as the Orchestrator's API makes. A local installation has no users to check.</summary>
+    private static async Task<BundlePublishAuthority> AuthorizeAsync(PublishBundleStatement stmt, IExecutionContext context)
+    {
+        CatalogStatementSupport.DemandCreate(context, stmt, "BUNDLE");
+        var authorizer = context.ServiceProvider.GetService<IOrchestratorObjectAuthorizer>();
+        if (authorizer is null || context.ExecutionIdentity is not { } identity)
+        {
+            if (!string.IsNullOrWhiteSpace(stmt.OwnerGroup))
+                throw new ExecutionException(
+                    "OWNER_GROUP needs a signed-in user. Publish through a connection to the Orchestrator instead.",
+                    null, stmt.Line, stmt.Column);
+            return BundlePublishAuthority.Unchecked;
+        }
+
+        var existing = await context.ServiceProvider.GetRequiredService<IOrchestratorAuthorizationStore>()
+            .GetObjectOwnershipAsync(BundleStoreAccessor.ResolveTenant(context)?.Tenant.Value,
+                OrchestratorObjectKind.Bundle, stmt.BundleName, context.CancellationToken);
+        var user = identity.EffectiveUser;
+        var decision = await BundlePublishRights.DecideAsync(
+            stmt.BundleName, existing, user.Contains(':') ? user : $"user:{user}", identity.PrincipalGroups, stmt.OwnerGroup,
+            bundle => authorizer.CanAsync(identity, OrchestratorObjectKind.Bundle, bundle.ObjectId, bundle.TenantId,
+                OrchestratorObjectPermission.Manage, bundle.Owner, context.CancellationToken));
+        return decision.Authority ?? throw new ExecutionException(decision.Message!, null, stmt.Line, stmt.Column);
     }
 }
 
