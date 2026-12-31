@@ -450,11 +450,13 @@ public static partial class OrchestratorPromotionPackageService
                 NextRun = null,
                 IsEnabled = false,
                 Version = 1,
-                Id = JobId.None
+                Id = JobId.None,
+                // Text for listings, made from the linked schedules. It is not part of the definition.
+                ScheduleLabel = null!
             };
             var existing = await history.GetJobAsync(job.TenantId, job.Name);
             if (existing is not null
-                && existing with { LastRun = null, NextRun = null, Version = 1, Id = JobId.None } != desired)
+                && existing with { LastRun = null, NextRun = null, Version = 1, Id = JobId.None, ScheduleLabel = null! } != desired)
                 findings.Add(new("OP003", "Error", $"job:{job.Name}", "A different target job already uses this name."));
         }
 

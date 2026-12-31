@@ -366,8 +366,8 @@ namespace ETL_SQL.Tests.Engine
 
             // Verify a pushdown query with IN clause was sent to MyDb
             Assert.NotEmpty(mock.ExecutedSql);
-            // Since literals are now parameterized, it should be like "SELECT * FROM [Customer] WHERE Id IN (@p0, @p1, @p2)"
-            Assert.Contains(mock.ExecutedSql, sql => sql.Contains("IN (@p0, @p1, @p2)"));
+            // Numbers are part of the text, and text is a parameter (#535)
+            Assert.Contains(mock.ExecutedSql, sql => sql.Contains("Id IN (101, 102, 103)"));
 
             // Verify that the query returned 2 rows matching the seeded results (101 -> Alice, 102 -> Bob)
             var result = ev.LastResult;
