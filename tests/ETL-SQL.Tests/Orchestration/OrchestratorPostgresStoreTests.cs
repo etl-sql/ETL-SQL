@@ -653,5 +653,40 @@ namespace ETL_SQL.Tests.Orchestration
             Assert.Single(await tenantStore.GetDependenciesAsync(tenantA, "pg_legacy_bundle", 1));
             Assert.Null(await tenantStore.GetLatestVersionAsync(tenantB, "pg_legacy_bundle"));
         }
+
+        [Fact]
+        public async Task BundleOwner_IsTheOneFirstPublisher_AndMovesWithTheBundle_OnPostgres()
+        {
+            var store = NewStore();
+            await store.InitializeAsync();
+            var tenant = TenantContext.FromVerifiedCredential("pg-tenant-owner");
+
+            static BundlePublishRequest Bundle(string name, string hash) => new(
+                name, "main.etlsql", [new BundlePublishFile("main.etlsql", "SELECT 1;", hash, 9, "application/etlsql")],
+                [], hash, "MACHINE", null, "alice", null);
+
+            var winners = (await Task.WhenAll(Enumerable.Range(1, 6).Select(i => Task.Run(async () =>
+            {
+                try
+                {
+                    await store.PublishBundleAsync(Bundle(i % 2 == 0 ? "pg_owned" : "PG_OWNED", $"h{i}"), BundlePublishAuthority.New($"group:{i}"));
+                    return $"group:{i}";
+                }
+                catch (BundleOwnershipChangedException)
+                {
+                    return null;
+                }
+            })))).Where(owner => owner is not null).ToList();
+
+            var before = await store.GetObjectOwnershipAsync(null, OrchestratorObjectKind.Bundle, "pg_owned");
+            Assert.Equal(Assert.Single(winners), before!.Owner);
+            Assert.Single(await store.GetVersionsAsync("pg_owned"));
+
+            await store.ReassignDefaultBundlesAsync(tenant, "pg_owned", includeUnbound: true);
+
+            var after = await store.GetObjectOwnershipAsync("pg-tenant-owner", OrchestratorObjectKind.Bundle, "pg_owned");
+            Assert.Equal((before.ObjectId, before.Owner), (after!.ObjectId, after.Owner));
+            Assert.Null(await store.GetObjectOwnershipAsync(null, OrchestratorObjectKind.Bundle, "pg_owned"));
+        }
     }
 }

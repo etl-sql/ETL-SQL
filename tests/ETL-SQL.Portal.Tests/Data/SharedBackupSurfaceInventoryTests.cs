@@ -52,7 +52,7 @@ public class SharedBackupSurfaceInventoryTests
             "orchestrator_object_acls", "job_history", "job_column_metrics", "job_data_quality_failures", "job_statement_metrics", "job_target_write_metrics",
             "tenant_usage_records", "shared_tenant_control_planes", "shared_tenant_lifecycle_operations",
             "shared_tenant_lifecycle_fenced_jobs", "tenant_portability_cutovers", "tenant_portability_fenced_jobs",
-            "bundle_versions", "bundle_files", "bundle_dependencies",
+            "bundles", "bundle_versions", "bundle_files", "bundle_dependencies",
             "lineage_history", "nodes", "write_epochs", "cluster_locks", "job_state", "host_metrics",
             "job_history_daily", "host_metrics_daily"
         };

@@ -27,10 +27,18 @@ public partial class RelationalJobHistoryStore
         OrchestratorObjectKind.Job => "jobs",
         OrchestratorObjectKind.Schedule => "schedules",
         OrchestratorObjectKind.Notification => "notifications",
+        OrchestratorObjectKind.Bundle => "bundles",
         _ => throw new ArgumentOutOfRangeException(nameof(objectKind))
     };
 
     public async Task<string?> ResolveObjectIdAsync(
+        string? tenantId,
+        OrchestratorObjectKind objectKind,
+        string objectName,
+        CancellationToken cancellationToken = default) =>
+        (await GetObjectOwnershipAsync(tenantId, objectKind, objectName, cancellationToken))?.ObjectId;
+
+    public async Task<OrchestratorObjectOwnership?> GetObjectOwnershipAsync(
         string? tenantId,
         OrchestratorObjectKind objectKind,
         string objectName,
@@ -40,17 +48,35 @@ public partial class RelationalJobHistoryStore
         await EnsureInitializedAsync();
         using var connection = _dialect.CreateConnection();
         await connection.OpenAsync(cancellationToken);
+        if (objectKind == OrchestratorObjectKind.Bundle)
+            await EnsureBundleRecordsAsync(connection, null, cancellationToken);
+        return await FindObjectAsync(connection, null, TenantKey(tenantId), objectKind, objectName, cancellationToken);
+    }
+
+    private static async Task<OrchestratorObjectOwnership?> FindObjectAsync(
+        System.Data.Common.DbConnection connection,
+        System.Data.Common.DbTransaction? transaction,
+        string tenantKey,
+        OrchestratorObjectKind objectKind,
+        string objectName,
+        CancellationToken cancellationToken)
+    {
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         // The tenant is part of the lookup, not a filter applied afterwards: a name alone does not
         // identify an object once two tenants may each own one.
         command.CommandText = $@"
-            SELECT id FROM {ObjectTable(objectKind)}
+            SELECT id, name, created_by, tenant_id FROM {ObjectTable(objectKind)}
             WHERE tenant_id = @tenant AND name = @name COLLATE NOCASE
             LIMIT 1;";
-        command.AddParam("@tenant", TenantKey(tenantId));
+        command.AddParam("@tenant", tenantKey);
         command.AddParam("@name", objectName);
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result is null or DBNull ? null : (string?)result;
+        using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return null;
+        var owner = reader.IsDBNull(2) ? null : reader.GetString(2);
+        return new OrchestratorObjectOwnership(
+            reader.GetString(0), objectKind, reader.GetString(1),
+            string.IsNullOrWhiteSpace(owner) ? null : owner, TenantOrNull(reader.GetString(3)));
     }
 
     public async Task<IReadOnlyList<OrchestratorObjectGrant>> GetObjectGrantsAsync(
@@ -201,10 +227,8 @@ public partial class RelationalJobHistoryStore
         await connection.OpenAsync(cancellationToken);
 
         var unowned = new List<OrchestratorObjectOwnership>();
-        foreach (var objectKind in new[]
-        {
-            OrchestratorObjectKind.Job, OrchestratorObjectKind.Schedule, OrchestratorObjectKind.Notification
-        })
+        await EnsureBundleRecordsAsync(connection, null, cancellationToken);
+        foreach (var objectKind in Enum.GetValues<OrchestratorObjectKind>())
         {
             using var command = connection.CreateCommand();
             // Empty and NULL are both "no owner": a column added by migration arrives NULL, while a
@@ -235,6 +259,9 @@ public partial class RelationalJobHistoryStore
         if (string.IsNullOrWhiteSpace(objectId)) return false;
         if (string.IsNullOrWhiteSpace(ownerPrincipalKey))
             throw new ArgumentException("An owner requires a principal key.", nameof(ownerPrincipalKey));
+        if (objectKind != OrchestratorObjectKind.Bundle
+            && ownerPrincipalKey.StartsWith("group:", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Only a bundle can be owned by a group.", nameof(ownerPrincipalKey));
         await EnsureInitializedAsync();
         using var connection = _dialect.CreateConnection();
         await connection.OpenAsync(cancellationToken);

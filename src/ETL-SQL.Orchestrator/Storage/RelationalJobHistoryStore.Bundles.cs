@@ -18,8 +18,8 @@ public partial class RelationalJobHistoryStore
 
     // ── IBundleStore (untenanted compatibility facade -> UnboundTenantSentinel) ──────────
 
-    public Task<BundleVersionInfo> PublishBundleAsync(BundlePublishRequest request) =>
-        PublishBundleCoreAsync(UnboundTenantSentinel, null, request);
+    public Task<BundleVersionInfo> PublishBundleAsync(BundlePublishRequest request, BundlePublishAuthority? authority = null) =>
+        PublishBundleCoreAsync(UnboundTenantSentinel, null, request, authority);
 
     public Task<BundleVersionInfo?> GetLatestVersionAsync(string bundleName) =>
         GetLatestVersionCoreAsync(UnboundTenantSentinel, bundleName);
@@ -44,10 +44,11 @@ public partial class RelationalJobHistoryStore
 
     // ── ITenantBundleStore (tenant-scoped contract) ─────────────────────────────────────
 
-    public Task<BundleVersionInfo> PublishBundleAsync(TenantContext tenant, BundlePublishRequest request)
+    public Task<BundleVersionInfo> PublishBundleAsync(
+        TenantContext tenant, BundlePublishRequest request, BundlePublishAuthority? authority = null)
     {
         RequireRuntimeTenant(tenant);
-        return PublishBundleCoreAsync(tenant.Tenant.Value, tenant, request);
+        return PublishBundleCoreAsync(tenant.Tenant.Value, tenant, request, authority);
     }
 
     public Task<BundleVersionInfo?> GetLatestVersionAsync(TenantContext tenant, string bundleName)
@@ -316,12 +317,21 @@ public partial class RelationalJobHistoryStore
     private async Task<BundleVersionInfo> PublishBundleCoreAsync(
         string tenantId,
         TenantContext? tenantForLineage,
-        BundlePublishRequest request)
+        BundlePublishRequest request,
+        BundlePublishAuthority? authority)
     {
         await EnsureInitializedAsync();
         var latest = await GetLatestVersionCoreAsync(tenantId, request.BundleName);
         if (latest != null && string.Equals(latest.ContentHash, request.ContentHash, StringComparison.OrdinalIgnoreCase))
+        {
+            if (authority is not null)
+            {
+                var current = await GetObjectOwnershipAsync(tenantId, OrchestratorObjectKind.Bundle, request.BundleName);
+                if (!string.Equals(current?.ObjectId, authority.BundleId, StringComparison.Ordinal))
+                    throw new BundleOwnershipChangedException(request.BundleName);
+            }
             return latest;
+        }
 
         var nextVersion = (latest?.Version ?? 0) + 1;
         var publishedAt = DateTime.Now;
@@ -331,6 +341,8 @@ public partial class RelationalJobHistoryStore
         using var transaction = connection.BeginTransaction();
         try
         {
+            await ClaimBundleAsync(connection, transaction, tenantId, request.BundleName, authority);
+
             using (var cmd = connection.CreateCommand())
             {
                 cmd.Transaction = transaction;
@@ -644,6 +656,8 @@ public partial class RelationalJobHistoryStore
         string targetTenant,
         CancellationToken cancellationToken)
     {
+        await EnsureBundleRecordsAsync(connection, transaction, cancellationToken);
+
         // Insert the target parent rows before repointing bundle_files / bundle_dependencies so
         // composite foreign keys referencing bundle_versions(tenant_id, bundle_name, version)
         // stay satisfied on both SQLite and PostgreSQL without ON UPDATE CASCADE.
@@ -698,6 +712,8 @@ public partial class RelationalJobHistoryStore
             deleteOldParent.AddParam("@bundle", bundleName);
             await deleteOldParent.ExecuteNonQueryAsync(cancellationToken);
         }
+
+        await MoveBundleRecordAsync(connection, transaction, sourceTenant, bundleName, targetTenant, cancellationToken);
     }
 
     private static IEnumerable<string> ExtractReferencedBundles(string? targetPath, string? script)

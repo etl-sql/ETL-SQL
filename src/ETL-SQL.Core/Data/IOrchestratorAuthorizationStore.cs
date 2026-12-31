@@ -9,7 +9,8 @@ public enum OrchestratorObjectKind
 {
     Job,
     Schedule,
-    Notification
+    Notification,
+    Bundle
 }
 
 /// <summary>
@@ -74,6 +75,13 @@ public interface IOrchestratorAuthorizationStore
         string objectName,
         CancellationToken cancellationToken = default);
 
+    /// <summary>One object by name, with its id and owner, or null when the tenant has no such object.</summary>
+    Task<OrchestratorObjectOwnership?> GetObjectOwnershipAsync(
+        string? tenantId,
+        OrchestratorObjectKind objectKind,
+        string objectName,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<OrchestratorObjectGrant>> GetObjectGrantsAsync(
         string objectId,
         CancellationToken cancellationToken = default);
@@ -110,7 +118,7 @@ public interface IOrchestratorAuthorizationStore
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Every object in one tenant that has no recorded owner, across all three kinds.
+    /// Every object in one tenant that has no recorded owner, across all kinds.
     ///
     /// <para>These are the objects an administrator has to act on: an owner may manage what they own,
     /// so an object with none can be reached by nobody but an administrator, and no ordinary
@@ -127,6 +135,9 @@ public interface IOrchestratorAuthorizationStore
     /// <para>The only writer of ownership after creation. It is deliberately not part of any
     /// definition save: an edit must never confer ownership as a side effect, because that would make
     /// "who is accountable for this" a consequence of who touched it last.</para>
+    ///
+    /// <para>Only a bundle can be owned by a group. A job runs with its owner's identity, which has to
+    /// be one user or service account.</para>
     /// </summary>
     Task<bool> SetObjectOwnerAsync(
         string objectId,

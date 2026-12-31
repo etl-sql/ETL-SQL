@@ -118,7 +118,8 @@ namespace ETL_SQL.App
             [(SurfaceHost.Orchestrator, "orchestrator_object_acls")] =
                 "(object_kind = 'Job' AND object_id IN (SELECT id FROM jobs WHERE tenant_id = $tenant))"
                 + " OR (object_kind = 'Schedule' AND object_id IN (SELECT id FROM schedules WHERE tenant_id = $tenant))"
-                + " OR (object_kind = 'Notification' AND object_id IN (SELECT id FROM notifications WHERE tenant_id = $tenant))",
+                + " OR (object_kind = 'Notification' AND object_id IN (SELECT id FROM notifications WHERE tenant_id = $tenant))"
+                + " OR (object_kind = 'Bundle' AND object_id IN (SELECT id FROM bundles WHERE tenant_id = $tenant))",
         };
 
         /// <summary>The surfaces a Shared tenant backup captures, in inventory order.</summary>

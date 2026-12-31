@@ -50,7 +50,7 @@ public sealed class SharedTenantPurgeTests : IDisposable
 
     private static readonly string[] PartitionedTables =
     [
-        "lineage_history", "bundle_versions", "bundle_files", "bundle_dependencies",
+        "lineage_history", "bundles", "bundle_versions", "bundle_files", "bundle_dependencies",
         "tenant_portability_cutovers", "tenant_portability_fenced_jobs", "shared_tenant_lifecycle_fenced_jobs"
     ];
 
@@ -65,6 +65,7 @@ public sealed class SharedTenantPurgeTests : IDisposable
         command.CommandText = @"
             INSERT INTO bundle_versions (tenant_id, bundle_name, version, entry_path, content_hash, published_at)
                  VALUES ($t, 'b', 1, 'main.etlsql', 'h', '2026-11-01T00:00:00Z');
+            INSERT INTO bundles (id, tenant_id, name) VALUES ('bundle-' || $t, $t, 'b');
             INSERT INTO bundle_files (tenant_id, bundle_name, version, virtual_path, content, content_hash, size_bytes, content_type)
                  VALUES ($t, 'b', 1, 'main.etlsql', 'SELECT 1;', 'h', 9, 'text/plain');
             INSERT INTO bundle_dependencies (tenant_id, bundle_name, version, from_path, to_path)

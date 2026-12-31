@@ -58,8 +58,9 @@ internal sealed class WorkerBundleStore(WorkerParentChannel channel) : IBundleSt
         GetDependenciesAsync(bundleName, version);
 
     public Task InitializeAsync() => throw Refused();
-    public Task<BundleVersionInfo> PublishBundleAsync(BundlePublishRequest request) => throw Refused();
-    public Task<BundleVersionInfo> PublishBundleAsync(TenantContext tenant, BundlePublishRequest request) => throw Refused();
+    public Task<BundleVersionInfo> PublishBundleAsync(BundlePublishRequest request, BundlePublishAuthority? authority = null) => throw Refused();
+    public Task<BundleVersionInfo> PublishBundleAsync(
+        TenantContext tenant, BundlePublishRequest request, BundlePublishAuthority? authority = null) => throw Refused();
     public Task<IReadOnlyList<BundleVersionInfo>> GetUnassignedDefaultBundlesAsync(CancellationToken cancellationToken = default) => throw Refused();
     public Task<int> ReassignDefaultBundlesAsync(
         TenantContext targetTenant, string? bundleName = null, bool includeUnbound = false, CancellationToken cancellationToken = default) => throw Refused();

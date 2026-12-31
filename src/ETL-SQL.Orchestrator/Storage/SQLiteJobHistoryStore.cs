@@ -360,6 +360,14 @@ namespace ETL_SQL.Orchestrator.Storage
                     // tenant's publish becomes another tenant's `bundle://` resolution and its pinned
                     // latest version — a supply-chain crossing, not merely a disclosure.
                     var createBundleTables = @"
+                CREATE TABLE IF NOT EXISTS bundles (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT '',
+                    name TEXT COLLATE NOCASE NOT NULL,
+                    created_by TEXT,
+                    UNIQUE (tenant_id, name)
+                );
+
                 CREATE TABLE IF NOT EXISTS bundle_versions (
                     tenant_id TEXT NOT NULL DEFAULT '',
                     bundle_name TEXT NOT NULL,
@@ -583,6 +591,7 @@ namespace ETL_SQL.Orchestrator.Storage
                     await ExecuteOptionalSqlAsync(
                         connection,
                         "CREATE INDEX IF NOT EXISTS idx_hm_tenant_time ON host_metrics(node_tenant_id, captured_at);");
+                    await EnsureBundleRecordsAsync(connection, null);
                     await MigrateDefaultBundlesByJobOwnershipAsync(connection);
                 }
                 finally
