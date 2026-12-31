@@ -30,6 +30,7 @@ public sealed class OdbcAllOrNothingReplaceTests(OdbcAllOrNothingReplaceTests.Se
     [SqlServerOdbcFact] public override Task AMerge_UpdatesDeletesAndInserts() => base.AMerge_UpdatesDeletesAndInserts();
     [SqlServerOdbcFact] public override Task AConnectionLostWhileRowChangesAreCommitted_NeverClaimsAWrongOutcome() => base.AConnectionLostWhileRowChangesAreCommitted_NeverClaimsAWrongOutcome();
 
+    [SqlServerOdbcFact] public override Task AnError_NeverShowsAValue() => base.AnError_NeverShowsAValue();
     [SqlServerOdbcFact] public override Task EveryTypeComesBackTheSame_OrIsRefused() => base.EveryTypeComesBackTheSame_OrIsRefused();
 
     public sealed class Server : ICommitTarget, IContractFixture, IAsyncLifetime

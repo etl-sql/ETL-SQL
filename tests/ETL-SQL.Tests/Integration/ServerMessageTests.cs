@@ -25,7 +25,7 @@ public sealed class MySqlServerWarningTests(MySqlFixture fixture)
         await using var ev = await Connect();
         await Run(ev, "EXECUTE db\nBEGIN\n    SELECT CAST('12abc' AS SIGNED) AS n;\nEND");
         Assert.Equal(12, Convert.ToInt32(Assert.Single(ev.LastResult!.Rows)["n"]));
-        Assert.Contains("MySQL warning 1292: Truncated incorrect INTEGER value: '***'", Assert.Single(Warnings(ev)));
+        Assert.Contains("MySQL warning 1292: Truncated incorrect INTEGER value: (value not shown)", Assert.Single(Warnings(ev)));
 
         await Run(ev, "EXECUTE db\nBEGIN\n    SELECT 1 AS n;\nEND");
         Assert.Empty(Warnings(ev));
@@ -119,7 +119,7 @@ public sealed class MySqlServerWarningTests(MySqlFixture fixture)
             END
             EXECUTE db.rows_218;
             """);
-        Assert.EndsWith("value: '***'", Assert.Single(Warnings(ev)));
+        Assert.EndsWith("value: (value not shown)", Assert.Single(Warnings(ev)));
         Assert.Equal(7, Convert.ToInt32(Assert.Single(ev.LastResult!.Rows)["n"]));
     }
 
