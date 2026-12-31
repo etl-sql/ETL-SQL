@@ -749,6 +749,9 @@ public static class DefaultGrammar
         tree.RegisterStartNode("DELETE", deleteNode);
         deleteNode.AddTransitionTo("TAG", metadataMutateNode, SuggestionType.Keyword);
         deleteNode.AddTransitionTo("LINEAGE", metadataMutateNode, SuggestionType.Keyword);
+        var deleteDirectory = new StateNode("DELETE_DIRECTORY");
+        deleteNode.AddTransitionTo("DIRECTORY", deleteDirectory, SuggestionType.Keyword);
+        deleteDirectory.AddTransitionTo("CONTENTS", new StateNode("DELETE_DIRECTORY_CONTENTS"), SuggestionType.Keyword);
         deleteNode.AddTransitionTo("FROM", fromNode, SuggestionType.Keyword); // DELETE FROM table
         deleteNode.AddWildcardTransition(deleteTable, "<target_table>");     // DELETE target WHERE ...
         deleteTable.AddTransition(new StateTransition(
@@ -1748,8 +1751,8 @@ public static class DefaultGrammar
             "TABLE", "VIEW", "VISUAL", "PAGE", "DATASET", "STYLE", "CONTAINER",
             "NAVIGATION", "JOB", "SCHEDULE", "NOTIFICATION", "DIRECTORY", "PROCEDURE", "FUNCTION",
             "INDEX", "FOLDER", "USER", "GROUP", "REFRESH", "SUBSCRIPTION",
-            "SHARE", "EMBED", "SAVED", "ALERT", "BUTTON", "BOOKMARK", "TEMPLATE", "THEME", "SSH_KEYPAIR",
-            "PGP_KEYPAIR", "SSH_KEY_PAIR", "PGP_KEY_PAIR", "UNIQUE", "TOOL", "BINDING"
+            "SHARE", "EMBED", "SAVED", "ALERT", "BUTTON", "BOOKMARK", "TEMPLATE", "THEME", "SSH KEY PAIR",
+            "PGP KEY PAIR", "UNIQUE", "TOOL", "BINDING"
         };
 
         var createOrAlterKeywords = new[] {

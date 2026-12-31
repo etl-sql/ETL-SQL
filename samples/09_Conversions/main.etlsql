@@ -41,7 +41,7 @@ BEGIN TRY
     IF NOT FILE_EXISTS(@pubKey)
     BEGIN
         PRINT 'Generating PGP Key Pair...';
-        CREATE PGP_KEY_PAIR @KeyDir 
+        CREATE PGP KEY PAIR @KeyDir
             WITH(IDENTITY='HR-Migration <hr@company.com>', PASSPHRASE='hr-secret');
     END
 

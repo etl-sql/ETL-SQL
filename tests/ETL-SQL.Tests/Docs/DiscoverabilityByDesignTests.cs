@@ -176,12 +176,28 @@ public sealed class DiscoverabilityByDesignTests
         logger.Lines.Clear();
         await handler.Execute(new HelpStatement("SET", "BATCHSIZE"), context);
         var setBatch = string.Join("\n", logger.Lines);
-        Assert.Contains("SET BATCHSIZE", setBatch, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("SET BATCH_SIZE", setBatch, StringComparison.OrdinalIgnoreCase);
 
         logger.Lines.Clear();
         await handler.Execute(new HelpStatement("BATCHSIZE", null), context);
         var directBatch = string.Join("\n", logger.Lines);
-        Assert.Contains("SET BATCHSIZE", directBatch, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("SET BATCH_SIZE", directBatch, StringComparison.OrdinalIgnoreCase);
+
+        foreach (var (sql, heading) in new[]
+        {
+            ("HELP SET BATCH_SIZE;", "SET BATCH_SIZE"),
+            ("HELP CREATE SSH KEY PAIR;", "SSH KEY PAIR"),
+            ("HELP CREATE PGP KEY PAIR;", "PGP KEY PAIR"),
+            ("HELP SET SET_CUBE_LIMIT;", "MAX_GROUPING_SETS"),
+            ("HELP SET MAX_GROUPING_SETS;", "MAX_GROUPING_SETS")
+        })
+        {
+            logger.Lines.Clear();
+            var parsed = TestHelpers.Parse(sql);
+            Assert.Empty(parsed.Diagnostics);
+            await handler.Execute(Assert.IsType<HelpStatement>(Assert.Single(parsed.Statements)), context);
+            Assert.Contains(heading, string.Join("\n", logger.Lines), StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     [Fact]
@@ -213,7 +229,7 @@ public sealed class DiscoverabilityByDesignTests
         var output = string.Join("\n", logger.Lines);
 
         Assert.Contains("HELP: SET BATCHSIZE", output, StringComparison.Ordinal);
-        Assert.Contains("SET BATCHSIZE =", output, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("SET BATCH_SIZE =", output, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

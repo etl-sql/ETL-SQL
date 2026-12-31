@@ -375,6 +375,11 @@ public class StatementParser
         if (_parser.Match(TokenType.WINDOW_SPILL_THRESHOLD)) return SystemParser.ParseSetThreshold(ThresholdType.WindowSpill);
         if (_parser.Match(TokenType.EXTERNAL_HASH_PARTITIONS)) return SystemParser.ParseSetThreshold(ThresholdType.ExternalHashPartitions);
         if (_parser.Match(TokenType.EXTERNAL_SORT_CHUNK_SIZE)) return SystemParser.ParseSetThreshold(ThresholdType.ExternalSortChunkSize);
+        if (_parser.Current.Type == TokenType.IDENTIFIER && _parser.Current.Value.Equals("BATCH_SIZE", System.StringComparison.OrdinalIgnoreCase))
+        {
+            _parser.Advance();
+            return SystemParser.ParseSetThreshold(ThresholdType.BatchSize);
+        }
         if (_parser.Match(TokenType.BATCHSIZE)) return SystemParser.ParseSetThreshold(ThresholdType.BatchSize);
         if (_parser.Match(TokenType.MAX_RECURSIVE_DEPTH)) return SystemParser.ParseSetThreshold(ThresholdType.MaxRecursiveDepth);
         if (_parser.Match(TokenType.MAX_IN_MEMORY_BATCHES)) return SystemParser.ParseSetThreshold(ThresholdType.MaxInMemoryBatches);

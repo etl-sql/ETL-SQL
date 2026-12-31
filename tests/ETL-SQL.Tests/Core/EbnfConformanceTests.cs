@@ -19,6 +19,14 @@ public class EbnfConformanceTests
     private static readonly string DocsPath = Path.Combine(AppContext.BaseDirectory, "../../../../../docs");
 
     [Fact]
+    public void BothGroupingLimitSpellingsAreInTheThresholdGrammar()
+    {
+        var rule = File.ReadAllText(GrammarPath).Split("set_threshold_option =")[1].Split(';')[0];
+        Assert.Contains("\"MAX_GROUPING_SETS\"", rule);
+        Assert.Contains("\"SET_CUBE_LIMIT\"", rule);
+    }
+
+    [Fact]
     public void DeleteDirectoryGrammarAllowsBothClauseOrders()
     {
         var grammar = File.ReadAllText(GrammarPath);

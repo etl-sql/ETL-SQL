@@ -99,6 +99,10 @@ public class LanguageHelpRegistry : ILanguageHelpRegistry
                 else
                 {
                     RegisterHelp(mappedTopic, content, mappedSubTopic);
+                    if (mappedTopic == "SET" && mappedSubTopic == "BATCHSIZE")
+                        RegisterHelp("SET", content, "BATCH_SIZE");
+                    if (mappedTopic == "SET" && mappedSubTopic == "MAX_GROUPING_SETS")
+                        RegisterHelp("SET", content, "SET_CUBE_LIMIT");
                     if (mappedTopic == "VISUAL" && string.Equals(mappedSubTopic, "CHART", StringComparison.OrdinalIgnoreCase))
                         RegisterHelp(mappedTopic, content, "CUSTOM");
                     // Preserve direct keyword lookup (e.g. HELP BULK) when a compound keyword

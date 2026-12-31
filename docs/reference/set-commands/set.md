@@ -38,7 +38,8 @@ See the [SET Commands index](README.md) for the full list of options with links 
 - **REPORT <KEY> = 'value'** — report title, branding, and deterministic formatting for a `.rptsql` script. `TIME_ZONE`, `LOCALE`, and `NULL_LABEL` set the formatting every renderer uses. See [SET REPORT](set-report.md).
 
 ### Performance Thresholds
-- **BATCHSIZE = n** — pipeline batch size (default 10,000).
+- **BATCH_SIZE = n** — rows per remote fetch (default 10,000). `BATCHSIZE` remains a session alias.
+- **MAX_GROUPING_SETS = n** — maximum sets per CUBE, ROLLUP or GROUPING SETS operation (default 1,024). `SET_CUBE_LIMIT` updates the same limit.
 - **JOIN_SPILL_THRESHOLD = n** — rows before join spills to disk (default 100,000).
 - **WINDOW_SPILL_THRESHOLD = n** — rows before window functions spill (default 100,000).
 - **TEMP_TABLE_SPILL_THRESHOLD = n** — rows before `#temp` spills to disk (default 1,000,000).

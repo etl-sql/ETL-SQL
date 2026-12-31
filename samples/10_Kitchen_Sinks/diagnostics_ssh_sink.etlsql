@@ -1,6 +1,6 @@
 -- DIAGNOSTICS & SSH KEY Kitchen Sink
 -- Covers: SET PROFILING / eng.profile, EXPLAIN, LINT, eng.variables,
---         eng.version, CREATE SSH_KEY_PAIR, eng.tags, eng.lineage,
+--         eng.version, CREATE SSH KEY PAIR, eng.tags, eng.lineage,
 --         GET_TAGS, GET_TAG_VALUE, script metadata header tags
 /* 
    @author: Kitchen Sink Test
@@ -97,10 +97,10 @@ BEGIN CATCH
     PRINT 'Lineage file export failed: ' + ERROR_MESSAGE();
 END CATCH
 
--- 8. CREATE SSH_KEY_PAIR
-PRINT 'Testing CREATE SSH_KEY_PAIR...';
+-- 8. CREATE SSH KEY PAIR
+PRINT 'Testing CREATE SSH KEY PAIR...';
 BEGIN TRY
-    CREATE SSH_KEY_PAIR 'samples/output/ssh_keys/test_key'
+    CREATE SSH KEY PAIR 'samples/output/ssh_keys/test_key'
         WITH (BITS = 4096, ALGORITHM = 'RSA', COMMENT = 'Kitchen Sink Test Key');
     PRINT 'SSH key pair created.';
 END TRY
@@ -109,7 +109,7 @@ BEGIN CATCH
 END CATCH
 
 BEGIN TRY
-    CREATE SSH_KEY_PAIR 'samples/output/ssh_keys/test_ed_key'
+    CREATE SSH KEY PAIR 'samples/output/ssh_keys/test_ed_key'
         WITH (ALGORITHM = 'ED25519', COMMENT = 'ED25519 Test');
     PRINT 'ED25519 key pair created.';
 END TRY

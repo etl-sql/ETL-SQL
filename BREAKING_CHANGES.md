@@ -17,6 +17,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 
 ---
 
+### v0.25.0 — Syntax: Preferred SQL spellings (#541)
+- **What changed**: The formatter emits SET BATCH_SIZE, CREATE SSH KEY PAIR, CREATE PGP KEY PAIR and DELETE DIRECTORY CONTENTS. Existing spellings remain valid.
+- **Who is affected**: Tools comparing formatted SQL or generated pipeline text.
+- **Migration**: Update snapshots to the preferred spellings. SET SET_CUBE_LIMIT and SET MAX_GROUPING_SETS still control the same limit of 1,024 by default.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Parser: Report and Portal words as table names (#737)
 - **What changed**: In `db.Summary`, `Summary` is the table. Before, it was an alias, and the statement used the connection without a table. The same was true for about 200 words, such as `Report`, `Page`, `User`, `Folder` and `Usage`.
 - **Who is affected**: Scripts with such a name after a dot in `FROM`, `INTO`, `INSERT`, `UPDATE`, `DELETE` or `MERGE`. In Excel they used the first sheet.

@@ -73,7 +73,7 @@ public class HelpStatementHandler : IStatementHandler
             _logger.WriteLine("  HELP CONNECTION       -- List all data source types");
             _logger.WriteLine("  HELP VISUAL           -- List all chart/widget types");
             _logger.WriteLine("  HELP CONNECTION MSSQL -- Detailed connector options");
-            _logger.WriteLine("  HELP SET BATCHSIZE    -- SET option documentation");
+            _logger.WriteLine("  HELP SET BATCH_SIZE    -- SET option documentation");
             _logger.WriteLine("  HELP @@ROWCOUNT       -- System variable documentation");
             _logger.WriteLine("  HELP SNIPPETS         -- List all $trigger Money Commands");
             return;

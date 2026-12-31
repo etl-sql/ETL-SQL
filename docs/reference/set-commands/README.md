@@ -8,7 +8,8 @@
 | [SET ALLOW_FILE_TYPE_ACCESS](set-allow-file-type-access.md) | Controls whether file extensions outside the global whitelist are permitted, or adds a specific extension to the session whitelist. |
 | [SET ALLOW_PLAINTEXT_SECRETS](set-allow-plaintext-secrets.md) | Unsafe local-development escape hatch. Preserves literal `USE PASSWORD = '...'` on save while still encrypting connection secrets. |
 | [SET ALLOW_RECURSIVE_LAYERS](set-allow-recursive-layers.md) | Overrides the directory recursion depth limit for the current session. |
-| [SET BATCHSIZE](set-batchsize.md) | Sets the number of rows per remote fetch batch for `SELECT ... FROM connection`. |
+| [SET MAX_GROUPING_SETS](set-max-grouping-sets.md) | Limits the number of sets in a grouping operation. |
+| [SET BATCH_SIZE](set-batchsize.md) | Sets the number of rows per remote fetch batch for `SELECT ... FROM connection`. |
 | [SET CONNECTION_ENCRYPTION](set-connection-encryption.md) | Controls whether `CREATE CONNECTION` targets and quoted option values are encrypted on save using the script/master password. |
 | [SET EXTERNAL_HASH_PARTITIONS](set-external-hash-partitions.md) | Sets the number of partitions used for spilled hash operations. |
 | [SET EXTERNAL_SORT_CHUNK_SIZE](set-external-sort-chunk-size.md) | Sets the number of rows per sort chunk when sort operations spill to disk. |

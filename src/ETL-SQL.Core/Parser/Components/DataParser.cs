@@ -275,14 +275,14 @@ public class DataParser : ParserComponent
             return ParseCreateIndex(startToken, isUnique);
         }
 
-        if (Match(TokenType.SSH_KEY_PAIR))
+        if (Match(TokenType.SSH_KEY_PAIR) || MatchKeyPair("SSH"))
         {
             RejectUnsupportedCreateMode(mode, "SSH_KEY_PAIR");
             RejectUnsupportedCreateIfNotExists("SSH_KEY_PAIR");
             return ParseCreateSshKeyPair(startToken);
         }
 
-        if (Match(TokenType.PGP_KEY_PAIR))
+        if (Match(TokenType.PGP_KEY_PAIR) || MatchKeyPair("PGP"))
         {
             RejectUnsupportedCreateMode(mode, "PGP_KEY_PAIR");
             RejectUnsupportedCreateIfNotExists("PGP_KEY_PAIR");
@@ -928,7 +928,8 @@ public class DataParser : ParserComponent
             Match(TokenType.SEMICOLON);
             return new FileOperationStatement(FileOpType.Delete, source, ifExists: ifExists, connectionName: connectionName) { Line = startToken.Line, Column = startToken.Column };
         }
-        if (Match(TokenType.DIRECTORY))
+        var directory = Match(TokenType.DIRECTORY);
+        if (directory && !MatchIdentifier("CONTENTS"))
         {
             bool ifExists = false;
             if (Match(TokenType.IF)) { Consume(TokenType.EXISTS, "Expected EXISTS after IF"); ifExists = true; }
@@ -944,7 +945,7 @@ public class DataParser : ParserComponent
             Match(TokenType.SEMICOLON);
             return new DirectoryOperationStatement(DirectoryOpType.Delete, path, recursive: recursive, ifExists: ifExists, connectionName: connectionName) { Line = startToken.Line, Column = startToken.Column };
         }
-        if (Match(TokenType.DIRECTORY_CONTENTS))
+        if (directory || Match(TokenType.DIRECTORY_CONTENTS))
         {
             var path = ParseExpression();
             Expression? recursive = null;
@@ -1878,6 +1879,13 @@ public class DataParser : ParserComponent
         Consume(TokenType.RPAREN, "Expected ')' after column list");
         if (_parser.Current.Type == TokenType.SEMICOLON) Advance();
         return new CreateIndexStatement(indexName, targetTable, columns, isUnique) { Line = startToken.Line, Column = startToken.Column };
+    }
+
+    private bool MatchKeyPair(string kind)
+    {
+        if (!MatchIdentifier(kind)) return false;
+        ConsumeKeyPairSuffix(kind);
+        return true;
     }
 
     private Statement ParseCreateSshKeyPair(Token startToken)

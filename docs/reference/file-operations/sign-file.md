@@ -56,5 +56,5 @@ VERIFY FILE SIGNATURE 'inbound/orders.csv'
 
 - [File Operations Reference](README.md)
 - [ENCRYPT / DECRYPT FILE](encrypt-file.md)
-- [CREATE PGP_KEY_PAIR](create-pgp-key-pair.md)
+- [CREATE PGP KEY PAIR](create-pgp-key-pair.md)
 - [Syntax Index](../../syntax-index.md)

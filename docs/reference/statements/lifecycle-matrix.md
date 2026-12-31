@@ -34,8 +34,8 @@ Legend: ✓ supported, — unsupported, n/a not an object-lifecycle form.
 | `SCHEDULE` | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | `DROP` is restricted while linked to a job. |
 | `NOTIFICATION` | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | `DROP` is restricted while linked to a job. |
 | `DIRECTORY` | ✓ | — | — | — | — | n/a | n/a | File operation, not a catalog object; use overwrite options where supported. |
-| `SSH_KEY_PAIR` | ✓ | — | — | — | — | n/a | n/a | Key generation is a file operation. |
-| `PGP_KEY_PAIR` | ✓ | — | — | — | — | n/a | n/a | Key generation is a file operation. |
+| `SSH KEY PAIR` | ✓ | — | — | — | — | n/a | n/a | Key generation is a file operation. |
+| `PGP KEY PAIR` | ✓ | — | — | — | — | n/a | n/a | Key generation is a file operation. |
 | `SETS` | ✓ | — | — | — | — | ✓ | ✓ | Named set definitions are replaced by explicit drop/create. |
 | `TAG` | — | — | — | — | — | — | — | Use `INSERT TAG`. |
 | `LINEAGE` | — | — | — | — | — | — | — | Use `INSERT LINEAGE`. |

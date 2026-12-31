@@ -33,6 +33,25 @@ public sealed class DeleteDirectoryRecursiveCompatTests : IDisposable
         await evaluator.Evaluate(TestHelpers.Parse(sql));
     }
 
+    [Theory]
+    [InlineData("DIRECTORY CONTENTS")]
+    [InlineData("DIRECTORY_CONTENTS")]
+    public async Task ContentsSpellingsKeepParentAndRequireRecursive(string operation)
+    {
+        var file = AddNestedFile();
+        var sql = $"DELETE {operation} '{_dir}' WITH (RECURSIVE = ON);";
+        var parsed = TestHelpers.Parse(sql);
+        Assert.Empty(parsed.Diagnostics);
+        Assert.StartsWith("DELETE DIRECTORY CONTENTS ", Assert.Single(parsed.Statements).ToSql());
+        await Assert.ThrowsAnyAsync<ExecutionException>(() => Run($"SET WHAT_IF ON; DELETE {operation} '{_dir}';"));
+        Assert.True(File.Exists(file));
+        await Run("SET WHAT_IF ON; " + sql);
+        Assert.True(File.Exists(file));
+        await Run(sql);
+        Assert.True(Directory.Exists(_dir));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_dir));
+    }
+
     private string AddNestedFile()
     {
         var sub = Directory.CreateDirectory(Path.Combine(_dir, "sub")).FullName;

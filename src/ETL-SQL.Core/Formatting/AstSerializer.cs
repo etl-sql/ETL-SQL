@@ -818,7 +818,8 @@ public static class AstSerializer
         if (s.Passphrase != null) args.Add($"PASSPHRASE={s.Passphrase.ToSql()}");
         if (s.Comment != null) args.Add($"COMMENT={s.Comment.ToSql()}");
         if (s.Overwrite != null) args.Add($"OVERWRITE={s.Overwrite.ToSql()}");
-        return KeyPairSql("SSH_KEY_PAIR", args);
+        // COMPAT_BREAK: 0.25 — format compound commands with separate words.
+        return KeyPairSql("SSH KEY PAIR", args);
     }
 
     private static string FormatCreatePgpKeyPair(CreatePgpKeyPairStatement s)
@@ -828,7 +829,8 @@ public static class AstSerializer
         if (s.Identity != null) args.Add($"IDENTITY={s.Identity.ToSql()}");
         if (s.Passphrase != null) args.Add($"PASSPHRASE={s.Passphrase.ToSql()}");
         if (s.Overwrite != null) args.Add($"OVERWRITE={s.Overwrite.ToSql()}");
-        return KeyPairSql("PGP_KEY_PAIR", args);
+        // COMPAT_BREAK: 0.25 — keep the underscored spelling as parser input.
+        return KeyPairSql("PGP KEY PAIR", args);
     }
 
     // The parenthesized form is positional, so named options only re-parse in the WITH form.
@@ -1000,7 +1002,7 @@ public static class AstSerializer
     private static string FormatDirectoryOperation(DirectoryOperationStatement s)
     {
         var op = s.Type == DirectoryOpType.DeleteContents
-            ? "DELETE DIRECTORY_CONTENTS"
+            ? "DELETE DIRECTORY CONTENTS" // COMPAT_BREAK: 0.25
             : s.Type.ToString().ToUpper() + " DIRECTORY";
         var extra = s.Destination != null ? " TO " + s.Destination.ToSql() : "";
         // Directories take PASSWORD only, as a clause; the parser rejects KEYFILE and PGP_KEY.
@@ -2236,7 +2238,7 @@ public static class AstSerializer
             ThresholdType.WindowSpill => "WINDOW_SPILL_THRESHOLD",
             ThresholdType.ExternalHashPartitions => "EXTERNAL_HASH_PARTITIONS",
             ThresholdType.ExternalSortChunkSize => "EXTERNAL_SORT_CHUNK_SIZE",
-            ThresholdType.BatchSize => "BATCHSIZE",
+            ThresholdType.BatchSize => "BATCH_SIZE", // COMPAT_BREAK: 0.25
             ThresholdType.MaxRecursiveDepth => "MAX_RECURSIVE_DEPTH",
             ThresholdType.MaxInMemoryBatches => "MAX_IN_MEMORY_BATCHES",
             ThresholdType.ForeachPageSize => "FOREACH_PAGE_SIZE",

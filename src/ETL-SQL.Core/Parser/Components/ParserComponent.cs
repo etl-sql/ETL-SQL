@@ -21,6 +21,13 @@ public abstract class ParserComponent
     protected Expression ParseExpression() => _parser.ParseExpression();
     protected TableReference ParseTableReference(bool allowFunction = true, bool allowWithClause = true, bool allowAlias = true) => _parser.ParseTableReference(allowFunction, allowWithClause, allowAlias);
 
+    protected void ConsumeKeyPairSuffix(string kind)
+    {
+        Consume(TokenType.KEY, $"Expected KEY after {kind}");
+        if (!MatchIdentifier("PAIR"))
+            throw new SyntaxException($"Expected PAIR after {kind} KEY", _parser.Current.Line, _parser.Current.Column);
+    }
+
     protected bool MatchIdentifier(string value)
     {
         if (_parser.Current.Type == TokenType.IDENTIFIER &&

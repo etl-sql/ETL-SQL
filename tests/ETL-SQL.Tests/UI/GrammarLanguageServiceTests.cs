@@ -94,6 +94,14 @@ public class GrammarLanguageServiceTests
             ]);
     }
 
+    [Fact]
+    public async Task PreferredCommandSuggestions()
+    {
+        await AssertLifecycleSuggestionsAsync("CREATE ", ["SSH KEY PAIR", "PGP KEY PAIR"], ["SSH_KEYPAIR", "PGP_KEYPAIR"]);
+        await AssertLifecycleSuggestionsAsync("DELETE DIRECTORY ", ["CONTENTS"], []);
+        await AssertLifecycleSuggestionsAsync("SET ", ["BATCH_SIZE", "MAX_GROUPING_SETS"], []);
+    }
+
     private static async Task AssertLifecycleSuggestionsAsync(
         string scriptBefore,
         string[] supported,

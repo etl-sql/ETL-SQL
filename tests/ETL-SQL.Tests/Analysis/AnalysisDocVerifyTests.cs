@@ -107,7 +107,7 @@ namespace ETL_SQL.Tests.Analysis
         [Fact]
         public async Task Test_SshKeyPair_Syntax()
         {
-            // CREATE SSH_KEY_PAIR treats its path as a directory and writes id_rsa and id_rsa.pub
+            // CREATE SSH KEY PAIR treats its path as a directory and writes id_rsa and id_rsa.pub
             // inside it. The test used a fixed %TEMP%\test_id_rsa and deleted files of that name,
             // so the directory and key survived every run and the next run failed on the existing
             // key. It now owns a fresh directory and removes only that directory.
@@ -116,7 +116,7 @@ namespace ETL_SQL.Tests.Analysis
             Assert.False(System.IO.Directory.Exists(path));
             try
             {
-                await RunScriptAsync($"CREATE SSH_KEY_PAIR '{path}' WITH(BITS=3072);");
+                await RunScriptAsync($"CREATE SSH KEY PAIR '{path}' WITH(BITS=3072);");
 
                 Assert.True(System.IO.File.Exists(System.IO.Path.Combine(path, "id_rsa")));
                 Assert.True(System.IO.File.Exists(System.IO.Path.Combine(path, "id_rsa.pub")));

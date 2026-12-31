@@ -1,4 +1,4 @@
-﻿-- ETL-SQL Kitchen Sink: PGP Security & Cryptography
+-- ETL-SQL Kitchen Sink: PGP Security & Cryptography
 -- This script demonstrates PGP key pair generation, file encryption, and decryption.
 
 BEGIN TRY
@@ -14,7 +14,7 @@ BEGIN TRY
     -- Keep the same key pair across runs. A partial pair requires operator recovery.
     IF NOT FILE_EXISTS(@keyDir + '/private.asc') AND NOT FILE_EXISTS(@keyDir + '/public.asc')
     BEGIN
-        CREATE PGP_KEY_PAIR @keyDir
+        CREATE PGP KEY PAIR @keyDir
             WITH(BITS=4096, IDENTITY='ETL-SQL Test User <test@etl-sql.local>', PASSPHRASE='StrongPassphrase123!');
     END
 

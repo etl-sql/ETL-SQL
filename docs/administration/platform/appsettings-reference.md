@@ -27,7 +27,7 @@ Many settings can also be overridden ad-hoc for a single script session using th
 Scripts can override many engine settings for the duration of a single session. For example:
 
 ```sql
-SET BATCHSIZE = 5000;
+SET BATCH_SIZE = 5000;
 SET MAX_PARALLEL_DEGREE = 8;
 SET SPILL_ENCRYPTION OFF;
 SET LINEAGE = OFF;
