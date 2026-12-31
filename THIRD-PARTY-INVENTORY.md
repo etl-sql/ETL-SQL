@@ -147,6 +147,7 @@ pinned in .config/dotnet-tools.json and restored with `dotnet tool restore`.
 | globals | ^17.7.0; 17.15.1 | development | MIT | https://www.npmjs.com/package/globals | src/etl-sql-vscode/package.json; src/etl-sql-vscode/ui/package.json; scripts/lint/package.json |
 | jsdom | ^29.0.2 | development | MIT | https://www.npmjs.com/package/jsdom | src/etl-sql-vscode/package.json |
 | lucide-react | ^1.21.0 | runtime | ISC | https://www.npmjs.com/package/lucide-react | src/etl-sql-vscode/ui/package.json |
+| minimatch | ^11.0.1 | development | BlueOak-1.0.0 | https://www.npmjs.com/package/minimatch | src/etl-sql-vscode/package.json |
 | mocha | ^11.3.0 | development | MIT | https://www.npmjs.com/package/mocha | src/etl-sql-vscode/package.json |
 | react | ^19.2.4 | runtime | MIT | https://www.npmjs.com/package/react | src/etl-sql-vscode/ui/package.json |
 | react-dom | ^19.2.4 | runtime | MIT | https://www.npmjs.com/package/react-dom | src/etl-sql-vscode/ui/package.json |

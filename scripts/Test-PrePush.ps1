@@ -41,6 +41,9 @@ Write-Host "[1/7] Collecting source preflight findings..."
 if ($LASTEXITCODE -ne 0) { throw "Workflow checker setup failed." }
 & node (Join-Path $ScriptRoot "release-preflight.mjs")
 if ($LASTEXITCODE -ne 0) { throw 'Source preflight failed. See all findings in the report above.' }
+# CI stops at this check before any test runs (#750).
+& node (Join-Path $ScriptRoot 'Measure-Knip.mjs') --check
+if ($LASTEXITCODE -ne 0) { throw 'Unused or unlisted TypeScript code. If knip is missing, run npm ci --prefix scripts/knip.' }
 
 $selectedSourceLanes = @($impact.lanes | Sort-Object) -join ','
 if ($selectedSourceLanes -ceq 'msi-upgrade,source-preflight' -and

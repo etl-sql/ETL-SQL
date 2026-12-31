@@ -267,8 +267,8 @@ it has been established.
 | Level | What runs |
 |---|---|
 | Change | Only the tests the change affects, on the workstation. No full local run |
-| Push, at most about one a day | Source checks and the CI lanes that `scripts/ci-impact.json` selects. A file without a rule selects every lane. No packages |
-| Night | Packages, full certification and a release dry run on the newest release branch commit, once per commit |
+| Push, at most about one a day | Source checks and the CI lanes that `scripts/ci-impact.json` selects. On a release branch the slow lanes (browser, consumer contracts, samples, Docker, spill, Studio speed) run only if the push changes their area, security, code that could lose data, or the build. No packages |
+| Night | The slow lanes a push left out, packages, full certification and a release dry run on the newest release branch commit, once per commit |
 | Release | Everything, on the exact commit, including open library advisories |
 
 ### GitHub Project maintenance
@@ -884,7 +884,7 @@ ETL-SQL strictly follows [Semantic Versioning 2.0.0](https://semver.org/). Agent
 - Active development happens on the **release branch for the version in flight** (e.g. `release/v0.19.0`). Branch features and fixes off that branch, not off `dev` or `main`, and open pull requests back into it.
 - After a stable release is tagged, critical bug fixes and security hotfixes are applied (or cherry-picked) to that version's `release/vX.Y.Z` branch, shipped as a patch, and merged forward.
 - Batch work into a single push. Regular push/PR CI uses the shared impact manifest; shared or
-  unknown changes select broad coverage. Full frozen-candidate certification selects every required
+  unknown changes select broad coverage, and on a release branch the nightly run adds the slow lanes. Full frozen-candidate certification selects every required
   lane. Preserve immutable candidate runs and recover unchanged inputs with failed-job-only retries.
 
 ### 16.3 Release Flow
@@ -914,8 +914,8 @@ Regular CI is impact-selected. Explicit full certification includes Docker integ
 cross-platform enterprise/browser lanes. Since v0.22.0 the EBNF, SLT, spill and scale checks run in
 the hosted Engine Certification job, so no workstation run is part of the release. Green regular CI
 alone cannot authorize publication. The spill lane (the corpus again with spill thresholds of a
-few rows) runs in the hosted Spill Certification jobs on every push that selects the engine
-lanes. The local pre-release gate (`Test-PreRelease`) stays an optional developer tool; release
+few rows) runs in the hosted Spill Certification jobs every night, and on a push that changes code
+that could lose data or the build. The local pre-release gate (`Test-PreRelease`) stays an optional developer tool; release
 drivers no longer read its state.
 
 Hosted PR native packages skip ReadyToRun precompilation while retaining self-contained bundles

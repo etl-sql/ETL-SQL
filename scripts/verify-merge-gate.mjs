@@ -27,11 +27,13 @@ const DIRECT_LANES = [
   'sample-scripts',
   'studio-performance-budgets',
   'docker-images',
+  'engine-certification',
 ];
 
 const PUSH_ONLY_LANES = new Set([
   'enterprise-certification',
   'docker-integration-tests',
+  'spill-certification',
 ]);
 
 function parseJson(raw, label) {
@@ -95,15 +97,6 @@ export function evaluateMergeGate({
     const shouldRun = selected.has(lane) && !isPullRequest;
     expectResult(lane, shouldRun ? 'success' : 'skipped',
       shouldRun ? `lane selected on ${eventName}` : (selected.has(lane) ? 'excluded on pull_request' : 'lane not selected'));
-  }
-
-  if (selected.has('engine-certification')) {
-    expectResult('engine-certification', 'success', 'lane selected');
-    expectResult('spill-certification', isPullRequest ? 'skipped' : 'success',
-      isPullRequest ? 'excluded on pull_request' : `lane selected on ${eventName}`);
-  } else {
-    expectResult('engine-certification', 'skipped', 'lane not selected');
-    expectResult('spill-certification', 'skipped', 'lane not selected');
   }
 
   const allBrowserShards = browserShards.length === 3 &&

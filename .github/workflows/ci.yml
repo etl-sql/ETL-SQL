@@ -59,6 +59,8 @@ jobs:
         env:
           IMPACT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           IMPACT_COMPARISON: ${{ github.event_name == 'pull_request' && 'merge-base' || 'direct' }}
+          # The nightly run covers every unreleased release branch, so only their pushes leave slow lanes to it (#646).
+          PUSH_TO_RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') }}
           FULL_CERTIFICATION: ${{ inputs.release_certification }}
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           DIAGNOSTIC_LANES: ${{ inputs.lanes }}
@@ -72,6 +74,7 @@ jobs:
             $arguments += @('--base', $env:GITHUB_SHA, '--lanes', $env:DIAGNOSTIC_LANES)
           } elseif ($env:IMPACT_BASE) {
             $arguments += @('--base', $env:IMPACT_BASE, '--comparison', $env:IMPACT_COMPARISON)
+            if ($env:PUSH_TO_RELEASE -eq 'true') { $arguments += '--push' }
           }
           if ($env:DIAGNOSTIC_BROWSER_SHARD -and $env:DIAGNOSTIC_BROWSER_SHARD -cne 'all') {
             if ($env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:FULL_CERTIFICATION -eq 'true') { throw 'Browser shard selection is diagnostic-only.' }
@@ -83,6 +86,7 @@ jobs:
           "lanes=$($selection.lanes | ConvertTo-Json -Compress -AsArray)" >> $env:GITHUB_OUTPUT
           "test_projects=$(ConvertTo-Json -InputObject @($selection.testProjects | Where-Object { $_ }) -Compress)" >> $env:GITHUB_OUTPUT
           "browser_shards=$($selection.browserShards | ConvertTo-Json -Compress -AsArray)" >> $env:GITHUB_OUTPUT
+          if ($selection.deferredLanes) { "Left to the nightly run: $($selection.deferredLanes -join ', ')." >> $env:GITHUB_STEP_SUMMARY }
       - name: Prepare pinned workflow checker
         timeout-minutes: 13
         run: node scripts/setup-actionlint.mjs
@@ -249,13 +253,13 @@ jobs:
   portal-regression:
     needs: source-preflight
     if: contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'build-and-test') && contains(fromJSON(needs.source-preflight.outputs.test_projects || '["portal"]'), 'portal')
-    name: Portal Regression (${{ matrix.group }}/4)
+    name: Portal Regression (${{ matrix.group }}/6)
     runs-on: windows-latest
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4]
+        group: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 15
@@ -268,7 +272,7 @@ jobs:
         timeout-minutes: 42
         env:
           PORTAL_GROUP: ${{ matrix.group }}
-        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'portal', '-Configuration', 'Release', '-NoRestore', '-NoBuild', '-PortalShardGroup', $env:PORTAL_GROUP, '-PortalShardGroupCount', '4', '-ResultsDirectory', 'release-validation/portal-regression/results') -EvidenceDirectory release-validation/portal-regression/process -TimeoutSeconds 2400
+        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'portal', '-Configuration', 'Release', '-NoRestore', '-NoBuild', '-PortalShardGroup', $env:PORTAL_GROUP, '-PortalShardGroupCount', '6', '-ResultsDirectory', 'release-validation/portal-regression/results') -EvidenceDirectory release-validation/portal-regression/process -TimeoutSeconds 2400
       - name: Retain Portal regression diagnostics
         if: always()
         timeout-minutes: 5
@@ -282,13 +286,13 @@ jobs:
   engine-coverage:
     needs: source-preflight
     if: contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'build-and-test') && (github.event_name != 'pull_request' || contains(fromJSON(needs.source-preflight.outputs.test_projects || '["engine"]'), 'engine'))
-    name: Engine Coverage (${{ matrix.group }}/3)
+    name: Engine Coverage (${{ matrix.group }}/6)
     runs-on: windows-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3]
+        group: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 15
@@ -301,7 +305,7 @@ jobs:
         timeout-minutes: 37
         env:
           ENGINE_GROUP: ${{ matrix.group }}
-        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'engine', '-Configuration', 'Release', '-NoRestore', '-NoBuild', '-CollectCoverage', '-EngineShardCount', '24', '-EngineShardGroup', $env:ENGINE_GROUP, '-EngineShardGroupCount', '3', '-ResultsDirectory', 'release-validation/engine-coverage') -EvidenceDirectory release-validation/engine-process -TimeoutSeconds 2100
+        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/test-lane.ps1 -ScriptArguments @('-Lane', 'engine', '-Configuration', 'Release', '-NoRestore', '-NoBuild', '-CollectCoverage', '-EngineShardCount', '24', '-EngineShardGroup', $env:ENGINE_GROUP, '-EngineShardGroupCount', '6', '-ResultsDirectory', 'release-validation/engine-coverage') -EvidenceDirectory release-validation/engine-process -TimeoutSeconds 2100
       - name: Retain engine group results
         if: always()
         timeout-minutes: 5
@@ -329,7 +333,7 @@ jobs:
   # reliability W7); skipped on pull requests.
   spill-certification:
     needs: source-preflight
-    if: github.event_name != 'pull_request' && contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'engine-certification')
+    if: github.event_name != 'pull_request' && contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'spill-certification')
     name: Spill Certification (${{ matrix.group }}/3)
     runs-on: windows-latest
     timeout-minutes: 90
@@ -405,7 +409,7 @@ jobs:
         if: needs.engine-coverage.result == 'success'
         shell: pwsh
         timeout-minutes: 7
-        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Merge-EngineCoverage.ps1 -ScriptArguments @('-ShardCount', '24', '-InputDirectory', 'release-validation/engine-groups', '-OutputDirectory', 'coverage', '-Commit', $env:GITHUB_SHA, '-RunId', $env:GITHUB_RUN_ID) -EvidenceDirectory release-validation/coverage-merge -TimeoutSeconds 300
+        run: ./scripts/Invoke-CertificationProcess.ps1 -ScriptPath scripts/Merge-EngineCoverage.ps1 -ScriptArguments @('-ShardCount', '24', '-GroupCount', '6', '-InputDirectory', 'release-validation/engine-groups', '-OutputDirectory', 'coverage', '-Commit', $env:GITHUB_SHA, '-RunId', $env:GITHUB_RUN_ID) -EvidenceDirectory release-validation/coverage-merge -TimeoutSeconds 300
       - name: Restore coverage reporter
         timeout-minutes: 15
         if: needs.engine-coverage.result == 'success'

@@ -68,6 +68,6 @@ public sealed class ErrorTextTests
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Assert.DoesNotContain("secret", ErrorText.WithoutValues("column 'a' " + string.Concat(Enumerable.Repeat("'secret ", 200_000))));
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"{clock.Elapsed}");
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"{clock.Elapsed}"); // flaky-time-bound-ok: takes milliseconds; each pattern stops itself after 1 s, so only a pattern that runs away reaches 10 s
     }
 }
