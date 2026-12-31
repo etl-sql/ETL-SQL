@@ -2500,6 +2500,16 @@ namespace ETL_SQL.Orchestrator.Service
         internal static string? RequestTenant(HttpContext context, IConfiguration configuration) =>
             TryResolveRequestTenant(context, configuration, out var tenantId) ? tenantId : null;
 
+        /// <summary>
+        /// True for a verified caller whose tenant is not the one this Orchestrator belongs to. A caller that
+        /// can't be verified is left to the endpoint, which refuses it.
+        /// </summary>
+        internal static bool IsCallerOfAnotherTenant(HttpContext context, IConfiguration configuration) =>
+            !string.IsNullOrWhiteSpace(configuration["Orchestrator:TenantId"])
+            && OrchestratorAuthorizationMode.RequiresFederatedIdentity(configuration)
+            && FederatedIdentityAccepted(context, configuration)
+            && !TryResolveRequestTenant(context, configuration, out _);
+
         internal static bool TryResolveRequestTenant(
             HttpContext context,
             IConfiguration configuration,

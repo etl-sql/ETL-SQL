@@ -300,7 +300,7 @@ public class OrchestratorJobApiAuthTests : IDisposable
         using var client = host.CreateClient();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
-        async Task<JobStatusResponse> SubmitAsync(string tenant, string groupId, string subjectId, string toolAlias)
+        async Task<(HttpResponseMessage Response, string Assertion)> PostAsync(string tenant, string groupId, string subjectId, string toolAlias)
         {
             string assertion = OrchestratorIdentityAssertion.Create(
                 new OrchestratorCaller("user", subjectId, subjectId, ["OrchestratorManager"], [groupId],
@@ -310,7 +310,13 @@ public class OrchestratorJobApiAuthTests : IDisposable
             using var submit = Request(HttpMethod.Post, "/jobs", ValidKey,
                 new { ScriptText = $"SET WHAT_IF ON; EXECUTE TOOL '{toolAlias}';" });
             submit.Headers.Add(OrchestratorIdentityAssertion.HeaderName, assertion);
-            using var accepted = await client.SendAsync(submit, timeout.Token);
+            return (await client.SendAsync(submit, timeout.Token), assertion);
+        }
+
+        async Task<JobStatusResponse> SubmitAsync(string tenant, string groupId, string subjectId, string toolAlias)
+        {
+            var (accepted, assertion) = await PostAsync(tenant, groupId, subjectId, toolAlias);
+            using var _ = accepted;
             Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
             Assert.NotNull(accepted.Headers.Location);
 
@@ -339,10 +345,10 @@ public class OrchestratorJobApiAuthTests : IDisposable
         var otherGroup = await SubmitAsync("tenant-a", "operations-id", "bob", alias);
         Assert.Equal(JobRunStatus.Failed, otherGroup.Status);
         Assert.Contains("unavailable to this caller", otherGroup.ErrorMessage);
-        // This host is dedicated to tenant-a, so another tenant's run is refused before any tool is
-        // resolved; that a grant never crosses tenants is covered by ToolUseGrantTests.
-        var otherTenant = await SubmitAsync("tenant-b", "finance-id", "alice", alias);
-        Assert.Equal(JobRunStatus.Failed, otherTenant.Status);
+        // This host is dedicated to tenant-a, so it doesn't accept another tenant's run at all; that a
+        // grant never crosses tenants is covered by ToolUseGrantTests.
+        using var otherTenant = (await PostAsync("tenant-b", "finance-id", "alice", alias)).Response;
+        Assert.Equal(HttpStatusCode.Forbidden, otherTenant.StatusCode);
 
         Assert.True(await catalog.SetUseGrantAsync(alias, grant, allow: false));
         var revoked = await SubmitAsync("tenant-a", "finance-id", "alice", alias);

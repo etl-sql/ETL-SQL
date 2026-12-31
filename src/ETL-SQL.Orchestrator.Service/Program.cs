@@ -254,6 +254,21 @@ try
         }
     });
 
+    // ── Callers of another tenant ────────────────────────────────────────
+    //    Refused here for every endpoint. An endpoint that only asks for the request's tenant would
+    //    otherwise get none, and answer with the objects that have no tenant.
+    app.Use(async (context, next) =>
+    {
+        if (JobApiEndpoints.IsCallerOfAnotherTenant(context, context.RequestServices.GetRequiredService<IConfiguration>()))
+        {
+            app.Logger.LogWarning("Refused a caller of another tenant. This Orchestrator belongs to the tenant in Orchestrator:TenantId.");
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsJsonAsync(new { Error = "This Orchestrator belongs to another tenant." });
+            return;
+        }
+        await next();
+    });
+
     // ── HTTP API endpoints ───────────────────────────────────────────────
     app.MapJobApi();
     app.MapDispatchCutoverApi();
