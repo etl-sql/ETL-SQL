@@ -305,7 +305,7 @@ public class SystemExecutionContext : IExecutionContext, IVariableContext, IRepo
     public TableReference? GetIntoTable(Statement stmt) => null;
 
     public CompiledSql CompileExpression(Expression e, Dialects.SqlDialect dialect, bool isCondition = false) => CompiledSql.Empty;
-    public CompiledSql CompileQuery(Statement s, Dialects.SqlDialect dialect, string? connection = null) => CompiledSql.Empty;
+    public CompiledSql CompileQuery(Statement s, Dialects.SqlDialect dialect, string? connection = null, Dialects.ColumnKinds? columns = null) => CompiledSql.Empty;
     public string GetSqlTableName(TableReference t, Dialects.SqlDialect dialect) => throw new NotSupportedException();
 
     public Task BeginTransaction() => Task.CompletedTask;

@@ -65,7 +65,7 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
 
             foreach (var innerStmt in stmt.Body.Statements)
             {
-                var compiled = Translate(innerStmt, db.SqlDialect, context);
+                var compiled = await TranslateAsync(innerStmt, db, context);
                 if (string.IsNullOrWhiteSpace(compiled.Sql)) continue;
 
                 if (context.IsWhatIf)
@@ -167,11 +167,11 @@ public class ExecuteRemoteBlockStatementHandler : IStatementHandler
     }
 
     // COMPAT_BREAK: 0.25 — the database got such a statement in ETL-SQL syntax (#535).
-    private static CompiledSql Translate(Statement statement, ETL_SQL.Core.Dialects.SqlDialect dialect, IExecutionContext context)
+    private static async Task<CompiledSql> TranslateAsync(Statement statement, IDatabaseSource database, IExecutionContext context)
     {
         try
         {
-            return context.CompileQuery(statement, dialect);
+            return await PushdownEngine.TranslateAsync(statement, database, null, context);
         }
         catch (NotSentException refused)
         {

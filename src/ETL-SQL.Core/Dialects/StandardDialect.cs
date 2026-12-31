@@ -21,6 +21,8 @@ public class StandardDialect(string name) : SqlDialect
 
     public override SqlForms Forms => s_forms;
 
+    // The database may be MySQL.
+    public override bool ReadsDateAsNumber => true;
     public override string? WriteBoolean(bool value, bool isResult) => null;
     public override string? WriteConditionAsValue(string condition, bool isResult) => null;
     public override string? WriteValueAsCondition(string value) => null;

@@ -68,10 +68,10 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
             && !selPush.Columns.Any(c => c.Expression is StarExpression)
             && !HasDataQualityRules(selPush))
         {
-            if (_pushdownEngine.IsPushdownPossible(selPush, context, out var connName))
+            if (await _pushdownEngine.PlanAsync(selPush, context) is { Connection: { } connName, Query: { } compiled })
             {
-                RecordSqlPushdownAccepted(context, "select.sql-pushdown", connName!);
-                var result = await _pushdownEngine.ExecutePushdown(selPush, connName!, context);
+                RecordSqlPushdownAccepted(context, "select.sql-pushdown", connName);
+                var result = await _pushdownEngine.ExecutePushdown(compiled, connName, context);
                 if (wmConfig != null)
                 {
                     static async IAsyncEnumerable<DataTable> AsStream(DataTable dt) { yield return dt; }
@@ -182,20 +182,19 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
                 new LineageManager(context.LineageTracker).RecordSelectIntoLineage(statement, intoTable, context);
 
                 IAsyncEnumerable<DataTable> batches;
-                string? intoKeptBy = null;
-                if (statement is SelectStatement selectQuery &&
-                    !HasDataQualityRules(selectQuery) &&
-                    _pushdownEngine.IsPushdownPossible(selectQuery with { IntoTable = null }, context, out var connName, out intoKeptBy))
+                var plan = statement is SelectStatement selectQuery && !HasDataQualityRules(selectQuery)
+                    ? await _pushdownEngine.PlanAsync(selectQuery with { IntoTable = null }, context) : default;
+                if (plan is { Connection: { } connName, Query: { } compiled })
                 {
-                    RecordSqlPushdownAccepted(context, "select-into.sql-pushdown", connName!);
-                    batches = _pushdownEngine.ExecuteStreamingPushdown(selectQuery with { IntoTable = null }, connName!, context, intoTable.TableName);
+                    RecordSqlPushdownAccepted(context, "select-into.sql-pushdown", connName);
+                    batches = _pushdownEngine.ExecuteStreamingPushdown(compiled, (SelectStatement)statement, connName, context, intoTable.TableName);
                     if (wmConfig != null)
                         batches = WatermarkManager.TrackWatermarkStream(batches, wmConfig, context, _logger);
                 }
                 else
                 {
                     if (statement is SelectStatement fallbackSelect)
-                        RecordSqlPushdownFallbackIfRemote(context, "select-into.sql-pushdown", fallbackSelect, intoKeptBy);
+                        RecordSqlPushdownFallbackIfRemote(context, "select-into.sql-pushdown", fallbackSelect, plan.KeptBy);
                     batches = EvaluateQuery(statement, context);
                 }
 
@@ -473,19 +472,19 @@ public class SelectStatementHandler(ILogger logger) : IStatementHandler
         // 1. Handle Remote Pushdown (delegate to PushdownEngine). ORDER BY ALL, GROUP BY ALL, and star modifiers
         //    (EXCLUDE/REPLACE/RENAME) are resolved locally below, so they are not pushed down.
         bool hasStarModifiers = stmt.Columns.Any(c => c.Expression is StarExpression);
-        string? keptBy = null;
-        if (!hasSharedColumns && stmt.IntoTable == null && !stmt.OrderByAll && !stmt.GroupByAll && !hasStarModifiers && stmt.Sample == null
+        var plan = !hasSharedColumns && stmt.IntoTable == null && !stmt.OrderByAll && !stmt.GroupByAll && !hasStarModifiers && stmt.Sample == null
             && !HasLateralColumnAlias(stmt.Columns)
             && !HasDataQualityRules(stmt)
-            && _pushdownEngine.IsPushdownPossible(stmt, context, out var connName, out keptBy))
+            ? await _pushdownEngine.PlanAsync(stmt, context) : default;
+        if (plan is { Connection: { } connName, Query: { } compiled })
         {
-            RecordSqlPushdownAccepted(context, "select.stream.sql-pushdown", connName!);
-            await foreach (var batch in _pushdownEngine.ExecuteStreamingPushdown(stmt, connName!, context)) yield return batch;
+            RecordSqlPushdownAccepted(context, "select.stream.sql-pushdown", connName);
+            await foreach (var batch in _pushdownEngine.ExecuteStreamingPushdown(compiled, stmt, connName, context)) yield return batch;
             yield break;
         }
 
         if (stmt.IntoTable == null)
-            RecordSqlPushdownFallbackIfRemote(context, "select.stream.sql-pushdown", stmt, keptBy);
+            RecordSqlPushdownFallbackIfRemote(context, "select.stream.sql-pushdown", stmt, plan.KeptBy);
 
         await foreach (var batch in ResultTypes.StampAsync(stmt, EvaluateLocally(stmt, aggregateEngine, windowEngine, metadataHelper, streamingEngine, context), context))
             yield return batch;

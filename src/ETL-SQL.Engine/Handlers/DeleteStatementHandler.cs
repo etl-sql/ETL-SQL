@@ -38,10 +38,10 @@ public class DeleteStatementHandler(ILogger logger) : IStatementHandler
         if (stmt.Output != null) await OutputClauseHelper.ValidateNamesAsync(stmt.Output, context, await connection.GetColumnsAsync(context.CancellationToken));
         var isInDatabase = connection is IDatabaseSource && context.IsSqlPushdown(connName);
         if (isInDatabase) OutputClauseHelper.RefuseInDatabase(stmt.Output, "DELETE", stmt.TargetTable, stmt);
-        if (isInDatabase && connection is IDatabaseSource sqlConn && Services.PushdownEngine.CanSend(stmt, sqlConn, connName, context))
+        if (isInDatabase && connection is IDatabaseSource sqlConn
+            && await Services.PushdownEngine.TryTranslateAsync(stmt, sqlConn, connName, context) is { } compiled)
         {
             _logger.Debug("Strategy: Remote SQL DELETE");
-            var compiled = context.CompileQuery(stmt, sqlConn.SqlDialect, connName);
             if (context.IsWhatIf)
             {
                 _logger.WriteLine($"WHAT IF: Would execute remote SQL delete on {connName}:\n{compiled.ToEscapedSql(sqlConn.SqlDialect)}", ConsoleColor.Yellow);

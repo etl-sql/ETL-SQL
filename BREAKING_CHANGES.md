@@ -45,6 +45,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.25.0 — Semantic: A date plus a number in MySQL (#751)
+- **What changed**: When MySQL ran the query, `order_date + 1` gave a number such as `20240132`. It is now the next day, as in ETL-SQL. One date minus another is now the number of days. This also applies to `INSERT`, `UPDATE`, `DELETE`, `EXEC (statement) AT connection`, `CHECK` in `CREATE TABLE`, and ODBC connections to MySQL.
+- **Who is affected**: Scripts that add to or subtract from a date column of MySQL and expect the number.
+- **Migration**: To keep the number, send the query as text: `EXEC ('SELECT order_date + 1 FROM orders') AT connection`.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Runtime: EXEC (statement) AT connection (#535)
 - **What changed**: The statement stops with an error that names the part that the database lacks. Before, that part was sent in ETL-SQL syntax. The schema in `sales.orders` is sent; before, it was dropped. Names are quoted for the database.
 - **Who is affected**: Scripts using `EXEC (SELECT ...) AT connection` or `EXECUTE connection SELECT ...` with syntax that only the database has.

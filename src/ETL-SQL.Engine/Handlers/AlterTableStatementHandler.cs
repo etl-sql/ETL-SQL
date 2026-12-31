@@ -64,7 +64,7 @@ public class AlterTableStatementHandler : IStatementHandler
         }
         else if (destination is IDatabaseSource sqlDest)
         {
-            var sql = context.CompileQuery(stmt, sqlDest.SqlDialect).Sql;
+            var sql = (await Services.PushdownEngine.TranslateAsync(stmt, sqlDest, null, context)).Sql;
             await foreach (var _ in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(sql))) { }
         }
         else

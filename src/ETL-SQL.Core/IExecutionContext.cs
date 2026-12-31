@@ -120,8 +120,9 @@ public interface ISqlCompilerContext
 {
     /// <summary>Translates a value or, with <paramref name="isCondition"/>, a condition for a database. Refuses what it can't translate.</summary>
     CompiledSql CompileExpression(Expression e, Dialects.SqlDialect dialect, bool isCondition = false);
-    /// <summary>Translates a query for a database. With a <paramref name="connection"/>, every table has to be in that one.</summary>
-    CompiledSql CompileQuery(Statement s, Dialects.SqlDialect dialect, string? connection = null);
+    /// <summary>Translates a query for a database. With a <paramref name="connection"/>, every table has to be in that one.
+    /// Some databases need the <paramref name="columns"/> for a calculation that could have a date in it.</summary>
+    CompiledSql CompileQuery(Statement s, Dialects.SqlDialect dialect, string? connection = null, Dialects.ColumnKinds? columns = null);
     string GetSqlTableName(TableReference t, Dialects.SqlDialect dialect);
 }
 

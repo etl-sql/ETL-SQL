@@ -52,10 +52,10 @@ public class UpdateStatementHandler(ILogger logger) : IStatementHandler
 
         var isInDatabase = connection is IDatabaseSource && context.IsSqlPushdown(connName) && !touchesDataQualityColumns;
         if (isInDatabase) OutputClauseHelper.RefuseInDatabase(stmt.Output, "UPDATE", stmt.TargetTable, stmt);
-        if (isInDatabase && connection is IDatabaseSource sqlConn && Services.PushdownEngine.CanSend(stmt, sqlConn, connName, context))
+        if (isInDatabase && connection is IDatabaseSource sqlConn
+            && await Services.PushdownEngine.TryTranslateAsync(stmt, sqlConn, connName, context) is { } compiled)
         {
             _logger.Debug("Strategy: Remote SQL UPDATE");
-            var compiled = context.CompileQuery(stmt, sqlConn.SqlDialect, connName);
             if (context.IsWhatIf)
             {
                 _logger.WriteLine($"WHAT IF: Would execute remote SQL update on {connName}:\n{compiled.ToEscapedSql(sqlConn.SqlDialect)}", ConsoleColor.Yellow);

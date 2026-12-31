@@ -287,7 +287,8 @@ public class PushdownClauseTests
         var evaluator = services.GetRequiredService<Evaluator>();
         var database = new RecordingDatabase(dialect);
         evaluator.Connections["db"] = database;
-        var part = PushdownEngine.WhyNotSent(Parse(query).Statements[0], database, "db", evaluator);
+        var refused = await Record.ExceptionAsync(() => PushdownEngine.TranslateAsync(Parse(query).Statements[0], database, "db", evaluator));
+        var part = (refused as NotSentException)?.Part;
         if (keptBy == null) Assert.Null(part);
         else Assert.Contains(keptBy, part);
     }

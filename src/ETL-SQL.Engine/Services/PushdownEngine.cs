@@ -5,61 +5,94 @@ using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Dialects;
 using ETL_SQL.Data;
 using ETL_SQL.Engine.Engines;
 
 namespace ETL_SQL.Engine.Services;
+
+/// <summary>What happens to a query that may run in a database.</summary>
+/// <param name="Connection">The connection of the query's first table.</param>
+/// <param name="Query">The query for the database, or null if the engine runs it.</param>
+/// <param name="KeptBy">The part that keeps the query in the engine, if it reads a database that takes queries.</param>
+public readonly record struct PushdownPlan(string? Connection, CompiledSql? Query, string? KeptBy);
 
 public class PushdownEngine(ILogger logger)
 {
     private readonly ILogger _logger = logger;
 
     /// <summary>
-    /// Why the database can't run the statement, or null if it can. Every table has to be in <paramref name="connection"/>,
-    /// and every part needs a form in that database with the same meaning (#535).
+    /// Translates a statement for a database, or refuses it with <see cref="NotSentException"/>. Every table has to be in
+    /// <paramref name="connection"/>, and every part needs a form in that database with the same meaning (#535). If the
+    /// translation depends on the types of the columns, the database is asked for them. They are read again for each
+    /// statement, because they can change at any time.
     /// </summary>
-    internal static string? WhyNotSent(Statement statement, IDatabaseSource database, string? connection, IExecutionContext context)
+    internal static async Task<CompiledSql> TranslateAsync(Statement statement, IDatabaseSource database, string? connection, IExecutionContext context)
+    {
+        var tables = new Dictionary<string, Dictionary<string, SqlKind>>(StringComparer.Ordinal);
+        SqlKind? KindOf(string table, string column) =>
+            !tables.TryGetValue(table, out var columns) ? SqlKind.Unknown : columns.TryGetValue(column, out var kind) ? kind : null;
+
+        while (true)
+        {
+            List<string> unread;
+            try
+            {
+                return context.CompileQuery(statement, database.SqlDialect, connection, KindOf);
+            }
+            catch (NotSentException refused) when (refused.UnreadTables.Any(table => !tables.ContainsKey(table)))
+            {
+                unread = [.. refused.UnreadTables.Where(table => !tables.ContainsKey(table))];
+            }
+            foreach (var table in unread) tables[table] = await ReadColumnsAsync(table, database, context);
+        }
+    }
+
+    /// <summary>Asks for no rows, only for the columns.</summary>
+    private static async Task<Dictionary<string, SqlKind>> ReadColumnsAsync(string table, IDatabaseSource database, IExecutionContext context)
+    {
+        var kinds = new Dictionary<string, SqlKind>(StringComparer.OrdinalIgnoreCase);
+        await foreach (var batch in database.ExecuteRawSql($"SELECT * FROM {table} WHERE 1 = 0", null, context.CancellationToken))
+            for (var i = 0; i < batch.ColumnNames.Count; i++) kinds[batch.ColumnNames[i]] = QueryCompiler.KindOfColumn(batch.Schema.TypeAt(i));
+        return kinds;
+    }
+
+    /// <summary>The statement for the database, or null if the engine has to run it. The log says which part the database does not have.</summary>
+    internal static async Task<CompiledSql?> TryTranslateAsync(Statement statement, IDatabaseSource database, string? connection, IExecutionContext context)
     {
         try
         {
-            context.CompileQuery(statement, database.SqlDialect, connection);
-            return null;
+            return await TranslateAsync(statement, database, connection, context);
         }
         catch (NotSentException refused)
         {
-            return refused.Part;
+            context.Logger.Debug("The engine runs the statement on {ConnName}. This part is not sent to the database: {Part}", connection ?? database.ConnectorType, refused.Part);
+            return null;
         }
     }
 
-    /// <summary>Whether the database can run the statement. The log says which part it does not have.</summary>
-    internal static bool CanSend(Statement statement, IDatabaseSource database, string? connection, IExecutionContext context)
+    /// <summary>Decides whether the database runs the query, and translates it.</summary>
+    public async Task<PushdownPlan> PlanAsync(SelectStatement stmt, IExecutionContext context)
     {
-        if (WhyNotSent(statement, database, connection, context) is not { } part) return true;
-        context.Logger.Debug("The engine runs the statement on {ConnName}. This part is not sent to the database: {Part}", connection ?? database.ConnectorType, part);
-        return false;
-    }
+        var connection = stmt.FromTable?.ConnectionName;
+        if (connection == null || !context.IsSqlPushdown(connection)
+            || !context.Connections.TryGetValue(connection, out var source) || source is not IDatabaseSource database) return new(connection, null, null);
 
-    public bool IsPushdownPossible(SelectStatement stmt, IExecutionContext context, out string? connectionName) =>
-        IsPushdownPossible(stmt, context, out connectionName, out _);
-
-    /// <param name="stmt">The query.</param>
-    /// <param name="context">The run.</param>
-    /// <param name="connectionName">The connection of the query's first table.</param>
-    /// <param name="keptBy">The part that keeps the query in the engine, if it reads a database that takes queries.</param>
-    public bool IsPushdownPossible(SelectStatement stmt, IExecutionContext context, out string? connectionName, out string? keptBy)
-    {
-        keptBy = null;
-        connectionName = stmt.FromTable?.ConnectionName;
-        if (connectionName == null || !context.IsSqlPushdown(connectionName)
-            || !context.Connections.TryGetValue(connectionName, out var source) || source is not IDatabaseSource database) return false;
-
-        keptBy = HasSubqueries(stmt) ? "A subquery"
-            // A CTE could read tables of other connections.
-            : stmt.Ctes is { Count: > 0 } ? "WITH"
-            : WhyNotSent(stmt, database, connectionName, context);
-        if (keptBy == null) return true;
-        _logger.Debug("The engine runs the query on {ConnName}. This part is not sent to the database: {Part}", connectionName, keptBy);
-        return false;
+        // A CTE could read tables of other connections.
+        var keptBy = HasSubqueries(stmt) ? "A subquery" : stmt.Ctes is { Count: > 0 } ? "WITH" : null;
+        if (keptBy == null)
+        {
+            try
+            {
+                return new(connection, await TranslateAsync(stmt, database, connection, context), null);
+            }
+            catch (NotSentException refused)
+            {
+                keptBy = refused.Part;
+            }
+        }
+        _logger.Debug("The engine runs the query on {ConnName}. This part is not sent to the database: {Part}", connection, keptBy);
+        return new(connection, null, keptBy);
     }
 
     private bool HasSubqueries(SelectStatement stmt)
@@ -84,11 +117,10 @@ public class PushdownEngine(ILogger logger)
         return false;
     }
 
-    public async Task<DataTable> ExecutePushdown(SelectStatement stmt, string connectionName, IExecutionContext context)
+    public async Task<DataTable> ExecutePushdown(CompiledSql compiled, string connectionName, IExecutionContext context)
     {
         _logger.Debug("Pushing down SELECT to remote connection: {ConnName}", connectionName);
         var conn = (IDatabaseSource)context.Connections[connectionName];
-        var compiled = context.CompileQuery(stmt, conn.SqlDialect);
         var pushdownBatches = conn.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values, context.CancellationToken);
 
         var result = new DataTable();
@@ -156,13 +188,16 @@ public class PushdownEngine(ILogger logger)
         return result;
     }
 
+    /// <param name="compiled">The query for the database.</param>
+    /// <param name="stmt">The query of the script, for the place of an error.</param>
+    /// <param name="connectionName">The connection.</param>
+    /// <param name="context">The run.</param>
     /// <param name="intoTarget">The table that the rows are written to. Repeated column names are then refused.</param>
     public async IAsyncEnumerable<DataTable> ExecuteStreamingPushdown(
-        SelectStatement stmt, string connectionName, IExecutionContext context, string? intoTarget = null)
+        CompiledSql compiled, SelectStatement stmt, string connectionName, IExecutionContext context, string? intoTarget = null)
     {
         _logger.Debug("[SELECT] Pushing down query (possibly paged) to remote: {ConnName}", connectionName);
         var conn = (IDatabaseSource)context.Connections[connectionName];
-        var compiled = context.CompileQuery(stmt, conn.SqlDialect);
         await foreach (var batch in conn.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values, context.CancellationToken)
             .WithCancellation(context.CancellationToken))
         {

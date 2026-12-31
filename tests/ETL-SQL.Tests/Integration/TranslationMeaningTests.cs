@@ -39,7 +39,7 @@ internal static class TranslationMeaning
         "EXTRACT(YEAR FROM d)", "EXTRACT(MONTH FROM t)", "EXTRACT(HOUR FROM t)", "EXTRACT(SECOND FROM t)", "DATE_PART('year', d)",
         "DATEADD(day, 1, d)", "DATEADD(month, 1, d)", "DATEADD(year, -1, d)", "DATEADD(hour, 5, t)", "DATEADD(day, i, d)",
         "DATEDIFF(day, d, t)", "DATEDIFF(month, d, t)", "DATEDIFF(year, d, t)", "DATEDIFF(hour, d, t)",
-        "DATETRUNC(month, t)", "DATE_TRUNC('month', t)", "DATE_TRUNC('day', t)", "TRUNC(t)", "TRUNC(t, 'MM')", "TRUNC(t, 'YEAR')", "EOMONTH(d)", "d + 1", "d - 1", "t - 1", "TO_DATE('2024-01-31', 'YYYY-MM-DD')",
+        "DATETRUNC(month, t)", "DATE_TRUNC('month', t)", "DATE_TRUNC('day', t)", "TRUNC(t)", "TRUNC(t, 'MM')", "TRUNC(t, 'YEAR')", "EOMONTH(d)", "d + 1", "d - 1", "t - 1", "d + i", "EOMONTH(d) + 1", "COALESCE(d, CAST('2024-01-01' AS DATE)) + 1", "d - CAST('2024-01-01' AS DATE)", "t - d", "d + 1 + 1", "TO_DATE('2024-01-31', 'YYYY-MM-DD')",
         "CAST(i AS VARCHAR(10))", "CAST(n AS INT)", "CAST(f AS INT)", "CAST(n AS VARCHAR(20))", "CAST(f AS VARCHAR(20))", "CAST('12' AS INT)", "CAST(i AS BIGINT)", "CAST(i AS SMALLINT)", "CAST(ABS(i) AS TINYINT)",
         "CAST(n AS DECIMAL(10,1))", "CAST(i AS DECIMAL(10,2))", "CAST(i AS DECIMAL)", "CAST(n AS FLOAT)", "CAST(i AS REAL)", "CAST(s AS VARCHAR(2))", "CAST(s AS NVARCHAR(50))", "CAST(s AS VARCHAR)", "CAST(s AS TEXT)",
         "CAST(d AS VARCHAR(10))", "CAST(t AS VARCHAR(19))", "CAST(t AS DATE)", "CAST(d AS DATETIME)", "CAST(d AS DATETIME2)", "CAST(d AS TIMESTAMP)", "CAST(t AS TIME)", "CAST('2024-01-31' AS DATE)", "CAST('2024-01-31 10:11:12' AS DATETIME)", "CAST(i AS BIT)", "CAST(i AS BOOLEAN)",
@@ -86,8 +86,9 @@ internal static class TranslationMeaning
         ("MSSQL", "The collation of the database says which texts are equal", ["TRIM(BOTH 'A' FROM s)", "REPLACE(s, 'B', 'zz')", "TRANSLATE(s, 'ab', 'xy')"]),
         ("POSTGRES", "LIKE follows the database", ["s LIKE 'A%'"]),
         ("POSTGRES ORACLE", "LIKE follows the database", ["WHERE s LIKE 'A%'", "WHERE s NOT LIKE 'A%'", "WHERE s LIKE ANY ('A%', '%y %')"]),
-        ("MSSQL MYSQL", "The translator does not know that the column is a date", ["d + 1", "d - 1", "t - 1"]),
-        ("POSTGRES", "The translator does not know that the column is a date", ["t - 1"]),
+        ("MSSQL", "The translator does not know that the column is a date", ["d + 1", "d - 1", "t - 1", "d + i", "EOMONTH(d) + 1", "COALESCE(d, CAST('2024-01-01' AS DATE)) + 1", "d + 1 + 1", "t - d"]),
+        ("POSTGRES", "The translator does not know that the column is a date", ["t - 1", "t - d"]),
+        ("ORACLE", "The translator does not know that the column is a date", ["t - d"]),
         ("POSTGRES", "The translator does not know that the column is not a condition", ["WHERE i"]),
         ("ORACLE", "An empty text is NULL", ["CONCAT(s, u)", "SUBSTRING(s, 1, i)"]),
         ("ORACLE", "The driver does not say that a FLOAT column is not a NUMBER", ["f / 2", "EXP(f / 1000)"]),
@@ -135,11 +136,11 @@ internal static class TranslationMeaning
                 var expected = await Answer(string.Format(form, "#rows"));
                 var sql = string.Format(form, $"db.{table}");
                 var statement = (SelectStatement)Parse(sql).Statements[0];
-                var sent = new PushdownEngine(NullLogger.Instance).IsPushdownPossible(statement, evaluator, out _);
+                var translated = (await new PushdownEngine(NullLogger.Instance).PlanAsync(statement, evaluator)).Query;
+                var sent = translated != null;
                 var actual = await Answer(sql);
                 var kind = expected == actual ? "same" : actual.StartsWith("error", StringComparison.Ordinal) ? "ERROR" : "DIFFERENT";
-                var translated = sent ? evaluator.CompileQuery(statement, TestDialects.Of(type)).Sql : "";
-                lines.Add($"{(sent ? "sent" : "engine")}\t{kind}\t{form}\t{(kind == "same" ? "" : $"{expected}  <>  {actual}")}\t{translated}");
+                lines.Add($"{(sent ? "sent" : "engine")}\t{kind}\t{form}\t{(kind == "same" ? "" : $"{expected}  <>  {actual}")}\t{translated?.Sql}");
             }
             if (Environment.GetEnvironmentVariable("ETLSQL_TRANSLATION_REPORT") is { Length: > 0 } folder)
                 await File.WriteAllLinesAsync(Path.Combine(folder, type + ".tsv"), lines);

@@ -41,8 +41,8 @@ public partial class Evaluator
     public CompiledSql CompileExpression(Expression e, ETL_SQL.Core.Dialects.SqlDialect d, bool isCondition = false)
         => _queryCompiler.CompileExpression(e, d, isCondition);
 
-    public CompiledSql CompileQuery(Statement s, ETL_SQL.Core.Dialects.SqlDialect d, string? connection = null)
-        => _queryCompiler.CompileQuery(s, d, connection);
+    public CompiledSql CompileQuery(Statement s, ETL_SQL.Core.Dialects.SqlDialect d, string? connection = null, ETL_SQL.Core.Dialects.ColumnKinds? columns = null)
+        => _queryCompiler.CompileQuery(s, d, connection, columns);
 
     public string GetSqlTableName(TableReference t, ETL_SQL.Core.Dialects.SqlDialect dialect)
     {

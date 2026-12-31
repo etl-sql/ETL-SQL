@@ -214,7 +214,8 @@ public class TranslationCompletenessTests(ITestOutputHelper output)
         {
             try
             {
-                var compiled = _compiler.Value!.CompileQuery(statement, TestDialects.Of(dialect), isSample ? "db" : null);
+                var compiled = _compiler.Value!.CompileQuery(statement, TestDialects.Of(dialect), isSample ? "db" : null,
+                    (_, _) => ETL_SQL.Core.Dialects.SqlKind.Column);
                 return ($"{compiled.Sql} {string.Join(" ", compiled.Parameters.Select(p => $"{p.Key}={p.Value}"))}", null);
             }
             catch (NotSentException refused) { return (null, refused.Part); }

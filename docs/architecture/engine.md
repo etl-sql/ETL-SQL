@@ -293,8 +293,14 @@ SQL Server, PostgreSQL, Oracle, MySQL, Snowflake, BigQuery and ODBC return `true
 
 `QueryCompiler` translates a query for the database that runs it. It writes every part of the language itself or refuses it
 with a `NotSentException` that names the part; it never copies what it does not know. A `SqlDialect` gives the forms of one
-database, and is part of its connector (`IDatabaseSource.SqlDialect`): how it writes an operator, a function, a type or a name, and which it lacks. `PushdownEngine.WhyNotSent` turns a
-refusal into the reason that `EXPLAIN` and the debug log show. A new part of the language needs a sample in
+database, and is part of its connector (`IDatabaseSource.SqlDialect`): how it writes an operator, a function, a type or a name, and which it lacks. `PushdownEngine.PlanAsync` turns a
+refusal into the reason that `EXPLAIN` and the debug log show.
+
+Most queries are translated without the types of their columns. MySQL reads a date as a number in `d + 1`, so its dialect sets
+`ReadsDateAsNumber`. If such a query adds or subtracts something that could be a date, the translation stops and names the
+tables. `PushdownEngine` then asks for their columns with `WHERE 1 = 0` and translates again with the types.
+
+A new part of the language needs a sample in
 `TranslationCompletenessTests`, and a new form one in `TranslationMeaningTests`, which compares the database's answer with
 the engine's. The design is in
 [the connector contract](decisions/connector-write-contract.md#addition-queries-that-a-database-runs-535).
@@ -303,7 +309,7 @@ the engine's. The design is in
 
 When executing a `SELECT ... INTO #temp` statement, the engine optimizes the query by pushing down operations to the source SQL database whenever possible, rather than pulling raw tables and performing filters or aggregates in engine memory.
 
-The `SelectStatementHandler` leverages `PushdownEngine.IsPushdownPossible()` to determine if a query can be pushed down. If eligible, it compiles the query (with the `INTO` clause omitted) and executes a streaming pushdown via `_pushdownEngine.ExecuteStreamingPushdown()`. The remote database evaluates the filtering, aggregates, and joins natively, and only the final result set is streamed into the engine's local `#temp` table.
+The `SelectStatementHandler` leverages `PushdownEngine.PlanAsync()` to determine if a query can be pushed down. If eligible, the plan holds the compiled query (with the `INTO` clause omitted), and the handler executes a streaming pushdown via `_pushdownEngine.ExecuteStreamingPushdown()`. The remote database evaluates the filtering, aggregates, and joins natively, and only the final result set is streamed into the engine's local `#temp` table.
 
 This optimization applies to:
 - Single-source SQL queries with `GROUP BY` and aggregate functions.

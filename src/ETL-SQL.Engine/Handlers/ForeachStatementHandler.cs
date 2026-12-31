@@ -102,8 +102,9 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
         return false;
     }
 
-    private static bool CanSend(SelectStatement query, IExecutionContext context, IDatabaseSource database) =>
-        query.FromTable.ConnectionName is { } connection && ETL_SQL.Engine.Services.PushdownEngine.CanSend(query, database, connection, context);
+    private static async Task<ETL_SQL.Core.Data.CompiledSql?> TryTranslateAsync(SelectStatement query, IExecutionContext context, IDatabaseSource database) =>
+        query.FromTable.ConnectionName is { } connection
+            ? await ETL_SQL.Engine.Services.PushdownEngine.TryTranslateAsync(query, database, connection, context) : null;
 
     private async Task<bool> TryStreamingIteration(ForeachStatement stmt, IExecutionContext context, string iterVarName)
     {
@@ -118,7 +119,7 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
         if (ds is not IDatabaseSource db || !db.SupportsSqlPushdown) return false;
         // GitHub #188, amendment 11: a SQLite list streams through the engine.
         if (ETL_SQL.Engine.Services.SqliteExecutionProfile.Applies(ds)) return false;
-        if (!CanSend(sel, context, db)) return false;
+        if (await TryTranslateAsync(sel, context, db) is not { } compiled) return false;
 
         // Request a streaming cursor slot from the BufferManager
         using (await PipelineCursorScope.AcquireCursorAsync(_bufferManager, context.SessionId ?? "DEFAULT", context.CancellationToken, owner: this))
@@ -126,7 +127,6 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
             if (context.IsVerbose)
                 context.Log($"Starting FAST-PATH Streaming FOREACH for {sel.FromTable.TableName} on {sel.FromTable.ConnectionName}");
 
-            var compiled = context.CompileQuery(sel, db.SqlDialect);
             await foreach (var databaseBatch in db.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values))
             {
                 var batch = databaseBatch.WithUniqueColumnNames();
@@ -180,7 +180,7 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
         if (ETL_SQL.Engine.Services.SqliteExecutionProfile.Applies(ds)) return false;
 
         var firstPage = sel with { Offset = new LiteralExpression(0m, TokenType.NUMBER), LimitCount = new LiteralExpression(1m, TokenType.NUMBER) };
-        if (!CanSend(firstPage, context, db)) return false;
+        if (await TryTranslateAsync(firstPage, context, db) == null) return false;
 
         int pageSize = context.ForeachPageSize > 0 ? context.ForeachPageSize : 10000;
         int offset = 0;
@@ -199,7 +199,7 @@ public class ForeachStatementHandler(IBufferManager bufferManager) : IStatementH
             };
 
             int rowsInPage = 0;
-            var compiled = context.CompileQuery(pagedQuery, db.SqlDialect);
+            var compiled = await ETL_SQL.Engine.Services.PushdownEngine.TranslateAsync(pagedQuery, db, sel.FromTable.ConnectionName, context);
             await foreach (var databaseBatch in db.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values))
             {
                 var batch = databaseBatch.WithUniqueColumnNames();

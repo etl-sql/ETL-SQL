@@ -101,6 +101,7 @@ Which queries are sent, and what follows the database, is in [Queries that the d
 
 - The collation of the database decides which texts are equal, also in `TRIM(BOTH ... FROM ...)`, `REPLACE` and `TRANSLATE`.
 - `date_column + 1` is an error in SQL Server for `DATE` and `DATETIME2`. Use `DATEADD(day, 1, date_column)`.
+- `timestamp_column - date_column` is an error in SQL Server. Use `DATEDIFF`.
 
 ## Write Path & Transactions
 

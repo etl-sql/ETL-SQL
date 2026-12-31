@@ -79,7 +79,8 @@ public class ExplainStatementHandler : IStatementHandler
         ApplyStaticPlanHints(stmt.Query, plan);
         if (stmt.Query is SelectStatement query)
         {
-            var isSent = new PushdownEngine(context.Logger).IsPushdownPossible(query, context, out var connection, out var keptBy);
+            var (connection, translated, keptBy) = await new PushdownEngine(context.Logger).PlanAsync(query, context);
+            var isSent = translated != null;
             if (isSent || keptBy != null)
                 AddCandidate(plan.Rows.FirstOrDefault(row => row["Operation"]?.ToString() is "Scan" or "Index Seek"), "SqlPushdown", isSent
                     ? $"{connection} can run the query."

@@ -23,6 +23,12 @@ public enum SqlKind
     Boolean,
 }
 
+/// <summary>
+/// What is known about a column of a table, by the names that the translated query has for both. Unknown if the types of the
+/// table were not read, or if the type can't be used in a calculation. Null if the table has no such column.
+/// </summary>
+public delegate SqlKind? ColumnKinds(string table, string column);
+
 /// <summary>One use of a function, an operator or a CAST, with its arguments already in the text of the database.</summary>
 public sealed class SqlCall(string name, IReadOnlyList<Expression> nodes, IReadOnlyList<string> arguments, IReadOnlyList<SqlKind> kinds,
     bool isOnlyCompared, Func<object?, string> bind)

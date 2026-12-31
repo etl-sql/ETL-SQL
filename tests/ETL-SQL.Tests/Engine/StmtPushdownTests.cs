@@ -357,8 +357,8 @@ namespace ETL_SQL.Tests.Engine
 
             // 2. Check if pushdown is possible on the rewritten subquery
             var pushdownEngine = new ETL_SQL.Engine.Services.PushdownEngine(ev.Logger);
-            bool isPushdownPossible = pushdownEngine.IsPushdownPossible((SelectStatement)joinTable.Subquery, ev, out var connName);
-            Assert.True(isPushdownPossible, "Rewritten subquery should support SQL pushdown to MyDb connection");
+            var (connName, translated, _) = await pushdownEngine.PlanAsync((SelectStatement)joinTable.Subquery, ev);
+            Assert.True(translated != null, "Rewritten subquery should support SQL pushdown to MyDb connection");
             Assert.Equal("MyDb", connName);
 
             // 3. Evaluate the script

@@ -94,6 +94,9 @@ public sealed class MySqlDialect : SqlDialect
         + "SIGNAL SMALLINT SPATIAL SPECIFIC SQL SSL STARTING STORED SYSTEM TABLE TERMINATED THEN TINYINT TO TRAILING TRIGGER TRUE UNDO UNION UNIQUE UNLOCK "
         + "UNSIGNED UPDATE USAGE USE USING VALUES VARCHAR VARYING VIRTUAL WHEN WHERE WHILE WINDOW WITH WRITE XOR").Split(' '), StringComparer.OrdinalIgnoreCase);
 
+    // It reads the date as a number such as 20240131.
+    public override bool ReadsDateAsNumber => true;
+
     // MySQL has no Boolean type: a condition in the result is 1 or 0.
     public override string? WriteBoolean(bool value, bool isResult) => isResult ? null : base.WriteBoolean(value, isResult);
     public override string? WriteConditionAsValue(string condition, bool isResult) => isResult ? null : condition;

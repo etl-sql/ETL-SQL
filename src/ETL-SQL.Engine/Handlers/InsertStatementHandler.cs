@@ -124,10 +124,9 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
         {
             if (stmt.SelectQuery is SelectStatement sel && sel.FromTable != null
                 && (sel.FromTable.ConnectionName ?? sel.FromTable.TableName).Equals(connName, StringComparison.OrdinalIgnoreCase)
-                && PushdownEngine.CanSend(stmt, sqlDest, connName, context))
+                && await PushdownEngine.TryTranslateAsync(stmt, sqlDest, connName, context) is { } compiled)
             {
                 _logger.Debug("Strategy: Remote SQL Pushdown (Insert from Select)");
-                var compiled = context.CompileQuery(stmt, sqlDest.SqlDialect, connName);
                 if (context.IsWhatIf)
                 {
                     WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, null, "dry-run row count unavailable for pushed-down INSERT ... SELECT", stmt);
@@ -167,10 +166,9 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                 // Handle as a batch transfer since the source is native SQL on potentially different connection
                 await PerformBatchTransfer(stmt, destination, context);
             }
-            else if (stmt.Values != null && PushdownEngine.CanSend(stmt, sqlDest, connName, context))
+            else if (stmt.Values != null && await PushdownEngine.TryTranslateAsync(stmt, sqlDest, connName, context) is { } compiledValues)
             {
                 _logger.Debug("Strategy: Remote SQL Values ({RowCount} rows)", stmt.Values.Count);
-                var compiled = context.CompileQuery(stmt, sqlDest.SqlDialect, connName);
                 if (context.IsWhatIf)
                 {
                     WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, stmt.Values.Count, statement: stmt);
@@ -182,7 +180,7 @@ public class InsertStatementHandler(ILogger logger, ExecutePushdownStatementHand
                     long affectedTotal = 0;
                     bool sawConfirmed = false;
                     bool sawUnknown = false;
-                    await foreach (var batch in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(compiled.Sql, compiled.Parameters.Values)))
+                    await foreach (var batch in MutationGuard.Statement(sqlDest, () => sqlDest.ExecuteRawSql(compiledValues.Sql, compiledValues.Parameters.Values)))
                     {
                         if (batch.RowsAffected >= 0)
                         {

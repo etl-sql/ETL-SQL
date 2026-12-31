@@ -211,7 +211,7 @@ namespace ETL_SQL.Tests.Orchestration.Dispatch
         private static readonly Dictionary<string, (int Count, string Reason)> ReadOnlyStatements = new(StringComparer.Ordinal)
         {
             ["ETL-SQL.Engine/Handlers/ForeachStatementHandler.cs"] = (2, "a compiled SELECT cursor over the loop source"),
-            ["ETL-SQL.Engine/Services/PushdownEngine.cs"] = (2, "a compiled SELECT pushed down to its connection"),
+            ["ETL-SQL.Engine/Services/PushdownEngine.cs"] = (3, "a compiled SELECT pushed down to its connection; reads the columns of a table without rows (#751)"),
         };
 
         [Fact]

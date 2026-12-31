@@ -70,6 +70,7 @@ Which queries are sent, and what follows the database, is in [Queries that the d
 
 - `LIKE` looks at the case of letters. Use `ILIKE` if it must not matter.
 - `timestamp_column - 1` is an error in PostgreSQL. Use `DATEADD(day, -1, timestamp_column)`.
+- `timestamp_column - date_column` gives an interval in PostgreSQL, not a number of days, and can stop with an error. Use `DATEDIFF`.
 - A number can't be a condition: write `WHERE active <> 0`, not `WHERE active`.
 - `SUM(a) / COUNT(*)` runs in ETL-SQL, because PostgreSQL gives a fraction for some types and a whole number for others. With `CAST(SUM(a) AS DECIMAL(18,4)) / COUNT(*)`, PostgreSQL runs it.
 

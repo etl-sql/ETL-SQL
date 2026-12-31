@@ -107,10 +107,9 @@ public class MergeStatementHandler : IStatementHandler
         if (targetSource is IDatabaseSource targetSql && sourceSource is IDatabaseSource sourceSql &&
             targetSql.Writes.Native.HasFlag(NativeChanges.Merge) && targetSql.Dialect == sourceSql.Dialect &&
             string.Equals(targetSql.Path, sourceSql.Path, StringComparison.OrdinalIgnoreCase)
-            && CanSend(stmt, targetSql, context))
+            && await TranslateAsync(stmt, targetSql, context) is { } compiled)
         {
             _logger.Debug("Strategy: Remote SQL MERGE Pushdown ({Dialect})", targetSql.Dialect);
-            var compiled = context.CompileQuery(stmt, targetSql.SqlDialect);
             if (context.IsWhatIf)
             {
                 WriteOutcomeTracker.RecordDryRun(context, stmt.TargetTable, null, "dry-run count not supported for pushed-down MERGE", stmt);
@@ -141,10 +140,10 @@ public class MergeStatementHandler : IStatementHandler
         await PerformInMemoryMerge(stmt, targetSource, sourceSource, context);
     }
 
-    private static bool CanSend(MergeStatement stmt, IDatabaseSource database, IExecutionContext context)
+    private static Task<CompiledSql?> TranslateAsync(MergeStatement stmt, IDatabaseSource database, IExecutionContext context)
     {
         OutputClauseHelper.RefuseInDatabase(stmt.Output, "MERGE", stmt.TargetTable, stmt);
-        return PushdownEngine.CanSend(stmt, database, null, context);
+        return PushdownEngine.TryTranslateAsync(stmt, database, null, context);
     }
 
     /// <summary>Performs a row-by-row merge in memory when pushdown is not possible.</summary>

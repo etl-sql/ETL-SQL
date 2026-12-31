@@ -19,6 +19,9 @@ public sealed class NotSentException(string part, string reason) : NotSupportedE
 {
     /// <summary>The part, such as <c>QUALIFY</c>.</summary>
     public string Part { get; } = part;
+
+    /// <summary>Tables, by their names in the database. With the types of their columns, the part may have a form there.</summary>
+    public IReadOnlyCollection<string> UnreadTables { get; init; } = [];
 }
 
 /// <summary>
@@ -41,17 +44,28 @@ public class QueryCompiler(Evaluator evaluator)
     /// <param name="d">The database.</param>
     /// <param name="connection">The connection that has to hold every table of the query. Null if the statement names tables
     /// without a connection, as in EXEC ... AT.</param>
-    public CompiledSql CompileQuery(Statement s, SqlDialect dialect, string? connection = null)
+    /// <param name="columns">The types of the columns, for a database where <see cref="SqlDialect.ReadsDateAsNumber"/>.</param>
+    public CompiledSql CompileQuery(Statement s, SqlDialect dialect, string? connection = null, ColumnKinds? columns = null)
     {
-        var translation = new Translation(evaluator, dialect, connection);
+        var translation = new Translation(evaluator, dialect, connection, columns);
         return translation.Finish(translation.Query(s, isResult: true));
     }
 
-    private sealed class Translation(Evaluator evaluator, SqlDialect dialect, string? connection)
+    /// <summary>What a declared type means for a calculation. A type that is not known is no date.</summary>
+    internal static SqlKind KindOfColumn(DeclaredType? type) => type?.Type.ValueType switch
+    {
+        null => SqlKind.Column,
+        var value when value == typeof(DateOnly) => SqlKind.Date,
+        var value when value == typeof(DateTime) => SqlKind.DateTime,
+        var value when value == typeof(TimeSpan) || value == typeof(DateTimeOffset) => SqlKind.Unknown,
+        _ => SqlKind.Column
+    };
+
+    private sealed class Translation(Evaluator evaluator, SqlDialect dialect, string? connection, ColumnKinds? columns = null)
     {
         private readonly Dictionary<string, object?> _parameters = [];
         private readonly Dictionary<(Type, object), string> _names = [];
-        private readonly HashSet<string> _ctes = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, CteDefinition> _ctes = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _connections = new(StringComparer.OrdinalIgnoreCase);
         private bool _isOnlyCompared;
 
@@ -202,6 +216,7 @@ public class QueryCompiler(Evaluator evaluator)
                                 e.Operator == TokenType.PLUS ? e.Right : new BinaryExpression(new LiteralExpression(0m, TokenType.NUMBER), TokenType.MINUS, e.Right), e.Left);
                         throw NotSent("A calculation with a date");
                     }
+                    if (dialect.ReadsDateAsNumber) RefuseUnknownDate(e.Left, e.Right);
                     return $"({Value(e.Left)} {(e.Operator == TokenType.PLUS ? "+" : "-")} {Value(e.Right)})";
                 case TokenType.STAR:
                     return $"({Value(e.Left)} * {Value(e.Right)})";
@@ -338,9 +353,11 @@ public class QueryCompiler(Evaluator evaluator)
             {
                 case LiteralExpression literal: return KindOfValue(literal.Value);
                 case MemberAccessExpression or VariableExpression or IdentifierExpression { Name: ['@', ..] }: return KindOfValue(ValueOf(e));
-                case IdentifierExpression column: return IsNow(column.Name) ? SqlKind.DateTime : SqlKind.Column;
+                case IdentifierExpression column: return IsNow(column.Name) ? SqlKind.DateTime : FindColumn(column.Name) is (SqlKind.Date or SqlKind.DateTime) and var date ? date : SqlKind.Column;
                 case BinaryExpression { Operator: TokenType.CONCAT }: return SqlKind.Text;
                 case BinaryExpression { Operator: TokenType.LSHIFT or TokenType.RSHIFT }: return SqlKind.Whole;
+                case SubqueryExpression { Quantifier: SubqueryQuantifier.None } query when dialect.ReadsDateAsNumber:
+                    return DateKindOf(query) is (SqlKind.Date or SqlKind.DateTime) and var first ? first : SqlKind.Unknown;
                 case BinaryExpression binary when !IsPredicate(binary): return KindOfResult(KindOf(binary.Left), KindOf(binary.Right));
                 case CaseExpression choice: return Same(choice.WhenClauses.Select(when => when.Result).Append(choice.ElseResult));
                 case FunctionCallExpression call: return KindOfFunction(call);
@@ -424,6 +441,140 @@ public class QueryCompiler(Evaluator evaluator)
                 if (ValueOf(e) is string { Length: >= 8 } text && char.IsAsciiDigit(text[0]) && DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
                     throw NotSent("A date written as text (CAST('...' AS DATE) can be sent)");
             }
+        }
+
+        // ---- Which columns are dates (#751) -------------------------------------------------------------------------
+
+        /// <summary>The tables that a part of the query can name, and the tables of the query around it.</summary>
+        private sealed class Scope(Scope? outer, IReadOnlyList<SelectColumn>? items)
+        {
+            public Scope? Outer { get; } = outer;
+            public IReadOnlyList<SelectColumn>? Items { get; } = items;
+            public List<(string Name, Func<string, SqlKind?> Find)> Tables { get; } = [];
+            /// <summary>In GROUP BY, HAVING and ORDER BY, a name can also mean an item of the select list.</summary>
+            public bool ReadsItems { get; set; }
+
+            /// <summary>What a subquery in FROM can see: the tables before it, and never itself.</summary>
+            public Scope Before()
+            {
+                var before = new Scope(Outer, null);
+                before.Tables.AddRange(Tables);
+                return before;
+            }
+        }
+
+        private Scope? _scope;
+        private readonly Dictionary<Statement, Scope> _scopes = new(ReferenceEqualityComparer.Instance);
+        private readonly HashSet<string> _unread = [];
+
+        // COMPAT_BREAK: 0.25 — MySQL got d + 1 as it is, and gave a number (#751).
+        private void RefuseUnknownDate(params Expression[] values)
+        {
+            _unread.Clear();
+            // Every value is looked at, so that the types of all tables are read together.
+            if (values.Count(value => DateKindOf(value) != SqlKind.Column) == 0) return;
+            throw new NotSentException("A calculation with a value that could be a date",
+                $"A calculation with a value that could be a date cannot be sent to {dialect.Name}: it reads a date as a number.")
+            { UnreadTables = [.. _unread] };
+        }
+
+        /// <summary>Date or DateTime, Column for a value that is no date, and Unknown for one that could be.</summary>
+        private SqlKind DateKindOf(Expression e)
+        {
+            switch (e)
+            {
+                case IdentifierExpression { Name: not ['@', ..] } column when !IsNow(column.Name): return FindColumn(column.Name) ?? SqlKind.Unknown;
+                case SubqueryExpression { Quantifier: SubqueryQuantifier.None } query:
+                    // The translation says which tables the query has.
+                    if (!_scopes.ContainsKey(query.Query)) Query(query.Query);
+                    return FirstOf(query.Query);
+            }
+            if (KindOf(e) is (SqlKind.Date or SqlKind.DateTime) and var date) return date;
+            IEnumerable<Expression?> sources = e switch
+            {
+                BinaryExpression { Operator: TokenType.PLUS or TokenType.MINUS } sum => [sum.Left, sum.Right],
+                CaseExpression choice => choice.WhenClauses.Select(when => when.Result).Append(choice.ElseResult),
+                // The result of the database's own function is what that function says. A CAST names its type.
+                FunctionCallExpression call when KindOf(call) is SqlKind.Unknown or SqlKind.Column && FunctionNames.IsBuiltIn(call, evaluator)
+                    && call.FunctionName.ToUpperInvariant() is not ("CAST" or "TRY_CAST") => call.Arguments,
+                _ => []
+            };
+            return sources.OfType<Expression>().Count(source => DateKindOf(source) != SqlKind.Column) == 0 ? SqlKind.Column : SqlKind.Unknown;
+        }
+
+        private SqlKind FirstOf(Statement query) =>
+            query is SelectStatement { Columns: [{ Expression: not StarExpression } first, ..] } && !IsStar(first) && _scopes.TryGetValue(query, out var scope)
+                ? In(scope, () => DateKindOf(first.Expression)) : SqlKind.Unknown;
+
+        private static bool IsStar(SelectColumn item) => item.Expression is StarExpression or IdentifierExpression { Name: "*" } || item.Expression is IdentifierExpression name && name.Name.EndsWith(".*", StringComparison.Ordinal);
+
+        private T In<T>(Scope? scope, Func<T> look)
+        {
+            var before = _scope;
+            _scope = scope;
+            try { return look(); }
+            finally { _scope = before; }
+        }
+
+        /// <summary>Adds a table to the part of the query that is being translated.</summary>
+        private void AddTable(string name, string table)
+        {
+            _scope?.Tables.Add((name, Find));
+
+            SqlKind? Find(string column)
+            {
+                var kind = columns == null ? SqlKind.Unknown : columns(table, column);
+                if (kind == SqlKind.Unknown) _unread.Add(table);
+                return kind;
+            }
+        }
+
+        /// <summary>A column of a query in FROM or in WITH. <paramref name="names"/> are the names that WITH gives.</summary>
+        private SqlKind? ColumnOf(Statement query, IReadOnlyList<string>? names, string column)
+        {
+            if (query is not SelectStatement select || !_scopes.TryGetValue(query, out var scope)) return SqlKind.Unknown;
+            var hasStar = select.Columns.Any(IsStar);
+            SelectColumn? item;
+            if (names is { Count: > 0 })
+            {
+                var index = names.ToList().FindIndex(name => name.Equals(column, StringComparison.OrdinalIgnoreCase));
+                if (index < 0) return null;
+                if (hasStar || index >= select.Columns.Count) return SqlKind.Unknown;
+                item = select.Columns[index];
+            }
+            else item = select.Columns.FirstOrDefault(i => !IsStar(i) && IsNamed(i, column));
+            if (item != null) return In(scope, () => DateKindOf(item.Expression));
+            return hasStar ? FindIn(scope.Tables, column) : null;
+        }
+
+        private static bool IsNamed(SelectColumn item, string name) =>
+            (item.Alias ?? (item.Expression as IdentifierExpression)?.Name.Split('.')[^1])?.Equals(name, StringComparison.OrdinalIgnoreCase) == true;
+
+        private static SqlKind? FindIn(IEnumerable<(string Name, Func<string, SqlKind?> Find)> tables, string column)
+        {
+            // Every table is asked, so that the types of all of them are read together.
+            var found = tables.Select(table => table.Find(column)).OfType<SqlKind>().Distinct().ToList();
+            return found.Count == 0 ? null : found is [var only] ? only : SqlKind.Unknown;
+        }
+
+        /// <summary>Null if no table has the column, as far as is known.</summary>
+        private SqlKind? FindColumn(string name)
+        {
+            if (!dialect.ReadsDateAsNumber) return null;
+            var parts = name.Split('.');
+            for (var scope = _scope; scope != null; scope = scope.Outer)
+            {
+                var found = FindIn(parts.Length == 1 ? scope.Tables : scope.Tables.Where(table => table.Name.Equals(parts[^2], StringComparison.OrdinalIgnoreCase)), parts[^1]);
+                if (parts.Length == 1 && scope.ReadsItems && scope.Items!.FirstOrDefault(i => i.Alias != null && IsNamed(i, name)) is { } item)
+                {
+                    scope.ReadsItems = false;
+                    var kind = In(scope, () => DateKindOf(item.Expression));
+                    scope.ReadsItems = true;
+                    return found == null || found == kind ? kind : SqlKind.Unknown;
+                }
+                if (found != null) return found;
+            }
+            return null;
         }
 
         // ---- Names, numbers and parameters --------------------------------------------------------------------------
@@ -518,7 +669,7 @@ public class QueryCompiler(Evaluator evaluator)
                 InsertStatement insert => Insert(insert),
                 UpdateStatement update => Update(update),
                 DeleteStatement delete => Delete(delete),
-                CreateTableStatement { OrReplace: false } create => DatabaseTableDefinition.Compile(create, dialect, evaluator, TableName),
+                CreateTableStatement { OrReplace: false } create => DatabaseTableDefinition.Compile(create, dialect, InDefinition(create.Columns, null), TableName),
                 AlterTableStatement alter => Alter(alter),
                 DropTableStatement drop => $"DROP TABLE {(drop.IfExists ? "IF EXISTS " : "")}{TableName(drop.TargetTable)}",
                 TruncateTableStatement truncate => $"TRUNCATE TABLE {TableName(truncate.TargetTable)}",
@@ -537,12 +688,20 @@ public class QueryCompiler(Evaluator evaluator)
                 if (cte.Query.GetSourceTables().Contains(cte.Name, StringComparer.OrdinalIgnoreCase)) throw NotSent("A CTE that names itself");
                 var columns = cte.ColumnNames is { Count: > 0 } names ? $" ({string.Join(", ", names.Select(dialect.WriteName))})" : "";
                 parts.Add($"{dialect.WriteTableName(cte.Name)}{columns} AS ({Query(cte.Query)})");
-                _ctes.Add(cte.Name);
+                _ctes[cte.Name] = cte;
             }
             return $"WITH {string.Join(", ", parts)} ";
         }
 
         private string Select(SelectStatement select, bool isResult)
+        {
+            var scope = new Scope(_scope, select.Columns);
+            var sql = In(scope, () => SelectIn(scope, select, isResult));
+            _scopes[select] = scope;
+            return sql;
+        }
+
+        private string SelectIn(Scope scope, SelectStatement select, bool isResult)
         {
             if (select.Columns.Any(ETL_SQL.Core.Quality.ColumnExpectProjection.HasRules) || select.OnFailureActions is { Count: > 0 }) throw NotSent("EXPECT");
             if (select.IntoTable != null) throw NotSent("INTO");
@@ -562,9 +721,11 @@ public class QueryCompiler(Evaluator evaluator)
                 + string.Join(", ", select.Columns.Select(column =>
                     Value(column.Expression, isResult) + (column.Alias == null ? "" : $" AS {dialect.WriteName(column.Alias)}"))) + from;
             if (select.WhereClause != null) sql += " WHERE " + Condition(select.WhereClause);
+            scope.ReadsItems = true;
             if (select.GroupBy is { Count: > 0 } keys) sql += " GROUP BY " + string.Join(", ", keys.Select(key => GroupKey(key, select)));
             if (select.HavingClause != null) sql += " HAVING " + Condition(select.HavingClause);
             if (select.OrderBy is { Count: > 0 } order) sql += " ORDER BY " + string.Join(", ", order.Select(key => SortKey(key, select)));
+            scope.ReadsItems = false;
             return sql + dialect.WriteLimit(limit, select.Offset == null ? null : RowCount(select.Offset, "OFFSET"));
         }
 
@@ -672,16 +833,26 @@ public class QueryCompiler(Evaluator evaluator)
             if (table.ValuesRows != null) throw NotSent("VALUES as a table");
             if (table.ColumnAliases is { Count: > 0 }) throw NotSent("Column names after the alias of a table");
             string sql;
-            if (table.Subquery != null) sql = $"({Query(table.Subquery)})";
+            var name = table.Alias ?? table.TableName?.Split('.')[^1] ?? "";
+            if (table.Subquery != null)
+            {
+                sql = $"({In(_scope?.Before(), () => Query(table.Subquery))})";
+                _scope?.Tables.Add((name, column => ColumnOf(table.Subquery, null, column)));
+            }
             else if (table.FunctionCall != null)
             {
                 if (table.ConnectionName == null && IsKnown(table.FunctionCall)) throw NotSent($"{table.FunctionCall.FunctionName} as a table");
                 var prefix = string.Concat(new[] { SchemaOf(table), table.DatabaseName, table.SchemaName }.OfType<string>().Select(part => dialect.WriteTableName(part) + "."));
                 sql = $"{prefix}{table.FunctionCall.FunctionName}({string.Join(", ", table.FunctionCall.Arguments.Select(argument => Value(argument)))})";
+                _scope?.Tables.Add((name, _ => SqlKind.Unknown));
             }
-            else if (table is { ConnectionName: null, DatabaseName: null, SchemaName: null } && _ctes.Contains(table.TableName)) sql = dialect.WriteTableName(table.TableName);
+            else if (table is { ConnectionName: null, DatabaseName: null, SchemaName: null } && _ctes.TryGetValue(table.TableName ?? "", out var cte))
+            {
+                sql = dialect.WriteTableName(cte.Name);
+                _scope?.Tables.Add((name, column => ColumnOf(cte.Query, cte.ColumnNames, column)));
+            }
             else if (connection != null && table.ConnectionName == null) throw NotSent("A table without a connection");
-            else sql = TableName(table);
+            else AddTable(name, sql = TableName(table));
             return table.Alias == null ? sql : sql + dialect.WriteTableAlias(table.Alias);
         }
 
@@ -721,15 +892,35 @@ public class QueryCompiler(Evaluator evaluator)
         {
             if (update.Output != null) throw NotSent("OUTPUT");
             if (update.FromTable != null || update.Joins is { Count: > 0 }) throw NotSent("UPDATE with FROM or JOIN");
-            return $"UPDATE {TableName(update.TargetTable)} SET {string.Join(", ", update.Assignments.Select(Assign))}"
-                + (update.WhereClause == null ? "" : $"\nWHERE {Condition(update.WhereClause)}");
+            return InTarget(update.TargetTable, table => $"UPDATE {table} SET {string.Join(", ", update.Assignments.Select(Assign))}"
+                + (update.WhereClause == null ? "" : $"\nWHERE {Condition(update.WhereClause)}"));
         }
 
         private string Delete(DeleteStatement delete)
         {
             if (delete.Output != null) throw NotSent("OUTPUT");
-            return $"DELETE FROM {TableName(delete.TargetTable)}{(delete.WhereClause == null ? "" : $"\nWHERE {Condition(delete.WhereClause)}")}";
+            return InTarget(delete.TargetTable, table => $"DELETE FROM {table}{(delete.WhereClause == null ? "" : $"\nWHERE {Condition(delete.WhereClause)}")}");
         }
+
+        private string InTarget(TableReference target, Func<string, string> write)
+        {
+            var table = TableName(target);
+            return In(new Scope(_scope, null), () =>
+            {
+                AddTable(target.Alias ?? target.TableName.Split('.')[^1], table);
+                return write(table);
+            });
+        }
+
+        /// <summary>Translates a DEFAULT or a CHECK, which can name the new columns and those of the changed table.</summary>
+        private Func<Expression, bool, string> InDefinition(IReadOnlyList<ColumnDefinition> added, string? changed) => (e, isCondition) =>
+        {
+            var own = new Translation(evaluator, dialect, null, columns) { _scope = new Scope(null, null) };
+            own._scope.Tables.Add(("", name => added.FirstOrDefault(column => column.ColumnName.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } column
+                ? KindOfColumn(DeclaredType.Of(column.DataType)) : null));
+            if (changed != null) own.AddTable("", changed);
+            return own.Finish(isCondition ? own.Condition(e) : own.Value(e)).ToEscapedSql(dialect);
+        };
 
         private string Alter(AlterTableStatement alter)
         {
@@ -738,7 +929,7 @@ public class QueryCompiler(Evaluator evaluator)
             {
                 case AlterTableActionType.ADD:
                     if (alter.NewColumn!.ForeignKey != null) throw NotSent("REFERENCES in ALTER TABLE ... ADD");
-                    return $"ALTER TABLE {table} ADD {DatabaseTableDefinition.Column(alter.NewColumn, dialect, evaluator)}";
+                    return $"ALTER TABLE {table} ADD {DatabaseTableDefinition.Column(alter.NewColumn, dialect, InDefinition([alter.NewColumn], table))}";
                 case AlterTableActionType.DROP_COLUMN:
                     return $"ALTER TABLE {table} DROP COLUMN {dialect.WriteName(alter.ColumnToDelete!)}";
                 case AlterTableActionType.RENAME_COLUMN:
@@ -752,14 +943,18 @@ public class QueryCompiler(Evaluator evaluator)
 
         // ---- MERGE --------------------------------------------------------------------------------------------------
 
-        private string Merge(MergeStatement merge)
+        private string Merge(MergeStatement merge) => In(new Scope(_scope, null), () => MergeIn(merge));
+
+        private string MergeIn(MergeStatement merge)
         {
             // The conditions name the tables as the script does, by the alias or else by the table name.
             string AliasOf(TableReference table) => table.Alias is { } alias ? dialect.WriteTableAlias(alias)
                 : dialect.WriteTableAlias(string.IsNullOrEmpty(table.TableName) ? "S" : table.TableName.Split('.')[^1]);
 
             if (merge.Output != null) throw NotSent("OUTPUT");
-            var sql = $"MERGE INTO {TableName(merge.TargetTable)}{AliasOf(merge.TargetTable)}"
+            var target = TableName(merge.TargetTable);
+            AddTable(merge.TargetTable.Alias ?? merge.TargetTable.TableName.Split('.')[^1], target);
+            var sql = $"MERGE INTO {target}{AliasOf(merge.TargetTable)}"
                 + $" USING {Table(merge.SourceTable)}{(merge.SourceTable.Alias == null ? AliasOf(merge.SourceTable) : "")} ON {Condition(merge.OnCondition)}";
             foreach (var clause in merge.MatchedClauses) sql += MergeAction("MATCHED", clause);
             foreach (var clause in merge.NotMatchedClauses.Where(c => c.Option == MergeSourceOrTarget.Target)) sql += MergeAction("NOT MATCHED", clause);

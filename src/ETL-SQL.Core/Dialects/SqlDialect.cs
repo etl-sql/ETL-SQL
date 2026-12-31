@@ -87,6 +87,12 @@ public abstract class SqlDialect
     /// <summary>A value as a condition, such as <c>WHERE active</c>. Null if the database may not take one.</summary>
     public virtual string? WriteValueAsCondition(string value) => value;
 
+    /// <summary>
+    /// <c>date + 1</c> gives a wrong number there, without an error. The translator then has to know which columns are
+    /// dates (#751).
+    /// </summary>
+    public virtual bool ReadsDateAsNumber => false;
+
     /// <summary>The database reads a text such as '2024-02-29' as a date when a date is compared with it.</summary>
     public virtual bool ReadsTextAsDate => true;
 
