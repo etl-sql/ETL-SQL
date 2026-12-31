@@ -663,7 +663,8 @@ namespace ETL_SQL.Tests.Orchestration
 
             static BundlePublishRequest Bundle(string name, string hash) => new(
                 name, "main.etlsql", [new BundlePublishFile("main.etlsql", "SELECT 1;", hash, 9, "application/etlsql")],
-                [], hash, "MACHINE", null, "alice", null);
+                [], hash, "MACHINE", null, "alice", null)
+            { Values = [new BundlePublishValue("dw", hash)] };
 
             var winners = (await Task.WhenAll(Enumerable.Range(1, 6).Select(i => Task.Run(async () =>
             {
@@ -687,6 +688,16 @@ namespace ETL_SQL.Tests.Orchestration
             var after = await store.GetObjectOwnershipAsync("pg-tenant-owner", OrchestratorObjectKind.Bundle, "pg_owned");
             Assert.Equal((before.ObjectId, before.Owner), (after!.ObjectId, after.Owner));
             Assert.Null(await store.GetObjectOwnershipAsync(null, OrchestratorObjectKind.Bundle, "pg_owned"));
+
+            var value = Assert.Single(await store.GetBundleValuesAsync("pg-tenant-owner", "PG_owned", 1));
+            for (var version = 2; version <= 6; version++)
+                await store.PublishBundleAsync(tenant, Bundle("pg_owned", $"v{version}")
+                    with
+                { Values = [new BundlePublishValue("dw", "unused", value.Id), new BundlePublishValue("mail", $"m{version}")] }, BundlePublishAuthority.Unchecked);
+            Assert.Empty(await store.GetBundleValuesAsync("pg-tenant-owner", "pg_owned", 1));
+            var last = await store.GetBundleValuesAsync("pg-tenant-owner", "pg_owned", 6);
+            Assert.Equal([value, last[1]], last);
+            Assert.Equal("m6", last[1].Content);
         }
     }
 }

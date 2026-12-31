@@ -403,7 +403,25 @@ namespace ETL_SQL.Orchestrator.Storage
                     to_path TEXT NOT NULL,
                     PRIMARY KEY (tenant_id, bundle_name, version, from_path, to_path),
                     FOREIGN KEY (tenant_id, bundle_name, version) REFERENCES bundle_versions(tenant_id, bundle_name, version)
-                );";
+                );
+
+                CREATE TABLE IF NOT EXISTS bundle_values (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    tenant_id TEXT NOT NULL DEFAULT '',
+                    content TEXT NOT NULL,
+                    modified_at TEXT NOT NULL,
+                    modified_by TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS bundle_version_values (
+                    tenant_id TEXT NOT NULL DEFAULT '',
+                    bundle_name TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    name TEXT COLLATE NOCASE NOT NULL,
+                    value_id TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, bundle_name, version, name)
+                );
+                CREATE INDEX IF NOT EXISTS idx_bundle_version_values_value ON bundle_version_values(value_id);";
 
                     var createLineageHistoryTable = @"
                 CREATE TABLE IF NOT EXISTS lineage_history (

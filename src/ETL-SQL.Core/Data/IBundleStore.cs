@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using ETL_SQL.Core.Multitenancy;
@@ -51,7 +52,12 @@ public record BundlePublishRequest(
     string EncryptionMode,
     string? EncryptionMetadata,
     string? Publisher,
-    string? Description);
+    string? Description)
+{
+    /// <summary>What the files refer to. Never read from a request: the server that stores the bundle makes them.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<BundlePublishValue> Values { get; init; } = [];
+}
 
 public interface IBundleStore
 {

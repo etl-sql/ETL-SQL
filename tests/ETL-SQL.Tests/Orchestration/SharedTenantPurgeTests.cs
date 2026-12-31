@@ -51,6 +51,7 @@ public sealed class SharedTenantPurgeTests : IDisposable
     private static readonly string[] PartitionedTables =
     [
         "lineage_history", "bundles", "bundle_versions", "bundle_files", "bundle_dependencies",
+        "bundle_values", "bundle_version_values",
         "tenant_portability_cutovers", "tenant_portability_fenced_jobs", "shared_tenant_lifecycle_fenced_jobs"
     ];
 
@@ -70,6 +71,8 @@ public sealed class SharedTenantPurgeTests : IDisposable
                  VALUES ($t, 'b', 1, 'main.etlsql', 'SELECT 1;', 'h', 9, 'text/plain');
             INSERT INTO bundle_dependencies (tenant_id, bundle_name, version, from_path, to_path)
                  VALUES ($t, 'b', 1, 'main.etlsql', 'lib.etlsql');
+            INSERT INTO bundle_values (id, tenant_id, content, modified_at) VALUES ('value-' || $t, $t, 'ENC:x', '2026-11-01T00:00:00Z');
+            INSERT INTO bundle_version_values (tenant_id, bundle_name, version, name, value_id) VALUES ($t, 'b', 1, 'dw', 'value-' || $t);
             INSERT INTO tenant_portability_cutovers (tenant_id, operation_id, authority, fence_epoch,
                         source_schedules_enabled, target_schedules_enabled, source_active_executions, updated_at_utc)
                  VALUES ($t, 'cutover-' || $t, 'source', 1, 0, 1, 0, '2026-11-01T00:00:00Z');

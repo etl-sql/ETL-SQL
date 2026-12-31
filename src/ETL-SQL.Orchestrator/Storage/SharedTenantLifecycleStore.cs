@@ -461,6 +461,8 @@ public partial class RelationalJobHistoryStore
             // outlive the tenant and resurface for a re-provisioned tenant of the same id.
             "DELETE FROM lineage_history WHERE tenant_id = @tenant;",
             "DELETE FROM bundle_dependencies WHERE tenant_id = @tenant;",
+            "DELETE FROM bundle_version_values WHERE tenant_id = @tenant;",
+            "DELETE FROM bundle_values WHERE tenant_id = @tenant;",
             "DELETE FROM bundle_files WHERE tenant_id = @tenant;",
             "DELETE FROM bundle_versions WHERE tenant_id = @tenant;",
             "DELETE FROM bundles WHERE tenant_id = @tenant;",

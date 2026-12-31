@@ -44,9 +44,9 @@ public sealed class SharedTenantBackupCaptureTests : IDisposable
         Assert.Equal(TenantA, contents.TenantId);
         var expected = SharedBackupSurfaceInventory.Surfaces
             .Where(s => s.BackupDisposition != SurfaceBackupDisposition.Excluded).Select(s => s.SurfaceId).Order().ToList();
-        Assert.Equal(63, expected.Count);
+        Assert.Equal(65, expected.Count);
         Assert.Equal(expected, contents.Surfaces.Keys.Order().ToList());
-        Assert.Equal(54, backup.Surfaces.Count(s => s.Disposition == SurfaceBackupDisposition.Required));
+        Assert.Equal(56, backup.Surfaces.Count(s => s.Disposition == SurfaceBackupDisposition.Required));
         Assert.Equal(9, backup.Surfaces.Count(s => s.Disposition == SurfaceBackupDisposition.OptionalContent));
 
         // Every captured row that carries a tenant is A's; join-partitioned rows hang off A's parents.
@@ -62,6 +62,8 @@ public sealed class SharedTenantBackupCaptureTests : IDisposable
         Assert.Equal(1, items["job_schedules@Orchestrator"]);
         Assert.Equal(1, items["job_notifications@Orchestrator"]);
         Assert.Equal(1, items["bundles@Orchestrator"]);
+        Assert.Equal(1, items["bundle_values@Orchestrator"]);
+        Assert.Equal(1, items["bundle_version_values@Orchestrator"]);
         Assert.Equal(4, items["orchestrator_object_acls@Orchestrator"]);
         Assert.Equal(2, items["scripts@Artifact"]);
         Assert.Equal(1, items["snapshots@Artifact"]);
@@ -224,7 +226,8 @@ public sealed class SharedTenantBackupCaptureTests : IDisposable
         Assert.True(await store.AddJobNotificationAsync(job.Id, notification.Id, NotificationTrigger.Failure));
         await store.PublishBundleAsync(TenantContext.FromVerifiedCredential(tenant), new BundlePublishRequest(
             "owned", "main.etlsql", [new BundlePublishFile("main.etlsql", "SELECT 1;", "h", 9, "application/etlsql")],
-            [], "h", "MACHINE", null, $"{marker}-admin", null), BundlePublishAuthority.New("group:7"));
+            [], "h", "MACHINE", null, $"{marker}-admin", null)
+        { Values = [new BundlePublishValue("dw", $"{marker}-value")] }, BundlePublishAuthority.New("group:7"));
         var bundle = await store.GetObjectOwnershipAsync(tenant, OrchestratorObjectKind.Bundle, "owned");
         foreach (var (id, kind) in new[] { (job.Id.Value, OrchestratorObjectKind.Job), (schedule.Id.Value, OrchestratorObjectKind.Schedule),
                      (notification.Id.Value, OrchestratorObjectKind.Notification), (bundle!.ObjectId, OrchestratorObjectKind.Bundle) })

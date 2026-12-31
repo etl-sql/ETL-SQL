@@ -402,6 +402,8 @@ public partial class RelationalJobHistoryStore
                 await cmd.ExecuteNonQueryAsync();
             }
 
+            await AddBundleValuesAsync(connection, transaction, tenantId, request, nextVersion);
+
             using (var gcFiles = connection.CreateCommand())
             {
                 gcFiles.Transaction = transaction;
@@ -455,6 +457,7 @@ public partial class RelationalJobHistoryStore
                 gcVersions.AddParam("@bundle", request.BundleName);
                 await gcVersions.ExecuteNonQueryAsync();
             }
+            await DeleteUnusedBundleValuesAsync(connection, transaction, tenantId);
 
             await transaction.CommitAsync();
         }
@@ -701,6 +704,8 @@ public partial class RelationalJobHistoryStore
             moveDeps.AddParam("@bundle", bundleName);
             await moveDeps.ExecuteNonQueryAsync(cancellationToken);
         }
+
+        await MoveBundleValuesAsync(connection, transaction, sourceTenant, bundleName, targetTenant, cancellationToken);
 
         using (var deleteOldParent = connection.CreateCommand())
         {
