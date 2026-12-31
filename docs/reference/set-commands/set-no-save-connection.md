@@ -20,7 +20,7 @@ CREATE CONNECTION SalesDB AS MSSQL(SERVER='prod-server', DATABASE='Sales', USER=
 ```
 
 ## Notes
-- Only saving in an editor writes placeholders: VS Code, ETL-SQL Studio, the Portal or the TUI editor. A run never does, so the script keeps working. If the run has a script password, it encrypts plaintext credentials (`ENC:...`). If not, it leaves them in the file and shows a warning.
+- Only saving in an editor writes placeholders: VS Code, ETL-SQL Studio, the Portal or the TUI editor. A run never does, so the script keeps working. With a script password, the run encrypts the plaintext credentials of connections and protected variables (`ENC:...`), except with `ENCRYPT=OFF`. Plaintext credentials that it doesn't encrypt stay in the file, and it shows a warning.
 - Takes precedence over `SET CONNECTION_ENCRYPTION` when both are ON.
 - While this is ON, lineage shows the connection's alias instead of its server and database, also for names captured earlier or restored from a saved session. If the connection has a [`LINEAGE_NAME`](../statements/ddl/lineage-name.md), lineage shows that.
 - Lineage reports, exports and the history also leave out a BigQuery project in a table name. OpenLineage exports and the history leave out column formulas that contain a subquery or a name with more than two parts.

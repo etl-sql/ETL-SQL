@@ -292,6 +292,36 @@ public sealed class ScriptFirstRunSealingTests : IDisposable
         }
     }
 
+    /// <summary>A save replaces these values too, and a run encrypts none of them, even with a password.</summary>
+    [Theory]
+    [InlineData("CREATE CONNECTION m AS MOCKDB(ENCRYPT=OFF, PASSWORD='db-pass');", true)]
+    [InlineData("CREATE CONNECTION m AS MOCKDB('Host=db;Password=db-pass', ENCRYPT=OFF);", true)]
+    [InlineData("IF 1 = 0 COMPRESS FILE 'a.csv' TO 'a.zip' WITH (PASSWORD='db-pass');", true)]
+    [InlineData("CREATE CONNECTION m AS MOCKDB(PASSWORD='SECRET:synthetic/db');", false)]
+    [InlineData("CREATE CONNECTION m AS MOCKDB(PASSWORD='<secret>');", false)]
+    [InlineData("CREATE CONNECTION m AS MOCKDB(PASSWORD='${pw}');", false)]
+    [InlineData("-- PASSWORD='db-pass'", false)]
+    public async Task ARun_WarnsAboutPlaintextThatItDoesNotEncrypt(string statement, bool warns)
+    {
+        foreach (var password in new[] { null, "master-123" })
+        {
+            var file = Path.Combine(_dir, "job.etlsql");
+            var raw = "SET NO_SAVE_SENSITIVE = ON;\n" + statement + "\nPRINT 'ran';";
+            await File.WriteAllTextAsync(file, raw);
+            await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+            var evaluator = services.GetRequiredService<Evaluator>();
+            evaluator.AllowInteractivePasswordPrompt = false;
+            evaluator.MasterPassword = password;
+            evaluator.CurrentScriptPath = file;
+
+            await evaluator.SealCurrentScriptIfNeededAsync(default);
+            await evaluator.SealCurrentScriptIfNeededAsync(default);
+
+            Assert.Equal(raw, await File.ReadAllTextAsync(file));
+            Assert.Equal(warns ? 1 : 0, evaluator.Messages.Count(m => m.Message.Contains("still contains plaintext credentials", StringComparison.Ordinal)));
+        }
+    }
+
     [Theory]
     [MemberData(nameof(NoSaveSettings))]
     public async Task ARunWithAPassword_EncryptsInsteadOfWritingPlaceholders(string statement, string? hostSetting)

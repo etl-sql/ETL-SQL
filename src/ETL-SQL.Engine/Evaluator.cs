@@ -1668,17 +1668,16 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             if (!string.IsNullOrEmpty(literalPassword))
                 SecretRedactor.RegisterRuntimeSecret(literalPassword);
 
-            if (string.IsNullOrEmpty(sealPassword) && _plaintextWarningGivenFor != scriptPath && _securityService.RunLeavesPlaintextCredentials(source))
+            string sealedSource = isReadOnly ? source : _securityService.SecureScriptForRun(source, sealPassword ?? "");
+            if (_plaintextWarningGivenFor != scriptPath && _securityService.RunLeavesPlaintextCredentials(sealedSource))
             {
                 _plaintextWarningGivenFor = scriptPath;
-                Log($"Warning: '{Path.GetFileName(scriptPath)}' still contains plaintext credentials. A run encrypts them if it has a script " +
-                    "password. NO_SAVE_SENSITIVE and NO_SAVE_CONNECTION replace them only when an editor saves the script.", ConsoleColor.Yellow);
+                Log($"Warning: '{Path.GetFileName(scriptPath)}' still contains plaintext credentials. NO_SAVE_SENSITIVE and NO_SAVE_CONNECTION " +
+                    "replace them only when an editor saves the script." +
+                    (string.IsNullOrEmpty(sealPassword) ? " With a script password, a run encrypts the credentials of connections and protected variables." : ""),
+                    ConsoleColor.Yellow);
             }
 
-            if (isReadOnly)
-                return false;
-
-            string sealedSource = _securityService.SecureScriptForRun(source, sealPassword ?? "");
             if (string.Equals(sealedSource, source, StringComparison.Ordinal))
                 return false;
 

@@ -1188,9 +1188,20 @@ public partial class SecurityService
     /// </summary>
     public string SecureScriptForRun(string text, string password) => SecureScript(text, password, writePlaceholders: false);
 
-    /// <summary>True when a run without a password leaves plaintext credentials that a save would replace with placeholders.</summary>
+    /// <summary>
+    /// True when the text that a run leaves on disk has plaintext credentials that a save would replace with
+    /// placeholders. That is more than a run encrypts: also connections with <c>ENCRYPT=OFF</c>, and credential
+    /// options of other statements.
+    /// </summary>
     public bool RunLeavesPlaintextCredentials(string text) =>
-        !string.IsNullOrEmpty(text) && (NoSaveSensitiveEnabled(text) || NoSaveConnectionEnabled(text)) && NeedsEncryption(text);
+        !string.IsNullOrEmpty(text)
+        && (NoSaveSensitiveEnabled(text) || NoSaveConnectionEnabled(text))
+        && (NeedsEncryption(text)
+            || MatchesOutsideStringLiterals(StringOptionRegex(), text, maskComments: true)
+                .Any(option => SecretResolvableFields.IsCredential(option.Groups["key"].Value) && IsUnsealedCredentialOptionValue(option.Groups[3].Value))
+            || MatchesOutsideStringLiterals(ConnRegex(), text, maskComments: true)
+                .Any(connection => TryExtractFirstQuotedString(connection.Groups[2].Value, out _, out var target, out _, out _)
+                    && IsUnsealedPositionalTarget(connection.Groups["type"].Value, target)));
 
     private string SecureScript(string text, string password, bool writePlaceholders)
     {
