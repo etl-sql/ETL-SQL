@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
 using ETL_SQL.Core.Common.Exceptions;
@@ -16,7 +15,7 @@ namespace ETL_SQL.Engine.Handlers;
 /// <summary>
 /// Handles the execution of UPDATE statements, supporting both remote SQL pushdown and in-memory updates with OUTPUT clause support.
 /// </summary>
-public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
+public class UpdateStatementHandler(ILogger logger) : IStatementHandler
 {
     private readonly ILogger _logger = logger;
     public Type SupportedStatementType => typeof(UpdateStatement);
@@ -230,9 +229,6 @@ public partial class UpdateStatementHandler(ILogger logger) : IStatementHandler
     {
         for (var i = 0; i < values.Length; i++) row[assignments[i].ColumnName] = values[i];
     }
-
-    [GeneratedRegex("""'(?:''|[^'])*'|"(?:""|[^"])*"|\[(?:\]\]|[^\]])*\]|`(?:``|[^`])*`|(?<parameter>(?<![\w@])@p\d+\b)""", RegexOptions.CultureInvariant, 1000)]
-    private static partial Regex ParameterTokens();
 
     private static Assignment? GetDataQualityStatusAssignment(UpdateStatement stmt) =>
         stmt.Assignments.FirstOrDefault(a =>
