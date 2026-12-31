@@ -223,6 +223,12 @@ namespace ETL_SQL.Tests.Statements
         [InlineData("SMTP", "", "", DiagnosticStatus.Failed, "Set the HOST option")]
         [InlineData("ACTIVE_DIRECTORY", "", "DOMAIN=corp.example", DiagnosticStatus.Skipped, null)]
         [InlineData("ODBC", "Driver={Some Driver}", "", DiagnosticStatus.Skipped, null)]
+        [InlineData("ODBC", "Driver={Some Driver};Database=db", "", DiagnosticStatus.Skipped, null)]
+        // The other options are in the target too, and they name no host (#754).
+        [InlineData("POSTGRES", "Database=db;Username=etl_user;Password=x", "", DiagnosticStatus.Failed, "Set the HOST option")]
+        [InlineData("POSTGRES", "Port=5432", "PORT=5432", DiagnosticStatus.Failed, "Set the HOST option")]
+        [InlineData("MSSQL", "Initial Catalog=db;User ID=etl_user;Password=x", "", DiagnosticStatus.Failed, "option")]
+        [InlineData("ORACLE", "User Id=etl_user;Password=x", "", DiagnosticStatus.Failed, "option")]
         [InlineData("SQLITE", "Data Source=:memory:", "", DiagnosticStatus.Skipped, null)]
         [InlineData("DIRECTORY", "C:/data", "", DiagnosticStatus.Skipped, null)]
         public async Task A_connection_that_names_no_host(string type, string target, string option, DiagnosticStatus expected, string? remedy)
@@ -237,6 +243,41 @@ namespace ETL_SQL.Tests.Statements
             Assert.Equal(expected, step.Status);
             Assert.Equal(expected == DiagnosticStatus.Skipped, report.Succeeded);
             if (remedy != null) Assert.Contains(remedy, step.Remedy);
+        }
+
+        // #754: the target is made of the options that the script gives.
+        [Theory]
+        [InlineData("POSTGRES(DATABASE='db', USER='etl_user', PASSWORD='x')")]
+        [InlineData("MSSQL(DATABASE='db', USER='etl_user', PASSWORD='x')")]
+        [InlineData("MYSQL(DATABASE='db', USER='etl_user', PASSWORD='x')")]
+        [InlineData("ORACLE(USER='etl_user', PASSWORD='x')")]
+        [InlineData("SNOWFLAKE(DATABASE='db', USER='etl_user', PASSWORD='x')")]
+        public async Task A_connection_with_other_options_and_no_host_fails_its_test(string connection)
+        {
+            var evaluator = ETL_SQL.Program.ServiceProvider.GetRequiredService<Evaluator>();
+            await Execute($"CREATE CONNECTION no_host AS {connection};", evaluator);
+            await Execute("TEST CONNECTION no_host;", evaluator);
+
+            var table = Assert.IsType<DataTable>(((IExecutionContext)evaluator).LastResult);
+            Assert.Contains(table.Rows, row => (string?)row["status"] == "FAILED");
+        }
+
+        // The test got the display name of the connection, such as POSTGRES, instead of its text, so it never saw the host (#754).
+        [Theory]
+        [InlineData("POSTGRES('Host=db.invalid;Database=db;Username=etl_user;Password=x')")]
+        [InlineData("MSSQL('Server=db.invalid;Database=db;User ID=etl_user;Password=x')")]
+        [InlineData("MYSQL('Server=db.invalid;Database=db;User ID=etl_user;Password=x')")]
+        public async Task A_connection_given_as_one_text_has_its_host_tested(string connection)
+        {
+            var evaluator = ETL_SQL.Program.ServiceProvider.GetRequiredService<Evaluator>();
+            await Execute($"CREATE CONNECTION as_text AS {connection};", evaluator);
+            await Execute("TEST CONNECTION as_text;", evaluator);
+
+            var table = Assert.IsType<DataTable>(((IExecutionContext)evaluator).LastResult);
+            var dns = Assert.Single(table.Rows, row => (string?)row["layer"] == "DNS");
+            Assert.Equal("FAILED", dns["status"]);
+            Assert.Contains("db.invalid", (string?)dns["detail"]);
+            Assert.DoesNotContain(table.Rows, row => $"{row["detail"]}{row["remedy"]}".Contains("etl_user"));
         }
 
         [Fact]

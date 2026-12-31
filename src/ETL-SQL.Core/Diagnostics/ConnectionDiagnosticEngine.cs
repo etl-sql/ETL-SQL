@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Net;
 using System.Net.Security;
@@ -126,7 +127,9 @@ public sealed class ConnectionDiagnosticEngine(IConnectorRegistry connectorRegis
             });
         }
 
-        return await DiagnoseAsync(alias, dataSource.ConnectorType, dataSource.Path, dataSource.Options,
+        // The path of a database connection is only a name to show, such as POSTGRES. Its host is in the connection string (#754).
+        var target = dataSource is IDatabaseSource { ConnectionString.Length: > 0 } database ? database.ConnectionString : dataSource.Path;
+        return await DiagnoseAsync(alias, dataSource.ConnectorType, target, dataSource.Options,
             context.SecurityService, snapshot, probeTimeoutSeconds, cancellationToken).ConfigureAwait(false);
     }
 
@@ -179,8 +182,9 @@ public sealed class ConnectionDiagnosticEngine(IConnectorRegistry connectorRegis
     /// </summary>
     private static readonly string[] HostOptions = ["URL", "HOST", "SERVER", "BOOTSTRAP_SERVERS"];
 
-    /// <summary>Options that find a host in another way, such as an ODBC data source of this computer.</summary>
-    private static readonly string[] IndirectHostOptions = ["DSN", "DOMAIN", "ACCOUNT", "TNS_NAME"];
+    /// <summary>Options that find a host in another way, such as an ODBC data source or driver of this computer.</summary>
+    private static readonly string[] IndirectHostOptions =
+        ["DSN", "FILEDSN", "DRIVER", "DBQ", "DATA SOURCE", "DOMAIN", "ACCOUNT", "TNS_NAME"];
 
     private static readonly string[] FilePathOptions =
         ["KEYFILE", "KEY_FILE", "PRIVATE_KEY_FILE", "CREDENTIAL_FILE", "CERT_FILE", "PGP_KEY", "SIGNING_KEY", "VERIFY_KEY"];
@@ -394,7 +398,6 @@ public sealed class ConnectionDiagnosticEngine(IConnectorRegistry connectorRegis
         return new DiagnosticReport(alias, connectorType, steps);
     }
 
-    /// <summary>Resolves the probe endpoint from the connector override, then PORT option, then defaults.</summary>
     /// <summary>
     /// The step for a connection that names no host. It passed as "a local/file connector", also for REST without a URL (#746).
     /// </summary>
@@ -405,13 +408,32 @@ public sealed class ConnectionDiagnosticEngine(IConnectorRegistry connectorRegis
         if (hostOption == null)
             return new DiagnosticStep("NETWORK", DiagnosticStatus.Skipped, $"'{connectorType}' is a local/file connector — no network diagnostics apply.");
 
-        var givesOther = !string.IsNullOrWhiteSpace(target) || HostOptions.Concat(IndirectHostOptions).Any(o => options?.GetValueOrDefault(o) is { Length: > 0 });
+        var givesOther = CanNameAHost(target) || HostOptions.Concat(IndirectHostOptions).Any(o => options?.GetValueOrDefault(o) is { Length: > 0 });
         return hostOption == "URL" || !givesOther
             ? new DiagnosticStep("NETWORK", DiagnosticStatus.Failed, $"The connection names no host. {connectorType} needs one.",
                 hostOption == "URL" ? "Set the URL option to a full address, such as https://api.example.com/items." : $"Set the {hostOption} option.")
             : new DiagnosticStep("NETWORK", DiagnosticStatus.Skipped, "The connection does not say which host it uses, so the network was not tested.");
     }
 
+    /// <summary>
+    /// Whether a target without a known host can still lead to one. A list of settings, such as Database=db;Username=me,
+    /// does so only with a setting for it (#754). Other text can be a name that the driver knows.
+    /// </summary>
+    private static bool CanNameAHost(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target)) return false;
+        try
+        {
+            var settings = new DbConnectionStringBuilder { ConnectionString = target };
+            return HostOptions.Concat(IndirectHostOptions).Any(o => settings.TryGetValue(o, out var value) && value is string { Length: > 0 });
+        }
+        catch (ArgumentException)
+        {
+            return true; // not a list of settings
+        }
+    }
+
+    /// <summary>Resolves the probe endpoint from the connector override, then PORT option, then defaults.</summary>
     private static (string Host, int Port, bool ExpectTls)? ResolveEndpoint(
         IConnector? connector, string target, Dictionary<string, string>? options, string? host)
     {
