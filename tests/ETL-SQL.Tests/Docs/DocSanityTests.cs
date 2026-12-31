@@ -11,6 +11,29 @@ namespace ETL_SQL.Tests.Docs
     {
         private static readonly string RepoRoot = FindRepositoryRoot();
 
+        /// <summary>#543: OVERWRITE was missing from the index, which is written by hand.</summary>
+        [Theory]
+        [InlineData("SSH", typeof(CreateSshKeyPairStatement))]
+        [InlineData("PGP", typeof(CreatePgpKeyPairStatement))]
+        public void EveryKeyPairOptionIsInTheIndexAndOnItsPage(string kind, Type statement)
+        {
+            var section = Regex.Match(File.ReadAllText(RepoFile("docs/syntax-index.md")), @"### 7\.4 .*?(?=\n### )", RegexOptions.Singleline).Value;
+            var parts = Regex.Match(section, @"(?<SSH>\[CREATE SSH KEY PAIR\].*)(?<PGP>\[CREATE PGP KEY PAIR\].*)(?<both>Both commands accept.*)", RegexOptions.Singleline);
+            Assert.True(parts.Success, "Section 7.4 of the syntax index no longer has one part for each kind of key pair.");
+            var page = File.ReadAllText(RepoFile($"docs/reference/file-operations/create-{kind.ToLowerInvariant()}-key-pair.md"));
+
+            var options = statement.GetProperties().Where(property => property.PropertyType == typeof(Expression))
+                .Select(property => property.Name.ToUpperInvariant()).Distinct().Where(name => name != "PATH").ToArray();
+            Assert.Contains("OVERWRITE", options);
+            foreach (var option in options)
+            {
+                var sql = $"CREATE {kind} KEY PAIR 'keys' WITH ({option} = 'x');";
+                Assert.IsType(statement, Assert.Single(new Parser(new Lexer(sql).Tokenize(), sql).Parse().Statements));
+                Assert.Matches($@"`{option}\b", parts.Groups[kind].Value + parts.Groups["both"].Value);
+                Assert.Contains($"**{option}**", page);
+            }
+        }
+
         [Theory]
         [InlineData("DATE_PART", "datetime")]
         [InlineData("IS_NULL", "null-handler")]
