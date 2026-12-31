@@ -1,7 +1,9 @@
 using Avro;
 using Avro.File;
 using Avro.Generic;
+using ETL_SQL.Connectors.Avro;
 using ETL_SQL.Connectors.Files;
+using ETL_SQL.Connectors.Parquet;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
 using ETL_SQL.Core.Parser;
@@ -108,8 +110,36 @@ public sealed class FileValueTests : IDisposable
         await File.WriteAllTextAsync(PathOf("h.avsc"), """{"type":"record","name":"R","fields":[{"name":"n","type":{"type":"bytes","logicalType":"decimal","precision":2000000000,"scale":1999999999}}]}""");
         await Refused($"AVRO('{PathOf("h.avro")}', SCHEMA_FILE='{PathOf("h.avsc")}')", "SELECT 0.5 AS n INTO f;", "The most is 76 digits");
         foreach (var scale in new[] { 2000000000, -2000000000 })
-            Assert.Throws<ExecutionException>(() => DecimalColumn.ToDecimal(5, scale, "Column n"));
-        Assert.Throws<ExecutionException>(() => DecimalColumn.ToDecimal(System.Numerics.BigInteger.One << 100_000_000, 50, "Column n"));
+        {
+            DecimalColumn.ToDecimal(5, scale, out var problem);
+            Assert.Contains("96-bit", problem);
+        }
+        DecimalColumn.ToDecimal(System.Numerics.BigInteger.One << 100_000_000, 50, out var tooLarge);
+        Assert.Contains("96-bit", tooLarge);
+    }
+
+    /// <summary>The text for an error was built for each value, also when there was no error (#636).</summary>
+    [Fact]
+    public void ReadingADecimal_BuildsNoErrorText()
+    {
+        Assert.Equal(PerValue("n"), PerValue(new string('n', 500)));
+
+        static long PerValue(string column)
+        {
+            var parquet = new global::Parquet.Schema.DecimalDataField(column, 38, 18);
+            var avro = new global::Avro.Field(global::Avro.Schema.Parse("""{"type":"bytes","logicalType":"decimal","precision":38,"scale":18}"""), column, 0);
+            object inParquet = new global::Parquet.Data.BigDecimal(5_000_000_000_000_000_000, 38, 18), inAvro = new global::Avro.AvroDecimal(5.5m);
+            Read();
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 100; i++) Read();
+            return (GC.GetAllocatedBytesForCurrentThread() - before) / 100;
+
+            void Read()
+            {
+                Assert.NotNull(ParquetDataSource.NormalizeParquetValue(inParquet, parquet));
+                Assert.NotNull(AvroDataSource.FromField(inAvro, avro));
+            }
+        }
     }
 
     [Fact]

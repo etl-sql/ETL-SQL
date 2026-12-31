@@ -60,12 +60,19 @@ internal static class DecimalColumn
     }
 
     /// <summary>The number that a file holds, if an ETL-SQL decimal has room for all its digits.</summary>
-    /// <param name="column">What the error calls the column.</param>
-    public static decimal ToDecimal(BigInteger unscaled, int scale, string column)
+    /// <param name="problem">
+    /// Why it has no room, to go after the name of the column. Null if the number is right. The caller makes the error, so
+    /// that no text is built for each value.
+    /// </param>
+    public static decimal ToDecimal(BigInteger unscaled, int scale, out string? problem)
     {
+        problem = null;
         if (unscaled.IsZero) return new decimal(0, 0, 0, isNegative: false, (byte)Math.Clamp(scale, 0, 28));
         if (scale is < -MostDigits or > MostDigits || unscaled.GetByteCount() > 256 / 8)
-            throw new ExecutionException($"{column} exceeds the supported 96-bit decimal range and cannot be represented without precision loss.");
+        {
+            problem = OutOfRange;
+            return 0;
+        }
         if (scale < 0)
         {
             unscaled *= BigInteger.Pow(10, -scale);
@@ -77,22 +84,30 @@ internal static class DecimalColumn
         {
             var (shorter, rest) = BigInteger.DivRem(unscaled, 10);
             if (!rest.IsZero)
-                throw new ExecutionException(scale > 28
-                    ? $"{column} has fractional precision beyond the 28-digit decimal limit and cannot be represented without precision loss."
-                    : $"{column} exceeds the supported 96-bit decimal range and cannot be represented without precision loss.");
+            {
+                problem = scale > 28
+                    ? "has fractional precision beyond the 28-digit decimal limit and cannot be represented without precision loss."
+                    : OutOfRange;
+                return 0;
+            }
             unscaled = shorter;
             scale--;
         }
 
         var digits = BigInteger.Abs(unscaled);
         if (digits > MaxDigits)
-            throw new ExecutionException($"{column} exceeds the supported 96-bit decimal range and cannot be represented without precision loss.");
+        {
+            problem = OutOfRange;
+            return 0;
+        }
 
         // Extract its words without allocating shifted BigIntegers per row.
         Span<int> bits = stackalloc int[4];
         decimal.GetBits((decimal)digits, bits);
         return new decimal(bits[0], bits[1], bits[2], unscaled.Sign < 0, (byte)scale);
     }
+
+    private const string OutOfRange = "exceeds the supported 96-bit decimal range and cannot be represented without precision loss.";
 
     private static readonly BigInteger MaxDigits = (BigInteger.One << 96) - 1;
 

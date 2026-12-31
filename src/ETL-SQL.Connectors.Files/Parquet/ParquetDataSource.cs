@@ -537,8 +537,13 @@ namespace ETL_SQL.Connectors.Parquet
             };
         }
 
-        private static decimal ConvertBigDecimalExact(BigDecimal value, string columnName) =>
-            DecimalColumn.ToDecimal(value.UnscaledValue, value.Scale, $"Parquet decimal column '{columnName}' (DECIMAL({value.Precision},{value.Scale}))");
+        private static decimal ConvertBigDecimalExact(BigDecimal value, string columnName)
+        {
+            var number = DecimalColumn.ToDecimal(value.UnscaledValue, value.Scale, out var problem);
+            return problem is null
+                ? number
+                : throw new ExecutionException($"Parquet decimal column '{columnName}' (DECIMAL({value.Precision},{value.Scale})) {problem}");
+        }
 
         private static bool IsDate(DataField field) => field.ClrType == typeof(DateOnly) || field is DateTimeDataField { DateTimeFormat: DateTimeFormat.Date };
 

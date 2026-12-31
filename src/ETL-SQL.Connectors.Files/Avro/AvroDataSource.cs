@@ -357,9 +357,11 @@ namespace ETL_SQL.Connectors.Avro
 
         /// <summary>A value of a file as ETL-SQL has it.</summary>
         // COMPAT_BREAK: 0.25 — a decimal was the Avro library's own class, and a date had a time (#636)
-        private static object? FromField(object? value, global::Avro.Field field) => value switch
+        internal static object? FromField(object? value, global::Avro.Field field) => value switch
         {
-            AvroDecimal number => DecimalColumn.ToDecimal(number.UnscaledValue, number.Scale, $"Avro decimal field '{field.Name}'"),
+            AvroDecimal number => DecimalColumn.ToDecimal(number.UnscaledValue, number.Scale, out var problem) is var exact && problem is null
+                ? exact
+                : throw new ExecutionException($"Avro decimal field '{field.Name}' {problem}"),
             DateTime day when LogicalNameOf(field.Schema) == "date" => DateOnly.FromDateTime(day),
             _ => value
         };
