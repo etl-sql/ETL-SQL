@@ -45,7 +45,7 @@ RLS predicates use `@@CURRENT_USER` (the effective identity). Audit uses `@@REAL
 - `HAS_GROUP('name')` → bool; true if the effective identity is in that group.
 - `HAS_ROLE('name')` → bool; Portal role membership.
 - **Phase 2:** table-valued `USER_GROUPS()` returning one row per group, for
-  `WHERE r.RegionCode IN (SELECT g FROM USER_GROUPS())`.
+  `WHERE r.RegionCode IN (SELECT value FROM USER_GROUPS())`.
 
 `HAS_GROUP()` is the headline primitive rather than a delimited `@@USER_GROUPS` string, because a
 scalar string invites `LIKE '%region%'` substring bugs that silently over-match. A raw

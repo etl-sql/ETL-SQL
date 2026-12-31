@@ -174,6 +174,27 @@ DECLARE @c = (SELECT COUNT(*) FROM #visible);");
         }
 
         [Fact]
+        public async Task ReportingGuide_GroupMappingUsesViewerValue()
+        {
+            const string predicate = "p.GroupName IN (SELECT value FROM USER_GROUPS())";
+            var path = System.IO.Path.Combine(AppContext.BaseDirectory, "../../../../../docs/guides/reporting/report-row-level-security.md");
+            Assert.Contains(predicate, await System.IO.File.ReadAllTextAsync(path));
+            await using var eval = NewEvaluator();
+            eval.ExecutionIdentity = User("jane", 42, groups: new[] { "East" });
+            await TestHelpers.Execute(eval, $"""
+                CREATE TABLE #expenses (CostCenterId INT, Description VARCHAR, ExpenseAmount INT);
+                INSERT INTO #expenses VALUES (1, 'East order', 100), (2, 'West order', 200);
+                CREATE TABLE #cost_center_permissions (CostCenterId INT, GroupName VARCHAR);
+                INSERT INTO #cost_center_permissions VALUES (1, 'East'), (2, 'West');
+                SELECT e.CostCenterId, e.Description, e.ExpenseAmount
+                FROM #expenses e
+                JOIN #cost_center_permissions p ON e.CostCenterId = p.CostCenterId
+                WHERE {predicate} OR @@IS_ADMIN = TRUE;
+                """);
+            Assert.Equal("East order", Assert.Single(eval.LastResult!.Rows)["Description"]);
+        }
+
+        [Fact]
         public async Task UserGroups_Empty_WhenNoIdentity()
         {
             var eval = NewEvaluator();

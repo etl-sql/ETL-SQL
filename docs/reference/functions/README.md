@@ -2,6 +2,8 @@
 
 Function reference pages define exact signatures, return types, null behavior, examples, and related functions.
 
+For `USER_GROUPS()` and `USER_ROLES()`, see [report row-level security](../../guides/reporting/report-row-level-security.md).
+
 ## Function Families
 
 - [Aggregate](aggregate/avg.md)

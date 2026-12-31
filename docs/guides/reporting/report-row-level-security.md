@@ -22,7 +22,8 @@ The Web Portal executes report queries securely within the context of the logged
 | Function | Return Type | Description |
 | :--- | :--- | :--- |
 | `HAS_GROUP('group_name')` | `BIT` | Returns `TRUE` if the current viewer is a member of the specified security group. |
-| `USER_GROUPS()` | `TABLE` | Table-valued function returning all groups assigned to the current viewer (`GroupName VARCHAR`). |
+| `USER_GROUPS()` | `TABLE` | Table-valued function returning all groups assigned to the current viewer (`value VARCHAR`). |
+| `USER_ROLES()` | `TABLE` | Returns one row per viewer role in the `value` column. |
 
 ---
 
@@ -116,7 +117,7 @@ CREATE VISUAL SecureExpenseTable AS TABLE (
   SOURCE = (SELECT e.CostCenterId, e.Description, e.ExpenseAmount
             FROM #expenses e
             JOIN #cost_center_permissions p ON e.CostCenterId = p.CostCenterId
-            WHERE p.GroupName IN (SELECT GroupName FROM USER_GROUPS())
+            WHERE p.GroupName IN (SELECT value FROM USER_GROUPS())
                OR @@IS_ADMIN = TRUE)
 );
 
