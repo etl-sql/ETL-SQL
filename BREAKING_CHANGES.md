@@ -18,10 +18,10 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 ---
 
 ### v0.25.0 — Runtime: A run writes no placeholders into the script (#755)
-- **What changed**: With `NO_SAVE_SENSITIVE` or `NO_SAVE_CONNECTION` on, a run no longer replaces credentials and connection details in the script file with placeholders. With a script password it encrypts the credentials. Without one it leaves the file as it is and shows a warning. Saving in an editor still writes the placeholders.
+- **What changed**: With `NO_SAVE_SENSITIVE` or `NO_SAVE_CONNECTION` on, a run no longer replaces credentials and connection details in the script file with placeholders. With a script password it encrypts the credentials. Without one it leaves the file as it is. A warning names what a save would replace. Saving in an editor still writes the placeholders.
 - **Who is affected**: Scripts with one of these settings that were cleaned by running them. The plaintext now stays in the file if the run has no password.
 - **Migration**: Save the script in an editor before you share it, or set `ETL_SQL_MASTER_PASSWORD` so that the run encrypts the credentials.
-- **Diagnostic**: `'<file>' still contains plaintext credentials.`
+- **Diagnostic**: `'<file>' still contains plaintext credentials.` It can also name encrypted credentials, and server names or other connection details.
 - **Earliest removal**: N/A
 
 ### v0.25.0 — Syntax: Preferred SQL spellings (#541)

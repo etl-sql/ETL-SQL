@@ -166,6 +166,11 @@ export function hasUnsealedProtectedDeclaration(text: string): boolean {
     return false;
 }
 
+/** One of the placeholders that a save writes for a connection. There is nothing left to protect in it. */
+function isConnectionPlaceholder(value: string): boolean {
+    return value === '<secret>' || value === '<connection>' || value === '<placeholder>';
+}
+
 /**
  * Mirrors `ConnRegex`, `FilePathConnectorTypes`, and `SecretResolvableFields.CredentialKeys` in
  * the engine's SecurityService.cs: tests/fixtures/connection-credential-save-cases.json is checked
@@ -276,7 +281,7 @@ function extractFirstQuotedString(content: string): { inner: string; endExclusiv
 }
 
 function isUnsealedPositionalTarget(connectorType: string, inner: string): boolean {
-    if (!inner || isSealedOrIndirectCredential(inner) || inner === '<secret>' || isWholeTemplateValue(inner)) {
+    if (!inner || isSealedOrIndirectCredential(inner) || isConnectionPlaceholder(inner) || isWholeTemplateValue(inner)) {
         return false;
     }
     const isFilePathConnector = FILE_PATH_CONNECTOR_TYPES.has(connectorType.toUpperCase());
@@ -293,7 +298,7 @@ function isUnsealedCredentialOptionValue(value: string): boolean {
     return value.length > 0
         && !isSealedOrIndirectCredential(value)
         && !value.includes('${')
-        && value !== '<secret>';
+        && !isConnectionPlaceholder(value);
 }
 
 function hasConnectionStatementOutsideStrings(cleaned: string, mask: boolean[]): boolean {

@@ -1189,19 +1189,49 @@ public partial class SecurityService
     public string SecureScriptForRun(string text, string password) => SecureScript(text, password, writePlaceholders: false);
 
     /// <summary>
-    /// True when the text that a run leaves on disk has plaintext credentials that a save would replace with
-    /// placeholders. That is more than a run encrypts: also connections with <c>ENCRYPT=OFF</c>, and credential
-    /// options of other statements.
+    /// Names what a save would replace with placeholders in the text that a run leaves on disk, or null if nothing.
+    /// That is more than a run encrypts: also connections with <c>ENCRYPT=OFF</c>, credential options of other
+    /// statements, values that are already encrypted, and server names. References are not in it: they give nothing away.
     /// </summary>
-    public bool RunLeavesPlaintextCredentials(string text) =>
-        !string.IsNullOrEmpty(text)
-        && (NoSaveSensitiveEnabled(text) || NoSaveConnectionEnabled(text))
-        && (NeedsEncryption(text)
-            || MatchesOutsideStringLiterals(StringOptionRegex(), text, maskComments: true)
-                .Any(option => SecretResolvableFields.IsCredential(option.Groups["key"].Value) && IsUnsealedCredentialOptionValue(option.Groups[3].Value))
-            || MatchesOutsideStringLiterals(ConnRegex(), text, maskComments: true)
-                .Any(connection => TryExtractFirstQuotedString(connection.Groups[2].Value, out _, out var target, out _, out _)
-                    && IsUnsealedPositionalTarget(connection.Groups["type"].Value, target)));
+    public string? DescribeWhatASaveWouldReplace(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return null;
+        var hidesConnections = NoSaveConnectionEnabled(text);
+        if (!hidesConnections && !NoSaveSensitiveEnabled(text)) return null;
+
+        var credentialOptions = MatchesOutsideStringLiterals(StringOptionRegex(), text, maskComments: true)
+            .Where(option => SecretResolvableFields.IsCredential(option.Groups["key"].Value))
+            .Select(option => option.Groups[3].Value).ToList();
+        var protectedValues = MatchesOutsideStringLiterals(DeclareLiteralRegex(), text, maskComments: true)
+            .Where(IsProtectedDeclaration).Select(declare => UnquoteLiteral(declare.Groups["lit"].Value));
+        var connections = MatchesOutsideStringLiterals(ConnRegex(), text, maskComments: true).ToList();
+        var targets = connections
+            .Select(connection => (Type: connection.Groups["type"].Value,
+                Value: TryExtractFirstQuotedString(connection.Groups[2].Value, out _, out var target, out _, out _) ? target : ""))
+            .ToList();
+
+        var found = new List<string>();
+        if (NeedsEncryption(text)
+            || credentialOptions.Any(IsUnsealedCredentialOptionValue)
+            || targets.Any(target => IsUnsealedPositionalTarget(target.Type, target.Value)))
+            found.Add("plaintext credentials");
+        if (credentialOptions.Concat(protectedValues).Concat(targets.Select(target => target.Value)).Any(CryptoUtils.IsEncrypted))
+            found.Add("encrypted credentials");
+        if (hidesConnections
+            && (targets.Any(target => IsUnsealedCredentialOptionValue(target.Value))
+                || connections.SelectMany(connection => StringOptionRegex().Matches(connection.Groups[2].Value))
+                    .Any(option => !LineageName.IsOption(option.Groups["key"].Value)
+                        && !SecretResolvableFields.IsCredential(option.Groups["key"].Value)
+                        && IsUnsealedCredentialOptionValue(option.Groups[3].Value))))
+            found.Add("server names or other connection details");
+
+        return found.Count switch
+        {
+            0 => null,
+            3 => $"{found[0]}, {found[1]} and {found[2]}",
+            _ => string.Join(" and ", found),
+        };
+    }
 
     private string SecureScript(string text, string password, bool writePlaceholders)
     {
@@ -1443,6 +1473,11 @@ public partial class SecurityService
 
     /// <summary>The placeholder <c>NO_SAVE_SENSITIVE</c> writes in place of a scrubbed value.</summary>
     private const string ScrubbedLiteral = "<secret>";
+    private const string ScrubbedTarget = "<connection>";
+    private const string ScrubbedOption = "<placeholder>";
+
+    /// <summary>One of the placeholders that a save writes for a connection. There is nothing left to protect in it.</summary>
+    private static bool IsConnectionPlaceholder(string value) => value is ScrubbedLiteral or ScrubbedTarget or ScrubbedOption;
 
     /// <summary>
     /// A protected DECLARE literal that still needs sealing: plaintext, not an <c>ENC:</c>,
@@ -1525,12 +1560,12 @@ public partial class SecurityService
         return ReplaceOutsideStringLiterals(ConnRegex(), text, m =>
         {
             var parenContent = m.Groups[2].Value;
-            var newContent = ReplaceFirstQuotedString(parenContent, (q, _) => $"{q}<connection>{q}");
+            var newContent = ReplaceFirstQuotedString(parenContent, (q, _) => $"{q}{ScrubbedTarget}{q}");
             // A lineage name is made to be seen, and without it the saved script would start another history.
             newContent = StringOptionRegex().Replace(newContent, opt =>
                 LineageName.IsOption(opt.Groups["key"].Value)
                     ? opt.Value
-                    : $"{opt.Groups[1].Value}{opt.Groups[2].Value}<placeholder>{opt.Groups[2].Value}");
+                    : $"{opt.Groups[1].Value}{opt.Groups[2].Value}{ScrubbedOption}{opt.Groups[2].Value}");
             return m.Groups[1].Value + newContent + m.Groups[3].Value;
         }, maskComments: true);
     }
@@ -1608,7 +1643,7 @@ public partial class SecurityService
     {
         if (string.IsNullOrEmpty(inner)
             || IsSealedOrIndirectCredential(inner)
-            || inner == ScrubbedLiteral
+            || IsConnectionPlaceholder(inner)
             || IsWholeTemplateValue(inner))
         {
             return false;
@@ -1630,7 +1665,7 @@ public partial class SecurityService
         !string.IsNullOrEmpty(value)
         && !IsSealedOrIndirectCredential(value)
         && !value.Contains("${", StringComparison.Ordinal)
-        && value != ScrubbedLiteral;
+        && !IsConnectionPlaceholder(value);
 
     private static string EncryptConnectionCredentials(string text, string password)
     {

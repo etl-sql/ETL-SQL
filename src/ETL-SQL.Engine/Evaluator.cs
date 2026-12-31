@@ -214,7 +214,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     public string? JobStateScriptPath => _startedScriptPath ?? CurrentScriptPath;
     /// <summary>When true (default), file-backed scripts are sealed via <see cref="SecurityService.SecureScriptForRun"/> on first run.</summary>
     public bool SealScriptOnFirstRun { get; set; } = true;
-    private string? _plaintextWarningGivenFor;
+    private string? _saveWarningGivenFor;
     /// <summary>
     /// When false (server, report, and unattended hosts), first-run sealing never falls back to an
     /// interactive console prompt even if stdin is not redirected.
@@ -1669,12 +1669,14 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
                 SecretRedactor.RegisterRuntimeSecret(literalPassword);
 
             string sealedSource = isReadOnly ? source : _securityService.SecureScriptForRun(source, sealPassword ?? "");
-            if (_plaintextWarningGivenFor != scriptPath && _securityService.RunLeavesPlaintextCredentials(sealedSource))
+            // The script that a job starts with is a temporary copy in a protected folder, not a file that somebody shares.
+            var isCopyOfAJob = IsOrchestratorWorker && CurrentRecursiveDepth == 0;
+            if (!isCopyOfAJob && _saveWarningGivenFor != scriptPath
+                && _securityService.DescribeWhatASaveWouldReplace(sealedSource) is { } found)
             {
-                _plaintextWarningGivenFor = scriptPath;
-                Log($"Warning: '{Path.GetFileName(scriptPath)}' still contains plaintext credentials. NO_SAVE_SENSITIVE and NO_SAVE_CONNECTION " +
-                    "replace them only when an editor saves the script." +
-                    (string.IsNullOrEmpty(sealPassword) ? " With a script password, a run encrypts the credentials of connections and protected variables." : ""),
+                _saveWarningGivenFor = scriptPath;
+                Log($"Warning: '{Path.GetFileName(scriptPath)}' still contains {found}. NO_SAVE_SENSITIVE and NO_SAVE_CONNECTION replace " +
+                    "them only when an editor saves the script. SHARED: connections and SECRET: references keep them out of the file.",
                     ConsoleColor.Yellow);
             }
 

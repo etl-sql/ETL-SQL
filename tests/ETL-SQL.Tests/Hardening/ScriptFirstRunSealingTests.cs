@@ -322,6 +322,58 @@ public sealed class ScriptFirstRunSealingTests : IDisposable
         }
     }
 
+    private const string ConnectionDetails = "server names or other connection details";
+
+    /// <summary>Someone can try to decrypt a value, and a server name helps an attacker too.</summary>
+    [Theory]
+    [InlineData("NO_SAVE_CONNECTION", "CREATE CONNECTION m AS MOCKDB(HOST='db.example.invalid', PASSWORD='SECRET:synthetic/db');", ConnectionDetails)]
+    [InlineData("NO_SAVE_CONNECTION", "CREATE CONNECTION m AS MOCKDB('Host=db.example.invalid');", ConnectionDetails)]
+    [InlineData("NO_SAVE_CONNECTION", "CREATE CONNECTION m AS MOCKDB(HOST='db.example.invalid', PASSWORD='ENC:c3ludGhldGlj');", "encrypted credentials and " + ConnectionDetails)]
+    [InlineData("NO_SAVE_CONNECTION", "CREATE CONNECTION m AS MOCKDB(HOST='db.example.invalid', ENCRYPT=OFF, PASSWORD='db-pass');", "plaintext credentials and " + ConnectionDetails)]
+    [InlineData("NO_SAVE_SENSITIVE", "CREATE CONNECTION m AS MOCKDB(HOST='db.example.invalid', PASSWORD='ENC:c3ludGhldGlj');", "encrypted credentials")]
+    [InlineData("NO_SAVE_SENSITIVE", "DECLARE @k ENCRYPTED = 'ENC:c3ludGhldGlj';", "encrypted credentials")]
+    [InlineData("NO_SAVE_SENSITIVE", "CREATE CONNECTION m AS MOCKDB(HOST='db.example.invalid');", null)]
+    [InlineData("NO_SAVE_CONNECTION", "CREATE CONNECTION m AS MSSQL('SHARED:sales', LINEAGE_NAME='Sales');", null)]
+    [InlineData("NO_SAVE_CONNECTION", "CREATE CONNECTION m AS MOCKDB('<connection>', HOST='<placeholder>', PASSWORD='<secret>', DATABASE='${db}');", null)]
+    [InlineData("SHOW_PASSWORD", "CREATE CONNECTION m AS MOCKDB(HOST='db.example.invalid', PASSWORD='ENC:c3ludGhldGlj');", null)]
+    public async Task ARun_NamesWhatASaveWouldReplace(string setting, string statement, string? expected)
+    {
+        var file = Path.Combine(_dir, "job.etlsql");
+        await File.WriteAllTextAsync(file, $"SET {setting} = ON;\n{statement}");
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+        var evaluator = services.GetRequiredService<Evaluator>();
+        evaluator.MasterPassword = "master-123";
+        evaluator.CurrentScriptPath = file;
+
+        await evaluator.SealCurrentScriptIfNeededAsync(default);
+
+        var warnings = evaluator.Messages.Where(m => m.Message.Contains("still contains", StringComparison.Ordinal)).Select(m => m.Message).ToList();
+        if (expected is null) Assert.Empty(warnings);
+        else Assert.StartsWith($"Warning: 'job.etlsql' still contains {expected}. ", Assert.Single(warnings), StringComparison.Ordinal);
+        Assert.DoesNotContain(warnings, w => w.Contains("db.example", StringComparison.Ordinal) || w.Contains("ENC:", StringComparison.Ordinal));
+    }
+
+    /// <summary>A job runs a temporary copy that the Orchestrator deletes. A script file that the job points to stays where it is.</summary>
+    [Fact]
+    public async Task AnOrchestratorJob_WarnsAboutAScriptFileButNotAboutItsOwnCopy()
+    {
+        var child = Path.Combine(_dir, "shared-folder.etlsql");
+        await File.WriteAllTextAsync(child, "SET NO_SAVE_CONNECTION = ON;" + NoSaveBody);
+        var copy = Path.Combine(_dir, "job.etlsql");
+        var raw = $"SET NO_SAVE_CONNECTION = ON;\nCREATE CONNECTION own AS MOCKDB(HOST='db.example.invalid');\nRUN SCRIPT '{child}';";
+        await File.WriteAllTextAsync(copy, raw);
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider();
+        var evaluator = services.GetRequiredService<Evaluator>();
+        evaluator.IsOrchestratorWorker = true;
+        evaluator.AllowInteractivePasswordPrompt = false;
+        evaluator.CurrentScriptPath = copy;
+
+        await evaluator.SealCurrentScriptIfNeededAsync(default);
+        await evaluator.Evaluate(new Parser(new Lexer(raw).Tokenize(), raw).Parse());
+
+        Assert.Contains("'shared-folder.etlsql'", Assert.Single(evaluator.Messages, m => m.Message.Contains("still contains", StringComparison.Ordinal)).Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [MemberData(nameof(NoSaveSettings))]
     public async Task ARunWithAPassword_EncryptsInsteadOfWritingPlaceholders(string statement, string? hostSetting)
