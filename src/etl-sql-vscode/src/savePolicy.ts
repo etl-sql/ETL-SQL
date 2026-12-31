@@ -176,10 +176,12 @@ function isConnectionPlaceholder(value: string): boolean {
  * the engine's SecurityService.cs: tests/fixtures/connection-credential-save-cases.json is checked
  * against both so the engine and VS Code cannot drift.
  */
-const CONN_REGEX = /CREATE\s+(?:OR\s+ALTER\s+)?CONNECTION\s+\w+\s+AS\s+(\w+)\s*\(([\s\S]*?)\)/gi;
+// The content ends at the closing parenthesis of the statement, not at one in a value or a list.
+// `(?=(...))\3` keeps what it matched, so a statement without an end does not take long.
+const CONN_REGEX = /CREATE\s+(?:OR\s+ALTER\s+)?CONNECTION\s+\w+\s+AS\s+(\w+)\s*\(((?:(?=('(?:[^']|'')*'(?!')|"[^"]*"|\((?:'(?:[^']|'')*'(?!')|"[^"]*"|[^'"()])*\)|[^'")]))\3)*)\)/gi;
 const ENCRYPT_OFF_REGEX = /\bENCRYPT\s*=\s*OFF\b/i;
 const URL_WITH_PASSWORD_REGEX = /^[a-z][a-z0-9+.-]*:\/\/[^/@\s]+:[^/@\s]*@/i;
-const STRING_OPTION_REGEX = /\b([A-Z_][A-Z0-9_]*)\s*=\s*(['"])([\s\S]*?)\2/gi;
+const STRING_OPTION_REGEX = /\b([A-Z_][A-Z0-9_]*)\s*=\s*(['"])((?:(?!\2)[\s\S]|\2\2)*)\2(?!\2)/gi;
 const FILE_PATH_CONNECTOR_TYPES = new Set([
     'FLATFILE', 'CSV', 'EXCEL', 'JSON', 'XML', 'PARQUET', 'AVRO', 'DIRECTORY'
 ]);

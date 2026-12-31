@@ -9,6 +9,7 @@ using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Engine;
 using ETL_SQL.Engine.Services;
 using ETL_SQL.Orchestrator;
+using ETL_SQL.Services;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -320,6 +321,54 @@ public sealed class ScriptFirstRunSealingTests : IDisposable
             Assert.Equal(raw, await File.ReadAllTextAsync(file));
             Assert.Equal(warns ? 1 : 0, evaluator.Messages.Count(m => m.Message.Contains("still contains plaintext credentials", StringComparison.Ordinal)));
         }
+    }
+
+    /// <summary>What is sealed must be the value that the engine reads, and the script must stay valid.</summary>
+    [Theory]
+    [InlineData("synthetic)paren")]
+    [InlineData("synthetic(paren")]
+    [InlineData("synthetic'quote")]
+    [InlineData("'synthetic'")]
+    [InlineData("synthetic');'")]
+    [InlineData("synthetic\"double")]
+    [InlineData("synthetic--dash/*star")]
+    public void Sealing_KeepsPasswordsWithSpecialCharacters(string password)
+    {
+        var literal = password.Replace("'", "''", StringComparison.Ordinal);
+        var security = new SecurityService(NullLogger.Instance);
+
+        foreach (var (statement, expected) in new[]
+        {
+            ($"CREATE CONNECTION c AS MSSQL(HOST='db', PASSWORD='{literal}', DATABASE='Sales');", password),
+            ($"CREATE CONNECTION c AS MSSQL('Server=db;Password={literal}', DATABASE='Sales');", "Server=db;Password=" + password),
+        })
+        {
+            var script = $"USE PASSWORD = '{literal}';\n{statement}\nSELECT 1;";
+
+            foreach (var text in new[] { security.SecureScriptForSave(script, "script-password"), SecurityService.EncryptForPublishing(script, "script-password") })
+            {
+                Assert.DoesNotContain("synthetic", text, StringComparison.Ordinal);
+                var connection = Assert.Single(new Parser(new Lexer(text).Tokenize(), text).Parse().Statements.OfType<CreateConnectionStatement>());
+                var values = connection.Options!.Values.Append(connection.TargetExpression).OfType<LiteralExpression>().Select(l => l.Value as string);
+                Assert.Equal(expected, CryptoUtils.Decrypt(Assert.Single(values, CryptoUtils.IsEncrypted)!, "script-password"));
+                Assert.EndsWith("SELECT 1;", text, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    /// <summary>An editor checks a script on every save, also one that is large and not finished.</summary>
+    [Theory]
+    [InlineData("(")]
+    [InlineData("a''")]
+    [InlineData("'x', ")]
+    [InlineData("(A='x'), ")]
+    [InlineData("-- it's\n")]
+    public async Task Sealing_AnUnfinishedStatement_DoesNotHang(string repeated)
+    {
+        var script = "CREATE CONNECTION c AS MSSQL(HOST='db', " + string.Concat(Enumerable.Repeat(repeated, 5000));
+
+        await Task.Run(() => new SecurityService(NullLogger.Instance).SecureScriptForSave(script, "script-password"))
+            .WaitAsync(TimeSpan.FromSeconds(30));
     }
 
     private const string ConnectionDetails = "server names or other connection details";

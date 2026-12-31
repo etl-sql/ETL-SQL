@@ -232,11 +232,11 @@ public static partial class BundlePublishSupport
     private static PreparedFile Prepare(
         string virtualPath, string source, string contentType, string decryptPassword, string encryptPassword, Action passwordRemoved)
     {
-        var stripped = UsePasswordRegex().Replace(source, _ =>
+        var stripped = SecurityService.RemoveLiteralScriptPasswords(UsePasswordRegex().Replace(source, _ =>
         {
             passwordRemoved();
             return "";
-        });
+        }));
         var opened = EncRegex().Replace(stripped, m => TryDecrypt(m.Value, decryptPassword) ?? m.Value);
         var content = EncRegex().Replace(stripped, m =>
             TryDecrypt(m.Value, decryptPassword) is { } value ? CryptoUtils.Encrypt(value, encryptPassword) : m.Value);
@@ -245,9 +245,10 @@ public static partial class BundlePublishSupport
             content = SecurityService.EncryptForPublishing(content, encryptPassword);
 
         var file = Unchanged(virtualPath, content, contentType);
-        return content == stripped
-            ? file
-            : file with { Identity = "hmac:" + Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(encryptPassword), Encoding.UTF8.GetBytes(opened))) };
+        if (content == stripped) return file;
+        // Which values are encrypted counts too, or a stored copy with a plaintext password would never be replaced.
+        var identity = EncRegex().Replace(content, "ENC:") + "\0" + opened;
+        return file with { Identity = "hmac:" + Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(encryptPassword), Encoding.UTF8.GetBytes(identity))) };
     }
 
     /// <summary>Null when the password does not open the value. It then stays as the author wrote it.</summary>

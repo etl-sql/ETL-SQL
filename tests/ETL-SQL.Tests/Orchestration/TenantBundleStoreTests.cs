@@ -235,6 +235,35 @@ public sealed class TenantBundleStoreTests : IDisposable
         Assert.Equal(2, (await PublishAsync("another-synthetic-value")).Version);
     }
 
+    /// <summary>The stored copy must not stay as it is when somebody seals a password that only a warning named.</summary>
+    [Fact]
+    public void PublishingAgain_AfterSealingAPassword_ReplacesThePlaintextCopy()
+    {
+        var other = CryptoUtils.Encrypt("another-synthetic-value", "script-password");
+        var before = $"DECLARE @k ENCRYPTED = '{other}';\nSET REPORT PASSWORD = 'synthetic-plain';";
+        BundlePublishRequest Stored(string script) => BundlePublishSupport.ReEncryptRequest(
+            MakeBundle("load", "sha256:client", script, "alice"), "script-password", SecurityService.GetMachineKey());
+
+        var plaintext = Stored(before);
+        var sealedCopy = Stored(before.Replace("synthetic-plain", CryptoUtils.Encrypt("synthetic-plain", "script-password"), StringComparison.Ordinal));
+
+        Assert.Contains(plaintext.Files, f => f.Content.Contains("synthetic-plain", StringComparison.Ordinal));
+        Assert.DoesNotContain(sealedCopy.Files, f => f.Content.Contains("synthetic-plain", StringComparison.Ordinal));
+        Assert.NotEqual(plaintext.ContentHash, sealedCopy.ContentHash);
+        Assert.Equal(plaintext.ContentHash, Stored(before).ContentHash);
+    }
+
+    [Fact]
+    public void Publishing_RemovesLiteralScriptPasswords_WithEveryKey()
+    {
+        var request = MakeBundle("load", "sha256:client", "PRINT 'x'; USE PASSWORD = 'synthetic''plain'; PRINT 'y';", "alice");
+
+        foreach (var key in new[] { SecurityService.GetMachineKey(), new string('k', 40) })
+            Assert.Contains(BundlePublishSupport.ReEncryptRequest(request, null, key).Files,
+                f => f.Content.Contains("PRINT 'y'", StringComparison.Ordinal) && !f.Content.Contains("PASSWORD", StringComparison.Ordinal)
+                    && !f.Content.Contains("plain", StringComparison.Ordinal));
+    }
+
     /// <summary>A run does not read the key file, so it could not open what publishing encrypts with it.</summary>
     [Fact]
     public async Task PublishingWithAKeyFile_LeavesPlaintextThatStillRuns_AndSaysSo()

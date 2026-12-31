@@ -53,7 +53,8 @@ public partial class SecurityService
 
     private readonly ILogger _logger;
     // Named groups number after the unnamed ones, so groups 1-3 stay prefix, content and ')'.
-    [GeneratedRegex(@"(CREATE\s+(?:OR\s+ALTER\s+)?CONNECTION\s+\w+\s+AS\s+(?<type>\w+)\s*\()(.*?)(\))", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    // The content ends at the closing parenthesis of the statement, not at one in a value, a comment or a list.
+    [GeneratedRegex(@"(CREATE\s+(?:OR\s+ALTER\s+)?CONNECTION\s+\w+\s+AS\s+(?<type>\w+)\s*\()((?>'(?:[^']|'')*'|""[^""]*""|--[^\r\n]*|/\*.*?\*/|\((?>'(?:[^']|'')*'|""[^""]*""|[^'""()])*\)|[^'"")])*)(\))", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex ConnRegex();
     [GeneratedRegex(@"\bENCRYPT\s*=\s*OFF\b", RegexOptions.IgnoreCase)]
     private static partial Regex EncryptOffOptionRegex();
@@ -71,7 +72,7 @@ public partial class SecurityService
     };
     [GeneratedRegex(@"(['""])ENC:[A-Za-z0-9+/=]*\1")]
     private static partial Regex EncRegex();
-    [GeneratedRegex(@"\bUSE\s+PASSWORD\s*(?:=\s*)?(['""]).*?\1\s*;?", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    [GeneratedRegex(@"\bUSE\s+PASSWORD\s*(?:=\s*)?(['""])(?:(?!\1).|\1\1)*\1(?!\1)\s*;?", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex LiteralUsePasswordRegex();
     [GeneratedRegex(@"\bSET\s+([A-Z_]+)\s*(?:=\s*)?(ON|OFF)\b", RegexOptions.IgnoreCase)]
     private static partial Regex SettingOnOffRegex();
@@ -83,7 +84,7 @@ public partial class SecurityService
     [GeneratedRegex(@"\bDECLARE\s+(?<name>@\w+)(?<words>(?:\s+\w+(?:\s*\([^)]*\))?)*?)\s*=\s*(?<lit>'(?:[^']|'')*'|""(?:[^""]|"""")*"")(?=\s*(?:;|$|--|/\*|[A-Za-z_]))", RegexOptions.IgnoreCase | RegexOptions.Multiline, 1000)]
     private static partial Regex DeclareLiteralRegex();
     private static readonly string[] ProtectedDeclareWords = ["ENCRYPTED", "SECRET", "SENSITIVE", "PASSWORD"];
-    [GeneratedRegex(@"(\b(?<key>[A-Z_][A-Z0-9_]*)\s*=\s*)(['""])(.*?)\2", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    [GeneratedRegex(@"(\b(?<key>[A-Z_][A-Z0-9_]*)\s*=\s*)(['""])((?:(?!\2).|\2\2)*)\2(?!\2)", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex StringOptionRegex();
     // On case-sensitive filesystems (Linux), path prefix checks must be case-sensitive.
     private static readonly StringComparison PathComparison = RuntimeInformation.IsOSPlatform(OSPlatform.Linux)
@@ -1639,14 +1640,16 @@ public partial class SecurityService
     /// </summary>
     public static string EncryptForPublishing(string text, string password) =>
         EncryptProtectedDeclarations(
-            EncryptConnectionCredentials(
-                ReplaceOutsideStringLiterals(LiteralUsePasswordRegex(), text, _ => "", maskComments: true),
-                password, evenIfOptedOut: true),
+            EncryptConnectionCredentials(RemoveLiteralScriptPasswords(text), password, evenIfOptedOut: true),
             password);
+
+    public static string RemoveLiteralScriptPasswords(string text) =>
+        ReplaceOutsideStringLiterals(LiteralUsePasswordRegex(), text, _ => "", maskComments: true);
 
     /// <summary>True when the script holds a credential in plaintext, whatever its settings allow.</summary>
     public static bool HoldsPlaintextCredentials(string text) =>
         MatchesOutsideStringLiterals(DeclareLiteralRegex(), text, maskComments: true).Any(m => IsUnsealedProtectedDeclaration(m, out _))
+        || MatchesOutsideStringLiterals(LiteralUsePasswordRegex(), text, maskComments: true).Any()
         || MatchesOutsideStringLiterals(StringOptionRegex(), text, maskComments: true)
             .Any(option => SecretResolvableFields.IsCredential(option.Groups["key"].Value) && IsUnsealedCredentialOptionValue(option.Groups[3].Value))
         || MatchesOutsideStringLiterals(ConnRegex(), text, maskComments: true)
@@ -1716,7 +1719,7 @@ public partial class SecurityService
                 var key = opt.Groups["key"].Value;
                 var val = opt.Groups[3].Value;
                 if (SecretResolvableFields.IsCredential(key) && IsUnsealedCredentialOptionValue(val))
-                    return opt.Groups[1].Value + opt.Groups[2].Value + CryptoUtils.Encrypt(val, password) + opt.Groups[2].Value;
+                    return opt.Groups[1].Value + opt.Groups[2].Value + CryptoUtils.Encrypt(UnquoteLiteral(opt.Groups[2].Value + val + opt.Groups[2].Value), password) + opt.Groups[2].Value;
                 return opt.Value;
             });
 
