@@ -100,8 +100,7 @@ The linter's `DialectKeyword` rule warns on `LIMIT` and `ROWNUM` in SQL Server p
 Which queries are sent, and what follows the database, is in [Queries that the database runs](README.md#queries-that-the-database-runs). In addition:
 
 - The collation of the database decides which texts are equal, also in `TRIM(BOTH ... FROM ...)`, `REPLACE` and `TRANSLATE`.
-- `date_column + 1` is an error in SQL Server for `DATE` and `DATETIME2`. Use `DATEADD(day, 1, date_column)`.
-- `timestamp_column - date_column` is an error in SQL Server. Use `DATEDIFF`.
+- `first_name + last_name` runs in ETL-SQL, because SQL Server joins `'1' + '2'` and ETL-SQL adds them. For a large table, use `||` or `CONCAT`, which SQL Server runs.
 
 ## Write Path & Transactions
 

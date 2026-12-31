@@ -108,7 +108,7 @@ CREATE CONNECTION dremio AS ODBC(DRIVER='{Dremio ODBC Driver 64-bit}',
 Which queries are sent, and what follows the database, is in [Queries that the database runs](README.md#queries-that-the-database-runs). In addition:
 
 - ETL-SQL does not know which database the driver reaches, so only common SQL is sent: columns, comparisons, `AND`, `OR`, `NOT`, `CASE`, `COALESCE`, joins, groups and the usual totals.
-- For a query that adds or subtracts, ETL-SQL first asks the database for the types of the columns. A calculation with a date runs in ETL-SQL, because some databases, such as MySQL, read the date as a number.
+- For a query with a calculation, ETL-SQL first asks the database for the types of the columns. A calculation with a text or a date runs in ETL-SQL, because some databases, such as MySQL, read them as a number.
 - Sorting and `TOP` or `LIMIT` run in ETL-SQL. To let the database do that, use an `EXECUTE` block.
 
 ## Write Path & Transactions

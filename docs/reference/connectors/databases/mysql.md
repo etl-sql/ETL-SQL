@@ -68,8 +68,8 @@ excluded (use MySQL's `IFNULL` or `COALESCE`).
 
 Which queries are sent, and what follows the database, is in [Queries that the database runs](README.md#queries-that-the-database-runs). In addition:
 
-- `date_column + 1` is sent as a date calculation, because MySQL alone would read the date as a number such as `20240131`. For a query that adds or subtracts, ETL-SQL first asks MySQL for the types of the columns. If a value could be a date and its type is not clear, the query runs in ETL-SQL.
-- `date_column * 2` and `SUM(date_column)` give a number in MySQL. In ETL-SQL they are errors.
+- MySQL reads a text that is not a number as 0, and a date as a number such as `20240131`. So ETL-SQL asks MySQL for the types of the columns also for a query with `*`, `/` or `%`, and runs a calculation with a text or a date itself.
+- `SUM` and `AVG` of a text or a date column give a number in MySQL. In ETL-SQL they are errors.
 - A division of two columns runs in ETL-SQL. MySQL gives a fraction for whole numbers, and `NULL` for a division by 0. With a fraction in it and a divisor that is not 0, such as `amount / 2.0` or `amount * 1.0 / NULLIF(quantity, 0)`, MySQL runs it.
 - `CAST(column AS INT)` and other casts to a number run in ETL-SQL, because MySQL turns text that is not a number into 0.
 

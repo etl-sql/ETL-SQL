@@ -88,10 +88,10 @@ public abstract class SqlDialect
     public virtual string? WriteValueAsCondition(string value) => value;
 
     /// <summary>
-    /// <c>date + 1</c> gives a wrong number there, without an error. The translator then has to know which columns are
-    /// dates (#751).
+    /// <c>text * 2</c> and <c>date * 2</c> give a wrong number there, without an error. Other databases read the number in
+    /// the text, as the engine does, or stop with an error (#752).
     /// </summary>
-    public virtual bool ReadsDateAsNumber => false;
+    public virtual bool ReadsTextAsNumber => false;
 
     /// <summary>The database reads a text such as '2024-02-29' as a date when a date is compared with it.</summary>
     public virtual bool ReadsTextAsDate => true;

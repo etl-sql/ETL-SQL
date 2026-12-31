@@ -41,12 +41,11 @@ CREATE CONNECTION bq AS BIGQUERY(PROJECT_ID='my-gcp-project', DATASET='analytics
 -- ADC (workload identity / developer machine)
 CREATE CONNECTION bq AS BIGQUERY(PROJECT_ID='my-gcp-project', DATASET='analytics');
 
--- SQL pushdown — BigQuery Standard SQL sent directly
+-- BigQuery runs this query
 SELECT account_id, SUM(revenue) AS total
 FROM   bq.orders
 WHERE  status = 'CLOSED'
 GROUP  BY account_id
-QUALIFY ROW_NUMBER() OVER (PARTITION BY region ORDER BY total DESC) = 1
 LIMIT  100;
 
 -- Three-part table name (project.dataset.table)
@@ -78,6 +77,7 @@ and `CURRENT_DATETIME()` respectively.
 Which queries are sent, and what follows the database, is in [Queries that the database runs](README.md#queries-that-the-database-runs). In addition:
 
 - The functions in the table above are for `EXECUTE` blocks. In a translated query, `QUALIFY` runs in ETL-SQL.
+- A date plus a number runs in ETL-SQL.
 - The translation follows BigQuery's documentation. It has not been compared with a real project.
 
 ## Write Path & Transactions

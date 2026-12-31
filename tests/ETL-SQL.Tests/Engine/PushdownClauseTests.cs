@@ -1,5 +1,6 @@
 using ETL_SQL.App;
 using ETL_SQL.Core;
+using ETL_SQL.Core.Data;
 using ETL_SQL.Data;
 using ETL_SQL.Engine;
 using ETL_SQL.Engine.Services;
@@ -452,6 +453,15 @@ public class PushdownClauseTests
 
         public async IAsyncEnumerable<DataTable> ExecuteRawSql(string sql, IEnumerable<object?>? parameters = null)
         {
+            if (sql.EndsWith(" WHERE 1 = 0", StringComparison.Ordinal))
+            {
+                // The question for the types of the columns. The numbers a and b are only for this.
+                var empty = new DataTable();
+                empty.SetColumns(HoldsDates ? ["d", "x"] : ["id", "a", "b"]);
+                empty.Schema.SetTypes([.. (HoldsDates ? new[] { "DATE", "TIME" } : ["INT", "INT", "INT"]).Select(DeclaredType.Of)]);
+                yield return empty;
+                yield break;
+            }
             Queries.Add(sql);
             await foreach (var batch in ReadBatches()) yield return batch;
         }

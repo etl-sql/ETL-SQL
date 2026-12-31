@@ -21,6 +21,7 @@ internal static class TranslationMeaning
     // One value per row of the table. Row 4 has only NULL. No empty text: Oracle stores it as NULL.
     internal static readonly string[] Values =
     [
+        "s + u", "s + i", "i + s", "u + 'x'", "'1' + '2'", "s + ' ' + u", "'n=' + CAST(i AS VARCHAR(10))", "s * 2", "s - 1", "d * 2", "-s",
         "i + j", "i - j", "i * j", "i + 1", "-i", "-n", "n * 1.5", "n + f", "(i + j) * 2",
         "i / 2", "i / j", "i / 2.0", "i * 1.0 / NULLIF(i, 0)", "i % NULLIF(j, 5)", "i % NULLIF(i, 0)", "n / 4", "n / j", "f / 2", "7 / 2", "CAST(i AS DECIMAL(10,2)) / j", "CAST(i AS INT) / CAST(j AS INT)",
         "i % 2", "i % j", "n % 2", "MOD(i, 3)", "MOD(n, 2)",
@@ -83,12 +84,11 @@ internal static class TranslationMeaning
     private static readonly (string Types, string Reason, string[] Forms)[] s_mayDiffer =
     [
         ("MSSQL POSTGRES ORACLE MYSQL", "The database's own functions: ETL-SQL has none with this name or number of arguments", ["ROUND(n)", "TO_CHAR(d, 'YYYY-MM')", "MD5(s)"]),
+        ("MSSQL POSTGRES ORACLE", "Both stop with an error, in other words", ["s * 2"]),
+        ("MSSQL POSTGRES ORACLE MYSQL", "Both stop with an error, in other words", ["d * 2"]),
         ("MSSQL", "The collation of the database says which texts are equal", ["TRIM(BOTH 'A' FROM s)", "REPLACE(s, 'B', 'zz')", "TRANSLATE(s, 'ab', 'xy')"]),
         ("POSTGRES", "LIKE follows the database", ["s LIKE 'A%'"]),
         ("POSTGRES ORACLE", "LIKE follows the database", ["WHERE s LIKE 'A%'", "WHERE s NOT LIKE 'A%'", "WHERE s LIKE ANY ('A%', '%y %')"]),
-        ("MSSQL", "The translator does not know that the column is a date", ["d + 1", "d - 1", "t - 1", "d + i", "EOMONTH(d) + 1", "COALESCE(d, CAST('2024-01-01' AS DATE)) + 1", "d + 1 + 1", "t - d"]),
-        ("POSTGRES", "The translator does not know that the column is a date", ["t - 1", "t - d"]),
-        ("ORACLE", "The translator does not know that the column is a date", ["t - d"]),
         ("POSTGRES", "The translator does not know that the column is not a condition", ["WHERE i"]),
         ("ORACLE", "An empty text is NULL", ["CONCAT(s, u)", "SUBSTRING(s, 1, i)"]),
         ("ORACLE", "The driver does not say that a FLOAT column is not a NUMBER", ["f / 2", "EXP(f / 1000)"]),

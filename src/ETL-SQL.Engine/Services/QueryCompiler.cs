@@ -44,22 +44,21 @@ public class QueryCompiler(Evaluator evaluator)
     /// <param name="d">The database.</param>
     /// <param name="connection">The connection that has to hold every table of the query. Null if the statement names tables
     /// without a connection, as in EXEC ... AT.</param>
-    /// <param name="columns">The types of the columns, for a database where <see cref="SqlDialect.ReadsDateAsNumber"/>.</param>
+    /// <param name="columns">The types of the columns, for a calculation.</param>
     public CompiledSql CompileQuery(Statement s, SqlDialect dialect, string? connection = null, ColumnKinds? columns = null)
     {
         var translation = new Translation(evaluator, dialect, connection, columns);
         return translation.Finish(translation.Query(s, isResult: true));
     }
 
-    /// <summary>What a declared type means for a calculation. A type that is not known is no date.</summary>
-    internal static SqlKind KindOfColumn(DeclaredType? type) => type?.Type.ValueType switch
-    {
-        null => SqlKind.Column,
-        var value when value == typeof(DateOnly) => SqlKind.Date,
-        var value when value == typeof(DateTime) => SqlKind.DateTime,
-        var value when value == typeof(TimeSpan) || value == typeof(DateTimeOffset) => SqlKind.Unknown,
-        _ => SqlKind.Column
-    };
+    /// <summary>What a declared type means for a calculation: Column for a number, and Unknown for a type that has no form there.</summary>
+    internal static SqlKind KindOfColumn(DeclaredType? type) => type?.Type.ValueType is not { } value ? SqlKind.Unknown
+        : value == typeof(DateOnly) ? SqlKind.Date
+        : value == typeof(DateTime) ? SqlKind.DateTime
+        : value == typeof(string) ? SqlKind.Text
+        : value == typeof(decimal) || value == typeof(double) || value == typeof(float)
+            || value == typeof(long) || value == typeof(int) || value == typeof(short) || value == typeof(byte) ? SqlKind.Column
+        : SqlKind.Unknown;
 
     private sealed class Translation(Evaluator evaluator, SqlDialect dialect, string? connection, ColumnKinds? columns = null)
     {
@@ -216,17 +215,21 @@ public class QueryCompiler(Evaluator evaluator)
                                 e.Operator == TokenType.PLUS ? e.Right : new BinaryExpression(new LiteralExpression(0m, TokenType.NUMBER), TokenType.MINUS, e.Right), e.Left);
                         throw NotSent("A calculation with a date");
                     }
-                    if (dialect.ReadsDateAsNumber) RefuseUnknownDate(e.Left, e.Right);
+                    RefuseUnlessNumbers(e.Left, e.Right);
                     return $"({Value(e.Left)} {(e.Operator == TokenType.PLUS ? "+" : "-")} {Value(e.Right)})";
                 case TokenType.STAR:
+                    if (dialect.ReadsTextAsNumber) RefuseUnlessNumbers(e.Left, e.Right);
                     return $"({Value(e.Left)} * {Value(e.Right)})";
                 case TokenType.SLASH:
                     // Whether a division drops the fraction depends on the types of both numbers.
                     if ((KindOf(e.Left) == SqlKind.Unknown || KindOf(e.Right) == SqlKind.Unknown)
                         && KindOf(e.Left) != SqlKind.Fraction && KindOf(e.Right) != SqlKind.Fraction)
                         throw NotSent("A division of numbers whose types are not known (a CAST tells the type)");
+                    if (dialect.ReadsTextAsNumber) RefuseUnlessNumbers(e.Left, e.Right);
                     return $"({Form("/", "A division of these numbers", e.Left, e.Right)})";
-                case TokenType.MODULO: return $"({Form("%", "%", e.Left, e.Right)})";
+                case TokenType.MODULO:
+                    if (dialect.ReadsTextAsNumber) RefuseUnlessNumbers(e.Left, e.Right);
+                    return $"({Form("%", "%", e.Left, e.Right)})";
                 case TokenType.LSHIFT: return $"({Form("<<", "<<", e.Left, e.Right)})";
                 case TokenType.RSHIFT: return $"({Form(">>", ">>", e.Left, e.Right)})";
                 default: throw NotSent($"The operator {e.Operator}");
@@ -356,8 +359,8 @@ public class QueryCompiler(Evaluator evaluator)
                 case IdentifierExpression column: return IsNow(column.Name) ? SqlKind.DateTime : FindColumn(column.Name) is (SqlKind.Date or SqlKind.DateTime) and var date ? date : SqlKind.Column;
                 case BinaryExpression { Operator: TokenType.CONCAT }: return SqlKind.Text;
                 case BinaryExpression { Operator: TokenType.LSHIFT or TokenType.RSHIFT }: return SqlKind.Whole;
-                case SubqueryExpression { Quantifier: SubqueryQuantifier.None } query when dialect.ReadsDateAsNumber:
-                    return DateKindOf(query) is (SqlKind.Date or SqlKind.DateTime) and var first ? first : SqlKind.Unknown;
+                case SubqueryExpression { Quantifier: SubqueryQuantifier.None } query:
+                    return CalculatedKindOf(query) is (SqlKind.Date or SqlKind.DateTime) and var first ? first : SqlKind.Unknown;
                 case BinaryExpression binary when !IsPredicate(binary): return KindOfResult(KindOf(binary.Left), KindOf(binary.Right));
                 case CaseExpression choice: return Same(choice.WhenClauses.Select(when => when.Result).Append(choice.ElseResult));
                 case FunctionCallExpression call: return KindOfFunction(call);
@@ -443,7 +446,7 @@ public class QueryCompiler(Evaluator evaluator)
             }
         }
 
-        // ---- Which columns are dates (#751) -------------------------------------------------------------------------
+        // ---- What a calculation reads (#751, #752) -------------------------------------------------------------------------
 
         /// <summary>The tables that a part of the query can name, and the tables of the query around it.</summary>
         private sealed class Scope(Scope? outer, IReadOnlyList<SelectColumn>? items)
@@ -467,44 +470,56 @@ public class QueryCompiler(Evaluator evaluator)
         private readonly Dictionary<Statement, Scope> _scopes = new(ReferenceEqualityComparer.Instance);
         private readonly HashSet<string> _unread = [];
 
-        // COMPAT_BREAK: 0.25 — MySQL got d + 1 as it is, and gave a number (#751).
-        private void RefuseUnknownDate(params Expression[] values)
+        /// <summary>
+        /// Databases disagree about a text or a date in a calculation. ETL-SQL itself adds two texts that look like numbers and
+        /// joins all others, which depends on the row.
+        /// </summary>
+        // COMPAT_BREAK: 0.25 — MySQL gave a number for d + 1 (#751) and 0 for text + text (#752), and others stopped with an error.
+        private void RefuseUnlessNumbers(params Expression[] values)
         {
             _unread.Clear();
             // Every value is looked at, so that the types of all tables are read together.
-            if (values.Count(value => DateKindOf(value) != SqlKind.Column) == 0) return;
-            throw new NotSentException("A calculation with a value that could be a date",
-                $"A calculation with a value that could be a date cannot be sent to {dialect.Name}: it reads a date as a number.")
+            if (values.Count(value => CalculatedKindOf(value) != SqlKind.Column) == 0) return;
+            throw new NotSentException("A calculation with a value that could be a text or a date (|| joins texts)",
+                $"A calculation with a value that could be a text or a date cannot be sent to {dialect.Name}: it would mean something else there.")
             { UnreadTables = [.. _unread] };
         }
 
-        /// <summary>Date or DateTime, Column for a value that is no date, and Unknown for one that could be.</summary>
-        private SqlKind DateKindOf(Expression e)
+        /// <summary>Column for a number or NULL, Text, Date or DateTime, and Unknown for a value that could be anything.</summary>
+        private SqlKind CalculatedKindOf(Expression e)
         {
             switch (e)
             {
+                case LiteralExpression { Value: decimal or double or float or long or int or short or byte or null }: return SqlKind.Column;
+                case FunctionCallExpression { Arguments: [_, LiteralExpression { Value: string type }] } cast when cast.FunctionName.ToUpperInvariant() is "CAST" or "TRY_CAST":
+                    return KindOfColumn(DeclaredType.Of(type));
                 case IdentifierExpression { Name: not ['@', ..] } column when !IsNow(column.Name): return FindColumn(column.Name) ?? SqlKind.Unknown;
                 case SubqueryExpression { Quantifier: SubqueryQuantifier.None } query:
                     // The translation says which tables the query has.
                     if (!_scopes.ContainsKey(query.Query)) Query(query.Query);
                     return FirstOf(query.Query);
             }
-            if (KindOf(e) is (SqlKind.Date or SqlKind.DateTime) and var date) return date;
+            switch (KindOf(e))
+            {
+                case SqlKind.Whole or SqlKind.Fraction or SqlKind.Null: return SqlKind.Column;
+                case (SqlKind.Date or SqlKind.DateTime or SqlKind.Text) and var known: return known;
+                case SqlKind.Boolean: return SqlKind.Unknown;
+            }
             IEnumerable<Expression?> sources = e switch
             {
-                BinaryExpression { Operator: TokenType.PLUS or TokenType.MINUS } sum => [sum.Left, sum.Right],
+                BinaryExpression calculation => [calculation.Left, calculation.Right],
+                UnaryExpression sign => [sign.Expression],
                 CaseExpression choice => choice.WhenClauses.Select(when => when.Result).Append(choice.ElseResult),
-                // The result of the database's own function is what that function says. A CAST names its type.
-                FunctionCallExpression call when KindOf(call) is SqlKind.Unknown or SqlKind.Column && FunctionNames.IsBuiltIn(call, evaluator)
-                    && call.FunctionName.ToUpperInvariant() is not ("CAST" or "TRY_CAST") => call.Arguments,
+                // The result of the database's own function is what that function says.
+                FunctionCallExpression call when FunctionNames.IsBuiltIn(call, evaluator) => call.Arguments,
                 _ => []
             };
-            return sources.OfType<Expression>().Count(source => DateKindOf(source) != SqlKind.Column) == 0 ? SqlKind.Column : SqlKind.Unknown;
+            return sources.OfType<Expression>().Count(source => CalculatedKindOf(source) != SqlKind.Column) == 0 ? SqlKind.Column : SqlKind.Unknown;
         }
 
         private SqlKind FirstOf(Statement query) =>
             query is SelectStatement { Columns: [{ Expression: not StarExpression } first, ..] } && !IsStar(first) && _scopes.TryGetValue(query, out var scope)
-                ? In(scope, () => DateKindOf(first.Expression)) : SqlKind.Unknown;
+                ? In(scope, () => CalculatedKindOf(first.Expression)) : SqlKind.Unknown;
 
         private static bool IsStar(SelectColumn item) => item.Expression is StarExpression or IdentifierExpression { Name: "*" } || item.Expression is IdentifierExpression name && name.Name.EndsWith(".*", StringComparison.Ordinal);
 
@@ -543,7 +558,7 @@ public class QueryCompiler(Evaluator evaluator)
                 item = select.Columns[index];
             }
             else item = select.Columns.FirstOrDefault(i => !IsStar(i) && IsNamed(i, column));
-            if (item != null) return In(scope, () => DateKindOf(item.Expression));
+            if (item != null) return In(scope, () => CalculatedKindOf(item.Expression));
             return hasStar ? FindIn(scope.Tables, column) : null;
         }
 
@@ -560,7 +575,6 @@ public class QueryCompiler(Evaluator evaluator)
         /// <summary>Null if no table has the column, as far as is known.</summary>
         private SqlKind? FindColumn(string name)
         {
-            if (!dialect.ReadsDateAsNumber) return null;
             var parts = name.Split('.');
             for (var scope = _scope; scope != null; scope = scope.Outer)
             {
@@ -568,7 +582,7 @@ public class QueryCompiler(Evaluator evaluator)
                 if (parts.Length == 1 && scope.ReadsItems && scope.Items!.FirstOrDefault(i => i.Alias != null && IsNamed(i, name)) is { } item)
                 {
                     scope.ReadsItems = false;
-                    var kind = In(scope, () => DateKindOf(item.Expression));
+                    var kind = In(scope, () => CalculatedKindOf(item.Expression));
                     scope.ReadsItems = true;
                     return found == null || found == kind ? kind : SqlKind.Unknown;
                 }

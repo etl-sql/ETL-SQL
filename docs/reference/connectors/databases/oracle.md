@@ -82,7 +82,6 @@ Which queries are sent, and what follows the database, is in [Queries that the d
 
 - An empty text is `NULL` in Oracle, so `CONCAT` and `SUBSTRING` can give `NULL` where ETL-SQL gives an empty text.
 - `LIKE` looks at the case of letters.
-- `timestamp_column - date_column` gives a length of time in Oracle, such as `13:45:30`, not a number of days. Use `DATEDIFF`.
 - Dividing one column by another runs in ETL-SQL, because the translation does not know if both are whole numbers. With `CAST(a AS DECIMAL(18,4)) / b`, Oracle runs it.
 - Comparing a column with a date written as text, such as `order_date > '2024-01-31'`, runs in ETL-SQL. With `CAST('2024-01-31' AS DATE)`, Oracle runs it.
 - A `FLOAT` column arrives as a `DECIMAL`: the driver does not tell it from a `NUMBER`. So `f / 2` with whole numbers in `f` gives a whole number if ETL-SQL runs it. Use `f / 2.0`.

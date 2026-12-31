@@ -24,8 +24,9 @@ public enum SqlKind
 }
 
 /// <summary>
-/// What is known about a column of a table, by the names that the translated query has for both. Unknown if the types of the
-/// table were not read, or if the type can't be used in a calculation. Null if the table has no such column.
+/// What is known about a column of a table, by the names that the translated query has for both. Column for a number, and
+/// Unknown if the types of the table were not read, or if the type can't be used in a calculation. Null if the table has no
+/// such column.
 /// </summary>
 public delegate SqlKind? ColumnKinds(string table, string column);
 

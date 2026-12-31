@@ -45,6 +45,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 
+### v0.25.0 — Semantic: Text and dates in a calculation that a database runs (#752, #751)
+- **What changed**: A calculation is sent to a database only if its parts are numbers, or a date and whole days. With text, `+` now runs in ETL-SQL, which adds texts that look like numbers and joins all others. Before, MySQL gave `0` for `first_name + last_name`, PostgreSQL and Oracle stopped with an error, and SQL Server joined `'1' + '2'` to `12` instead of `3`. A date plus or minus whole days works in every database.
+- **Who is affected**: Scripts that join texts with `+` on one SQL Server connection: ETL-SQL now reads the rows, which takes longer for a large table. `EXEC (SELECT ...) AT connection` stops with an error for such a `+`.
+- **Migration**: Use `||` or `CONCAT` to join texts. The database runs both.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Semantic: A date plus a number in MySQL (#751)
 - **What changed**: When MySQL ran the query, `order_date + 1` gave a number such as `20240132`. It is now the next day, as in ETL-SQL. One date minus another is now the number of days. This also applies to `INSERT`, `UPDATE`, `DELETE`, `EXEC (statement) AT connection`, `CHECK` in `CREATE TABLE`, and ODBC connections to MySQL.
 - **Who is affected**: Scripts that add to or subtract from a date column of MySQL and expect the number.

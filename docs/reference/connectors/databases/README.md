@@ -41,6 +41,9 @@ part of the query has no such form in the database, the query is not sent. ETL-S
 - **Which part was it?** [`EXPLAIN`](../../statements/session-control/explain.md) names it, such as "This part is not sent to
   sales: QUALIFY." The debug log of the run does too.
 - **Calculations and the order of `NULL`** follow the script: `7 / 2` is `3`, and `NULL` sorts first in every database.
+- **`+` and `-` are sent for numbers, and for a date plus or minus whole days.** ETL-SQL first asks the database for the types
+  of the columns. With text, `+` runs in ETL-SQL: it adds texts that look like numbers and joins all others, and no database
+  does that. To join texts in the database, use `||` or `CONCAT`, such as `first_name || ' ' || last_name`.
 - **Comparing and sorting text** follows the database. ETL-SQL ignores case. SQL Server and MySQL usually do too, and
   PostgreSQL and Oracle do not. Use `UPPER(...)` on both sides if the case must not matter.
 - **Text made from a number or a date without a format**, such as `CAST(order_date AS VARCHAR(20))` of a column, and the number

@@ -95,7 +95,7 @@ public sealed class MySqlDialect : SqlDialect
         + "UNSIGNED UPDATE USAGE USE USING VALUES VARCHAR VARYING VIRTUAL WHEN WHERE WHILE WINDOW WITH WRITE XOR").Split(' '), StringComparer.OrdinalIgnoreCase);
 
     // It reads the date as a number such as 20240131.
-    public override bool ReadsDateAsNumber => true;
+    public override bool ReadsTextAsNumber => true;
 
     // MySQL has no Boolean type: a condition in the result is 1 or 0.
     public override string? WriteBoolean(bool value, bool isResult) => isResult ? null : base.WriteBoolean(value, isResult);
