@@ -59,6 +59,8 @@ jobs:
         env:
           IMPACT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           IMPACT_COMPARISON: ${{ github.event_name == 'pull_request' && 'merge-base' || 'direct' }}
+          # The nightly run covers every unreleased release branch, so only their pushes leave slow lanes to it (#646).
+          PUSH_TO_RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') }}
           FULL_CERTIFICATION: ${{ inputs.release_certification }}
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           DIAGNOSTIC_LANES: ${{ inputs.lanes }}
@@ -72,6 +74,7 @@ jobs:
             $arguments += @('--base', $env:GITHUB_SHA, '--lanes', $env:DIAGNOSTIC_LANES)
           } elseif ($env:IMPACT_BASE) {
             $arguments += @('--base', $env:IMPACT_BASE, '--comparison', $env:IMPACT_COMPARISON)
+            if ($env:PUSH_TO_RELEASE -eq 'true') { $arguments += '--push' }
           }
           if ($env:DIAGNOSTIC_BROWSER_SHARD -and $env:DIAGNOSTIC_BROWSER_SHARD -cne 'all') {
             if ($env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:FULL_CERTIFICATION -eq 'true') { throw 'Browser shard selection is diagnostic-only.' }
@@ -83,6 +86,7 @@ jobs:
           "lanes=$($selection.lanes | ConvertTo-Json -Compress -AsArray)" >> $env:GITHUB_OUTPUT
           "test_projects=$(ConvertTo-Json -InputObject @($selection.testProjects | Where-Object { $_ }) -Compress)" >> $env:GITHUB_OUTPUT
           "browser_shards=$($selection.browserShards | ConvertTo-Json -Compress -AsArray)" >> $env:GITHUB_OUTPUT
+          if ($selection.deferredLanes) { "Left to the nightly run: $($selection.deferredLanes -join ', ')." >> $env:GITHUB_STEP_SUMMARY }
       - name: Prepare pinned workflow checker
         timeout-minutes: 13
         run: node scripts/setup-actionlint.mjs
@@ -329,7 +333,7 @@ jobs:
   # reliability W7); skipped on pull requests.
   spill-certification:
     needs: source-preflight
-    if: github.event_name != 'pull_request' && contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'engine-certification')
+    if: github.event_name != 'pull_request' && contains(fromJSON(needs.source-preflight.outputs.lanes || '[]'), 'spill-certification')
     name: Spill Certification (${{ matrix.group }}/3)
     runs-on: windows-latest
     timeout-minutes: 90

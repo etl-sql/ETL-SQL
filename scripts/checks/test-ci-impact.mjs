@@ -177,7 +177,7 @@ assert.deepEqual(portalSrcResult.testProjects, ['portal']);
 assert.deepEqual(selectLanes(['src/ETL-SQL.Portal/BrowserSources/editor.ts']).testProjects, ['engine', 'portal', 'language-server']);
 
 const engineTestResult = selectLanes(['tests/ETL-SQL.Tests/Core/ParserTests.cs']);
-assert.deepEqual(engineTestResult.lanes, ['source-preflight', 'build-and-test', 'enterprise-certification', 'docker-integration-tests', 'engine-certification']);
+assert.deepEqual(engineTestResult.lanes, ['source-preflight', 'build-and-test', 'enterprise-certification', 'docker-integration-tests', 'engine-certification', 'spill-certification']);
 assert.equal(engineTestResult.nativePackages, false);
 assert.deepEqual(engineTestResult.testProjects, ['engine']);
 assert.deepEqual(selectLanes(['src/ETL-SQL.Core/Ast.cs']).testProjects, ['engine', 'portal', 'language-server']);
@@ -186,6 +186,67 @@ assert.deepEqual(selectLanes([], { lanes: ['build-and-test'] }).testProjects, ['
 assert.deepEqual(selectLanes([], { lanes: ['build-vscode'] }).testProjects, []);
 assert.throws(() => validateManifest({ ...manifest, testProjects: ['Engine'] }), /Invalid CI impact test projects/);
 assert.throws(() => validateManifest({ ...manifest, testProjectRules: [{ name: 'bad', pattern: '^', projects: ['unknown'] }] }), /Invalid CI impact test project rule/);
+
+// #646: a push to a release branch leaves a slow lane to the nightly run, unless the push changes what that lane is for.
+{
+  const slow = ['browser-consumer-contracts', 'sample-scripts', 'portal-browser-journey', 'studio-performance-budgets',
+    'docker-integration-tests', 'spill-certification'];
+  assert.deepEqual(Object.keys(manifest.push.lanes).sort(), [...slow].sort());
+  const onPush = (...files) => selectLanes(files, { push: true });
+  // Every push with product code keeps these, also for a shared file or one that no rule knows.
+  const kept = ['source-preflight', 'build-and-test', 'build-vscode', 'enterprise-certification', 'docker-images', 'engine-certification', 'msi-upgrade'];
+  for (const file of ['src/ETL-SQL.Core/Ast.cs', 'src/ETL-SQL.Engine/Engines/JoinEngine.cs', 'docs/reference/functions/new.md',
+    'BREAKING_CHANGES.md', '.gitignore', 'new-component/file.cs', 'src/new/file.cs']) {
+    const result = onPush(file);
+    assert.deepEqual(result.lanes, kept, file);
+    assert.deepEqual(result.deferredLanes, all.filter(lane => !kept.includes(lane)), file);
+    assert.deepEqual(result.testProjects, ['engine', 'portal', 'language-server'], file);
+    assert.equal(result.selection, 'targeted', file);
+  }
+  // A slow lane still runs for its own area, for security and for code that could lose data.
+  for (const [file, expected] of [
+    ['samples/01_Basics/first.etlsql', ['sample-scripts']],
+    ['src/ETL-SQL.Portal/BrowserSources/editor.ts', ['browser-consumer-contracts', 'portal-browser-journey', 'studio-performance-budgets']],
+    ['src/ETL-SQL.ReportRuntime/Resources/TypeScript/runtime.ts', ['browser-consumer-contracts', 'portal-browser-journey', 'studio-performance-budgets']],
+    ['src/ETL-SQL.Portal/Controllers/AuthController.cs', ['browser-consumer-contracts', 'portal-browser-journey', 'docker-integration-tests']],
+    ['src/ETL-SQL.Portal/Controllers/ReportsController.cs', ['browser-consumer-contracts']],
+    ['src/ETL-SQL.Core/SecurityService.cs', ['docker-integration-tests']],
+    ['src/ETL-SQL.Core/Common/CryptoUtils.cs', ['docker-integration-tests']],
+    ['src/ETL-SQL.Orchestrator/Execution/SandboxLauncher.cs', ['docker-integration-tests']],
+    ['src/ETL-SQL.Engine/Spill/SpillWriter.cs', ['docker-integration-tests', 'spill-certification']],
+    ['src/ETL-SQL.Engine/Engines/ExternalJoinEngine.cs', ['docker-integration-tests', 'spill-certification']],
+    ['src/ETL-SQL.Portal.Data/Migrations/One.cs', ['docker-integration-tests', 'spill-certification']],
+    ['src/ETL-SQL.Core/Data/WriteContract.cs', ['docker-integration-tests', 'spill-certification']],
+    ['src/ETL-SQL.Connectors.Databases/MySql/MySqlDialect.cs', ['docker-integration-tests']],
+    ['src/ETL-SQL.Engine/Services/QueryCompiler.cs', ['docker-integration-tests']],
+    ['src/ETL-SQL.Orchestrator/Storage/SQLiteJobHistoryStore.cs', ['docker-integration-tests']],
+    ['tests/ETL-SQL.Tests/Integration/ConnectorContractTests.cs', ['docker-integration-tests']],
+    ['src/ETL-SQL.Portal/Dockerfile', ['docker-integration-tests']],
+    ['src/ETL-SQL.Reporting/AuthoringModel.cs', []],
+  ]) assert.deepEqual(onPush(file).lanes.filter(lane => slow.includes(lane)), all.filter(lane => expected.includes(lane)), file);
+  // The build itself, its packages and the selection run everything.
+  for (const file of ['.github/workflows/ci.yml', '.github/actions/prepare-test-project/action.yml', 'Directory.Packages.props', 'global.json',
+    'scripts/test-lane.ps1', 'scripts/select-ci-lanes.mjs', 'scripts/ci-impact.json', 'scripts/verify-merge-gate.mjs']) {
+    assert.deepEqual(onPush(file).lanes, all, file);
+    assert.deepEqual(onPush(file).deferredLanes, [], file);
+  }
+  // One file decides for its lane only, and a push never adds a lane.
+  assert.deepEqual(onPush('src/ETL-SQL.Core/Ast.cs', 'samples/a.etlsql').lanes, all.filter(lane => kept.includes(lane) || lane === 'sample-scripts'));
+  for (const file of ['TODO.md', 'src/etl-sql-vscode/src/extension.ts', 'tests/ETL-SQL.Portal.BrowserTests/Journey.cs', 'scripts/checks/test-merge-gate.mjs', ...msiOnlyPaths]) {
+    assert.deepEqual(onPush(file).lanes, selectLanes([file]).lanes, file);
+  }
+  // A full run and a missing comparison are never reduced. Neither is a selection that isn't for a push:
+  // the release evidence reuses earlier results by it, so it has to name every lane that a change can affect.
+  assert.deepEqual(selectLanes(['src/ETL-SQL.Core/Ast.cs'], { full: true, push: true }).lanes, all);
+  assert.deepEqual(selectLanes(['src/ETL-SQL.Core/Ast.cs'], { fallbackReason: 'missing base', push: true }).lanes, all);
+  assert.deepEqual(selectLanes(['src/ETL-SQL.Core/Ast.cs']).lanes, all);
+  assert.equal(selectLanes(['src/ETL-SQL.Core/Ast.cs']).deferredLanes, undefined);
+  assert.throws(() => selectLanes([], { lanes: ['build-vscode'], push: true }), /push/);
+  assert.doesNotMatch(readFileSync(new URL('../collect-hosted-release-evidence.mjs', import.meta.url), 'utf8'), /push: true/);
+  assert.throws(() => validateManifest({ ...manifest, push: { areas: {}, lanes: { 'sample-scripts': ['unknown'] } } }), /push/);
+  assert.throws(() => validateManifest({ ...manifest, push: { ...manifest.push, lanes: { typo: ['build'] } } }), /push/);
+  assert.throws(() => validateManifest({ ...manifest, push: { ...manifest.push, lanes: { 'source-preflight': ['build'] } } }), /push/);
+}
 
 // Bind path selection to the actual job conditions, including the independent consumer lane.
 const ciSource = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
@@ -220,7 +281,7 @@ for (const selection of [selectLanes(msiOnlyPaths), selectLanes(['src/etl-sql-vs
       const expression = job.match(/^    if: (.+)$/m)[1].replaceAll('needs.source-preflight', 'needs.source');
       const selected = runInNewContext(expression, { needs: { source: { result: 'success', outputs: { lanes: JSON.stringify(selection.lanes) } } },
         github: { event_name: event }, always: () => true, fromJSON: JSON.parse, contains: (items, value) => items.includes(value) }, { timeout: 1000 });
-      const excludedOnPr = event === 'pull_request' && ['enterprise-certification', 'docker-integration-tests'].includes(lane);
+      const excludedOnPr = event === 'pull_request' && ['enterprise-certification', 'docker-integration-tests', 'spill-certification'].includes(lane);
       assert.equal(selected, selection.lanes.includes(lane) && !excludedOnPr, `${lane}/${event}`);
     }
   }
@@ -369,7 +430,7 @@ ConvertTo-Json -InputObject @($results)
     const result = spawnSync('pwsh', ['-NoProfile', '-File', path.join(fixture, 'workflow-impact.ps1')], {
       cwd: fixture, encoding: 'utf8', windowsHide: true, timeout: 10000,
       env: { ...process.env, GITHUB_SHA: renamed, CANDIDATE_SHA: renamed, IMPACT_BASE: renamed, IMPACT_COMPARISON: 'direct',
-        FULL_CERTIFICATION: full, DIAGNOSTIC_LANES: lanes, DIAGNOSTIC_BROWSER_SHARD: shard, GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output },
+        PUSH_TO_RELEASE: event === 'push' ? 'true' : 'false', FULL_CERTIFICATION: full, DIAGNOSTIC_LANES: lanes, DIAGNOSTIC_BROWSER_SHARD: shard, GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: path.join(fixture, 'summary.txt') },
     });
     assert.equal(result.error, undefined);
     assert.equal(result.status, expected, `${event}/${full}/${lanes}/${shard}: ${result.stdout} ${result.stderr}`);

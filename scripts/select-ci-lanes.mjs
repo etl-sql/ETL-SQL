@@ -43,6 +43,15 @@ export function validateManifest(policy) {
       new RegExp(rule.pattern);
     }
   }
+  if (policy.push !== undefined) {
+    const { areas, lanes } = policy.push;
+    if (!areas || !lanes || Object.values(areas).some(pattern => typeof pattern !== 'string' || !pattern.startsWith('^')) ||
+        Object.entries(lanes).some(([lane, names]) => !policy.lanes.includes(lane) || policy.always.includes(lane) ||
+          !Array.isArray(names) || !names.length || names.some(name => !Object.hasOwn(areas, name)))) {
+      throw new Error('Invalid CI impact push rules.');
+    }
+    Object.values(areas).forEach(pattern => new RegExp(pattern));
+  }
 }
 
 function selectTestProjects(changedPaths, selectedLanes, { full, fallbackReason, lanes, policy }) {
@@ -67,7 +76,9 @@ function selectTestProjects(changedPaths, selectedLanes, { full, fallbackReason,
   return declaredProjects.filter(project => selectedProjects.has(project));
 }
 
-export function selectLanes(paths, { full = false, fallbackReason = null, lanes, policy = manifest } = {}) {
+// With `push`, the slow lanes of `policy.push` run only if a path is in one of their areas; the nightly run has
+// all of them (#646). Release evidence must not use it: it needs every lane that a change can affect.
+export function selectLanes(paths, { full = false, fallbackReason = null, lanes, push = false, policy = manifest } = {}) {
   validateManifest(policy);
   if (!Array.isArray(paths) || paths.some(p => typeof p !== 'string' || !p ||
       p.includes('\\') || p.startsWith('/') || p.split('/').some(part => part === '..' || part === '.'))) {
@@ -77,6 +88,7 @@ export function selectLanes(paths, { full = false, fallbackReason = null, lanes,
   const reasons = [];
   let nativePackages = Boolean(full || fallbackReason);
   if (lanes !== undefined) {
+    if (push) throw new Error('A diagnostic selection is not a push.');
     if (full || !Array.isArray(lanes) || !lanes.length || lanes.some(lane => !policy.lanes.includes(lane) || lane === 'msi-upgrade')) {
       throw new Error('Diagnostic selection requires known lane names and cannot request full certification.');
     }
@@ -99,8 +111,17 @@ export function selectLanes(paths, { full = false, fallbackReason = null, lanes,
     lanes.forEach(lane => selected.add(lane));
     reasons.push({ path: changedPath, rule: rule?.name ?? 'Unknown path: full selection', lanes, nativePackages: packages });
   }
+  const deferred = new Set();
+  if (push && policy.push && !full && !fallbackReason) {
+    for (const [lane, areas] of Object.entries(policy.push.lanes)) {
+      if (!selected.has(lane)) continue;
+      const patterns = areas.map(area => new RegExp(policy.push.areas[area]));
+      if (!reasons.some(reason => reason.lanes.includes(lane) && patterns.some(pattern => pattern.test(reason.path)))) { selected.delete(lane); deferred.add(lane); }
+    }
+  }
   const selectedLanes = policy.lanes.filter(lane => selected.has(lane));
   return {
+    ...(push ? { deferredLanes: policy.lanes.filter(lane => deferred.has(lane)) } : {}),
     schemaVersion: 1, advisory: false, certification: false, nativePackages,
     selection: full || fallbackReason || selected.size === policy.lanes.length ? 'full' : 'targeted',
     lanes: selectedLanes, testProjects: selectTestProjects(uniquePaths, selectedLanes, { full, fallbackReason, lanes, policy }), reasons,
@@ -144,7 +165,7 @@ export function runSelection(options) {
     browserShards.splice(0, browserShards.length, Number(options.browserShard));
   }
   const changes = changedPaths(options);
-  return { ...selectLanes(changes.paths, { full: options.full, fallbackReason: changes.fallbackReason, lanes: options.lanes }), browserShards, comparison: changes };
+  return { ...selectLanes(changes.paths, { full: options.full, fallbackReason: changes.fallbackReason, lanes: options.lanes, push: options.push }), browserShards, comparison: changes };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -156,6 +177,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const arg = args.shift();
       if (arg === '--full') options.full = true;
       else if (arg === '--working-tree') options.workingTree = true;
+      else if (arg === '--push') options.push = true;
       else if (['--base', '--head', '--comparison', '--output', '--lanes', '--browser-shard'].includes(arg)) {
         const value = args.shift();
         if (!value || value.startsWith('--')) throw new Error(`Missing value for ${arg}.`);

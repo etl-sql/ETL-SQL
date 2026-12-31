@@ -12,6 +12,7 @@
     "docker-integration-tests",
     "docker-images",
     "engine-certification",
+    "spill-certification",
     "msi-upgrade"
   ],
   "testProjects": [
@@ -110,7 +111,8 @@
         "build-and-test",
         "enterprise-certification",
         "docker-integration-tests",
-        "engine-certification"
+        "engine-certification",
+        "spill-certification"
       ],
       "nativePackages": false
     },
@@ -127,6 +129,26 @@
       "nativePackages": true
     }
   ],
+  "push": {
+    "areas": {
+      "build": "^(?:\\.github/(?:workflows/ci\\.yml$|actions/)|Directory\\.[\\w.]+\\.(?:props|targets)$|global\\.json$|\\.node-version$|scripts/(?:ci-impact\\.json|select-ci-lanes\\.mjs|verify-merge-gate\\.mjs|test-lane\\.ps1|Invoke-CertificationProcess\\.ps1)$)",
+      "security": "^src/.*(?:Security|Credential|Crypto|Secret|Auth(?!or(?!iz))|Login|Permission|Policy|Redact|Sandbox|Tenant|Governance|Ldap|Oidc)",
+      "portal security": "^src/ETL-SQL\\.(?:Portal|WorkstationEditor|ReportHosting)[\\w.]*/.*(?:Security|Credential|Secret|Auth(?!or(?!iz))|Login|Permission|Policy|Tenant|Governance|Ldap|Oidc)",
+      "data safety": "^src/.*(?:Spill|External|BufferManager|Migrations|Backup|Recovery|Checkpoint|WriteContract|RowChange|Transaction|Quarantine)",
+      "databases and services": "^(?:src/ETL-SQL\\.(?:Connectors[\\w.]*|Infrastructure\\.[\\w.]+|Portal\\.Data|Core/Dialects|Orchestrator/Storage)/|src/ETL-SQL\\.Engine/Services/(?:QueryCompiler|Pushdown)|tests/Integration/|tests/[\\w.-]+/Integration/|(?:.+/)?Dockerfile(?:\\.[^/]+)?$|docker-compose)",
+      "interface": "^(?:src/ETL-SQL\\.(?:Portal/(?:BrowserSources|wwwroot)|ReportRuntime|WorkstationEditor)/|src/etl-sql-vscode/ui/|tests/ETL-SQL\\.Portal\\.BrowserTests/|tools/ui-sandbox/)",
+      "interface contracts": "^(?:src/(?:ETL-SQL\\.Portal|etl-sql-vscode)/|scripts/|types/)",
+      "samples": "^(?:samples/|scripts/.*[Ss]ample)"
+    },
+    "lanes": {
+      "browser-consumer-contracts": ["build", "interface", "interface contracts"],
+      "sample-scripts": ["build", "samples"],
+      "portal-browser-journey": ["build", "interface", "portal security"],
+      "studio-performance-budgets": ["build", "interface"],
+      "docker-integration-tests": ["build", "security", "data safety", "databases and services"],
+      "spill-certification": ["build", "data safety"]
+    }
+  },
   "testProjectRules": [
     {
       "name": "Language server source and unit tests",

@@ -49,9 +49,9 @@
           "Enterprise Certification (linux)": "enterprise-certification",
           "Docker Integration Tests": "docker-integration-tests",
           "Engine Certification": "engine-certification",
-          "Spill Certification (1/3)": "engine-certification",
-          "Spill Certification (2/3)": "engine-certification",
-          "Spill Certification (3/3)": "engine-certification"
+          "Spill Certification (1/3)": "spill-certification",
+          "Spill Certification (2/3)": "spill-certification",
+          "Spill Certification (3/3)": "spill-certification"
         }
       },
       "jobs": [
