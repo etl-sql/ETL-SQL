@@ -88,7 +88,8 @@ for (const file of ['.github/workflows/ci.yml', '.github/workflows/native-packag
   const queue = [...mentioned(jobs), ...mentioned(packages), ...starts.flatMap(file => mentioned(read(file)))], used = new Set();
   while (queue.length) {
     const file = queue.pop();
-    if (used.has(file)) continue;
+    // The preflight job runs the TypeScript check on every push, whatever lanes are selected.
+    if (used.has(file) || file === 'scripts/Measure-Knip.mjs') continue;
     used.add(file);
     // The preflight always runs. Test-PreRelease is an optional tool for a workstation; no workflow runs it.
     if (!/\/(?:release-preflight\.mjs|Test-PreRelease\.ps1|test-pre-release\.sh)$/.test(file)) queue.push(...mentioned(read(file)));
@@ -481,8 +482,8 @@ function node {
         elseif ($env:IMPACT_FIXTURE_PACKAGES -eq 'true') { $selection.nativePackages = $true }
         elseif ($env:IMPACT_FIXTURE_PACKAGES -eq 'text') { $selection.nativePackages = 'false' }
         $selection | ConvertTo-Json | Set-Content $output
-    } elseif ($args[0].EndsWith('release-preflight.mjs') -or $args[0].EndsWith('setup-actionlint.mjs')) {
-        $key = if ($args[0].EndsWith('release-preflight.mjs')) { 'preflight' } else { 'checker' }
+    } elseif ($args[0].EndsWith('release-preflight.mjs') -or $args[0].EndsWith('setup-actionlint.mjs') -or $args[0].EndsWith('Measure-Knip.mjs')) {
+        $key = if ($args[0].EndsWith('release-preflight.mjs')) { 'preflight' } elseif ($args[0].EndsWith('Measure-Knip.mjs')) { 'knip' } else { 'checker' }
         $global:LASTEXITCODE = if ($env:IMPACT_FAIL_TASK -eq $key) { 1 } else { 0 }
         return
     } else {
@@ -683,11 +684,11 @@ finally { $env:ETLSQL_STUDIO_PERF_OUTPUT | Set-Content (Join-Path $env:IMPACT_FI
         assert.ok(!local.stdout.includes('MSI source pre-push passed'));
       });
     }
-    for (const failure of ['checker', 'preflight']) {
+    for (const failure of ['checker', 'preflight', 'knip']) {
       queueRouting({ IMPACT_FIXTURE_LANES: 'source-preflight,msi-upgrade', IMPACT_FIXTURE_PACKAGES: 'false', IMPACT_FAIL_TASK: failure }, local => {
         assert.ifError(local.error);
         assert.equal(local.status, 1, local.stdout + local.stderr);
-        assert.match(local.stderr, failure === 'checker' ? /Workflow checker setup failed/ : /Source preflight failed/);
+        assert.match(local.stderr, { checker: /Workflow checker setup failed/, preflight: /Source preflight failed/, knip: /Unused or unlisted TypeScript code/ }[failure]);
         assert.ok(!local.stdout.includes('MSI source pre-push passed'));
       });
     }
