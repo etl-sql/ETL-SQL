@@ -26,7 +26,8 @@ public sealed record BundlePreflightResult(
     IReadOnlyList<BundleDependencyInfo> Dependencies,
     IReadOnlyList<LineageEntry> LineageEntries,
     string ContentHash,
-    int RemovedPasswordStatements);
+    int RemovedPasswordStatements,
+    IReadOnlyList<string> FilesWithPlaintextCredentials);
 
 public static partial class BundlePublishSupport
 {
@@ -62,7 +63,7 @@ public static partial class BundlePublishSupport
             throw new ExecutionException($"Bundle publish failed: entry script escapes bundle root: {entryPath}");
 
         var isDirectoryPublish = Directory.Exists(resolvedSource);
-        var visited = new Dictionary<string, BundlePublishFile>(StringComparer.OrdinalIgnoreCase);
+        var visited = new Dictionary<string, PreparedFile>(StringComparer.OrdinalIgnoreCase);
         var dependencies = new List<BundleDependencyInfo>();
         var lineageEntries = new List<LineageEntry>();
         var removedPasswords = 0;
@@ -75,9 +76,14 @@ public static partial class BundlePublishSupport
                     visited, dependencies, lineageEntries, () => removedPasswords++, context, authorizer);
         }
 
-        var ordered = visited.Values.OrderBy(f => f.VirtualPath, StringComparer.OrdinalIgnoreCase).ToList();
-        var contentHash = HashText(string.Join("\n", ordered.Select(f => $"{f.VirtualPath}:{f.ContentHash}")));
-        return new BundlePreflightResult(GetVirtualPath(root, entryFullPath), ordered, dependencies, lineageEntries, contentHash, removedPasswords);
+        var ordered = visited.Values.OrderBy(f => f.File.VirtualPath, StringComparer.OrdinalIgnoreCase).ToList();
+        // A remote server encrypts what it gets, so what counts is what is left after that.
+        var withPlaintext = ordered
+            .Where(f => SecurityService.HoldsPlaintextCredentials(
+                rewriteSecrets ? f.File.Content : SecurityService.EncryptForPublishing(f.File.Content, encryptionPassword)))
+            .Select(f => f.File.VirtualPath).ToList();
+        return new BundlePreflightResult(GetVirtualPath(root, entryFullPath), ordered.Select(f => f.File).ToList(),
+            dependencies, lineageEntries, HashFiles(ordered), removedPasswords, withPlaintext);
     }
 
     public static BundlePublishRequest ReEncryptRequest(
@@ -89,17 +95,10 @@ public static partial class BundlePublishSupport
         var files = request.Files.Select(file =>
         {
             var filePassword = publishPassword ?? ExtractLiteralUsePassword(file.Content) ?? SecurityService.GetMachineKey();
-            var content = ReEncryptAndStripPasswords(file.Content, filePassword, encryptionPassword, () => removedPasswords++);
-            return new BundlePublishFile(
-                file.VirtualPath,
-                content,
-                HashText(content),
-                Encoding.UTF8.GetByteCount(content),
-                file.ContentType);
-        }).OrderBy(f => f.VirtualPath, StringComparer.OrdinalIgnoreCase).ToList();
+            return Prepare(file.VirtualPath, file.Content, file.ContentType, filePassword, encryptionPassword, () => removedPasswords++);
+        }).OrderBy(f => f.File.VirtualPath, StringComparer.OrdinalIgnoreCase).ToList();
 
-        var contentHash = HashText(string.Join("\n", files.Select(f => $"{f.VirtualPath}:{f.ContentHash}")));
-        return request with { Files = files, ContentHash = contentHash, EncryptionMode = request.EncryptionMode.ToUpperInvariant() };
+        return request with { Files = files.Select(f => f.File).ToList(), ContentHash = HashFiles(files), EncryptionMode = request.EncryptionMode.ToUpperInvariant() };
     }
 
     private static async Task VisitAsync(
@@ -110,7 +109,7 @@ public static partial class BundlePublishSupport
         string? publishPassword,
         string encryptionPassword,
         bool rewriteSecrets,
-        Dictionary<string, BundlePublishFile> visited,
+        Dictionary<string, PreparedFile> visited,
         List<BundleDependencyInfo> dependencies,
         List<LineageEntry> lineageEntries,
         Action passwordRemoved,
@@ -139,15 +138,9 @@ public static partial class BundlePublishSupport
         lineageEntries.AddRange(AnalyzeLineage(script, bundleName, virtualPath));
 
         var filePassword = publishPassword ?? ExtractLiteralUsePassword(script) ?? SecurityService.GetMachineKey();
-        var sanitized = rewriteSecrets
-            ? ReEncryptAndStripPasswords(source, filePassword, encryptionPassword, passwordRemoved)
-            : source;
-        visited[virtualPath] = new BundlePublishFile(
-            virtualPath,
-            sanitized,
-            HashText(sanitized),
-            Encoding.UTF8.GetByteCount(sanitized),
-            GuessContentType(fullPath));
+        visited[virtualPath] = rewriteSecrets
+            ? Prepare(virtualPath, source, GuessContentType(fullPath), filePassword, encryptionPassword, passwordRemoved)
+            : Unchanged(virtualPath, source, GuessContentType(fullPath));
 
         foreach (var run in FindRunScripts(script))
         {
@@ -224,26 +217,60 @@ public static partial class BundlePublishSupport
             .ToList();
     }
 
-    private static string ReEncryptAndStripPasswords(string source, string decryptPassword, string encryptPassword, Action passwordRemoved)
-    {
-        var rewritten = EncRegex().Replace(source, m =>
-        {
-            try
-            {
-                var decrypted = CryptoUtils.Decrypt(m.Value, decryptPassword);
-                return CryptoUtils.Encrypt(decrypted, encryptPassword);
-            }
-            catch
-            {
-                return m.Value;
-            }
-        });
+    /// <param name="Identity">
+    /// Changes only when the script or one of its credentials does. The hash of the stored text can't tell, because
+    /// encrypting the same value gives another text every time.
+    /// </param>
+    private sealed record PreparedFile(BundlePublishFile File, string Identity);
 
-        return UsePasswordRegex().Replace(rewritten, _ =>
+    private static PreparedFile Unchanged(string virtualPath, string content, string contentType)
+    {
+        var hash = HashText(content);
+        return new PreparedFile(new BundlePublishFile(virtualPath, content, hash, Encoding.UTF8.GetByteCount(content), contentType), hash);
+    }
+
+    private static PreparedFile Prepare(
+        string virtualPath, string source, string contentType, string decryptPassword, string encryptPassword, Action passwordRemoved)
+    {
+        var stripped = UsePasswordRegex().Replace(source, _ =>
         {
             passwordRemoved();
             return "";
         });
+        var opened = EncRegex().Replace(stripped, m => TryDecrypt(m.Value, decryptPassword) ?? m.Value);
+        var content = EncRegex().Replace(stripped, m =>
+            TryDecrypt(m.Value, decryptPassword) is { } value ? CryptoUtils.Encrypt(value, encryptPassword) : m.Value);
+        // A run opens values with the key of its host and never reads a key file.
+        if (encryptPassword == SecurityService.GetMachineKey())
+            content = SecurityService.EncryptForPublishing(content, encryptPassword);
+
+        var file = Unchanged(virtualPath, content, contentType);
+        return content == stripped
+            ? file
+            : file with { Identity = "hmac:" + Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(encryptPassword), Encoding.UTF8.GetBytes(opened))) };
+    }
+
+    /// <summary>Null when the password does not open the value. It then stays as the author wrote it.</summary>
+    private static string? TryDecrypt(string value, string password)
+    {
+        try
+        {
+            return CryptoUtils.Decrypt(value, password);
+        }
+        catch (Exception ex) when (ex is ExecutionException or FormatException)
+        {
+            return null;
+        }
+    }
+
+    private static string HashFiles(IEnumerable<PreparedFile> files) =>
+        HashText(string.Join("\n", files.Select(f => $"{f.File.VirtualPath}:{f.Identity}")));
+
+    public static void WarnAboutPlaintext(BundlePreflightResult preflight, IExecutionContext context)
+    {
+        if (preflight.FilesWithPlaintextCredentials.Count == 0) return;
+        context.Log($"Warning: the published copy of {string.Join(", ", preflight.FilesWithPlaintextCredentials.Select(f => $"'{f}'"))} " +
+            "still contains plaintext credentials. Use SECRET: references for them.", ConsoleColor.Yellow);
     }
 
     private static string? ExtractLiteralUsePassword(Script script)
@@ -381,6 +408,7 @@ public class PublishBundleStatementHandler(IBundleStore store) : IStatementHandl
         context.Log($"Published bundle '{stmt.BundleName}' version {version.Version} with {preflight.Files.Count} file(s).", ConsoleColor.Green);
         if (preflight.RemovedPasswordStatements > 0)
             context.Log($"Removed {preflight.RemovedPasswordStatements} USE PASSWORD statement(s) from the published copy. Source files were not modified.", ConsoleColor.Yellow);
+        BundlePublishSupport.WarnAboutPlaintext(preflight, context);
         if (version.LineageSkipped is { Count: > 0 } skipped)
             context.Log($"Lineage was not recorded for {skipped.Count} file(s), which could not be analyzed: {string.Join(", ", skipped)}.", ConsoleColor.Yellow);
     }

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using ETL_SQL.Common;
+using ETL_SQL.Connectors.MockDb;
 using ETL_SQL.Core;
 using ETL_SQL.Core.Common.Exceptions;
 using ETL_SQL.Core.Data;
@@ -156,6 +157,101 @@ public sealed class TenantBundleStoreTests : IDisposable
         mockUntenanted.VerifyNoOtherCalls();
     }
 
+    private static readonly ExecutionIdentity Publisher =
+        new() { EffectiveUser = "user:a", RealUser = "user:a", IsAdmin = false, TenantId = "tenant-a" };
+
+    private async Task<string> WriteSourceAsync(string script)
+    {
+        var directory = Path.Combine(_tempDir, "src");
+        Directory.CreateDirectory(directory);
+        await File.WriteAllTextAsync(Path.Combine(directory, "main.etlsql"), script);
+        return directory;
+    }
+
+    private static string Publish(string directory, string options = "") =>
+        $"PUBLISH BUNDLE 'load' FROM '{directory.Replace("'", "''")}' ENTRY 'main.etlsql'{options};";
+
+    private async Task<string> StoredAsync(int version = 1) =>
+        (await ((ITenantBundleStore)_store).GetFileAsync(TenantContext.FromVerifiedCredential("tenant-a"), "load", version, "main.etlsql"))!.Content;
+
+    /// <summary>The settings that keep a run from encrypting a file on a workstation say nothing about the published copy.</summary>
+    [Theory]
+    [InlineData("DECLARE @k ENCRYPTED = 'synthetic-plain';")]
+    [InlineData("SET NO_SAVE_SENSITIVE = ON;\nDECLARE @k ENCRYPTED = 'synthetic-plain';")]
+    [InlineData("CREATE CONNECTION c AS MOCKDB(HOST='db.example.invalid', PASSWORD='synthetic-plain');")]
+    [InlineData("SET NO_SAVE_CONNECTION = ON;\nCREATE CONNECTION c AS MOCKDB(HOST='db.example.invalid', PASSWORD='synthetic-plain');")]
+    [InlineData("CREATE CONNECTION c AS MOCKDB(HOST='db.example.invalid', ENCRYPT=OFF, PASSWORD='synthetic-plain');")]
+    [InlineData("PRINT 'x'; USE PASSWORD = 'synthetic-plain'; DECLARE @k ENCRYPTED = 'synthetic-plain';")]
+    public async Task Publishing_EncryptsPlaintextCredentials_AndARunOpensThem(string script)
+    {
+        script += "\nSELECT 'ran' AS outcome;";
+        var directory = await WriteSourceAsync(script);
+        await using var sp = BuildEngineServiceProvider(_store, _store);
+
+        await ExecuteScriptAsync(sp, Publisher, Publish(directory));
+
+        var stored = await StoredAsync();
+        Assert.DoesNotContain("synthetic-plain", stored, StringComparison.Ordinal);
+        Assert.Contains("'ENC:", stored, StringComparison.Ordinal);
+        Assert.Equal(script, await File.ReadAllTextAsync(Path.Combine(directory, "main.etlsql")));
+        foreach (var masterPassword in new[] { null, "a-master-password" })
+        {
+            var run = await ExecuteScriptAsync(sp, Publisher, "RUN SCRIPT 'orch://load/main.etlsql';", masterPassword);
+            Assert.Equal("ran", run.LastResult!.Rows[0]["outcome"]);
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("SET ALLOW_PLAINTEXT_SECRETS = ON;\n")]
+    public void TheServer_EncryptsPlaintextCredentialsOfARemotePublish(string setting)
+    {
+        var request = MakeBundle("load", "sha256:client", setting + "DECLARE @k ENCRYPTED = 'synthetic-plain';", "alice");
+
+        var stored = BundlePublishSupport.ReEncryptRequest(request, null, SecurityService.GetMachineKey());
+
+        var main = Assert.Single(stored.Files, f => f.VirtualPath == "main.etlsql");
+        Assert.DoesNotContain("synthetic-plain", main.Content, StringComparison.Ordinal);
+        Assert.Contains("'ENC:", main.Content, StringComparison.Ordinal);
+    }
+
+    /// <summary>Encrypting gives another text every time, which must not look like a change.</summary>
+    [Theory]
+    [InlineData("synthetic-plain")]
+    [InlineData(null)]
+    public async Task PublishingAgain_MakesANewVersionOnlyWhenACredentialChanged(string? plaintext)
+    {
+        var first = plaintext ?? CryptoUtils.Encrypt("synthetic-sealed", "script-password");
+        await using var sp = BuildEngineServiceProvider(_store, _store);
+        async Task<BundleVersionInfo> PublishAsync(string value)
+        {
+            await ExecuteScriptAsync(sp, Publisher,
+                Publish(await WriteSourceAsync($"DECLARE @k ENCRYPTED = '{value}';"), " WITH (PASSWORD = 'script-password')"));
+            return (await ((ITenantBundleStore)_store).GetLatestVersionAsync(TenantContext.FromVerifiedCredential("tenant-a"), "load"))!;
+        }
+
+        Assert.Equal(1, (await PublishAsync(first)).Version);
+        Assert.Equal(1, (await PublishAsync(first)).Version);
+        Assert.Equal(2, (await PublishAsync("another-synthetic-value")).Version);
+    }
+
+    /// <summary>A run does not read the key file, so it could not open what publishing encrypts with it.</summary>
+    [Fact]
+    public async Task PublishingWithAKeyFile_LeavesPlaintextThatStillRuns_AndSaysSo()
+    {
+        var directory = await WriteSourceAsync("DECLARE @k ENCRYPTED = 'synthetic-plain';\nSELECT 'ran' AS outcome;");
+        var keyFile = Path.Combine(_tempDir, "bundle.key");
+        await File.WriteAllTextAsync(keyFile, new string('k', 40));
+        await using var sp = BuildEngineServiceProvider(_store, _store);
+
+        var publish = await ExecuteScriptAsync(sp, Publisher, Publish(directory, $" WITH (ENCRYPT = 'KEYFILE', KEYFILE = '{keyFile}')"));
+
+        Assert.Contains(publish.Messages, m => m.Message.Contains("'main.etlsql'", StringComparison.Ordinal)
+            && m.Message.Contains("plaintext credentials", StringComparison.Ordinal));
+        var run = await ExecuteScriptAsync(sp, Publisher, "RUN SCRIPT 'orch://load/main.etlsql';");
+        Assert.Equal("ran", run.LastResult!.Rows[0]["outcome"]);
+    }
+
     [Fact]
     public async Task LegacyDefaultBundleRows_AutoMigrateOnUniqueJobOwnership_LeaveAmbiguousForOperatorReassign()
     {
@@ -250,7 +346,12 @@ public sealed class TenantBundleStoreTests : IDisposable
 
         services.AddSingleton<ILineageTracker, LineageTracker>();
         services.AddSingleton<IDockerManager, DockerContainerManager>();
-        services.AddSingleton<IConnectorRegistry, ConnectorRegistry>();
+        services.AddSingleton<IConnectorRegistry>(_ =>
+        {
+            var connectors = new ConnectorRegistry();
+            connectors.Register(new MockDbConnector());
+            return connectors;
+        });
         services.AddSingleton<EvaluatorComponentRegistry>();
         services.AddSingleton<ISessionMetadataStoreFactory, SqliteSessionMetadataStoreFactory>();
         services.AddSingleton<ISessionStateManager, SessionStateManager>();
@@ -277,11 +378,13 @@ public sealed class TenantBundleStoreTests : IDisposable
     private static async Task<Evaluator> ExecuteScriptAsync(
         IServiceProvider sp,
         ExecutionIdentity identity,
-        string sql)
+        string sql,
+        string? masterPassword = null)
     {
         await using var scope = sp.CreateAsyncScope();
         var evaluator = scope.ServiceProvider.GetRequiredService<Evaluator>();
         evaluator.ExecutionIdentity = identity;
+        evaluator.MasterPassword = masterPassword;
         var tokens = new Lexer(sql).Tokenize();
         var script = new Parser(tokens, sql).Parse();
         await evaluator.Evaluate(script);

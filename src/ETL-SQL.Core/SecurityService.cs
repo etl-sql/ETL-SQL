@@ -1211,9 +1211,7 @@ public partial class SecurityService
             .ToList();
 
         var found = new List<string>();
-        if (NeedsEncryption(text)
-            || credentialOptions.Any(IsUnsealedCredentialOptionValue)
-            || targets.Any(target => IsUnsealedPositionalTarget(target.Type, target.Value)))
+        if (HoldsPlaintextCredentials(text))
             found.Add("plaintext credentials");
         if (credentialOptions.Concat(protectedValues).Concat(targets.Select(target => target.Value)).Any(CryptoUtils.IsEncrypted))
             found.Add("encrypted credentials");
@@ -1634,6 +1632,27 @@ public partial class SecurityService
         return EncryptProtectedDeclarations(EncryptConnectionCredentials(text, password), password);
     }
 
+    /// <summary>
+    /// Encrypts the credentials of a script that somebody publishes, and removes literal script passwords. The settings
+    /// that let a file keep plaintext (<c>ALLOW_PLAINTEXT_SECRETS</c>, <c>NO_SAVE_*</c>, <c>ENCRYPT=OFF</c>) are about the
+    /// author's file and not about the published copy, so none of them applies.
+    /// </summary>
+    public static string EncryptForPublishing(string text, string password) =>
+        EncryptProtectedDeclarations(
+            EncryptConnectionCredentials(
+                ReplaceOutsideStringLiterals(LiteralUsePasswordRegex(), text, _ => "", maskComments: true),
+                password, evenIfOptedOut: true),
+            password);
+
+    /// <summary>True when the script holds a credential in plaintext, whatever its settings allow.</summary>
+    public static bool HoldsPlaintextCredentials(string text) =>
+        MatchesOutsideStringLiterals(DeclareLiteralRegex(), text, maskComments: true).Any(m => IsUnsealedProtectedDeclaration(m, out _))
+        || MatchesOutsideStringLiterals(StringOptionRegex(), text, maskComments: true)
+            .Any(option => SecretResolvableFields.IsCredential(option.Groups["key"].Value) && IsUnsealedCredentialOptionValue(option.Groups[3].Value))
+        || MatchesOutsideStringLiterals(ConnRegex(), text, maskComments: true)
+            .Any(connection => TryExtractFirstQuotedString(connection.Groups[2].Value, out _, out var target, out _, out _)
+                && IsUnsealedPositionalTarget(connection.Groups["type"].Value, target));
+
     private static bool IsWholeTemplateValue(string value) =>
         value.StartsWith("${", StringComparison.Ordinal)
         && value.EndsWith('}')
@@ -1667,14 +1686,14 @@ public partial class SecurityService
         && !value.Contains("${", StringComparison.Ordinal)
         && !IsConnectionPlaceholder(value);
 
-    private static string EncryptConnectionCredentials(string text, string password)
+    private static string EncryptConnectionCredentials(string text, string password, bool evenIfOptedOut = false)
     {
         return ReplaceOutsideStringLiterals(ConnRegex(), text, m =>
         {
             var parenContent = m.Groups[2].Value;
             var connectorType = m.Groups["type"].Value;
 
-            if (EncryptOffOptionRegex().IsMatch(parenContent))
+            if (!evenIfOptedOut && EncryptOffOptionRegex().IsMatch(parenContent))
                 return m.Value;
 
             var prefix = string.Empty;

@@ -24,6 +24,13 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 - **Diagnostic**: `'<file>' still contains plaintext credentials.` It can also name encrypted credentials, and server names or other connection details.
 - **Earliest removal**: N/A
 
+### v0.25.0 — Runtime: Publishing a bundle encrypts plaintext credentials (#769)
+- **What changed**: `PUBLISH BUNDLE` encrypts plaintext credentials of connections and protected variables in the published copy with the key of the Orchestrator. Before, they stayed plaintext. The source file doesn't change.
+- **Who is affected**: Several Orchestrators that share a database but not a key, and bundles that are published into the database from another computer. A run on a host with another key can't open the values.
+- **Migration**: Give all these hosts the same key file with `ETLSQL_MACHINE_KEY_FILE`, or publish through a connection to the Orchestrator, and publish the bundle again. `SECRET:` references work on every host.
+- **Diagnostic**: N/A
+- **Earliest removal**: N/A
+
 ### v0.25.0 — Syntax: Preferred SQL spellings (#541)
 - **What changed**: The formatter emits SET BATCH_SIZE, CREATE SSH KEY PAIR, CREATE PGP KEY PAIR and DELETE DIRECTORY CONTENTS. Existing spellings remain valid.
 - **Who is affected**: Tools comparing formatted SQL or generated pipeline text.

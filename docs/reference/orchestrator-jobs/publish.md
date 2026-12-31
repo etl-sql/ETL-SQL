@@ -27,8 +27,12 @@ KEYFILE = 'C:\Transfer\keys\dataset_transport';
 - Directory sources include every `.etlsql` and `.rptsql` file under the source directory.
 - Single-file sources include the entry file and literal relative `RUN SCRIPT 'child.etlsql'` dependencies recursively.
 - Dynamic `RUN SCRIPT @path` dependencies cannot be published; use live file mode.
-- If content is unchanged from the latest version, the existing version is reused.
+- If content is unchanged from the latest version, the existing version is reused. That includes scripts with encrypted values.
 - Published copies remove `USE PASSWORD` statements after secrets are re-encrypted for the Orchestrator lockbox.
+- Plaintext credentials of connections and protected variables are encrypted in the published copy, whatever
+  `NO_SAVE_SENSITIVE`, `NO_SAVE_CONNECTION`, `ALLOW_PLAINTEXT_SECRETS` or `ENCRYPT = OFF` say. The source file stays as it is.
+- Plaintext credentials in other statements stay in the published copy, and publishing shows a warning. Use `SECRET:`
+  references for them. The same is true for all plaintext credentials with a key file, because a run doesn't read it.
 - Run published scripts with `RUN SCRIPT 'orch://bundle-name@version/main.etlsql';`.
 - `PUBLISH DATASET` is portal-only. The destination folder must exist and the caller must have folder
   `Manage`; the dataset name must be globally unique.

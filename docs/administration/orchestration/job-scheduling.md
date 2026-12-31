@@ -46,7 +46,7 @@ Use live file mode for scripts that intentionally choose sub-scripts at runtime.
 
 ## Passwords And Secrets
 
-Publish-time passwords unlock existing `ENC:` values. Published copies are stored without `USE PASSWORD` statements, and secrets are re-encrypted for the Orchestrator lockbox. Source files are not modified.
+Publish-time passwords unlock existing `ENC:` values. Published copies are stored without `USE PASSWORD` statements, and secrets are re-encrypted for the Orchestrator lockbox. Plaintext credentials of connections and protected variables are encrypted too. Source files are not modified.
 
 `USE PASSWORD = 'literal'` is accepted for local/testing convenience, but it stores the password in source. Prefer `USE PASSWORD PROMPT` interactively, or provide the password on the publish command. Published scheduled jobs must not rely on runtime password prompts.
 

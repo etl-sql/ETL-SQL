@@ -591,7 +591,30 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             }
         }
 
-        return ETL_SQL.Common.CryptoUtils.Decrypt(val, pwd);
+        try
+        {
+            return ETL_SQL.Common.CryptoUtils.Decrypt(val, pwd);
+        }
+        catch (ExecutionException) when (OpenWithMachineKey(val) is { } opened)
+        {
+            return opened;
+        }
+    }
+
+    /// <summary>
+    /// Published scripts are encrypted with the key of this host, whatever password the run has for its own files.
+    /// Null when that key does not open the value either, so that the first error stands.
+    /// </summary>
+    private static string? OpenWithMachineKey(string value)
+    {
+        try
+        {
+            return ETL_SQL.Common.CryptoUtils.Decrypt(value, ETL_SQL.Services.SecurityService.GetMachineKey());
+        }
+        catch (ExecutionException)
+        {
+            return null;
+        }
     }
 
 

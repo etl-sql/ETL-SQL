@@ -1000,6 +1000,7 @@ namespace ETL_SQL.Connectors.Orchestrator
             }
             var version = await resp.Content.ReadFromJsonAsync<BundleVersionInfo>(_json);
             _logger.WriteLine($"Published bundle '{stmt.BundleName}' version {version?.Version ?? 0} to Orchestrator.", ConsoleColor.Green);
+            BundlePublishSupport.WarnAboutPlaintext(preflight, context);
         }
 
         private async Task ValidateBundleAsync(ValidateBundleStatement stmt, IExecutionContext context)
