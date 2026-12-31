@@ -387,6 +387,12 @@ public sealed class TenantBundleStoreTests : IDisposable
 
         var versions = (await _store.GetVersionsAsync(TenantContext.FromVerifiedCredential("tenant-a"), "nightly")).ToList();
         Assert.Equal(["user:bob:bob", "user:ann:ann"], versions.Select(v => v.Publisher));
+
+        // The group is gone: nobody has its key any more. What was published keeps running.
+        var run = await ExecuteScriptAsync(sp, Person("job-owner") with { Roles = ["OrchestratorViewer"] },
+            "RUN SCRIPT 'orch://nightly/main.etlsql';");
+        Assert.Equal(2, Convert.ToInt32(run.LastResult!.Rows[0][0]));
+        await Assert.ThrowsAnyAsync<ExecutionException>(() => PublishAsync(Person("ann"), 3));
     }
 
     [Fact]
