@@ -23,6 +23,7 @@ CREATE CONNECTION SalesDB AS MSSQL('Server=prod-sql;Database=Sales;Password=db-p
 ```
 
 ## Notes
+- Only saving in an editor writes placeholders: VS Code, ETL-SQL Studio, the Portal or the TUI editor. A run never does, so the script keeps working. If the run has a script password, it encrypts plaintext credentials (`ENC:...`). If not, it leaves them in the file and shows a warning.
 - `SET NO_SAVE_CONNECTION = ON` is a superset that also replaces connection hosts, databases, usernames, and all `CREATE CONNECTION` options with placeholders.
 - Corresponding `appsettings.json` key: `Engine:NoSaveSensitive`.
 - See also: `SET NO_SAVE_CONNECTION`, `SET CONNECTION_ENCRYPTION`, `SET ALLOW_PLAINTEXT_SECRETS`.

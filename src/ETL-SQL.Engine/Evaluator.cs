@@ -212,8 +212,9 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     public string? CurrentScriptPath { get; set; }
     private string? _startedScriptPath;
     public string? JobStateScriptPath => _startedScriptPath ?? CurrentScriptPath;
-    /// <summary>When true (default), file-backed scripts are sealed via <see cref="SecurityService.SecureScriptForSave"/> on first run.</summary>
+    /// <summary>When true (default), file-backed scripts are sealed via <see cref="SecurityService.SecureScriptForRun"/> on first run.</summary>
     public bool SealScriptOnFirstRun { get; set; } = true;
+    private string? _plaintextWarningGivenFor;
     /// <summary>
     /// When false (server, report, and unattended hosts), first-run sealing never falls back to an
     /// interactive console prompt even if stdin is not redirected.
@@ -1584,7 +1585,7 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
     }
 
     /// <summary>
-    /// Rewrites a file-backed script on disk via <see cref="SecurityService.SecureScriptForSave"/>
+    /// Rewrites a file-backed script on disk via <see cref="SecurityService.SecureScriptForRun"/>
     /// when <c>ALLOW_PLAINTEXT_SECRETS</c> is OFF, so secrets and literal <c>USE PASSWORD</c>
     /// statements are sealed on first run instead of lingering in plaintext on disk.
     /// </summary>
@@ -1667,10 +1668,17 @@ public partial class Evaluator : IExecutionContext, IAsyncDisposable, IDataValid
             if (!string.IsNullOrEmpty(literalPassword))
                 SecretRedactor.RegisterRuntimeSecret(literalPassword);
 
+            if (string.IsNullOrEmpty(sealPassword) && _plaintextWarningGivenFor != scriptPath && _securityService.RunLeavesPlaintextCredentials(source))
+            {
+                _plaintextWarningGivenFor = scriptPath;
+                Log($"Warning: '{Path.GetFileName(scriptPath)}' still contains plaintext credentials. A run encrypts them if it has a script " +
+                    "password. NO_SAVE_SENSITIVE and NO_SAVE_CONNECTION replace them only when an editor saves the script.", ConsoleColor.Yellow);
+            }
+
             if (isReadOnly)
                 return false;
 
-            string sealedSource = _securityService.SecureScriptForSave(source, sealPassword ?? "");
+            string sealedSource = _securityService.SecureScriptForRun(source, sealPassword ?? "");
             if (string.Equals(sealedSource, source, StringComparison.Ordinal))
                 return false;
 

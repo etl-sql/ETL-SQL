@@ -17,7 +17,7 @@ using Xunit;
 namespace ETL_SQL.Tests.Hardening;
 
 /// <summary>
-/// File-backed scripts are sealed on first run via SecurityService.SecureScriptForSave whenever
+/// File-backed scripts are sealed on first run via SecurityService.SecureScriptForRun whenever
 /// ALLOW_PLAINTEXT_SECRETS is OFF, so plaintext credentials and literal USE PASSWORD values
 /// never stay on disk after execution.
 /// </summary>
@@ -228,7 +228,7 @@ public sealed class ScriptFirstRunSealingTests : IDisposable
     }
 
     [Fact]
-    public async Task FirstRun_NoSaveSensitive_OverridesAllowPlaintextSecrets()
+    public async Task FirstRun_NoSaveSensitive_OverridesAllowPlaintextSecrets_AndEncrypts()
     {
         var file = Path.Combine(_dir, "nosave.etlsql");
         var raw = """
@@ -247,10 +247,74 @@ public sealed class ScriptFirstRunSealingTests : IDisposable
 
         var onDisk = await File.ReadAllTextAsync(file);
         Assert.Contains("USE PASSWORD PROMPT;", onDisk, StringComparison.Ordinal);
-        Assert.Contains("DECLARE @token SENSITIVE = '<secret>'", onDisk, StringComparison.Ordinal);
-        Assert.Contains("POSTGRES('Host=localhost;Password=<secret>')", onDisk, StringComparison.Ordinal);
-        Assert.DoesNotContain("ENC:", onDisk, StringComparison.Ordinal);
-        Assert.DoesNotContain("dev-secret", onDisk, StringComparison.Ordinal);
-        Assert.DoesNotContain("db-pass", onDisk, StringComparison.Ordinal);
+        Assert.Contains("DECLARE @token SENSITIVE = 'ENC:", onDisk, StringComparison.Ordinal);
+        Assert.Contains("POSTGRES('ENC:", onDisk, StringComparison.Ordinal);
+        foreach (var plaintext in new[] { "dev-secret", "secret-tok", "db-pass", "<secret>" })
+            Assert.DoesNotContain(plaintext, onDisk, StringComparison.Ordinal);
+    }
+
+    public static TheoryData<string, string?> NoSaveSettings => new()
+    {
+        { "SET NO_SAVE_SENSITIVE = ON;", null },
+        { "SET NO_SAVE_CONNECTION = ON;", null },
+        { "", "Engine:NoSaveSensitive" },
+        { "", "Engine:NoSaveConnection" },
+    };
+
+    private const string NoSaveBody = """
+
+        DECLARE @token SENSITIVE = 'secret-tok';
+        CREATE CONNECTION m AS MOCKDB(HOST='db.example.invalid', DATABASE='sales', PASSWORD='db-pass');
+        PRINT 'ran';
+        """;
+
+    /// <summary>#755: a run wrote placeholders into the script, so the next run could not connect.</summary>
+    [Theory]
+    [MemberData(nameof(NoSaveSettings))]
+    public async Task ARunWithoutAPassword_LeavesTheScriptAsItIs(string statement, string? hostSetting)
+    {
+        var file = Path.Combine(_dir, "job.etlsql");
+        var raw = statement + NoSaveBody;
+        await File.WriteAllTextAsync(file, raw);
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider(hostSetting is null ? null : new() { [hostSetting] = "true" });
+
+        for (var run = 0; run < 2; run++)
+        {
+            var evaluator = services.GetRequiredService<Evaluator>();
+            evaluator.AllowInteractivePasswordPrompt = false;
+            evaluator.CurrentScriptPath = file;
+            await evaluator.Evaluate(new Parser(new Lexer(raw).Tokenize(), raw).Parse());
+
+            Assert.Contains(evaluator.Messages, m => m.Message.Contains("ran", StringComparison.Ordinal));
+            Assert.Contains(evaluator.Messages, m => m.Message.Contains("'job.etlsql' still contains plaintext credentials", StringComparison.Ordinal));
+            Assert.DoesNotContain(evaluator.Messages, m => m.Message.Contains("db-pass", StringComparison.Ordinal) || m.Message.Contains("secret-tok", StringComparison.Ordinal));
+            Assert.Equal(raw, await File.ReadAllTextAsync(file));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(NoSaveSettings))]
+    public async Task ARunWithAPassword_EncryptsInsteadOfWritingPlaceholders(string statement, string? hostSetting)
+    {
+        var file = Path.Combine(_dir, "job.etlsql");
+        await File.WriteAllTextAsync(file, statement + NoSaveBody);
+        await using var services = (ServiceProvider)DependencyInjectionSetup.BuildServiceProvider(hostSetting is null ? null : new() { [hostSetting] = "true" });
+
+        string? afterTheFirstRun = null;
+        for (var run = 0; run < 2; run++)
+        {
+            var text = await File.ReadAllTextAsync(file);
+            var evaluator = services.GetRequiredService<Evaluator>();
+            evaluator.MasterPassword = "master-123";
+            evaluator.CurrentScriptPath = file;
+            await evaluator.Evaluate(new Parser(new Lexer(text).Tokenize(), text).Parse());
+
+            Assert.Contains(evaluator.Messages, m => m.Message.Contains("ran", StringComparison.Ordinal));
+            Assert.DoesNotContain(evaluator.Messages, m => m.Message.Contains("still contains plaintext", StringComparison.Ordinal));
+            var onDisk = await File.ReadAllTextAsync(file);
+            Assert.Contains("HOST='db.example.invalid', DATABASE='sales', PASSWORD='ENC:", onDisk, StringComparison.Ordinal);
+            Assert.Contains("DECLARE @token SENSITIVE = 'ENC:", onDisk, StringComparison.Ordinal);
+            Assert.Equal(afterTheFirstRun ??= onDisk, onDisk);
+        }
     }
 }

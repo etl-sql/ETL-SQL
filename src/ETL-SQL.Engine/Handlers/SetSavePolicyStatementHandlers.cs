@@ -14,7 +14,7 @@ public class SetNoSaveSensitiveStatementHandler : IStatementHandler
         context.NoSaveSensitive = stmt.Enabled;
 
         if (stmt.Enabled)
-            context.Log("Warning: NO_SAVE_SENSITIVE is ON. Save helpers will remove sensitive literals from saved source.", ConsoleColor.Yellow);
+            context.Log("Warning: NO_SAVE_SENSITIVE is ON. An editor that saves this script replaces its secrets with placeholders.", ConsoleColor.Yellow);
         else if (context.IsVerbose)
             context.Log("NO_SAVE_SENSITIVE set to OFF");
 
@@ -32,7 +32,7 @@ public class SetNoSaveConnectionStatementHandler : IStatementHandler
         context.NoSaveConnection = stmt.Enabled;
 
         if (stmt.Enabled)
-            context.Log("Warning: NO_SAVE_CONNECTION is ON. Save helpers will replace connection details with placeholders.", ConsoleColor.Yellow);
+            context.Log("Warning: NO_SAVE_CONNECTION is ON. An editor that saves this script replaces its connection details and secrets with placeholders.", ConsoleColor.Yellow);
         else if (context.IsVerbose)
             context.Log("NO_SAVE_CONNECTION set to OFF");
 

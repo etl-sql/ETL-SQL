@@ -1179,7 +1179,20 @@ public partial class SecurityService
     /// <summary>
     /// Applies the safe save transform: strip literal USE PASSWORD values and encrypt connection credentials.
     /// </summary>
-    public string SecureScriptForSave(string text, string password)
+    public string SecureScriptForSave(string text, string password) => SecureScript(text, password, writePlaceholders: true);
+
+    /// <summary>
+    /// The transform of a run. It never writes the placeholders of <c>NO_SAVE_SENSITIVE</c> and
+    /// <c>NO_SAVE_CONNECTION</c>, because the next run could not connect with them (#755). With a password it
+    /// encrypts what a save would have replaced.
+    /// </summary>
+    public string SecureScriptForRun(string text, string password) => SecureScript(text, password, writePlaceholders: false);
+
+    /// <summary>True when a run without a password leaves plaintext credentials that a save would replace with placeholders.</summary>
+    public bool RunLeavesPlaintextCredentials(string text) =>
+        !string.IsNullOrEmpty(text) && (NoSaveSensitiveEnabled(text) || NoSaveConnectionEnabled(text)) && NeedsEncryption(text);
+
+    private string SecureScript(string text, string password, bool writePlaceholders)
     {
         if (string.IsNullOrEmpty(text)) return text;
 
@@ -1192,6 +1205,8 @@ public partial class SecurityService
             ? text
             : ReplaceOutsideStringLiterals(LiteralUsePasswordRegex(), text, _ => "USE PASSWORD PROMPT;", maskComments: true);
 
+        noSaveSensitive &= writePlaceholders;
+        noSaveConnection &= writePlaceholders;
         if (noSaveConnection)
         {
             secured = ScrubSensitiveLiterals(secured);

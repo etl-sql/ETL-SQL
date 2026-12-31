@@ -509,9 +509,9 @@ public sealed class ProtectedVariableReviewCorrectionTests : IDisposable
     }
 
     [Theory]
-    [InlineData("", true, true)]       // host setting Engine:AllowPlaintextSecrets
-    [InlineData("SET NO_SAVE_SENSITIVE ON;\n", false, false)]
-    public async Task FirstRun_ExplicitSaveOptions_StillRunWithoutAPassword(string option, bool hostAllowsPlaintext, bool plaintextStays)
+    [InlineData("", true)]       // host setting Engine:AllowPlaintextSecrets
+    [InlineData("SET NO_SAVE_SENSITIVE ON;\n", false)]
+    public async Task FirstRun_ExplicitSaveOptions_StillRunWithoutAPassword(string option, bool hostAllowsPlaintext)
     {
         // The default governance policy forbids SET ALLOW_PLAINTEXT_SECRETS ON inside a script, so
         // the plaintext opt-in that works on a default install is the host setting.
@@ -526,7 +526,7 @@ public sealed class ProtectedVariableReviewCorrectionTests : IDisposable
         await eval.Evaluate(TestHelpers.Parse(script));
 
         Assert.Contains(eval.Messages, m => m.Message.Contains("ran", StringComparison.Ordinal));
-        Assert.Equal(plaintextStays, (await File.ReadAllTextAsync(file)).Contains("synthetic-unattended", StringComparison.Ordinal));
+        Assert.Equal(script, await File.ReadAllTextAsync(file));
     }
 
     [Fact]
