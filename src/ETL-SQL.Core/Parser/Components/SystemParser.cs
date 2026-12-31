@@ -457,7 +457,15 @@ public class SystemParser : ParserComponent
         {
             topic = Advance().Value;
             if (_parser.Current.Type != TokenType.SEMICOLON && _parser.Current.Type != TokenType.EOF)
+            {
                 subTopic = Advance().Value;
+                if (_parser.Current.Type == TokenType.KEY && topic.Equals("CREATE", StringComparison.OrdinalIgnoreCase)
+                    && subTopic.ToUpperInvariant() is "SSH" or "PGP")
+                {
+                    ConsumeKeyPairSuffix(subTopic);
+                    subTopic = subTopic.ToUpperInvariant() + "_KEY_PAIR";
+                }
+            }
         }
         Match(TokenType.SEMICOLON);
         return new HelpStatement(topic, subTopic);

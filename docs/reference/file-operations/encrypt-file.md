@@ -50,7 +50,7 @@ Both write AES-256 with an integrity packet by default. See [PGP algorithms](#pg
   `DECRYPT FILE` and `DECRYPT DIRECTORY` still open those files with the same `PASSWORD` or `KEYFILE`; they
   look at the content, not the name. `KEYFILE` encrypts no new files. To give an old file to somebody else,
   decrypt it and encrypt it again.
-- [CREATE PGP_KEY_PAIR](create-pgp-key-pair.md) writes `public.asc` and `private.asc` into a folder.
+- [CREATE PGP KEY PAIR](create-pgp-key-pair.md) writes `public.asc` and `private.asc` into a folder.
   Give `public.asc` to the people who send you files, and keep `private.asc`.
 - `TO` is optional on `ENCRYPT FILE` and `DECRYPT FILE` (and never encrypts in place). When omitted
   on `ENCRYPT FILE`, it writes next to the source with `.pgp` appended. When omitted on

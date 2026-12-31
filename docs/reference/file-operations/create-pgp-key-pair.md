@@ -1,10 +1,12 @@
-# PGP_KEY_PAIR
+# CREATE PGP KEY PAIR
 Generates an OpenPGP key pair (RSA) and writes the private and public key files to the specified path.
+
+The compatibility spelling CREATE PGP_KEY_PAIR remains accepted.
 
 ## Syntax
 
 ```sql
-  CREATE PGP_KEY_PAIR 'output_path'
+  CREATE PGP KEY PAIR 'output_path'
     WITH (
       BITS       = 3072 | 4096,
       IDENTITY   = 'User Name <email@example.com>',
@@ -33,7 +35,7 @@ was 2048 bits, any size was accepted, and an existing key was replaced without a
 
 ```sql
 -- Generate a 4096-bit PGP key pair
-CREATE PGP_KEY_PAIR 'C:\keys\internal_pgp'
+CREATE PGP KEY PAIR 'C:\keys\internal_pgp'
   WITH (
     BITS       = 4096, 
     IDENTITY   = 'ETL-SQL Service <etl@company.com>', 

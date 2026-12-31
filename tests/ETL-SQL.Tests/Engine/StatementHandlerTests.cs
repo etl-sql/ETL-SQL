@@ -325,7 +325,7 @@ namespace ETL_SQL.Tests.Engine
         [Fact]
         public async Task SetBatchSize_UpdatesContext()
         {
-            var eval = await RunEval("SET BATCHSIZE = 500;");
+            var eval = await RunEval("SET BATCH_SIZE = 500;");
             Assert.Equal(500, eval.BatchSize);
         }
 
@@ -403,7 +403,7 @@ namespace ETL_SQL.Tests.Engine
         public async Task SetBatchSizeZero_ThrowsExecutionException()
         {
             await Assert.ThrowsAsync<ExecutionException>(
-                () => Run("SET BATCHSIZE = 0;"));
+                () => Run("SET BATCH_SIZE = 0;"));
         }
 
         [Fact]

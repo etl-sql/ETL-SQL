@@ -43,6 +43,11 @@
     <EmbeddedResource Include="..\..\docs\reference\functions\datetime\reldate.md" Link="Resources\Help\Keywords\RELDATE.md" />
 
     <!-- File Operations (Operations & Keywords Categories) -->
+    <EmbeddedResource Include="..\..\docs\reference\file-operations\move-file.md" Link="Resources\Help\Operations\MOVE.FILE.md" />
+    <EmbeddedResource Include="..\..\docs\reference\file-operations\split-file.md" Link="Resources\Help\Operations\SPLIT.FILE.md" />
+    <EmbeddedResource Include="..\..\docs\reference\file-operations\merge-files.md" Link="Resources\Help\Operations\MERGE.FILES.md" />
+    <EmbeddedResource Include="..\..\docs\reference\file-operations\sign-file.md" Link="Resources\Help\Operations\SIGN.FILE.md" />
+    <EmbeddedResource Include="..\..\docs\reference\file-operations\verify-file-integrity.md" Link="Resources\Help\Operations\VERIFY.INTEGRITY.md" />
     <EmbeddedResource Include="..\..\docs\reference\file-operations\bulk-insert.md" Link="Resources\Help\Keywords\BULK.INSERT.md" />
     <EmbeddedResource Include="..\..\docs\reference\file-operations\copy-file.md" Link="Resources\Help\Keywords\COPY.md" />
     <EmbeddedResource Include="..\..\docs\reference\file-operations\compress-file.md" Link="Resources\Help\Keywords\COMPRESS.md" />

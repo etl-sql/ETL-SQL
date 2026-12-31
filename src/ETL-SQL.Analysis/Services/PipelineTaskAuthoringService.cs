@@ -106,7 +106,7 @@ public enum PipelineTaskKind
     DeleteDirectory,
 
     /// <summary>
-    /// <c>DELETE DIRECTORY_CONTENTS &lt;source&gt;</c> — empties a directory and keeps it.
+    /// <c>DELETE DIRECTORY CONTENTS &lt;source&gt;</c> — empties a directory and keeps it.
     /// </summary>
     DeleteDirectoryContents,
 
@@ -1157,7 +1157,9 @@ public sealed partial class PipelineTaskAuthoringService
         var count = tokens.Count;
         while (count > 0 && tokens[count - 1].Type is TokenType.SEMICOLON or TokenType.EOF) count--;
 
-        bool IsKeyword(int i) => tokens[i].Type < TokenType.IDENTIFIER;
+        bool IsKeyword(int i) => tokens[i].Type < TokenType.IDENTIFIER ||
+            (task.Kind == PipelineTaskKind.DeleteDirectoryContents && i == 2 &&
+             tokens[i].Type == TokenType.IDENTIFIER && tokens[i].Value.Equals("CONTENTS", StringComparison.OrdinalIgnoreCase));
 
         // A literal that is the whole value of its clause: a keyword or nothing before it, and a
         // keyword or the end of the statement after it.
@@ -2764,7 +2766,7 @@ public sealed partial class PipelineTaskAuthoringService
         PipelineTaskKind.DeleteFile => Path1(draft, "DELETE FILE", lineEnding),
         PipelineTaskKind.CreateDirectory => Path1(draft, "CREATE DIRECTORY", lineEnding),
         PipelineTaskKind.DeleteDirectory => Path1(draft, "DELETE DIRECTORY", lineEnding),
-        PipelineTaskKind.DeleteDirectoryContents => Path1(draft, "DELETE DIRECTORY_CONTENTS", lineEnding),
+        PipelineTaskKind.DeleteDirectoryContents => Path1(draft, "DELETE DIRECTORY CONTENTS", lineEnding),
         PipelineTaskKind.RenameDirectory => Path2(draft, "RENAME DIRECTORY", lineEnding),
         PipelineTaskKind.MoveDirectory => Path2(draft, "MOVE DIRECTORY", lineEnding),
         PipelineTaskKind.CopyDirectory => Path2(draft, "COPY DIRECTORY", lineEnding),

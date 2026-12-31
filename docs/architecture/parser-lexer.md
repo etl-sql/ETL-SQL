@@ -4,6 +4,15 @@ This document is the primary reference for developers adding new statement types
 
 ---
 
+## Reusing statement text
+
+Use `AstSerializer.FormatReusable(statement)` when reconstructing a supported routine from a trusted AST. It serializes routine parameters, creation mode, return type and nested bodies. It handles blocks, conditional branches, loops, parallel blocks, TRY/CATCH, ordinary declarations, assignments, PRINT, RETURN, BREAK, CONTINUE and EXPORT REPORT options. An unsupported statement anywhere in the body raises `NotSupportedException`. Keep the original source for other scripts. Never use reusable SQL as a log message.
+
+- **Display** — `ToSql()` summarizes routine bodies, remote blocks and some Portal statements. These summaries omit details and cannot reconstruct a script. The legacy `ExportStatement` has no current parser production. Its options remain display-only. The parser produces `ExportReportStatement` for report exports.
+- **Diagnostics** — Profiles and verbose logs use `StatementDiagnosticFormatter` for masking. Protected declarations are excluded from reusable serialization. The evaluator's policy fingerprint consumes normalized statement text and does not execute that text.
+- **Execution** — Portal designer and helper previews apply their own statement policies before rebuilding a preview. Those policies exclude routine definitions and general control flow. Preserve the policy checks when changing preview support.
+- **Editor formatting** — The language server and workstation use `SqlFormatter` on source text. Changes to AST serialization do not replace that path.
+
 ## 1. Overview
 
 ```

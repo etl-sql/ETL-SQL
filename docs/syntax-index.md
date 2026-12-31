@@ -218,13 +218,13 @@ Statements are the top-level actions in an ETL-SQL script.
 | `MOVE DIRECTORY` | Dir IO | [File Operations](reference/file-operations/README.md) | [DIRECTORY.md](reference/functions/file-path/directory.md) |
 | `RENAME DIRECTORY` | Dir IO | [File Operations](reference/file-operations/README.md) | [DIRECTORY.md](reference/functions/file-path/directory.md) |
 | `DELETE DIRECTORY` | Dir IO | [File Operations](reference/file-operations/README.md) | [DELETE.md](reference/statements/dml/delete.md) |
-| `DELETE DIRECTORY_CONTENTS`| Dir IO | [File Operations](reference/file-operations/README.md) | [DIRECTORY.md](reference/functions/file-path/directory.md) |
+| `DELETE DIRECTORY CONTENTS` | Dir IO | [File Operations](reference/file-operations/README.md) | [Directory operations](reference/file-operations/directory.md) |
 | `COMPRESS DIRECTORY` | Dir IO | [File Operations](reference/file-operations/README.md) | [COMPRESS.md](reference/file-operations/compress-file.md) |
 | `DECOMPRESS DIRECTORY` | Dir IO | [File Operations](reference/file-operations/README.md) | [DIRECTORY.md](reference/functions/file-path/directory.md) |
 | `ENCRYPT DIRECTORY` | Dir IO | [File Operations](reference/file-operations/README.md) | [ENCRYPT.md](reference/file-operations/encrypt-file.md) |
 | `DECRYPT DIRECTORY` | Dir IO | [File Operations](reference/file-operations/README.md) | [DIRECTORY.md](reference/functions/file-path/directory.md) |
-| `CREATE SSH_KEY_PAIR` | Security | [File Operations](reference/file-operations/README.md) | [CREATE.SSH_KEY_PAIR.md](reference/file-operations/create-ssh-key-pair.md) |
-| `CREATE PGP_KEY_PAIR` | Security | [File Operations](reference/file-operations/README.md) | [CREATE.PGP_KEY_PAIR.md](reference/file-operations/create-pgp-key-pair.md) |
+| `CREATE SSH KEY PAIR` | Security | [File Operations](reference/file-operations/README.md) | [CREATE.SSH_KEY_PAIR.md](reference/file-operations/create-ssh-key-pair.md) |
+| `CREATE PGP KEY PAIR` | Security | [File Operations](reference/file-operations/README.md) | [CREATE.PGP_KEY_PAIR.md](reference/file-operations/create-pgp-key-pair.md) |
 | `START DOCKER` | Containers | [File Operations](reference/file-operations/README.md) | [DOCKER.md](reference/file-operations/docker.md) |
 | `STOP DOCKER` | Containers | [File Operations](reference/file-operations/README.md) | [DOCKER.md](reference/file-operations/docker.md) |
 | `PAUSE DOCKER` | Containers | [File Operations](reference/file-operations/README.md) | [DOCKER.md](reference/file-operations/docker.md) |
@@ -794,8 +794,8 @@ Options configured via `SET <Option> = <Value>` or `SET <Option> ON|OFF`.
 | `LINEAGE` | Data | ON | [LINEAGE.md](reference/statements/session-control/lineage.md) |
 | `LINEAGE_NAMESPACE` | Lineage | `'etl-sql'` | [LINEAGE.md](reference/statements/session-control/lineage.md) |
 | `LINEAGE_IMPORT_CATALOG` | Lineage | OFF | [LINEAGE.md](reference/statements/session-control/lineage.md) |
-| `TELEMETRY` | Metrics | ON | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `BATCHSIZE` | Performance | 10,000 | [SET BATCHSIZE](reference/set-commands/set-batchsize.md) |
+| `TELEMETRY` | Metrics | ON | [SET](reference/set-commands/set.md#session-and-execution-settings) |
+| `BATCH_SIZE` / `BATCHSIZE` | Performance | 10,000 | [SET BATCH_SIZE](reference/set-commands/set-batchsize.md) |
 | `JOIN_SPILL_THRESHOLD` | Performance | 100,000 | [SET JOIN_SPILL_THRESHOLD](reference/set-commands/set-join-spill-threshold.md) |
 | `TEMP_TABLE_SPILL_THRESHOLD` | Performance | 1,000,000 | [SET TEMP_TABLE_SPILL_THRESHOLD](reference/set-commands/set-temp-table-spill-threshold.md) |
 | `MAX_PARALLEL_DEGREE` | Performance | CPU Count | [SET MAX_PARALLEL_DEGREE](reference/set-commands/set-max-parallel-degree.md) |
@@ -807,27 +807,27 @@ Options configured via `SET <Option> = <Value>` or `SET <Option> ON|OFF`.
 | `EXTERNAL_HASH_PARTITIONS` | Performance | 32 | [SET EXTERNAL_HASH_PARTITIONS](reference/set-commands/set-external-hash-partitions.md) |
 | `EXTERNAL_SORT_CHUNK_SIZE` | Performance | 50,000 | [SET EXTERNAL_SORT_CHUNK_SIZE](reference/set-commands/set-external-sort-chunk-size.md) |
 | `FOREACH_PAGE_SIZE` | Performance | 10,000 | [SET FOREACH_PAGE_SIZE](reference/set-commands/set-foreach-page-size.md) |
-| `INTERACTIVE_MODE` | Session | OFF | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `MAX_FILE_OPERATIONS` | Security | 100 | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
+| `INTERACTIVE_MODE` | Session | OFF | [SET INTERACTIVE_MODE](reference/set-commands/set.md#interactive-sessions) |
+| `MAX_FILE_OPERATIONS` | Security | 100 | [SET ALLOW_FILE_OPERATIONS](reference/set-commands/set-allow-file-operations.md) |
 | `MAX_GENERATE_ROWS` | Performance | 1,000,000 | [SET MAX_GENERATE_ROWS](reference/set-commands/set-max-generate-rows.md) |
 | `MAX_SMTP_EMAILS_PER_SCRIPT` | Security | 100 | [SET MAX_SMTP_EMAILS_PER_SCRIPT](reference/set-commands/set-max-smtp-emails.md) |
-| `MAX_GROUPING_SETS` | Performance | 100 | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `MAX_IN_MEMORY_BATCHES` | Performance | 100 | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `MAX_MESSAGES` | Diagnostics | 1,000 | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `MAX_RECURSIVE_DEPTH` | Flow | 10,000 | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `MAX_SESSION_SIZE` | Performance | 500 MB | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
+| `MAX_GROUPING_SETS` | Performance | 1,024 | [SET MAX_GROUPING_SETS](reference/set-commands/set-max-grouping-sets.md) |
+| `MAX_IN_MEMORY_BATCHES` | Performance | 100 | [SET](reference/set-commands/set.md#session-and-execution-settings) |
+| `MAX_MESSAGES` | Diagnostics | 1,000 | [SET](reference/set-commands/set.md#session-and-execution-settings) |
+| `MAX_RECURSIVE_DEPTH` | Flow | 10,000 | [SET](reference/set-commands/set.md#session-and-execution-settings) |
+| `MAX_SESSION_SIZE` | Performance | 200 MiB | [SET](reference/set-commands/set.md#session-and-execution-settings) |
 | `MAX_STRING_RESULT_SIZE` | Performance | 5 MB | [SET MAX_STRING_RESULT_SIZE](reference/set-commands/set-max-string-result-size.md) |
-| `PERSIST` | Session | ON | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
+| `PERSIST` | Session | ON | [SET](reference/set-commands/set.md#session-and-execution-settings) |
 | `REGEX_MATCH_TIMEOUT` | Flow | 1,000ms | [SET REGEX_MATCH_TIMEOUT](reference/set-commands/set-regex-match-timeout.md) |
 | `SPILL_COMPRESSION` | Performance | ON | [SET SPILL_COMPRESSION](reference/set-commands/set-spill-compression.md) |
 | `SPILL_ENCRYPTION` | Performance | ON | [SET SPILL_ENCRYPTION](reference/set-commands/set-spill-encryption.md) |
 | `WINDOW_SPILL_THRESHOLD` | Performance | 100,000 | [SET WINDOW_SPILL_THRESHOLD](reference/set-commands/set-window-spill-threshold.md) |
 | `MAX_LAST_RESULT_ROWS` | Performance | 1,000 | [SET MAX_LAST_RESULT_ROWS](reference/set-commands/set-max-last-result-rows.md) |
-| `MAX_INTERNAL_OPERATIONS`| Performance | 1,000,000 | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `SET_CUBE_LIMIT` | Performance | 10 | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `SCRIPT_HASH_POLICY` | Security | VALIDATE | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `CASE_SENSITIVE` | Execution | OFF | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
-| `TEMPLATE_PATH` | Report | NULL | [Options/INDEX.md](reference/visuals-reporting/visuals/index.md) |
+| `MAX_INTERNAL_OPERATIONS` | Performance | 100,000 | [SET](reference/set-commands/set.md#session-and-execution-settings) |
+| `SET_CUBE_LIMIT` | Performance | 1,024 | [Alias of SET MAX_GROUPING_SETS](reference/set-commands/set-max-grouping-sets.md) |
+| `SCRIPT_HASH_POLICY` | Security | Warn | [SET](reference/set-commands/set.md#session-and-execution-settings) |
+| `CASE_SENSITIVE` | Execution | OFF | [SET](reference/set-commands/set.md#session-and-execution-settings) |
+| `TEMPLATE_PATH` | Report | NULL | [SET](reference/set-commands/set.md#session-and-execution-settings) |
 | `ALLOW_FILE_TYPE_ACCESS` | Security | OFF | [SET ALLOW_FILE_TYPE_ACCESS](reference/set-commands/set-allow-file-type-access.md) |
 | `ALLOW_FILE_OPERATIONS` | Security | 100 | [SET ALLOW_FILE_OPERATIONS](reference/set-commands/set-allow-file-operations.md) |
 | `ALLOW_RECURSIVE_LAYERS` | Security | 5 | [SET ALLOW_RECURSIVE_LAYERS](reference/set-commands/set-allow-recursive-layers.md) |
@@ -893,12 +893,12 @@ ALTER JOB name ADD SCHEDULE schedule_name
 | `RETRY_DELAY` | 30 | Delay between retries in seconds (integer) |
 | `DISPLAY_NAME` | Job name | Operator-facing label |
 
-### 7.4 CREATE SSH_KEY_PAIR / PGP_KEY_PAIR
+### 7.4 CREATE SSH KEY PAIR / PGP KEY PAIR
 
-[CREATE SSH_KEY_PAIR](reference/file-operations/create-ssh-key-pair.md) writes to a folder.
+[CREATE SSH KEY PAIR](reference/file-operations/create-ssh-key-pair.md) writes to a folder.
 
 ```sql
-CREATE SSH_KEY_PAIR 'keys/deploy' WITH (ALGORITHM = 'ECDSA', BITS = 256, OVERWRITE = OFF);
+CREATE SSH KEY PAIR 'keys/deploy' WITH (ALGORITHM = 'ECDSA', BITS = 256, OVERWRITE = OFF);
 ```
 
 | SSH option | Default | Description |
@@ -907,10 +907,10 @@ CREATE SSH_KEY_PAIR 'keys/deploy' WITH (ALGORITHM = 'ECDSA', BITS = 256, OVERWRI
 | `BITS` | RSA 4096, ECDSA 256 | RSA requires at least 3072. ECDSA accepts 256, 384 or 521. |
 | `COMMENT` | None | Accepted but omitted from the PEM files. |
 
-[CREATE PGP_KEY_PAIR](reference/file-operations/create-pgp-key-pair.md) writes an RSA pair to a folder.
+[CREATE PGP KEY PAIR](reference/file-operations/create-pgp-key-pair.md) writes an RSA pair to a folder.
 
 ```sql
-CREATE PGP_KEY_PAIR 'keys/exchange' WITH (IDENTITY = 'Data team <data@example.org>', OVERWRITE = OFF);
+CREATE PGP KEY PAIR 'keys/exchange' WITH (IDENTITY = 'Data team <data@example.org>', OVERWRITE = OFF);
 ```
 
 | PGP option | Default | Description |
@@ -1667,7 +1667,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `DECLARE` | DDL | Canonical language token |
 | `DECRYPT` | DDL | Canonical language token |
 | `DIRECTORY` | DDL | Canonical language token |
-| `DIRECTORY_CONTENTS` | DDL | Canonical language token |
+| `DIRECTORY_CONTENTS` | DDL | Compatibility spelling for DIRECTORY CONTENTS |
 | `DROP` | DDL | Canonical language token |
 | `ENCRYPT` | DDL | Canonical language token |
 | `FOREIGN` | DDL | Canonical language token |
@@ -1677,7 +1677,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `LINEAGE` | DDL | Canonical language token |
 | `NAVIGATION` | DDL | Canonical language token |
 | `PAGE` | DDL | Canonical language token |
-| `PGP_KEY_PAIR` | DDL | Canonical language token |
+| `PGP_KEY_PAIR` | DDL | Compatibility spelling for PGP KEY PAIR |
 | `PRIMARY` | DDL | Canonical language token |
 | `PROCEDURE` | DDL | Canonical language token |
 | `REFERENCES` | DDL | Canonical language token |
@@ -1687,7 +1687,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `SCHEMA` | DDL | Canonical language token |
 | `SETS` | DDL | Canonical language token |
 | `SIGN` | DDL | Canonical language token |
-| `SSH_KEY_PAIR` | DDL | Canonical language token |
+| `SSH_KEY_PAIR` | DDL | Compatibility spelling for SSH KEY PAIR |
 | `STYLE` | DDL | Canonical language token |
 | `TABLE` | DDL | Canonical language token |
 | `TAG` | DDL | Canonical language token |
@@ -1800,7 +1800,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `PROFILING` | Settings & Engine Configuration | Canonical language token |
 | `REGEX_MATCH_TIMEOUT` | Settings & Engine Configuration | Canonical language token |
 | `SCRIPT_HASH_POLICY` | Settings & Engine Configuration | Canonical language token |
-| `SET_CUBE_LIMIT` | Settings & Engine Configuration | Canonical language token |
+| `SET_CUBE_LIMIT` | Settings & Engine Configuration | Compatibility alias for MAX_GROUPING_SETS |
 | `SPILL_COMPRESSION` | Settings & Engine Configuration | Canonical language token |
 | `SPILL_ENCRYPTION` | Settings & Engine Configuration | Canonical language token |
 | `TELEMETRY` | Settings & Engine Configuration | Canonical language token |
@@ -2130,7 +2130,7 @@ See [Getting Started](guides/onboarding/getting-started.md) and [Administration]
 | `AXIS_TITLE_FONT_SIZE` | General | Canonical language token |
 | `BACK` | General | Canonical language token |
 | `BADGE` | General | Canonical language token |
-| `BATCHSIZE` | General | Canonical language token |
+| `BATCHSIZE` | General | Use SET BATCH_SIZE for session fetches. BULK INSERT retains BATCHSIZE. |
 | `BITS` | General | Canonical language token |
 | `BLANK` | General | Canonical language token |
 | `BOTH` | General | Canonical language token |

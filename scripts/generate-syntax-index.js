@@ -77,8 +77,16 @@ const functionContexts = new Map([
   ['SOURCE_MAX', '[Date picker maximum](reference/visuals-reporting/visuals/datepicker.md)']
 ]);
 
+const spellingNotes = new Map([
+  ['SET_CUBE_LIMIT', 'Compatibility alias for MAX_GROUPING_SETS'],
+  ['BATCHSIZE', 'Use SET BATCH_SIZE for session fetches. BULK INSERT retains BATCHSIZE.'],
+  ['SSH_KEY_PAIR', 'Compatibility spelling for SSH KEY PAIR'],
+  ['PGP_KEY_PAIR', 'Compatibility spelling for PGP KEY PAIR'],
+  ['DIRECTORY_CONTENTS', 'Compatibility spelling for DIRECTORY CONTENTS']
+]);
+
 function renderRows(tokens, family, notePrefix) {
-  return tokens.map(token => `| \`${token}\` | ${family} | ${family === 'Function' ? functionContexts.get(token) ?? notePrefix : notePrefix} |`).join('\n');
+  return tokens.map(token => `| \`${token}\` | ${family} | ${family === 'Function' ? functionContexts.get(token) ?? notePrefix : spellingNotes.get(token) ?? notePrefix} |`).join('\n');
 }
 
 function renderGeneratedSection(data) {

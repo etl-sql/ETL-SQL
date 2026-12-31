@@ -9,8 +9,8 @@
 | [COMPRESS / DECOMPRESS FILE](compress-file.md) | Writes a file or a directory tree into a ZIP archive, and extracts ZIP archives. |
 | [CONVERT FILE ENCODING](convert-file-encoding.md) | Performs stream-based transcoding from one encoding standard to another. |
 | [COPY](copy-file.md) | Copies a local file or directory from one sandboxed location to another. |
-| [PGP_KEY_PAIR](create-pgp-key-pair.md) | Generates an OpenPGP key pair (RSA) and writes the private and public key files to the specified path. |
-| [SSH_KEY_PAIR](create-ssh-key-pair.md) | Generates an RSA or ECDSA SSH key pair and writes the private and public key files to the specified path. |
+| [CREATE PGP KEY PAIR](create-pgp-key-pair.md) | Generates an OpenPGP key pair (RSA) and writes the private and public key files to the specified path. |
+| [CREATE SSH KEY PAIR](create-ssh-key-pair.md) | Generates an RSA or ECDSA SSH key pair and writes the private and public key files to the specified path. |
 | [DIRECTORY Operations](directory.md) | File-system directory management commands. These operate on the local or UNC file system without requiring a CREATE CONNECTION. |
 | [DOCKER Operations](docker.md) | Start, stop, pause, resume, and close Docker containers. Use these to spin up sidecar services for a script run and tear them down when done. |
 | [ENCRYPT / DECRYPT FILE](encrypt-file.md) | Encrypts or decrypts a local file with a password or a PGP key, as standard OpenPGP, or every file in a directory tree with a password. |

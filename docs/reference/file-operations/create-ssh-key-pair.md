@@ -1,10 +1,12 @@
-# SSH_KEY_PAIR
+# CREATE SSH KEY PAIR
 Generates an RSA or ECDSA SSH key pair and writes the private and public key files to the specified path.
+
+The compatibility spelling CREATE SSH_KEY_PAIR remains accepted.
 
 ## Syntax
 
 ```sql
-  CREATE SSH_KEY_PAIR 'output_path'
+  CREATE SSH KEY PAIR 'output_path'
     WITH (
       BITS       = 3072 | 4096 | 256 | 384 | 521,
       ALGORITHM  = 'RSA' | 'ECDSA',
@@ -33,7 +35,7 @@ that rerun key generation into the same folder need `OVERWRITE = ON`.
 
 ```sql
 -- Generate a 4096-bit RSA key pair
-CREATE SSH_KEY_PAIR 'C:\keys\partner_deploy'
+CREATE SSH KEY PAIR 'C:\keys\partner_deploy'
   WITH (BITS = 4096, ALGORITHM = 'RSA', PASSPHRASE = @key_passphrase);
 
 -- Use the generated key for SFTP

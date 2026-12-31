@@ -1,4 +1,4 @@
-﻿# Language Syntax Standards
+# Language Syntax Standards
 
 This document establishes the official consistency rules and design patterns for adding or modifying language syntax (keywords, statements, options, or parser rules) in the **ETL-SQL** engine.
 
@@ -6,7 +6,10 @@ This document establishes the official consistency rules and design patterns for
 
 ## 1. Keyword Casing and Formatting
 
-- **Rule**: All ETL-SQL keyword tokens must be fully **UPPERCASE** and **underscore-separated** (snake_case).
+- Separate command words and compound objects with spaces, as in `CREATE SSH KEY PAIR` and `DELETE DIRECTORY CONTENTS`.
+- Use one uppercase identifier with underscores for a multiword setting, connector option, function or named visual action. Keep scopes separate, as in `SET REPORT TIME_ZONE`.
+- Keep the established spellings `WAITFOR`, `FOREACH` and `DATEFORMAT`. Preserve dialect aliases such as `DATETRUNC` for `DATE_TRUNC`. Do not conflate `DATE_PART` and `DATEPART`, which differ for day of week.
+- Use lower snake_case for generated result names. Preserve supplied names and explicit aliases. For a generated suffix, preserve the source spelling, as in `OrderTotal_is_outlier`.
 - **Forbidden**: Never use mixed-case, CamelCase, or hyphenated keywords.
 - **Examples**:
   - `ENGINE_COMPAT` (Correct)

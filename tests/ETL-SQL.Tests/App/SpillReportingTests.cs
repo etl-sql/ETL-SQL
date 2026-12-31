@@ -38,7 +38,7 @@ public class SpillReportingTests
                 SET PROFILE ON;
                 SET TEMP_TABLE_SPILL_THRESHOLD = {threshold};
                 SET WINDOW_SPILL_THRESHOLD = 500;
-                SET BATCHSIZE = 5000;
+                SET BATCH_SIZE = 5000;
                 GENERATE 4000 ROWS INTO #mock AS (id = 'SEQUENCE(1,1)');
                 SELECT @@total_spilled_bytes AS total_bytes;
                 SELECT statement, spilled_bytes FROM eng.profile;
@@ -58,7 +58,7 @@ public class SpillReportingTests
             Assert.Contains("SET PROFILING ON", statements);
             Assert.Contains($"SET TEMP_TABLE_SPILL_THRESHOLD = {threshold};", statements);
             Assert.Contains("SET WINDOW_SPILL_THRESHOLD = 500;", statements);
-            Assert.Contains("SET BATCHSIZE = 5000;", statements);
+            Assert.Contains("SET BATCH_SIZE = 5000;", statements);
         }
         finally
         {

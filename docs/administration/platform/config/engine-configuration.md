@@ -12,7 +12,7 @@ ETL-SQL settings can be configured via `appsettings.json`, environment variables
 
 | Key | Type | Default | Ad-Hoc SET Command | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `Engine:BatchSize` | integer | `10000` | `SET BATCHSIZE = n` | Number of rows processed per batch in streaming operations. |
+| `Engine:BatchSize` | integer | `10000` | `SET BATCH_SIZE = n` | Number of rows processed per batch in streaming operations. |
 | `Engine:BatchTargetBytes` | integer (bytes) | `4194304` (4 MiB) | — | Target byte footprint per batch before flushing or splitting (minimum flush size 64 KiB). |
 | `Engine:MaxRecursiveDepth` | integer | `10000` | `SET MAX_RECURSIVE_DEPTH = n` | Maximum recursion iterations allowed for CTEs and hierarchical nodes. |
 | `Engine:ForeachPageSize` | integer | `10000` | `SET FOREACH_PAGE_SIZE = n` | Number of iterations per segment processed during parallel `FOREACH` loops. |

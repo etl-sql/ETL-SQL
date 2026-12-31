@@ -68,7 +68,7 @@ namespace ETL_SQL.Tests.Core
             { "decrypt-verify", "DECRYPT FILE 'a' TO 'b' PGP_KEY 'us.asc' PASSWORD 'p' VERIFY_KEY 'them.asc' AT sftp;" },
             { "delete-file-if-exists", "DELETE FILE IF EXISTS 'a' AT ftp;" },
             { "encrypt-directory", "ENCRYPT DIRECTORY 'a' TO 'b' PASSWORD 'p' WITH (OVERWRITE = ON);" },
-            { "delete-directory-contents", "DELETE DIRECTORY_CONTENTS 'a' WITH (RECURSIVE = ON);" },
+            { "delete-directory-contents", "DELETE DIRECTORY CONTENTS 'a' WITH (RECURSIVE = ON);" },
             { "delete-directory-if-exists", "DELETE DIRECTORY IF EXISTS 'a' AT ftp;" },
             { "convert-encoding", "CONVERT FILE ENCODING 'a' TO 'b' WITH (FROM_ENCODING = 'UTF8', TO_ENCODING = 'ANSI', OVERWRITE = ON);" },
             { "send-file", "SEND FILE 'a' TO 'b' AT ftp WITH (OVERWRITE = OFF);" },
