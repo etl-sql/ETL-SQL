@@ -14,7 +14,7 @@ etl-sql admin orchestrator revoke [options]
 | :--- | :--- |
 | `--client-id` | Service-account client id. Defaults to ETLSQL_PORTAL_CLIENT_ID. |
 | `--json` | Output results and messages in structured JSON format. |
-| `--kind` | Object kind: JOB, SCHEDULE, or NOTIFICATION. |
+| `--kind` | Object kind: JOB, SCHEDULE, NOTIFICATION, or BUNDLE. |
 | `--object` | Object name, resolved in your own tenant. |
 | `--portal-url` | Portal base URL. Defaults to the ETLSQL_PORTAL_URL environment variable. |
 | `--principal` | Principal key. The stable identifier, not a username — a username can be reassigned. |

@@ -174,7 +174,7 @@ namespace ETL_SQL.App
         // ── Orchestrator object grants ───────────────────────────────────────
         private static readonly Option<string?> GrantKindOption = new("--kind", Array.Empty<string>())
         {
-            Description = "Object kind: JOB, SCHEDULE, or NOTIFICATION.",
+            Description = "Object kind: JOB, SCHEDULE, NOTIFICATION, or BUNDLE.",
             DefaultValueFactory = _ => null
         };
 

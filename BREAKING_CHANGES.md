@@ -34,7 +34,7 @@ Categories: `Syntax` | `Semantic` | `TypeSystem` | `Runtime` | `Connector` | `Pa
 ### v0.25.0 — Permissions: Published bundles have an owner (#770)
 - **What changed**: Only the owner of a bundle, someone with the `MANAGE` right and administrators can publish a new version. Before, everyone who may publish could add a version to every bundle.
 - **Who is affected**: Orchestrators with users and groups. Bundles from earlier versions have no owner, so only administrators can publish to them. An Orchestrator with only an API key isn't affected.
-- **Migration**: An administrator names an owner for the existing bundles, for example the group of the team that maintains them.
+- **Migration**: An administrator names an owner for the existing bundles: `etl-sql admin orchestrator adopt --kind BUNDLE --principal-kind GROUP --principal <key>` gives all of them to one group, and `set-owner` changes one bundle.
 - **Diagnostic**: N/A
 - **Earliest removal**: N/A
 

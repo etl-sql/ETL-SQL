@@ -1,4 +1,5 @@
 using ETL_SQL.Core.Data;
+using ETL_SQL.Core.Multitenancy;
 using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
 
@@ -167,9 +168,35 @@ public sealed partial class ScheduledJobActivityBrowserTests
         await page.Locator("#unownedOwnerKey").FillAsync("etl-runner");
         await page.Locator("#unownedAdoptBtn").ClickAsync();
         await page.Locator(".etlsql-feedback-btn-primary").ClickAsync();
-        await Expect(page.Locator("#unownedList")).ToContainTextAsync("Every job, schedule, and notification has a recorded owner.");
+        await Expect(page.Locator("#unownedList")).ToContainTextAsync("Every job, schedule, notification, and bundle has a recorded owner.");
         Assert.Equal("service:etl-runner", (await Store.GetJobAsync(Tenant, "native_orphan"))!.CreatedBy);
         Assert.Equal("user:fixture-owner", (await Store.GetJobAsync(Tenant, "native_owned"))!.CreatedBy);
+        AssertClean(session);
+    }
+
+    [Fact]
+    public async Task AGroupGetsOnlyTheBundlesWithoutAnOwner()
+    {
+        await Store.SaveJobAsync(new JobDefinition("native_orphan", "SELECT 1;", 0, "HOUR", null, null, null, true, TenantId: Tenant));
+        await Store.PublishBundleAsync(TenantContext.FromVerifiedCredential(Tenant), new BundlePublishRequest(
+            "team-bundle", "main.etlsql", [new BundlePublishFile("main.etlsql", "SELECT 1;", "h", 9, "application/etlsql")],
+            [], "h", "MACHINE", null, "fixture", null), BundlePublishAuthority.Unchecked);
+        await using var session = await browser.NewSessionAsync();
+        var page = session.Page;
+        await browser.SignInAsync(page);
+        await OpenAsync(page);
+        await page.Locator("#unownedBtn").ClickAsync();
+        await Expect(page.Locator("#unownedList tr")).ToHaveCountAsync(2);
+        await page.Locator("#unownedOwnerKind").SelectOptionAsync("GROUP");
+        await page.Locator("#unownedOwnerKey").FillAsync("finance-key");
+        await page.Locator("#unownedAdoptBtn").ClickAsync();
+        await Expect(page.GetByText("Assign group 'finance-key' as owner of 1 bundle?")).ToBeVisibleAsync();
+        await page.Locator(".etlsql-feedback-btn-primary").ClickAsync();
+        await Expect(page.Locator("#unownedList tr")).ToHaveCountAsync(1);
+        await Expect(page.Locator("#unownedList")).ToContainTextAsync("native_orphan");
+        await Expect(page.Locator("#unownedAdoptBtn")).ToBeDisabledAsync();
+        Assert.Equal("group:finance-key",
+            (await Store.GetObjectOwnershipAsync(Tenant, OrchestratorObjectKind.Bundle, "team-bundle"))!.Owner);
         AssertClean(session);
     }
 }

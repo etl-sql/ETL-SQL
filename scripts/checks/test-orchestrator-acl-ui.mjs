@@ -114,12 +114,12 @@ assert(!canReassignOwner({ job, grants, isAdmin: true, error: 'Not found.' }),
 assert(ownerFormHtml({ job, grants }) === '', 'no control for a non-administrator');
 assert(ownerFormHtml({ job, grants, isAdmin: true }).includes('aclOwnerBtn'), 'the control is rendered');
 
-// 11. A group can be granted but cannot own — the decision compares ownership against one caller's
-//     key, so a group owner would read as owned and behave as unowned. Offering it would be a form
-//     whose only outcome is a 400.
-assert(OWNER_KINDS.join(',') === 'USER,SERVICE', 'only users and services may own');
+// 11. A group can own a bundle and nothing else: a job runs with its owner's identity, which has to be
+//     one user or service. This panel shows jobs, schedules and notifications, so offering it here would
+//     be a form whose only outcome is a 400.
+assert(OWNER_KINDS.join(',') === 'USER,SERVICE', 'only users and services may own a job');
 assert(!ownerFormHtml({ job, grants, isAdmin: true }).includes('value="GROUP"'),
-    'GROUP is never offered as an owner');
+    'GROUP is not offered as the owner of a job');
 assert(PRINCIPAL_KINDS.includes('GROUP'), 'a group is still grantable');
 
 // 12. An unowned object still offers reassignment — that is the adoption path, and the same act as a
@@ -137,6 +137,7 @@ assert(unownedList.includes('nightly-load') && unownedList.includes('hourly'), '
 assert(unownedList.includes('JOB') && unownedList.includes('SCHEDULE'), 'each is named by kind');
 assert(/has a recorded owner/.test(unownedListHtml([], esc)), 'the empty case is stated');
 assert(/has a recorded owner/.test(unownedListHtml(null, esc)), 'null is tolerated');
+assert(/bundle/.test(unownedListHtml([], esc)), 'the empty case covers bundles');
 assert(!unownedListHtml([{ kind: 'JOB', name: '<img src=x>' }], esc).includes('<img'),
     'object names are escaped');
 

@@ -112,7 +112,7 @@ public class CliContext
     public string? ServiceAccountName { get; set; }
 
     // ── Orchestrator object grants ───────────────────────────────────────────
-    /// <summary>JOB, SCHEDULE, or NOTIFICATION.</summary>
+    /// <summary>JOB, SCHEDULE, NOTIFICATION, or BUNDLE.</summary>
     public string? GrantObjectKind { get; set; }
     /// <summary>The object's name, resolved in the caller's own tenant by the Orchestrator.</summary>
     public string? GrantObjectName { get; set; }

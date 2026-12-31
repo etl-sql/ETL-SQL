@@ -1947,9 +1947,9 @@ namespace ETL_SQL.Orchestrator.Service
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 if (GrantModelUnavailable(cfg) is { } unavailable) return unavailable;
                 if (!TryParseObjectKind(kind, out var objectKind))
-                    return Results.BadRequest(new { Error = "Kind must be JOB, SCHEDULE, or NOTIFICATION." });
+                    return Results.BadRequest(new { Error = "Kind must be JOB, SCHEDULE, NOTIFICATION, or BUNDLE." });
                 var objectName = Uri.UnescapeDataString(name);
-                var owner = await ReadObjectOwnerAsync(objectKind, objectName, RequestTenant(ctx, cfg), jobs, catalog);
+                var owner = await ReadObjectOwnerAsync(objectKind, objectName, RequestTenant(ctx, cfg), jobs, catalog, grants);
                 if (owner.Exists == false) return Results.NotFound();
                 if (!await authorization.CanAsync(
                         RequestCaller(ctx), objectKind, owner.Id!, owner.TenantId,
@@ -1979,13 +1979,13 @@ namespace ETL_SQL.Orchestrator.Service
                     || !Enum.TryParse<OrchestratorObjectPermission>(request.Permission, true, out var permission))
                     return Results.BadRequest(new
                     {
-                        Error = "Use JOB|SCHEDULE|NOTIFICATION, USER|GROUP|SERVICE, and READ|EXECUTE|OVERRIDE|MANAGE."
+                        Error = "Use JOB|SCHEDULE|NOTIFICATION|BUNDLE, USER|GROUP|SERVICE, and READ|EXECUTE|OVERRIDE|MANAGE."
                     });
                 var objectName = Uri.UnescapeDataString(name);
                 var normalizedPrincipalId = Uri.UnescapeDataString(principalId).Trim();
                 if (normalizedPrincipalId.Length is 0 or > 128)
                     return Results.BadRequest(new { Error = "PrincipalId must contain 1 to 128 characters." });
-                var owner = await ReadObjectOwnerAsync(objectKind, objectName, RequestTenant(ctx, cfg), jobs, catalog);
+                var owner = await ReadObjectOwnerAsync(objectKind, objectName, RequestTenant(ctx, cfg), jobs, catalog, grants);
                 if (owner.Exists == false) return Results.NotFound();
                 var caller = RequestCaller(ctx);
                 if (!await authorization.CanAsync(
@@ -2020,7 +2020,7 @@ namespace ETL_SQL.Orchestrator.Service
                     return Results.BadRequest(new { Error = "Kind or principal kind is invalid." });
                 var objectName = Uri.UnescapeDataString(name);
                 var normalizedPrincipalId = Uri.UnescapeDataString(principalId).Trim();
-                var owner = await ReadObjectOwnerAsync(objectKind, objectName, RequestTenant(ctx, cfg), jobs, catalog);
+                var owner = await ReadObjectOwnerAsync(objectKind, objectName, RequestTenant(ctx, cfg), jobs, catalog, grants);
                 if (owner.Exists == false) return Results.NotFound();
                 var caller = RequestCaller(ctx);
                 if (!await authorization.CanAsync(
@@ -2080,15 +2080,15 @@ namespace ETL_SQL.Orchestrator.Service
                 if (ApiKeyDenied(ctx, cfg)) return Results.Unauthorized();
                 if (GrantModelUnavailable(cfg) is { } unavailable) return unavailable;
                 if (!TryParseObjectKind(kind, out var objectKind))
-                    return Results.BadRequest(new { Error = "Kind must be JOB, SCHEDULE, or NOTIFICATION." });
-                if (!TryParseOwner(request?.PrincipalKind, request?.PrincipalId, out var ownerKey, out var error))
+                    return Results.BadRequest(new { Error = "Kind must be JOB, SCHEDULE, NOTIFICATION, or BUNDLE." });
+                if (!TryParseOwner(request?.PrincipalKind, request?.PrincipalId, objectKind, out var ownerKey, out var error))
                     return Results.BadRequest(new { Error = error });
 
                 var caller = RequestCaller(ctx);
                 // Resolved within the caller's tenant before the role is checked, so an administrator
                 // of one tenant learns nothing about another tenant's names.
                 var objectName = Uri.UnescapeDataString(name);
-                var owner = await ReadObjectOwnerAsync(objectKind, objectName, RequestTenant(ctx, cfg), jobs, catalog);
+                var owner = await ReadObjectOwnerAsync(objectKind, objectName, RequestTenant(ctx, cfg), jobs, catalog, grants);
                 if (owner.Exists == false) return Results.NotFound();
                 if (!IsObjectAdministrator(caller))
                     return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -2116,15 +2116,15 @@ namespace ETL_SQL.Orchestrator.Service
                 if (GrantModelUnavailable(cfg) is { } unavailable) return unavailable;
                 if (!IsObjectAdministrator(RequestCaller(ctx)))
                     return Results.StatusCode(StatusCodes.Status403Forbidden);
-                if (!TryParseOwner(request?.PrincipalKind, request?.PrincipalId, out var ownerKey, out var error))
-                    return Results.BadRequest(new { Error = error });
                 OrchestratorObjectKind? onlyKind = null;
-                if (!string.IsNullOrWhiteSpace(request!.Kind))
+                if (!string.IsNullOrWhiteSpace(request?.Kind))
                 {
                     if (!TryParseObjectKind(request.Kind, out var parsedKind))
-                        return Results.BadRequest(new { Error = "Kind must be JOB, SCHEDULE, or NOTIFICATION." });
+                        return Results.BadRequest(new { Error = "Kind must be JOB, SCHEDULE, NOTIFICATION, or BUNDLE." });
                     onlyKind = parsedKind;
                 }
+                if (!TryParseOwner(request?.PrincipalKind, request?.PrincipalId, onlyKind, out var ownerKey, out var error))
+                    return Results.BadRequest(new { Error = error });
 
                 var caller = RequestCaller(ctx);
                 var unowned = await grants.GetUnownedObjectsAsync(RequestTenant(ctx, cfg), ctx.RequestAborted);
@@ -2826,7 +2826,8 @@ namespace ETL_SQL.Orchestrator.Service
             string objectName,
             string? tenantId,
             IJobHistoryStore jobs,
-            IJobCatalogStore catalog) => objectKind switch
+            IJobCatalogStore catalog,
+            IOrchestratorAuthorizationStore ownership) => objectKind switch
             {
                 OrchestratorObjectKind.Job => await jobs.GetJobAsync(tenantId, objectName) is { } job
                     ? (true, job.CreatedBy, job.Id.ToString(), job.TenantId)
@@ -2836,6 +2837,9 @@ namespace ETL_SQL.Orchestrator.Service
                     : (false, null, null, null),
                 OrchestratorObjectKind.Notification => await catalog.GetNotificationAsync(tenantId, objectName) is { } notification
                     ? (true, notification.CreatedBy, notification.Id.ToString(), notification.TenantId)
+                    : (false, null, null, null),
+                OrchestratorObjectKind.Bundle => await ownership.GetObjectOwnershipAsync(tenantId, objectKind, objectName) is { } bundle
+                    ? (true, bundle.Owner, bundle.ObjectId, bundle.TenantId)
                     : (false, null, null, null),
                 _ => (false, null, null, null)
             };
@@ -2954,21 +2958,19 @@ namespace ETL_SQL.Orchestrator.Service
         /// <summary>
         /// Builds the stored owner key from a principal kind and id.
         ///
-        /// <para>Only <c>USER</c> and <c>SERVICE</c> may own. A group cannot: ownership answers "who is
-        /// accountable for this object", the decision path compares it against one caller's key, and a
-        /// group key would match nobody — an object owned by a group would read as owned and behave as
-        /// unowned. Groups remain grantable, which is the mechanism for team-wide access.</para>
+        /// <para>A group may own bundles and nothing else. A job runs with its owner's identity, which has
+        /// to be one user or service account; for team-wide access to a job, grant the group a right.</para>
         /// </summary>
         private static bool TryParseOwner(
-            string? principalKind, string? principalId, out string ownerKey, out string error)
+            string? principalKind, string? principalId, OrchestratorObjectKind? objectKind, out string ownerKey, out string error)
         {
             ownerKey = "";
             error = "";
             var id = (principalId ?? "").Trim();
             if (!Enum.TryParse<OrchestratorPrincipalKind>(principalKind, true, out var kind)
-                || kind == OrchestratorPrincipalKind.Group)
+                || (kind == OrchestratorPrincipalKind.Group && objectKind != OrchestratorObjectKind.Bundle))
             {
-                error = "Owner principal kind must be USER or SERVICE; a group cannot own an object.";
+                error = "Owner principal kind must be USER or SERVICE. A GROUP can only own objects of kind BUNDLE.";
                 return false;
             }
             if (id.Length is 0 or > 128)

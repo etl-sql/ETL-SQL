@@ -62,8 +62,8 @@ export const PRINCIPAL_KINDS = ['USER', 'GROUP', 'SERVICE'];
 /**
  * The principal kinds that can *own* an object — one fewer than can be granted on it.
  *
- * A group cannot own: ownership names who is accountable, and the decision compares it against one
- * caller's key, so a group owner would read as owned and behave as unowned. Offering it here would
+ * A group can own a bundle and nothing else: a job runs with its owner's identity, which has to be one
+ * user or service. This panel shows jobs, schedules and notifications, so offering a group here would
  * produce a form whose only outcome is a 400.
  */
 export const OWNER_KINDS = ['USER', 'SERVICE'];
@@ -150,7 +150,7 @@ export function unownedListHtml(objects: Partial<UnownedObjectResponse>[] | null
         </tr>`).join('');
     return rows
         ? `<table class="data-table"><tbody>${rows}</tbody></table>`
-        : `<div class="empty-state">${esc('Every job, schedule, and notification has a recorded owner.')}</div>`;
+        : `<div class="empty-state">${esc('Every job, schedule, notification, and bundle has a recorded owner.')}</div>`;
 }
 
 /**

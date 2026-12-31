@@ -83,9 +83,11 @@ Assign the `OrchestratorManager` role to operations staff who need to manage job
 
 ### Object ownership and grants
 
-`JOB`, `SCHEDULE`, and `NOTIFICATION` names are shared catalog identities. The principal that creates an object owns it; `CREATE OR ALTER` and `CREATE OR REPLACE` preserve that owner and cannot be used to take over another principal's name. This is enforced in both HTTP endpoints and ETL-SQL statement handlers.
+`JOB`, `SCHEDULE`, and `NOTIFICATION` names are shared catalog identities. The principal that creates an object owns it; `CREATE OR ALTER` and `CREATE OR REPLACE` preserve that owner and cannot be used to take over another principal's name. This is enforced in both HTTP endpoints and ETL-SQL statement handlers. Published bundles (`BUNDLE`) use the same owners and rights.
 
-An object with no recorded owner is reachable only by an administrator until an owner is assigned. Editing it does not assign one — ownership decides who may manage the object, so it changes only by an explicit, audited reassignment. Administrators can list unowned objects, assign an owner to one, or assign one to all of them at once, from the Orchestrator tab's **Unowned objects** button or with `etl-sql admin orchestrator unowned | set-owner | adopt`. Reassignment is administrator-only: an owner may manage their own object, so an owner who could hand ownership on could widen access to it without anyone administering it. A user or a service account may own an object; a group may be granted permissions but cannot own one, because ownership names a single accountable principal.
+An object with no recorded owner is reachable only by an administrator until an owner is assigned. Editing it does not assign one — ownership decides who may manage the object, so it changes only by an explicit, audited reassignment. Administrators can list unowned objects, assign an owner to one, or assign one to all of them at once, from the Orchestrator tab's **Unowned objects** button or with `etl-sql admin orchestrator unowned | set-owner | adopt`. Reassignment is administrator-only: an owner may manage their own object, so an owner who could hand ownership on could widen access to it without anyone administering it. A user or a service account may own any object. A group may own bundles, but nothing else, because a job runs with the identity of its owner. For a job, give the group the `MANAGE` right instead.
+
+Bundles from versions before v0.25.0 have no owner, so only administrators can publish to them. `etl-sql admin orchestrator adopt --kind BUNDLE --principal-kind GROUP --principal <key>` gives all of them to one group, and `set-owner --kind BUNDLE --object <name>` changes one.
 
 Names are re-usable and identity is not: dropping an object deletes its grants, and an object later created under the same name starts with none.
 
@@ -104,6 +106,8 @@ What each verb requires, whichever door it comes through. The same decision is m
 | `CREATE JOB`/`SCHEDULE`/`NOTIFICATION` — new name | — | Role `Admin` or `OrchestratorManager` | — | `CREATE_*` |
 | `CREATE OR ALTER`/`OR REPLACE` — existing name | that object | `MANAGE` | `orchestrator.publish` | `ALTER_*` / `REPLACE_*` |
 | `ALTER JOB`, `ALTER SCHEDULE`, `ALTER NOTIFICATION` | that object | `MANAGE` | `orchestrator.publish` | `ALTER_*` |
+| `PUBLISH BUNDLE` — new name | — | Role `Admin` or `OrchestratorManager` | `orchestrator.publish` | — |
+| `PUBLISH BUNDLE` — existing name | that bundle | the same role and `MANAGE` | `orchestrator.publish` | — |
 | `ENABLE`/`DISABLE` job, schedule, or notification | that object | `MANAGE` | `orchestrator.publish` | `ENABLE_*` / `DISABLE_*` |
 | `DROP` job, schedule, or notification | that object | `MANAGE` | `orchestrator.publish` | `DROP_*` |
 | `ALTER JOB … ADD`/`REMOVE SCHEDULE`\|`NOTIFICATION` | job **and** target | `MANAGE` on the job, `READ` on the target | `orchestrator.publish` | `ATTACH_*` / `DETACH_*` |
@@ -120,7 +124,7 @@ Two rules cut across every row. **Tenant first** — a caller and an object in d
 
 The audit events are emitted from the HTTP endpoints and the statement handlers alike, and name the acting principal — display name and all — rather than the service that carried the call. See [Security events](../platform/security-events.md) for where they are delivered.
 
-The management API uses `/api/authorization/{kind}/{name}` to list grants and `/api/authorization/{kind}/{name}/{principalKind}/{principalId}` to set or revoke them. Valid kinds are `JOB`, `SCHEDULE`, and `NOTIFICATION`; valid principal kinds are `USER`, `GROUP`, and `SERVICE`. Job history and data-quality APIs filter rows using the same `READ` decision. Ad-hoc run status and cancellation are visible only to that run's submitting principal or an administrator. Kinds, principal kinds, and permissions are named in responses exactly as they are accepted in requests. The Portal proxies the same routes under `/api/orchestrator/authorization/...` for the Access panel and for `etl-sql admin orchestrator show|grant|revoke`, so no operator needs the Orchestrator's signing secret on their machine.
+The management API uses `/api/authorization/{kind}/{name}` to list grants and `/api/authorization/{kind}/{name}/{principalKind}/{principalId}` to set or revoke them. Valid kinds are `JOB`, `SCHEDULE`, `NOTIFICATION`, and `BUNDLE`; valid principal kinds are `USER`, `GROUP`, and `SERVICE`. Job history and data-quality APIs filter rows using the same `READ` decision. Ad-hoc run status and cancellation are visible only to that run's submitting principal or an administrator. Kinds, principal kinds, and permissions are named in responses exactly as they are accepted in requests. The Portal proxies the same routes under `/api/orchestrator/authorization/...` for the Access panel and for `etl-sql admin orchestrator show|grant|revoke`, so no operator needs the Orchestrator's signing secret on their machine.
 
 ## Refresh tool identity for saved jobs
 

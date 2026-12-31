@@ -513,7 +513,7 @@ public static class IdentityAdminService
         $"/{Uri.EscapeDataString(Required(ctx.GrantPrincipalId, "--principal"))}";
 
     private static string RequireKind(CliContext ctx) =>
-        Choice(ctx.GrantObjectKind, "--kind", "JOB", "SCHEDULE", "NOTIFICATION");
+        Choice(ctx.GrantObjectKind, "--kind", "JOB", "SCHEDULE", "NOTIFICATION", "BUNDLE");
 
     private static string RequirePrincipalKind(CliContext ctx) =>
         Choice(ctx.GrantPrincipalKind, "--principal-kind", "USER", "GROUP", "SERVICE");
@@ -609,12 +609,12 @@ public static class IdentityAdminService
     // already had.
 
     /// <summary>
-    /// Owner principal kind. A group cannot own an object — ownership names who is accountable, and
-    /// the decision path compares it against one caller's key, so a group owner would read as owned
-    /// and behave as unowned.
+    /// Owner principal kind. A group can only own bundles, because a job runs with its owner's identity.
     /// </summary>
     private static string RequireOwnerKind(CliContext ctx) =>
-        Choice(ctx.GrantPrincipalKind, "--principal-kind", "USER", "SERVICE");
+        string.Equals(ctx.GrantObjectKind?.Trim(), "BUNDLE", StringComparison.OrdinalIgnoreCase)
+            ? RequirePrincipalKind(ctx)
+            : Choice(ctx.GrantPrincipalKind, "--principal-kind", "USER", "SERVICE");
 
     private static async Task<int> OrchestratorSetOwnerAsync(
         PortalAdminClient client, CliContext ctx, ILogger logger)

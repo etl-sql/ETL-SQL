@@ -128,6 +128,62 @@ public class OrchestratorBundleOwnerApiTests : IDisposable
         Assert.Equal("nightly", Assert.Single(await store.GetUnownedObjectsAsync(null)).Name);
     }
 
+    [Fact]
+    public async Task AdministratorHandsABundleToAGroup_AndTheOwnerGivesRights()
+    {
+        Assert.Equal(HttpStatusCode.OK, await PublishAsync(Person("ann"), "h1"));
+        var toFinance = new { principalKind = "GROUP", principalId = Finance.Key };
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await CallAsync(Person("ann"), HttpMethod.Put, "BUNDLE/nightly/owner", toFinance)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await CallAsync(Admin, HttpMethod.Put, "BUNDLE/nightly/owner", toFinance)).StatusCode);
+
+        Assert.Equal("group:key-finance", (await OwnershipAsync())!.Owner);
+        Assert.Equal(HttpStatusCode.Forbidden, await PublishAsync(Person("ann"), "h2"));
+        Assert.Equal(HttpStatusCode.OK, (await CallAsync(Person("bob", Finance), HttpMethod.Put, "bundle/Nightly/USER/ann",
+            new { permission = "MANAGE" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, await PublishAsync(Person("ann"), "h2"));
+        Assert.Contains("ann", await (await CallAsync(Person("bob", Finance), HttpMethod.Get, "BUNDLE/nightly")).Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await CallAsync(Person("bob", Finance), HttpMethod.Delete, "BUNDLE/nightly/USER/ann")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, await PublishAsync(Person("ann"), "h3"));
+        Assert.Equal(HttpStatusCode.NotFound, (await CallAsync(Admin, HttpMethod.Get, "BUNDLE/other")).StatusCode);
+    }
+
+    [Fact]
+    public async Task GroupAdoptsBundlesOnly()
+    {
+        using (var scope = _factory.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IBundleStore>()
+                .PublishBundleAsync(Request("h1"), BundlePublishAuthority.Unchecked);
+            await scope.ServiceProvider.GetRequiredService<IJobHistoryStore>()
+                .SaveJobAsync(new JobDefinition("old-job", "SELECT 1;", 1, "HOUR", null, null, null, true));
+        }
+
+        var all = await CallAsync(Admin, HttpMethod.Post, "adopt", new { principalKind = "GROUP", principalId = Finance.Key });
+        Assert.Equal(HttpStatusCode.BadRequest, all.StatusCode);
+        Assert.Contains("BUNDLE", await all.Content.ReadAsStringAsync());
+        Assert.Null((await OwnershipAsync())!.Owner);
+
+        var bundles = await CallAsync(Admin, HttpMethod.Post, "adopt",
+            new { principalKind = "GROUP", principalId = Finance.Key, kind = "BUNDLE" });
+        Assert.Equal(HttpStatusCode.OK, bundles.StatusCode);
+        Assert.Equal("group:key-finance", (await OwnershipAsync())!.Owner);
+        var left = await (await CallAsync(Admin, HttpMethod.Get, "unowned")).Content.ReadAsStringAsync();
+        Assert.Contains("old-job", left);
+        Assert.DoesNotContain("nightly", left);
+    }
+
+    private Task<HttpResponseMessage> CallAsync(OrchestratorCaller caller, HttpMethod method, string path, object? body = null)
+    {
+        var request = new HttpRequestMessage(method, "/api/authorization/" + path);
+        if (body is not null) request.Content = JsonContent.Create(body);
+        request.Headers.Add("X-Orchestrator-Key", "test-orch-key-12345");
+        request.Headers.Add(OrchestratorIdentityAssertion.HeaderName,
+            OrchestratorIdentityAssertion.Create(caller, OrchestratorWebFactory.IdentitySecret));
+        return _factory.CreateClient().SendAsync(request);
+    }
+
     private static BundlePublishRequest Request(string hash) => new(
         "nightly", "main.etlsql", [new BundlePublishFile("main.etlsql", $"SELECT '{hash}';", hash, 12, "application/etlsql")],
         [], hash, "MACHINE", null, "somebody-else", null);
