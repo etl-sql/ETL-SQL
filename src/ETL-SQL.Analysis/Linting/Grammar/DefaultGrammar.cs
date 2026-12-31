@@ -1781,6 +1781,17 @@ public static class DefaultGrammar
             }
         }
 
+        // Completion offers SSH KEY PAIR as one entry, but a script has it as three words. The spelling with underscores stays valid.
+        foreach (var kind in new[] { "SSH", "PGP" })
+        {
+            var key = new StateNode($"CREATE_{kind}");
+            var pair = new StateNode($"CREATE_{kind}_KEY");
+            createNode?.AddTransitionTo(kind, key);
+            createNode?.AddTransitionTo($"{kind}_KEY_PAIR", ddlExpr);
+            key.AddTransitionTo("KEY", pair, SuggestionType.Keyword);
+            pair.AddTransitionTo("PAIR", ddlExpr, SuggestionType.Keyword);
+        }
+
         foreach (var keyword in alterKeywords)
         {
             if (alterStartNode != null)

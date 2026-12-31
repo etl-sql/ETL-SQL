@@ -85,10 +85,18 @@ public sealed class HelpResolutionCompatibilityTests
 
             l.Lines.Clear();
             await RunAsync(h, "HELP " + FormatToken(topic));
-            Assert.True(l.Lines.Contains(page), $"HELP {topic} did not open its top-level page.");
+            Assert.True(l.Lines.Contains(page), $"HELP {topic} did not open its top-level page. {FirstDifference(page, l.Lines)}");
             checkedTopics++;
         }
         Assert.True(checkedTopics > 20);
+    }
+
+    private static string FirstDifference(string page, List<string> written)
+    {
+        if (written.Count < 2) return $"Written: {string.Join(" | ", written)}";
+        var (expected, actual) = (page.Split('\n'), written[1].Split('\n'));
+        var line = expected.Zip(actual).TakeWhile(p => p.First == p.Second).Count();
+        return $"{written[0]}, line {line + 1}: expected '{expected.ElementAtOrDefault(line)}', written '{actual.ElementAtOrDefault(line)}'";
     }
 
     [Fact]

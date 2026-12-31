@@ -1,6 +1,8 @@
 using System.Threading.Tasks;
+using ETL_SQL.Analysis.Linting.Grammar;
 using ETL_SQL.App;
 using ETL_SQL.Core.Common.Exceptions;
+using ETL_SQL.Core.Parser;
 using ETL_SQL.Engine;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -44,6 +46,20 @@ public class SqlNamingTests
     [InlineData("SET BATCH_SIZE = ;")]
     public void IncompleteOrUnsupportedFormsFail(string sql) =>
         Assert.NotEmpty(TestHelpers.Parse(sql).Diagnostics);
+
+    // The grammar of the editor compares word by word, so a name of several words needs one step for each.
+    [Theory]
+    [InlineData("CREATE SSH KEY PAIR 'keys/a' WITH (BITS = 2048);")]
+    [InlineData("CREATE PGP KEY PAIR 'keys/b' WITH (IDENTITY = 'Example');")]
+    [InlineData("CREATE SSH_KEY_PAIR 'keys/a' WITH (BITS = 2048);")]
+    [InlineData("CREATE PGP_KEY_PAIR 'keys/b' WITH (IDENTITY = 'Example');")]
+    [InlineData("DELETE DIRECTORY CONTENTS 'data' WITH (RECURSIVE = ON);")]
+    [InlineData("DELETE DIRECTORY_CONTENTS 'data' WITH (RECURSIVE = ON);")]
+    [InlineData("DELETE DIRECTORY 'data';")]
+    [InlineData("SET BATCH_SIZE = 50;")]
+    [InlineData("SET BATCHSIZE = 50;")]
+    public void TheEditorGrammarAcceptsBothSpellings(string sql) =>
+        Assert.True(DefaultGrammar.Build().ValidateSequence(new Lexer(sql).Tokenize(), out var error), error);
 
     [Fact]
     public void HelpPrefixStillParses()
