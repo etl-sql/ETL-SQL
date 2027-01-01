@@ -1,4 +1,4 @@
-FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS browser-assets
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS browser-assets
 WORKDIR /repo
 COPY scripts/typecheck/package.json scripts/typecheck/package-lock.json scripts/typecheck/.npmrc ./scripts/typecheck/
 RUN npm ci --prefix scripts/typecheck --no-audit --no-fund
@@ -9,7 +9,7 @@ COPY types/ ./types/
 COPY src/ ./src/
 RUN node scripts/sync-assets.js && node scripts/sync-assets.js -Check
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60 AS build
 WORKDIR /src
 
 # Keep preparation inputs and generated outputs together for .NET freshness verification.
@@ -34,7 +34,7 @@ RUN dotnet publish "ETL-SQL.Orchestrator.Service.csproj" -c Release -r linux-x64
 WORKDIR "/src/src/ETL-SQL.App"
 RUN dotnet publish "ETL-SQL.App.csproj" -c Release -r linux-x64 --self-contained false --no-restore -o /app/publish /p:UseAppHost=true /p:PublishSingleFile=false /p:PublishReadyToRun=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:482bca7e7729e4a3231f67968b91a9ae167943e8d9f1c9b3e8f4ec0216c3afeb AS final
 WORKDIR /app
 
 # SkiaSharp (PDF chart rendering via Svg.Skia) needs fontconfig + a font at runtime
